@@ -20,10 +20,7 @@ func SpecHash(spec swarm.ServiceSpec, netNames map[string]string) string {
 	if spec.Mode.Replicated != nil {
 		spec.Mode.Replicated = &swarm.ReplicatedService{}
 	}
-	b, err := json.Marshal(canonical(spec, netNames))
-	if err != nil {
-		return ""
-	}
+	b, _ := json.Marshal(canonical(spec, netNames))
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }

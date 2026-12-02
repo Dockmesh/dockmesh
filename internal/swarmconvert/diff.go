@@ -19,7 +19,7 @@ import (
 // netNames maps network ids to names, as the converter names networks.
 // What every deploy sets anew (the image digest, the platforms, the spec
 // hash, the force-update counter, the ids of secrets and configs) and
-// what the daemon fills in with its defaults are left out.
+// what the daemon fills in with its defaults don't count.
 func Diff(running, deploy swarm.ServiceSpec, netNames map[string]string) []string {
 	var out []string
 	walkDiff("", canonical(running, netNames), canonical(deploy, netNames), &out)
