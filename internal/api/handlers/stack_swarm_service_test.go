@@ -79,12 +79,12 @@ func (f *serviceSwarm) SwarmServiceAction(_ context.Context, _ string, req agent
 	defer f.smu.Unlock()
 	f.actions = append(f.actions, req)
 	if req.Action == agents.SwarmServiceScale {
-		f.fakeSwarm.mu.Lock()
-		if f.fakeSwarm.replicas == nil {
-			f.fakeSwarm.replicas = map[string]uint64{}
+		f.mu.Lock()
+		if f.replicas == nil {
+			f.replicas = map[string]uint64{}
 		}
-		f.fakeSwarm.replicas[req.Service] = *req.Replicas
-		f.fakeSwarm.mu.Unlock()
+		f.replicas[req.Service] = *req.Replicas
+		f.mu.Unlock()
 	}
 	return agents.SwarmWriteResult{Name: req.Service, ID: req.ID, Action: agents.SwarmActionUpdated}, nil
 }
