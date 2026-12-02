@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: SAML sign-in now refuses assertions without an AudienceRestriction naming Dockmesh or without a bearer SubjectConfirmation, and encrypted assertions whose key uses RSA PKCS#1 v1.5 (rsa-1_5); if SAML logins fail after the upgrade, switch the IdP to RSA-OAEP key transport
+body: 'SAML sign-in now refuses assertions without an AudienceRestriction naming Dockmesh''s entity ID or without a bearer SubjectConfirmation, and encrypted assertions whose key uses RSA PKCS#1 v1.5 (rsa-1_5) or whose data uses 3DES-CBC; if SAML logins fail after the upgrade, check that the IdP sends both elements and encrypts with RSA-OAEP and AES'
 time: 2026-12-02T19:52:45.698213193Z
 custom:
     Audience: admins

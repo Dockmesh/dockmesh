@@ -1,3 +1,3 @@
 kind: Security
-body: SAML sign-in uses crewjam/saml 0.5.2 (assertions missing optional elements no longer panic the parser, NameID and attributes are read only from the SAML namespace), and WebSocket clients mask their frames with keys from crypto/rand (GO-2026-6909, GO-2026-6278)
+body: 'SAML sign-in uses crewjam/saml 0.5.2 (GO-2026-6909), and the agent and dmctl use a gorilla/websocket build that masks WebSocket frames with keys from crypto/rand (GO-2026-6278)'
 time: 2026-12-02T19:52:45.292396951Z
