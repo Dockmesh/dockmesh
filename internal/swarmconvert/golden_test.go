@@ -145,13 +145,11 @@ func TestNotConvertedKeys(t *testing.T) {
   app:
     image: alpine:3.24
     user: "1000"
-    working_dir: /srv
-    stop_grace_period: 20s
+    domainname: example.org
+    oom_score_adj: 100
     privileged: true
     cap_add: [NET_ADMIN]
     networks: [back]
-    ulimits:
-      nofile: 0
     ports:
       - target: 80
         published: 8080
@@ -168,8 +166,7 @@ configs:
   conf:
     external: true
 `, []string{
-			"app: cap_add", "app: ports.host_ip",
-			"app: privileged", "app: stop_grace_period", "app: ulimits", "app: user", "app: working_dir",
+			"app: domainname", "app: oom_score_adj", "app: ports.host_ip", "app: privileged",
 		}},
 		{"empty network settings stay default", "services:\n  app:\n    image: alpine\n    networks:\n      default: {}\n", nil},
 		{"network attachment settings", "services:\n  app:\n    image: alpine\n    networks:\n      default:\n        aliases: [web]\n        ipv4_address: 198.18.0.5\n        priority: 3\n", []string{"app: networks.ipv4_address", "app: networks.priority"}},

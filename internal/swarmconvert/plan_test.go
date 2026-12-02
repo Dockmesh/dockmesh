@@ -119,7 +119,7 @@ func TestEveryRule(t *testing.T) {
 }
 
 func TestUnknownKeysAreRefused(t *testing.T) {
-	p := planYAML(t, "services:\n  a:\n    image: alpine\n    user: \"1000\"\n    cap_add: [NET_ADMIN]\nnetworks:\n  default:\n    enable_ipv6: true\n")
+	p := planYAML(t, "services:\n  a:\n    image: alpine\n    domainname: example.org\n    oom_score_adj: 100\nnetworks:\n  default:\n    enable_ipv6: true\n")
 	var got []string
 	for _, f := range p.Refusals {
 		got = append(got, f.Service+"/"+f.Key)
@@ -127,7 +127,7 @@ func TestUnknownKeysAreRefused(t *testing.T) {
 			t.Errorf("%s: message %q", f.Key, f.Message)
 		}
 	}
-	want := []string{"/networks.default.enable_ipv6", "a/cap_add", "a/user"}
+	want := []string{"/networks.default.enable_ipv6", "a/domainname", "a/oom_score_adj"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("refused %v, want %v", got, want)
 	}

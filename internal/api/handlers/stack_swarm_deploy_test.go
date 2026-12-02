@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/moby/moby/api/types/swarm"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
@@ -36,6 +37,14 @@ type fakeSwarm struct {
 	extraNets []agents.SwarmNetwork
 	truncated bool
 	removes   []agents.SwarmRemoveReq
+	// old lists managers whose agent predates the container options.
+	old map[string]bool
+}
+
+func (f *fakeSwarm) SwarmTakesContainerOptions(hostID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.old[hostID]
 }
 
 func (f *fakeSwarm) SwarmRemove(_ context.Context, _ string, req agents.SwarmRemoveReq) (agents.SwarmRemoveResp, error) {
@@ -601,5 +610,60 @@ func TestSwarmDeployPruneUnknown(t *testing.T) {
 	}
 	if len(e.fake.removes) != 0 {
 		t.Fatalf("removes %+v", e.fake.removes)
+	}
+}
+
+// A manager agent that predates the container options never gets a spec
+// that uses them: the preview names it and the deploy writes nothing.
+func TestSwarmDeployOldManagerAgent(t *testing.T) {
+	e := newSwarmDeployEnv(t)
+	opts := "services:\n  app:\n    image: nginx\n    user: \"101\"\n    logging:\n      driver: local\n"
+	for name, src := range map[string]string{"opts": opts, "plain": "services:\n  app:\n    image: nginx\n"} {
+		if _, err := e.mgr.Create(name, src, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.fake.old = map[string]bool{"local": true}
+
+	p := e.preview(t, "opts")
+	if p.Deployable || p.PlanHash != "" || len(p.Refusals) != 1 ||
+		p.Refusals[0].Message != "Manager agent too old for: logging, user. Update the agent on local." {
+		t.Fatalf("preview %+v", p)
+	}
+	// The agent went back to an old build after the preview.
+	e.fake.old = nil
+	hash := e.planHash(t, "opts")
+	e.fake.old = map[string]bool{"local": true}
+	code, _, body := e.deploy("root", "opts", hash)
+	if code != http.StatusConflict || !strings.Contains(body, "swarm_agent_too_old") || !strings.Contains(body, "logging, user") {
+		t.Fatalf("deploy %d: %s", code, body)
+	}
+	if len(e.fake.deploys) != 0 {
+		t.Fatalf("a refused deploy wrote: %+v", e.fake.deploys)
+	}
+
+	// A file without container options still deploys through the old agent.
+	if code, _, body := e.deploy("root", "plain", e.planHash(t, "plain")); code != http.StatusOK {
+		t.Fatalf("plain deploy %d: %s", code, body)
+	}
+
+	e.fake.old = nil
+	if code, _, body := e.deploy("root", "opts", hash); code != http.StatusOK {
+		t.Fatalf("after the update %d: %s", code, body)
+	}
+}
+
+func TestManagersForSkipsOldAgents(t *testing.T) {
+	f := &fakeSwarm{old: map[string]bool{"m1": true, "m3": true}}
+	h := &Handlers{SwarmOps: f}
+	req := agents.SwarmDeployReq{Services: []agents.SwarmServiceWrite{{}}}
+	req.Services[0].Spec.TaskTemplate.ContainerSpec = &swarm.ContainerSpec{Image: "nginx"}
+	if ok, old := h.managersFor(req, []string{"m1", "m2", "m3"}); len(ok) != 3 || old != nil {
+		t.Fatalf("plain spec: ok %v old %v", ok, old)
+	}
+	req.Services[0].Spec.TaskTemplate.ContainerSpec.User = "1"
+	ok, old := h.managersFor(req, []string{"m1", "m2", "m3"})
+	if fmt.Sprint(ok) != "[m2]" || fmt.Sprint(old) != "[m1 m3]" {
+		t.Fatalf("ok %v old %v", ok, old)
 	}
 }

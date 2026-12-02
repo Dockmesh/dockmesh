@@ -377,9 +377,21 @@ func TestValidateDeploy(t *testing.T) {
 		{"no new privileges", func(r *agents.SwarmDeployReq) {
 			r.Services[0].Spec.TaskTemplate.ContainerSpec.Privileges.NoNewPrivileges = true
 		}, "privileges"},
-		{"cap add", func(r *agents.SwarmDeployReq) {
-			r.Services[0].Spec.TaskTemplate.ContainerSpec.CapabilityAdd = []string{"SYS_ADMIN"}
+		{"oom score", func(r *agents.SwarmDeployReq) {
+			r.Services[0].Spec.TaskTemplate.ContainerSpec.OomScoreAdj = -1000
 		}, "container options"},
+		{"isolation", func(r *agents.SwarmDeployReq) {
+			r.Services[0].Spec.TaskTemplate.ContainerSpec.Isolation = "hyperv"
+		}, "container options"},
+		{"groups", func(r *agents.SwarmDeployReq) {
+			r.Services[0].Spec.TaskTemplate.ContainerSpec.Groups = []string{"docker"}
+		}, "container options"},
+		{"unnormalized cap", func(r *agents.SwarmDeployReq) {
+			r.Services[0].Spec.TaskTemplate.ContainerSpec.CapabilityAdd = []string{"SYS_ADMIN"}
+		}, "not a capability"},
+		{"bad log driver", func(r *agents.SwarmDeployReq) {
+			r.Services[0].Spec.TaskTemplate.LogDriver = &swarm.Driver{Name: "-x"}
+		}, "logging driver"},
 		{"relative bind", func(r *agents.SwarmDeployReq) {
 			r.Services[0].Spec.TaskTemplate.ContainerSpec.Mounts = []mount.Mount{{Type: "bind", Source: "data"}}
 		}, "absolute"},
@@ -389,6 +401,10 @@ func TestValidateDeploy(t *testing.T) {
 		{"unknown network", func(r *agents.SwarmDeployReq) {
 			r.Services[0].Spec.TaskTemplate.Networks = []swarm.NetworkAttachmentConfig{{Target: "host"}}
 		}, "doesn't name"},
+		{"host network", func(r *agents.SwarmDeployReq) {
+			r.ExternalNetworks = []string{"host"}
+			r.Services[0].Spec.TaskTemplate.Networks = []swarm.NetworkAttachmentConfig{{Target: "host"}}
+		}, "local to each node"},
 		{"bridge network", func(r *agents.SwarmDeployReq) { r.Networks[0].Driver = "bridge" }, "only overlay"},
 		{"ingress network", func(r *agents.SwarmDeployReq) { r.Networks[0].Ingress = true }, "ingress"},
 		{"network without label", func(r *agents.SwarmDeployReq) { delete(r.Networks[0].Labels, agents.LabelDockmeshStack) }, "lacks the stack labels"},
