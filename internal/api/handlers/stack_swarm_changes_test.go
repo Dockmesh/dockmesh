@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"reflect"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/moby/moby/api/types/swarm"
 
+	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/swarmconvert"
@@ -19,6 +21,7 @@ import (
 func newChangesEnv(t *testing.T) (*swarmDeployEnv, *serviceSwarm) {
 	t.Helper()
 	e, f := newServiceEnv(t)
+	e.h.swarmChangesUncached = true
 	e.router.Group(func(r chi.Router) {
 		r.Use(middleware.NewAuth(e.h.Auth))
 		r.Use(e.h.StackScope)
@@ -108,6 +111,12 @@ func TestSwarmChanges(t *testing.T) {
 		t.Errorf("web %+v", web)
 	}
 
+	// `docker stack deploy` over a Dockmesh stack drops the spec hash label.
+	f.outside("web_db", func(s *swarm.ServiceSpec) { delete(s.Labels, agents.LabelSpecHash) })
+	if _, ch, body := e.changes(t, "root"); len(ch.Services) != 2 || !ch.Services[0].Unmarked || ch.Services[0].Changes[0].Field != "unmarked" {
+		t.Fatalf("unmarked service: %s", body)
+	}
+
 	f.fakeSwarm.mu.Lock()
 	f.fakeSwarm.exportErr = errClusterGone
 	f.fakeSwarm.mu.Unlock()
@@ -116,20 +125,35 @@ func TestSwarmChanges(t *testing.T) {
 	}
 }
 
-var errClusterGone = errorString("manager gone")
-
-type errorString string
-
-func (e errorString) Error() string { return string(e) }
+var errClusterGone = errors.New("manager gone")
 
 func TestSwarmChangesAccess(t *testing.T) {
-	e, _ := newChangesEnv(t)
+	e, f := newChangesEnv(t)
 	e.role("view-c1", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeCluster, Host: "c1"})
 	e.role("view-local", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeHost, Host: "local"})
 	e.user("u-view-c1", "view-c1")
 	e.user("u-view-local", "view-local")
-	if code, _, body := e.changes(t, "u-view-c1"); code != http.StatusOK {
-		t.Errorf("viewer on the cluster: %d %s", code, body)
+	f.scaleOutside("web_web", 4)
+	f.outside("web_db", func(s *swarm.ServiceSpec) {
+		c := *s.TaskTemplate.ContainerSpec
+		c.Image = "postgres:18"
+		s.TaskTemplate.ContainerSpec = &c
+	})
+	// The file side of a value comes from the stack's environment, which a
+	// viewer without env read must not see; replica counts are not.
+	code, ch, body := e.changes(t, "u-view-c1")
+	if code != http.StatusOK || len(ch.Services) != 2 {
+		t.Fatalf("viewer on the cluster: %d %s", code, body)
+	}
+	for _, s := range ch.Services {
+		for _, c := range s.Changes {
+			if (c.From != "" || c.To != "") != (c.Field == "replicas") {
+				t.Errorf("viewer got %+v", c)
+			}
+		}
+	}
+	if _, ch, _ := e.changes(t, "root"); ch.Services[0].Changes[0].To != "postgres:18" {
+		t.Errorf("env reader lost the values: %+v", ch.Services[0].Changes)
 	}
 	if code, _, body := e.changes(t, "u-view-local"); code != http.StatusForbidden {
 		t.Errorf("viewer on a manager host: %d %s", code, body)

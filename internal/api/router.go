@@ -328,7 +328,6 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Delete("/stacks/{name}/git", h.DeleteGitSource)
 			})
 			r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/stacks/{name}/git", h.GetGitSource)
-			r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/stacks/{name}/swarm-changes", h.SwarmChanges)
 			r.With(middleware.RequirePerm(rbac.PermStacksDeploy)).Post("/stacks/{name}/git/sync", h.SyncGitSource)
 
 			// Stack templates (P.11.12) — split create/update/delete +
@@ -406,6 +405,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 			// moves data between hosts.
 			r.With(middleware.RequirePerm(rbac.PermStacksOperate)).Post("/stacks/{name}/stop", h.StopStack)
 			r.With(middleware.RequirePerm(rbac.PermStacksOperate)).Post("/stacks/{name}/swarm-services/{service}/rollback", h.SwarmServiceRollback)
+			r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/stacks/{name}/swarm-changes", h.SwarmChanges)
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermStacksMigrate))
 				r.Post("/stacks/{name}/migrate", h.InitiateMigration)

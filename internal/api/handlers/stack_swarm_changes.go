@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/moby/moby/api/types/network"
@@ -24,12 +25,15 @@ import (
 // spec is not what Dockmesh deployed (or kept), or whose replica count is
 // not the one Dockmesh last set.
 type swarmChangedService struct {
-	Name            string                `json:"name"`
-	Service         string                `json:"service"`
-	ID              string                `json:"id"`
-	SpecChanged     bool                  `json:"spec_changed"`
-	ReplicasChanged bool                  `json:"replicas_changed"`
-	Changes         []swarmconvert.Change `json:"changes"`
+	Name            string `json:"name"`
+	Service         string `json:"service"`
+	ID              string `json:"id"`
+	SpecChanged     bool   `json:"spec_changed"`
+	ReplicasChanged bool   `json:"replicas_changed"`
+	// Unmarked is set when the service no longer carries the spec hash
+	// label; Dockmesh neither deploys over it nor keeps it.
+	Unmarked bool                  `json:"unmarked,omitempty"`
+	Changes  []swarmconvert.Change `json:"changes"`
 
 	live     swarm.Service
 	liveHash string
@@ -131,7 +135,7 @@ func (h *Handlers) readSwarmChanges(ctx context.Context, clusterID, stack string
 	if err != nil {
 		return out, err
 	}
-	if !slices.ContainsFunc(list.Services, func(s agents.SwarmService) bool { return s.Stack == stack && s.SpecHash != "" }) {
+	if !slices.ContainsFunc(list.Services, func(s agents.SwarmService) bool { return s.Stack == stack }) {
 		return out, nil
 	}
 	exp, _, err := h.exportSwarmStack(ctx, clusterID, stack)
@@ -145,11 +149,22 @@ func (h *Handlers) readSwarmChanges(ctx context.Context, clusterID, stack string
 	out.networks = exp.Networks
 	out.netNames = swarmNetNames(stack, exp.Networks)
 	for _, s := range exp.Services {
-		label := s.Spec.Labels[agents.LabelSpecHash]
-		if label == "" || !strings.HasPrefix(s.Spec.Name, stack+"_") {
+		if !strings.HasPrefix(s.Spec.Name, stack+"_") {
 			continue
 		}
-		st := states[s.Spec.Name]
+		label := s.Spec.Labels[agents.LabelSpecHash]
+		st, recorded := states[s.Spec.Name]
+		if label == "" {
+			// A service Dockmesh deployed that lost its label was replaced
+			// by `docker stack deploy` or relabelled; deploys refuse it.
+			if recorded {
+				out.Services = append(out.Services, swarmChangedService{
+					Name: s.Spec.Name, Service: strings.TrimPrefix(s.Spec.Name, stack+"_"), ID: s.ID, live: s,
+					SpecChanged: true, Unmarked: true, Changes: []swarmconvert.Change{{Field: "unmarked"}},
+				})
+			}
+			continue
+		}
 		c := swarmChangedService{
 			Name: s.Spec.Name, Service: strings.TrimPrefix(s.Spec.Name, stack+"_"), ID: s.ID,
 			live: s, liveHash: swarmconvert.SpecHash(s.Spec, out.netNames), setReplicas: st.Replicas,
@@ -242,16 +257,66 @@ func (h *Handlers) SwarmChanges(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermStacksView, res, "stack "+name)
 		return
 	}
-	var want map[string]swarm.ServiceSpec
-	if snap, err := h.Stacks.Snapshot(name); err == nil {
-		want = h.fileSpecs(r.Context(), name, snap)
+	key := d.TargetID + "/" + name
+	ch, ok := h.cachedSwarmChanges(key)
+	if !ok {
+		var want map[string]swarm.ServiceSpec
+		if snap, err := h.Stacks.Snapshot(name); err == nil {
+			want = h.fileSpecs(r.Context(), name, snap)
+		}
+		var err error
+		if ch, err = h.readSwarmChanges(r.Context(), d.TargetID, name, want); err != nil {
+			slog.Info("swarm changes", "stack", name, "err", err)
+			ch.Services, ch.FileChanged, ch.Unknown = []swarmChangedService{}, false, errChangesUnknown.Error()
+		}
+		h.swarmChangesCache.Store(key, cachedChanges{at: time.Now(), changes: ch})
 	}
-	ch, err := h.readSwarmChanges(r.Context(), d.TargetID, name, want)
-	if err != nil {
-		slog.Info("swarm changes", "stack", name, "err", err)
-		ch.Services, ch.FileChanged, ch.Unknown = []swarmChangedService{}, false, errChangesUnknown.Error()
+	out := *ch
+	if !h.canReadStackEnv(r, name) {
+		out.Services = withoutValues(ch.Services)
 	}
-	writeJSON(w, http.StatusOK, ch)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// swarmChangesTTL is how long a read of a stack's changes answers the
+// read endpoint again; each read exports the stack's specs through a
+// manager. Dockmesh's own writes to the stack drop it.
+const swarmChangesTTL = 10 * time.Second
+
+type cachedChanges struct {
+	at      time.Time
+	changes *swarmChanges
+}
+
+func (h *Handlers) cachedSwarmChanges(key string) (*swarmChanges, bool) {
+	v, ok := h.swarmChangesCache.Load(key)
+	if !ok || h.swarmChangesUncached {
+		return nil, false
+	}
+	c := v.(cachedChanges)
+	return c.changes, time.Since(c.at) < swarmChangesTTL
+}
+
+// forgetSwarmChanges drops the cached changes of a stack on a cluster.
+func (h *Handlers) forgetSwarmChanges(clusterID, stack string) {
+	h.swarmChangesCache.Delete(clusterID + "/" + stack)
+}
+
+// withoutValues leaves only the field names and replica counts: the other
+// values of the file side are interpolated from the stack's environment,
+// which the caller may not read.
+func withoutValues(svcs []swarmChangedService) []swarmChangedService {
+	out := make([]swarmChangedService, len(svcs))
+	for i, s := range svcs {
+		s.Changes = slices.Clone(s.Changes)
+		for j, c := range s.Changes {
+			if c.Field != "replicas" {
+				s.Changes[j].From, s.Changes[j].To = "", ""
+			}
+		}
+		out[i] = s
+	}
+	return out
 }
 
 // recordSwarmDeployed records that a service runs the spec Dockmesh wrote,
@@ -264,6 +329,7 @@ func (h *Handlers) recordSwarmDeployed(ctx context.Context, stack, clusterID str
 			return
 		}
 	}
+	h.forgetSwarmChanges(clusterID, stack)
 	if err := h.Deployments.SetSwarmDeployed(ctx, stack, clusterID, spec.Name, n); err != nil {
 		slog.Warn("record swarm service", "stack", stack, "service", spec.Name, "err", err)
 	}

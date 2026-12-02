@@ -763,6 +763,7 @@
         {#each g.services as s (s.id)}
           {@const u = cpuMem(distSvcById[s.id])}
           {@const pin = pinningConstraint(s.constraints)}
+          {@const ch = g.stack ? changedOf(g.stack, s.name) : undefined}
           <div class="dm-tr" role="row" style="grid-template-columns: {SVC_COLS}">
             <span role="cell"><span class="dm-dot {svcTone(s)}"></span></span>
             <span role="cell" class="dm-nm svcname">
@@ -771,9 +772,8 @@
                 {#if s.update_state && s.update_state !== 'completed'}
                   <span class="dm-pill {updateTone(s.update_state)}" title={s.update_message ?? ''} data-testid="update-state">{updateLabel(s.update_state)}</span>
                 {/if}
-                {#if g.stack && changedOf(g.stack, s.name)}
-                  {@const ch = changedOf(g.stack, s.name)}
-                  <a class="dm-pill dm-pill-warning" href="/stacks/{encodeURIComponent(g.stack)}" title={m.cl_changed_outside_title({ changes: changesText(ch?.changes ?? []) })} data-testid="changed-outside">{m.cl_changed_outside()}</a>
+                {#if ch}
+                  <a class="dm-pill dm-pill-warning" href="/stacks/{encodeURIComponent(g.stack)}" title={m.cl_changed_outside_title({ changes: changesText(ch.changes) })} data-testid="changed-outside">{m.cl_changed_outside()}</a>
                 {/if}
               </span>
               {#if s.spec_hash && g.stack && !readOnly}

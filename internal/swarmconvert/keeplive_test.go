@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,7 +42,7 @@ func TestKeepLiveRoundTrip(t *testing.T) {
 			}
 			changed := svcs[0]
 			cc := *changed.Spec.TaskTemplate.ContainerSpec
-			cc.Env = append(append([]string(nil), cc.Env...), "ADDED_OUTSIDE=yes")
+			cc.Env = append(slices.Clone(cc.Env), "ADDED_OUTSIDE=yes")
 			changed.Spec.TaskTemplate.ContainerSpec = &cc
 
 			var env strings.Builder

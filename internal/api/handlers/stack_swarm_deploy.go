@@ -238,8 +238,8 @@ func (h *Handlers) pruneCandidates(ctx context.Context, clusterID string, req ag
 var unknownPrune = swarmPrune{Services: []string{"?"}, Networks: []string{"?"}}
 
 // planHash names what a deploy writes, what it would leave behind or
-// prune and which changes made outside Dockmesh it overwrites; the deploy only runs when the caller confirms the hash its
-// preview showed.
+// prune and which changes made outside Dockmesh it overwrites; the deploy
+// only runs when the caller confirms the hash its preview showed.
 func planHash(req agents.SwarmDeployReq, prune swarmPrune, outside []string) string {
 	b, err := json.Marshal(struct {
 		Networks []network.CreateRequest    `json:"networks"`
@@ -519,7 +519,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	if err := h.Deployments.SetCluster(wctx, name, id, "deployed"); err != nil {
 		slog.Warn("set stack deployment", "stack", name, "cluster", id, "err", err)
 	}
-	h.recordDeployedServices(wctx, name, id, b.req, out, live)
+	h.recordDeployedServices(wctx, name, id, b.req, live)
 	if err := h.Stacks.RecordOverride(name, b.env); err != nil {
 		slog.Warn("record deployed environment override", "stack", name, "err", err)
 	}
@@ -735,7 +735,7 @@ func specsOf(req agents.SwarmDeployReq) map[string]swarm.ServiceSpec {
 // recordDeployedServices records, for every service the deploy wrote and
 // the cluster runs with this deploy's spec hash, the replica count it runs
 // with: a file without replicas keeps the running count.
-func (h *Handlers) recordDeployedServices(ctx context.Context, stack, clusterID string, req agents.SwarmDeployReq, out swarmDeployResponse, live map[string]agents.SwarmService) {
+func (h *Handlers) recordDeployedServices(ctx context.Context, stack, clusterID string, req agents.SwarmDeployReq, live map[string]agents.SwarmService) {
 	for _, w := range req.Services {
 		s, ok := live[w.Spec.Name]
 		if !ok || s.SpecHash != w.Spec.Labels[agents.LabelSpecHash] {

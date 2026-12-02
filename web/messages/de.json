@@ -6870,5 +6870,7 @@
   "swkl_done": "Laufender Stand von {services} übernommen",
   "cl_changed_outside": "außerhalb geändert",
   "cl_changed_outside_title": "Außerhalb von Dockmesh geändert: {changes}",
-  "cl_stack_changed_outside": "{n} außerhalb geändert"
+  "cl_stack_changed_outside": "{n} außerhalb geändert",
+  "swch_unmarked": "nicht mehr als von Dockmesh deployt markiert (durch docker stack deploy ersetzt oder Label entfernt); Deploys verweigern ihn",
+  "swkl_readable": "Command, Healthcheck und Label-Werte landen so, wie sie laufen, in compose.yaml und sind für alle lesbar, die den Stack sehen dürfen; Env-Werte gehen in die verschlüsselte Environment-Datei."
 }

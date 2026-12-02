@@ -1516,7 +1516,6 @@
   let showDelete = $state(false);
   let showSwarmPreview = $state(false);
   let showKeepLive = $state(false);
-  // A stack on a Swarm cluster: services changed there outside Dockmesh.
   let onCluster = $state(false);
   let swarmChanges = $state<SwarmChanges | null>(null);
   async function loadSwarmChanges() {
@@ -2758,7 +2757,7 @@
 />
 
 <SwarmPreviewDialog bind:open={showSwarmPreview} {name} />
-<SwarmKeepLiveDialog bind:open={showKeepLive} {name} onkept={() => { loadSwarmChanges(); load(); }} />
+<SwarmKeepLiveDialog bind:open={showKeepLive} {name} onkept={load} />
 <DeleteStackDialog bind:open={showDelete} {name} host={stackHost} containers={services.length} ondeleted={() => goto('/stacks')} />
 
 <style>

@@ -19,7 +19,7 @@
         <td class="py-1 pr-3 dm-mono">{s.service}</td>
         <td class="py-1">
           {#each s.changes as c, i (i)}
-            <span class="block dm-mono break-all">{c.field === 'spec' ? m.swch_spec_unknown() : changeText(c)}</span>
+            <span class="block dm-mono break-all">{c.field === 'spec' ? m.swch_spec_unknown() : c.field === 'unmarked' ? m.swch_unmarked() : changeText(c)}</span>
           {/each}
         </td>
       </tr>

@@ -42,13 +42,9 @@ func (s *DeploymentStore) SwarmServiceStates(ctx context.Context, stack, cluster
 	return out, rows.Err()
 }
 
-// SetSwarmReplicas records the replica count Dockmesh deployed or scaled a
-// service to; nil records that it set none (a global service).
+// SetSwarmReplicas records the replica count Dockmesh scaled a service
+// to.
 func (s *DeploymentStore) SetSwarmReplicas(ctx context.Context, stack, clusterID, service string, replicas *uint64) error {
-	var n any
-	if replicas != nil {
-		n = int64(*replicas)
-	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO swarm_service_state (stack_name, service, cluster_id, replicas, updated_at)
 		VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
@@ -56,36 +52,20 @@ func (s *DeploymentStore) SetSwarmReplicas(ctx context.Context, stack, clusterID
 			cluster_id = excluded.cluster_id,
 			replicas   = excluded.replicas,
 			updated_at = CURRENT_TIMESTAMP`,
-		stack, service, clusterID, n)
+		stack, service, clusterID, nullCount(replicas))
 	return err
 }
 
-// SetSwarmDeployed records a deploy of a service: its replica count, and
-// no kept hash, since the service now runs what Dockmesh wrote.
+// SetSwarmDeployed records a deploy of a service: its replica count (nil
+// for a global service) and no kept hash, since the service now runs what
+// Dockmesh wrote.
 func (s *DeploymentStore) SetSwarmDeployed(ctx context.Context, stack, clusterID, service string, replicas *uint64) error {
-	var n any
-	if replicas != nil {
-		n = int64(*replicas)
-	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO swarm_service_state (stack_name, service, cluster_id, replicas, kept_hash, updated_at)
-		VALUES (?, ?, ?, ?, '', CURRENT_TIMESTAMP)
-		ON CONFLICT(stack_name, service) DO UPDATE SET
-			cluster_id = excluded.cluster_id,
-			replicas   = excluded.replicas,
-			kept_hash  = '',
-			updated_at = CURRENT_TIMESTAMP`,
-		stack, service, clusterID, n)
-	return err
+	return s.KeepSwarmLive(ctx, stack, clusterID, service, "", replicas)
 }
 
 // KeepSwarmLive records that the running spec of a service, with the
 // given spec hash and replica count, is kept as it is.
 func (s *DeploymentStore) KeepSwarmLive(ctx context.Context, stack, clusterID, service, hash string, replicas *uint64) error {
-	var n any
-	if replicas != nil {
-		n = int64(*replicas)
-	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO swarm_service_state (stack_name, service, cluster_id, replicas, kept_hash, updated_at)
 		VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
@@ -94,6 +74,13 @@ func (s *DeploymentStore) KeepSwarmLive(ctx context.Context, stack, clusterID, s
 			replicas   = excluded.replicas,
 			kept_hash  = excluded.kept_hash,
 			updated_at = CURRENT_TIMESTAMP`,
-		stack, service, clusterID, n, hash)
+		stack, service, clusterID, nullCount(replicas), hash)
 	return err
+}
+
+func nullCount(n *uint64) any {
+	if n == nil {
+		return nil
+	}
+	return int64(*n)
 }

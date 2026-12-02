@@ -145,7 +145,7 @@ func (h *Handlers) buildKeepLive(ctx context.Context, clusterID, name string, se
 	}
 	var selected []swarmChangedService
 	for _, s := range ch.Services {
-		if len(services) == 0 || slices.Contains(services, s.Service) {
+		if !s.Unmarked && (len(services) == 0 || slices.Contains(services, s.Service)) {
 			selected = append(selected, s)
 		}
 	}
@@ -184,9 +184,7 @@ func (h *Handlers) buildKeepLive(ctx context.Context, clusterID, name string, se
 	if err != nil {
 		return nil, keepLiveConflict("swarm_keep_live_refused", err.Error())
 	}
-	for _, f := range b.plan.Refusals {
-		out.view.NotCarried = append(out.view.NotCarried, f)
-	}
+	out.view.NotCarried = append(out.view.NotCarried, b.plan.Refusals...)
 	got := map[string]swarm.ServiceSpec{}
 	if b.plan.Result != nil {
 		for _, s := range b.plan.Result.Services {
@@ -255,10 +253,6 @@ func (h *Handlers) writeKeepLiveError(w http.ResponseWriter, err error) {
 	}
 }
 
-func keepLiveServices(r *http.Request) []string {
-	return r.URL.Query()["service"]
-}
-
 // SwarmKeepLivePreview shows how keeping the running specs of the stack's
 // services changed outside Dockmesh would change its files: the compose
 // file with them written in and the variables its environment file gets.
@@ -271,7 +265,7 @@ func (h *Handlers) SwarmKeepLivePreview(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	b, err := h.buildKeepLive(r.Context(), clusterID, name, keepLiveServices(r))
+	b, err := h.buildKeepLive(r.Context(), clusterID, name, r.URL.Query()["service"])
 	if err != nil {
 		h.writeKeepLiveError(w, err)
 		return
@@ -326,6 +320,7 @@ func (h *Handlers) SwarmKeepLive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wctx := context.WithoutCancel(r.Context())
+	defer h.forgetSwarmChanges(clusterID, name)
 	if _, _, err := h.Stacks.Save(name, stacks.SaveInput{
 		Compose: b.view.Compose, Env: b.env,
 		ComposeVersion: b.snap.Detail.ComposeVersion, EnvVersion: b.snap.Detail.EnvVersion,

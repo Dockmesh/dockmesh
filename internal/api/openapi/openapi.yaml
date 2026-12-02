@@ -8519,8 +8519,11 @@ paths:
         Dockmesh last deployed or scaled to. Only changed services are listed,
         each with what differs from the stack's file. Env variables and labels
         are named by key only; command, entrypoint and other fields by name
-        only. Needs `stacks.view` on the stack on its cluster. When the
-        services can't be read the answer is 200 with `unknown` set.
+        only. Needs `stacks.view` on the stack on its cluster; a caller who may
+        not read the stack's env gets no `from`/`to` values except replica
+        counts, since the file side is interpolated from it. A read is reused
+        for 10 s unless Dockmesh wrote to the stack. When the services can't be
+        read the answer is 200 with `unknown` set.
       parameters:
         - $ref: "#/components/parameters/StackNamePath"
       responses:
@@ -13603,7 +13606,7 @@ components:
       properties:
         field:
           type: string
-          description: "`image`, `replicas`, `env`, `labels`, `container labels`, `ports`, `networks`, `mounts`, `placement constraints`, `mode`, `command`, `entrypoint`, `spec`, or the spec path of another field."
+          description: "`image`, `replicas`, `env`, `labels`, `container labels`, `ports`, `networks`, `mounts`, `placement constraints`, `mode`, `command`, `entrypoint`, `spec`, `unmarked`, or the spec path of another field."
         from: {type: string, description: Value Dockmesh deployed; only for fields that are never secret.}
         to: {type: string, description: Running value; only for fields that are never secret.}
         added: {type: array, items: {type: string}, description: Env variable or label keys added outside.}
@@ -13618,6 +13621,9 @@ components:
         id: {type: string}
         spec_changed: {type: boolean}
         replicas_changed: {type: boolean}
+        unmarked:
+          type: boolean
+          description: The service lost its `dockmesh.spec-hash` label (replaced by `docker stack deploy` or relabelled); deploys refuse it and it can't be kept.
         changes:
           type: array
           items: {$ref: "#/components/schemas/SwarmChange"}

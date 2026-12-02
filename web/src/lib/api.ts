@@ -677,6 +677,7 @@ export interface SwarmChangedService {
   id: string;
   spec_changed: boolean;
   replicas_changed: boolean;
+  unmarked?: boolean;
   changes: SwarmChange[];
 }
 
