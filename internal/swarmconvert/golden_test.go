@@ -25,11 +25,11 @@ var wantWarnings = map[string][]string{
 	"fixture-nginx":    {"web: restart: " + restartAny},
 	"fixture-postgres": {"db: restart: " + restartAny, "db: volumes /var/lib/postgresql/data: " + localVolume("pgdata")},
 	"restart-policy": {
-		"both: restart: restart: always is ignored; deploy.restart_policy takes its place.",
-		"compose-always: restart: restart: always becomes restart condition any.",
-		"compose-no: restart: restart: no becomes restart condition none.",
-		"compose-on-failure: restart: restart: on-failure:3 becomes restart condition on-failure.",
-		"compose-on-failure-plain: restart: restart: on-failure becomes restart condition on-failure.",
+		"both: restart: always is ignored; deploy.restart_policy takes its place.",
+		"compose-always: restart: always becomes restart condition any.",
+		"compose-no: restart: no becomes restart condition none.",
+		"compose-on-failure: restart: on-failure:3 becomes restart condition on-failure with at most 3 restarts.",
+		"compose-on-failure-plain: restart: on-failure becomes restart condition on-failure.",
 		"compose-restart: restart: " + restartAny,
 	},
 	"networks": {"networks.secure: Encrypted overlay traffic between nodes is noticeably slower than unencrypted traffic."},
@@ -43,7 +43,7 @@ var wantWarnings = map[string][]string{
 	},
 }
 
-const restartAny = "restart: unless-stopped becomes restart condition any."
+const restartAny = "unless-stopped becomes restart condition any."
 
 func localVolume(name string) string {
 	return "Volume " + name + " is local to each node: a task that moves to another node starts with an empty volume. " +

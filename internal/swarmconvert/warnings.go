@@ -1,6 +1,7 @@
 package swarmconvert
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/types"
@@ -29,9 +30,13 @@ func serviceWarnings(svc types.ServiceConfig, project *types.Project) []Warning 
 	add := func(key, msg string) { out = append(out, Warning{Service: svc.Name, Key: key, Message: msg}) }
 	if svc.Restart != "" {
 		if svc.Deploy != nil && svc.Deploy.RestartPolicy != nil {
-			add("restart", "restart: "+svc.Restart+" is ignored; deploy.restart_policy takes its place.")
+			add("restart", svc.Restart+" is ignored; deploy.restart_policy takes its place.")
 		} else if p, err := translateRestart(svc.Restart); err == nil && p != nil {
-			add("restart", "restart: "+svc.Restart+" becomes restart condition "+string(p.Condition)+".")
+			msg := svc.Restart + " becomes restart condition " + string(p.Condition)
+			if p.MaxAttempts != nil {
+				msg += " with at most " + strconv.FormatUint(*p.MaxAttempts, 10) + " restarts"
+			}
+			add("restart", msg+".")
 		}
 	}
 	onOneNode := pinned(svc)

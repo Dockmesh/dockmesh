@@ -161,7 +161,7 @@ func TestPinnedServiceHasNoNodeWarnings(t *testing.T) {
 }
 
 func TestTranslateRestart(t *testing.T) {
-	three := uint64(3)
+	two, three := uint64(2), uint64(3)
 	tests := []struct {
 		in   string
 		want *swarm.RestartPolicy
@@ -177,6 +177,7 @@ func TestTranslateRestart(t *testing.T) {
 		{"on-failure:-1", nil, "whole number"},
 		{"on-failure:x", nil, "whole number"},
 		{"no:2", nil, "no retry count"},
+		{"always:2", &swarm.RestartPolicy{Condition: swarm.RestartPolicyConditionAny, MaxAttempts: &two}, ""},
 		{"sometimes", nil, "is not no"},
 	}
 	for _, tt := range tests {
