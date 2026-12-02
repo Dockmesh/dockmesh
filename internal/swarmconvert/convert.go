@@ -59,19 +59,13 @@ type Result struct {
 type NotConverted struct {
 	Service string `json:"service,omitempty"`
 	Key     string `json:"key"`
-	// Hint names the key that does this on a Swarm, when there is one.
-	Hint string `json:"hint,omitempty"`
 }
 
 func (n NotConverted) String() string {
-	s := n.Key
 	if n.Service != "" {
-		s = n.Service + ": " + s
+		return n.Service + ": " + n.Key
 	}
-	if n.Hint != "" {
-		s += " (use " + n.Hint + ")"
-	}
-	return s
+	return n.Key
 }
 
 // Warning is a converted key that behaves differently on a Swarm than on
@@ -180,7 +174,7 @@ func convertService(stack string, svc types.ServiceConfig, project *types.Projec
 	if endpoint.Mode, err = convertEndpointMode(svc.Deploy); err != nil {
 		return swarm.ServiceSpec{}, err
 	}
-	restart, err := convertRestartPolicy(svc.Deploy)
+	restart, err := convertRestartPolicy(svc)
 	if err != nil {
 		return swarm.ServiceSpec{}, err
 	}
@@ -324,7 +318,7 @@ func convertEndpoint(ports []types.ServicePortConfig) (*swarm.EndpointSpec, erro
 // down. Every other key that is set is reported as not converted.
 var serviceKeys = keyTable{
 	converted: set(
-		"image", "environment", "env_file", "command", "entrypoint", "labels", "healthcheck",
+		"image", "environment", "env_file", "command", "entrypoint", "labels", "healthcheck", "restart",
 		"secrets.source", "secrets.target", "secrets.uid", "secrets.gid", "secrets.mode",
 		"configs.source", "configs.target", "configs.uid", "configs.gid", "configs.mode",
 		"ports.mode", "ports.target", "ports.published", "ports.protocol",
@@ -361,11 +355,6 @@ var networkKeys = keyTable{
 
 var volumeKeys = keyTable{
 	converted: set("name", "driver", "driver_opts", "labels", "external"),
-}
-
-// hints names the Swarm key for compose keys a Swarm ignores.
-var hints = map[string]string{
-	"restart": "deploy.restart_policy",
 }
 
 type keyTable struct {
@@ -452,7 +441,7 @@ func notConverted(svc types.ServiceConfig) ([]NotConverted, error) {
 	keys := serviceKeys.unmapped(v)
 	out := make([]NotConverted, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, NotConverted{Service: svc.Name, Key: k, Hint: hints[k]})
+		out = append(out, NotConverted{Service: svc.Name, Key: k})
 	}
 	return out, nil
 }

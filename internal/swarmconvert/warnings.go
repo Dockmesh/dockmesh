@@ -21,11 +21,19 @@ func pinned(svc types.ServiceConfig) bool {
 	return false
 }
 
-// serviceWarnings spells out what the mounts of svc mean on a Swarm,
-// where each task may run on a different node.
+// serviceWarnings spells out how restart: is translated and what the
+// mounts of svc mean on a Swarm, where each task may run on a different
+// node.
 func serviceWarnings(svc types.ServiceConfig, project *types.Project) []Warning {
 	var out []Warning
 	add := func(key, msg string) { out = append(out, Warning{Service: svc.Name, Key: key, Message: msg}) }
+	if svc.Restart != "" {
+		if svc.Deploy != nil && svc.Deploy.RestartPolicy != nil {
+			add("restart", "restart: "+svc.Restart+" is ignored; deploy.restart_policy takes its place.")
+		} else if p, err := translateRestart(svc.Restart); err == nil && p != nil {
+			add("restart", "restart: "+svc.Restart+" becomes restart condition "+string(p.Condition)+".")
+		}
+	}
 	onOneNode := pinned(svc)
 	for _, v := range svc.Volumes {
 		key := "volumes " + v.Target

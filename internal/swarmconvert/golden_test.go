@@ -17,17 +17,22 @@ const casesDir = "../swarmgolden/testdata/cases"
 // What each case reports as not converted and as warnings; a case
 // missing here must convert completely and without warnings.
 var wantNotConverted = map[string][]string{
-	"fixture-app":      {"app: restart (use deploy.restart_policy)"},
-	"fixture-nginx":    {"web: restart (use deploy.restart_policy)"},
-	"fixture-postgres": {"db: restart (use deploy.restart_policy)"},
-	"networks":         {"networks.unused"},
-	"restart-policy":   {"compose-restart: restart (use deploy.restart_policy)"},
+	"networks": {"networks.unused"},
 }
 
 var wantWarnings = map[string][]string{
-	"fixture-app":      {"app: volumes /data: " + localVolume("data")},
-	"fixture-postgres": {"db: volumes /var/lib/postgresql/data: " + localVolume("pgdata")},
-	"networks":         {"networks.secure: Encrypted overlay traffic between nodes is noticeably slower than unencrypted traffic."},
+	"fixture-app":      {"app: restart: " + restartAny, "app: volumes /data: " + localVolume("data")},
+	"fixture-nginx":    {"web: restart: " + restartAny},
+	"fixture-postgres": {"db: restart: " + restartAny, "db: volumes /var/lib/postgresql/data: " + localVolume("pgdata")},
+	"restart-policy": {
+		"both: restart: restart: always is ignored; deploy.restart_policy takes its place.",
+		"compose-always: restart: restart: always becomes restart condition any.",
+		"compose-no: restart: restart: no becomes restart condition none.",
+		"compose-on-failure: restart: restart: on-failure:3 becomes restart condition on-failure.",
+		"compose-on-failure-plain: restart: restart: on-failure becomes restart condition on-failure.",
+		"compose-restart: restart: " + restartAny,
+	},
+	"networks": {"networks.secure: Encrypted overlay traffic between nodes is noticeably slower than unencrypted traffic."},
 	"volumes": {
 		"app: volumes /data: " + localVolume("data"),
 		"app: volumes /etc/node-hostname: " + bindMount("/etc/hostname"),
@@ -37,6 +42,8 @@ var wantWarnings = map[string][]string{
 		"pinned: volumes /data: " + localVolume("data"),
 	},
 }
+
+const restartAny = "restart: unless-stopped becomes restart condition any."
 
 func localVolume(name string) string {
 	return "Volume " + name + " is local to each node: a task that moves to another node starts with an empty volume. " +
