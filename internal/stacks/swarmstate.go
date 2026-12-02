@@ -3,6 +3,7 @@ package stacks
 import (
 	"context"
 	"database/sql"
+	"math"
 )
 
 // SwarmServiceState is what Dockmesh last set for one service of a stack
@@ -51,7 +52,7 @@ func (s *DeploymentStore) SetSwarmReplicas(ctx context.Context, stack, clusterID
 			cluster_id = excluded.cluster_id,
 			replicas   = excluded.replicas,
 			updated_at = CURRENT_TIMESTAMP`,
-		stack, service, clusterID, int64(replicas))
+		stack, service, clusterID, nullCount(&replicas))
 	return err
 }
 
@@ -77,9 +78,11 @@ func (s *DeploymentStore) KeepSwarmLive(ctx context.Context, stack, clusterID, s
 	return err
 }
 
+// nullCount is n as a column value; nil, and a count no service can
+// have, are stored as NULL.
 func nullCount(n *uint64) any {
-	if n == nil {
+	if n == nil || *n > math.MaxInt64 {
 		return nil
 	}
-	return int64(*n)
+	return int64(*n) //nolint:gosec // bounded above
 }

@@ -256,8 +256,9 @@ func (h *Handlers) SwarmChanges(w http.ResponseWriter, r *http.Request) {
 	key := d.TargetID + "/" + name
 	ch, ok := h.cachedSwarmChanges(key)
 	if !ok {
-		v, _, _ := h.swarmChangesFlight.Do(key, func() (any, error) {
-			ctx := context.WithoutCancel(r.Context())
+		ctx := context.WithoutCancel(r.Context())
+		v, _, _ := h.swarmChangesFlight.Do(key, func() (any, error) { //nolint:contextcheck // the shared read uses ctx, which outlives the first caller
+
 			var want map[string]swarm.ServiceSpec
 			if snap, err := h.Stacks.Snapshot(name); err == nil {
 				want = h.fileSpecs(ctx, name, snap)

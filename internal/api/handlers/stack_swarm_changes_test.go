@@ -32,23 +32,25 @@ func newChangesEnv(t *testing.T) (*swarmDeployEnv, *serviceSwarm) {
 	return e, f
 }
 
-// outside changes a deployed service the way `docker service update` would.
-func (f *serviceSwarm) outside(service string, change func(*swarm.ServiceSpec)) {
-	f.fakeSwarm.mu.Lock()
-	defer f.fakeSwarm.mu.Unlock()
-	if f.fakeSwarm.outside == nil {
-		f.fakeSwarm.outside = map[string]func(*swarm.ServiceSpec){}
+// changeOutside changes a deployed service the way `docker service
+// update` would.
+func (f *serviceSwarm) changeOutside(service string, change func(*swarm.ServiceSpec)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.outside == nil {
+		f.outside = map[string]func(*swarm.ServiceSpec){}
 	}
-	f.fakeSwarm.outside[service] = change
+	f.outside[service] = change
 }
 
-func (f *serviceSwarm) scaleOutside(service string, n uint64) {
-	f.fakeSwarm.mu.Lock()
-	defer f.fakeSwarm.mu.Unlock()
-	if f.fakeSwarm.replicas == nil {
-		f.fakeSwarm.replicas = map[string]uint64{}
+// scaleWebOutside scales web_web the way `docker service scale` would.
+func (f *serviceSwarm) scaleWebOutside(n uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.replicas == nil {
+		f.replicas = map[string]uint64{}
 	}
-	f.fakeSwarm.replicas[service] = n
+	f.replicas["web_web"] = n
 }
 
 func (e *swarmDeployEnv) changes(t *testing.T, user string) (int, swarmChanges, string) {
@@ -87,9 +89,9 @@ func TestSwarmChanges(t *testing.T) {
 		t.Fatalf("a scale through Dockmesh shows as changed outside: %s", body)
 	}
 
-	f.scaleOutside("web_web", 5)
-	f.outside("web_web", addEnv("DEBUG=on"))
-	f.outside("web_db", func(s *swarm.ServiceSpec) {
+	f.scaleWebOutside(5)
+	f.changeOutside("web_web", addEnv("DEBUG=on"))
+	f.changeOutside("web_db", func(s *swarm.ServiceSpec) {
 		c := *s.TaskTemplate.ContainerSpec
 		c.Image = "postgres:18@sha256:" + strings.Repeat("e", 64)
 		s.TaskTemplate.ContainerSpec = &c
@@ -112,14 +114,14 @@ func TestSwarmChanges(t *testing.T) {
 	}
 
 	// `docker stack deploy` over a Dockmesh stack drops the spec hash label.
-	f.outside("web_db", func(s *swarm.ServiceSpec) { delete(s.Labels, agents.LabelSpecHash) })
+	f.changeOutside("web_db", func(s *swarm.ServiceSpec) { delete(s.Labels, agents.LabelSpecHash) })
 	if _, ch, body := e.changes(t, "root"); len(ch.Services) != 2 || !ch.Services[0].Unmarked || ch.Services[0].Changes[0].Field != "unmarked" {
 		t.Fatalf("unmarked service: %s", body)
 	}
 
-	f.fakeSwarm.mu.Lock()
-	f.fakeSwarm.exportErr = errClusterGone
-	f.fakeSwarm.mu.Unlock()
+	f.mu.Lock()
+	f.exportErr = errClusterGone
+	f.mu.Unlock()
 	if code, ch, body := e.changes(t, "root"); code != http.StatusOK || ch.Unknown == "" || len(ch.Services) != 0 {
 		t.Fatalf("unreadable: %d %s", code, body)
 	}
@@ -133,8 +135,8 @@ func TestSwarmChangesAccess(t *testing.T) {
 	e.role("view-local", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeHost, Host: "local"})
 	e.user("u-view-c1", "view-c1")
 	e.user("u-view-local", "view-local")
-	f.scaleOutside("web_web", 4)
-	f.outside("web_db", func(s *swarm.ServiceSpec) {
+	f.scaleWebOutside(4)
+	f.changeOutside("web_db", func(s *swarm.ServiceSpec) {
 		c := *s.TaskTemplate.ContainerSpec
 		c.Image = "postgres:18"
 		s.TaskTemplate.ContainerSpec = &c
@@ -167,8 +169,8 @@ func TestSwarmDeployAsksBeforeOverwritingOutsideChanges(t *testing.T) {
 	if code, body := e.scale("root", "web", "web", scaleRequest{Replicas: 3}); code != http.StatusOK {
 		t.Fatalf("scale %d: %s", code, body)
 	}
-	f.scaleOutside("web_web", 5)
-	f.outside("web_web", addEnv("DEBUG=on"))
+	f.scaleWebOutside(5)
+	f.changeOutside("web_web", addEnv("DEBUG=on"))
 	p := e.preview(t, "web")
 	if len(p.ChangedOutside) != 1 || p.ChangedOutside[0].Name != "web_web" {
 		t.Fatalf("preview %+v", p.ChangedOutside)
@@ -176,7 +178,7 @@ func TestSwarmDeployAsksBeforeOverwritingOutsideChanges(t *testing.T) {
 	if code, _, body := e.deploy("root", "web", p.PlanHash); code != http.StatusConflict || !strings.Contains(body, "swarm_changed_outside") {
 		t.Fatalf("unconfirmed: %d %s", code, body)
 	}
-	f.outside("web_web", addEnv("DEBUG=off"))
+	f.changeOutside("web_web", addEnv("DEBUG=off"))
 	if code, _, body := e.deployWith("root", "web", swarmDeployRequest{PlanHash: p.PlanHash, OverwriteOutside: true}); code != http.StatusConflict || !strings.Contains(body, "swarm_plan_changed") {
 		t.Fatalf("changed after the preview: %d %s", code, body)
 	}
@@ -201,8 +203,8 @@ func TestSwarmDeployAsksBeforeOverwritingOutsideChanges(t *testing.T) {
 			}
 		}
 	}
-	f.outside("web_web", nil)
-	f.scaleOutside("web_web", 3)
+	f.changeOutside("web_web", nil)
+	f.scaleWebOutside(3)
 	if _, ch, body := e.changes(t, "root"); len(ch.Services) != 0 {
 		t.Fatalf("after the redeploy: %s", body)
 	}
@@ -210,15 +212,15 @@ func TestSwarmDeployAsksBeforeOverwritingOutsideChanges(t *testing.T) {
 
 func TestSwarmKeepLive(t *testing.T) {
 	e, f := newChangesEnv(t)
-	f.scaleOutside("web_web", 5)
+	f.scaleWebOutside(5)
 	if code, body := e.scale("root", "web", "db", scaleRequest{Replicas: 1}); code != http.StatusOK {
 		t.Fatalf("scale %d: %s", code, body)
 	}
 	if code, body := e.scale("root", "web", "web", scaleRequest{Replicas: 2}); code != http.StatusOK {
 		t.Fatalf("scale %d: %s", code, body)
 	}
-	f.scaleOutside("web_web", 4)
-	f.outside("web_web", addEnv("DEBUG=on"))
+	f.scaleWebOutside(4)
+	f.changeOutside("web_web", addEnv("DEBUG=on"))
 	rr := e.do(http.MethodGet, "/api/v1/stacks/web/swarm-keep-live", e.login("root").AccessToken, nil)
 	var p keepLivePreview
 	if err := json.Unmarshal(rr.Body.Bytes(), &p); rr.Code != http.StatusOK || err != nil {
@@ -268,13 +270,13 @@ func TestSwarmChangesCache(t *testing.T) {
 	e, f := newChangesEnv(t)
 	e.h.swarmChangesUncached = false
 	count := func() int {
-		f.fakeSwarm.mu.Lock()
-		defer f.fakeSwarm.mu.Unlock()
-		return f.fakeSwarm.exports
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.exports
 	}
 	e.changes(t, "root")
 	n := count()
-	f.scaleOutside("web_web", 4)
+	f.scaleWebOutside(4)
 	if _, ch, _ := e.changes(t, "root"); count() != n || len(ch.Services) != 0 {
 		t.Fatalf("second read exported again (%d → %d) or was fresh: %+v", n, count(), ch.Services)
 	}
