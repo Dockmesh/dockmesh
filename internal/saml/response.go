@@ -32,10 +32,10 @@ const maxACSBody = 1 << 20
 
 var errForeignElement = errors.New("assertion element outside the SAML assertion namespace")
 
-// parseResponse validates the IdP's answer with crewjam and covers two
-// gaps: crewjam panics on a signed assertion missing an element it
-// dereferences, and it fills Subject.NameID and the attributes from elements of
-// any XML namespace, so a foreign one could name the account.
+// parseResponse validates the IdP's answer with crewjam. The panic recovery
+// and the namespace check stay as a second layer: older crewjam releases
+// panicked on missing elements and read NameID and attributes from any
+// namespace, and the identity and roles come from exactly those elements.
 func parseResponse(sp *crewjam.ServiceProvider, r *http.Request, requestIDs []string) (*crewjam.Assertion, error) {
 	var raw []byte
 	var artifact *capturedBody
@@ -79,11 +79,9 @@ func parseRecovering(sp *crewjam.ServiceProvider, r *http.Request, requestIDs []
 	return sp.ParseResponse(r, requestIDs)
 }
 
-// unqualified lists, per assertion element, the children crewjam reads by
-// local name alone; the identity and the roles come from them. Subject,
-// Issuer and Conditions are matched with their namespace but refused here
-// as well, so a foreign one never reaches crewjam either.
-var unqualified = map[string][]string{
+// checkedChildren lists, per assertion element, the children that must be
+// in the assertion namespace; the identity and the roles come from them.
+var checkedChildren = map[string][]string{
 	"Assertion":          {"Subject", "Issuer", "Conditions", "AttributeStatement", "AuthnStatement"},
 	"Subject":            {"NameID", "SubjectConfirmation"},
 	"AttributeStatement": {"Attribute"},
@@ -170,7 +168,7 @@ func checkPrefixes(root *etree.Element) error {
 func checkElement(el, response *etree.Element, sp *crewjam.ServiceProvider) error {
 	if el.NamespaceURI() == assertionNS {
 		for _, c := range el.ChildElements() {
-			if slices.Contains(unqualified[el.Tag], c.Tag) && c.NamespaceURI() != assertionNS {
+			if slices.Contains(checkedChildren[el.Tag], c.Tag) && c.NamespaceURI() != assertionNS {
 				return fmt.Errorf("%w: %s in %s", errForeignElement, c.Tag, el.Tag)
 			}
 		}

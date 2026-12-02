@@ -139,7 +139,7 @@ func TestHandleACSAssertionShapes(t *testing.T) {
 	}{
 		{name: "normal assertion", parts: assertionParts{issuer: true, subject: samlNameID}},
 		{name: "missing issuer", parts: assertionParts{subject: samlNameID}, wantErr: ErrInvalidAssertion},
-		{name: "missing subject", parts: assertionParts{issuer: true, noSubject: true}, wantErr: ErrLoginFailed},
+		{name: "missing subject", parts: assertionParts{issuer: true, noSubject: true}, wantErr: ErrInvalidAssertion},
 		{name: "foreign-namespace NameID only", wantErr: ErrInvalidAssertion,
 			parts: assertionParts{issuer: true, subject: `<x:NameID xmlns:x="urn:example:other">persist-admin</x:NameID>`}},
 		{name: "NameID without namespace", wantErr: ErrInvalidAssertion,
@@ -322,6 +322,36 @@ func TestProcessedResponse(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParserPanicsEndInLoginFailed(t *testing.T) {
+	encrypted := `<samlp:Response xmlns:samlp="` + protocolNS + `"><saml:EncryptedAssertion xmlns:saml="` + assertionNS + `">` +
+		`<xenc:EncryptedData xmlns:xenc="` + xmlencNS + `"/></saml:EncryptedAssertion></samlp:Response>`
+	tests := []struct {
+		name  string
+		parse func() error
+	}{
+		{name: "response parser", parse: func() error {
+			form := url.Values{"SAMLResponse": {base64.StdEncoding.EncodeToString([]byte(encrypted))}}
+			r := httptest.NewRequest(http.MethodPost, "/acs", strings.NewReader(form.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if err := r.ParseForm(); err != nil {
+				t.Fatal(err)
+			}
+			_, err := parseRecovering(nil, r, nil)
+			return err
+		}},
+		{name: "namespace check", parse: func() error {
+			return checkNamespaces([]byte(encrypted), nil)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.parse(); !errors.Is(err, ErrLoginFailed) {
+				t.Fatalf("err = %v, want %v", err, ErrLoginFailed)
 			}
 		})
 	}
