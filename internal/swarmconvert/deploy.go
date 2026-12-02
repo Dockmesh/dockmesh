@@ -142,7 +142,7 @@ func convertUpdateConfig(key string, c *types.UpdateConfig) (*swarm.UpdateConfig
 	if key == "rollback_config" && swarm.FailureAction(c.FailureAction) == swarm.UpdateFailureActionRollback {
 		return nil, fmt.Errorf("deploy.rollback_config.failure_action can't be rollback")
 	}
-	if c.MaxFailureRatio < 0 || c.MaxFailureRatio > 1 {
+	if !(c.MaxFailureRatio >= 0 && c.MaxFailureRatio <= 1) {
 		return nil, fmt.Errorf("deploy.%s.max_failure_ratio must be between 0 and 1", key)
 	}
 	return &swarm.UpdateConfig{
