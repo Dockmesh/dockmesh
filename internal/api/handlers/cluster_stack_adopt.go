@@ -8,8 +8,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/moby/moby/api/types/swarm"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
@@ -65,6 +67,7 @@ type adoptBuild struct {
 	view    adoptPreview
 	adopted *swarmconvert.Adopted
 	labels  agents.SwarmAdoptReq
+	live    []swarm.Service
 }
 
 var errAdoptNameTaken = errors.New("a Dockmesh stack with this name exists")
@@ -73,21 +76,7 @@ var errAdoptNameTaken = errors.New("a Dockmesh stack with this name exists")
 // a compose file, then converts that file back the way a deploy would and
 // names every difference to what runs.
 func (h *Handlers) buildAdopt(ctx context.Context, clusterID, stack string) (*adoptBuild, error) {
-	managers, err := h.Clusters.WriteHosts(ctx, clusterID)
-	if err != nil {
-		return nil, err
-	}
-	var (
-		exp     agents.SwarmExportResp
-		manager string
-	)
-	for _, m := range managers {
-		manager = m
-		exp, err = h.swarmAdopt().SwarmExport(ctx, m, agents.SwarmExportReq{Stack: stack})
-		if !writeNotSent(err) {
-			break
-		}
-	}
+	exp, manager, err := h.exportSwarmStack(ctx, clusterID, stack)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +97,7 @@ func (h *Handlers) buildAdopt(ctx context.Context, clusterID, stack string) (*ad
 	for _, s := range b.req.Services {
 		built[s.Spec.Name] = s
 	}
-	out := &adoptBuild{adopted: a, labels: agents.SwarmAdoptReq{Stack: stack}}
+	out := &adoptBuild{adopted: a, labels: agents.SwarmAdoptReq{Stack: stack}, live: exp.Services}
 	out.view = adoptPreview{
 		Stack: stack, ClusterID: clusterID, Manager: manager, Compose: a.Compose,
 		EnvKeys: nonNil(a.EnvKeys), NotCarried: nonNil(a.Findings), Refusals: nonNil(b.plan.Refusals),
@@ -373,6 +362,11 @@ func (h *Handlers) SwarmAdopt(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusInternalServerError, "recording the stack's cluster failed; adopt it again")
 		return
+	}
+	for _, s := range b.live {
+		if slices.ContainsFunc(b.labels.Services, func(l agents.SwarmAdoptService) bool { return l.ID == s.ID }) {
+			h.recordSwarmDeployed(wctx, stack, clusterID, s.Spec)
+		}
 	}
 	out.Outcome = swarmOutcomeApplied
 	h.auditDetached(r, audit.ActionStackAdopt, stack, map[string]any{

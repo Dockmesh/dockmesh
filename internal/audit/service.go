@@ -67,6 +67,7 @@ const (
 	ActionStackDeploy        = "stack.deploy"
 	ActionStackStop          = "stack.stop"
 	ActionStackAdopt         = "stack.adopt"
+	ActionStackKeepLive      = "stack.keep_live"
 	ActionContainerStart     = "container.start"
 	ActionContainerStop      = "container.stop"
 	ActionContainerKill      = "container.restart"

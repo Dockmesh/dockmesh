@@ -655,6 +655,48 @@ export interface SwarmPreview {
   plan_hash?: string;
   prune?: SwarmPrune;
   prune_unknown?: string;
+  changed_outside: SwarmChangedService[];
+  changed_outside_unknown?: string;
+  changed_outside_file?: boolean;
+}
+
+// One way a running Swarm service differs from what Dockmesh deployed.
+// Env variables and labels come by key only.
+export interface SwarmChange {
+  field: string;
+  from?: string;
+  to?: string;
+  added?: string[];
+  removed?: string[];
+  changed?: string[];
+}
+
+export interface SwarmChangedService {
+  name: string;
+  service: string;
+  id: string;
+  spec_changed: boolean;
+  replicas_changed: boolean;
+  changes: SwarmChange[];
+}
+
+export interface SwarmChanges {
+  stack: string;
+  cluster_id: string;
+  services: SwarmChangedService[];
+  file_changed?: boolean;
+  unknown?: string;
+}
+
+export interface SwarmKeepLivePreview {
+  stack: string;
+  cluster_id: string;
+  services: string[];
+  compose: string;
+  current_compose: string;
+  env_keys: string[];
+  not_carried: SwarmPreviewFinding[];
+  plan_hash: string;
 }
 
 export interface SwarmPrune {
@@ -2272,14 +2314,26 @@ export const api = {
       request<StackCleanupPlan>(`/stacks/${encodeURIComponent(name)}/cleanup-preview`),
     swarmPreview: (name: string, cluster: string) =>
       request<SwarmPreview>(`/stacks/${encodeURIComponent(name)}/swarm-preview?cluster=${encodeURIComponent(cluster)}`),
-    swarmDeploy: (name: string, cluster: string, planHash: string, prune: boolean, confirmExternal = false) => {
+    swarmDeploy: (name: string, cluster: string, planHash: string, prune: boolean, confirmExternal = false, overwriteOutside = false) => {
       const params = new URLSearchParams({ cluster });
       if (confirmExternal) params.set('confirm_external', '1');
       return request<SwarmDeployResult>(`/stacks/${encodeURIComponent(name)}/swarm-deploy?${params}`, {
         method: 'POST',
-        body: JSON.stringify({ plan_hash: planHash, prune })
+        body: JSON.stringify({ plan_hash: planHash, prune, overwrite_outside: overwriteOutside })
       });
     },
+    swarmChanges: (name: string) => request<SwarmChanges>(`/stacks/${encodeURIComponent(name)}/swarm-changes`),
+    swarmKeepLivePreview: (name: string, services: string[] = []) => {
+      const params = new URLSearchParams();
+      for (const s of services) params.append('service', s);
+      const qs = params.toString();
+      return request<SwarmKeepLivePreview>(`/stacks/${encodeURIComponent(name)}/swarm-keep-live${qs ? `?${qs}` : ''}`);
+    },
+    swarmKeepLive: (name: string, planHash: string, services: string[] = []) =>
+      request<{ stack: string; cluster_id: string; services: string[] }>(`/stacks/${encodeURIComponent(name)}/swarm-keep-live`, {
+        method: 'POST',
+        body: JSON.stringify({ plan_hash: planHash, services })
+      }),
     swarmImageUpdates: (name: string) => request<SwarmImageCheck>(`/stacks/${encodeURIComponent(name)}/swarm-image-updates`),
     swarmServiceAction: (name: string, service: string, action: 'rollback' | 'resume') =>
       request<SwarmWriteResult & { stack: string; service: string; cluster_id: string; manager: string }>(

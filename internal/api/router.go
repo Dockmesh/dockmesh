@@ -328,6 +328,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Delete("/stacks/{name}/git", h.DeleteGitSource)
 			})
 			r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/stacks/{name}/git", h.GetGitSource)
+			r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/stacks/{name}/swarm-changes", h.SwarmChanges)
 			r.With(middleware.RequirePerm(rbac.PermStacksDeploy)).Post("/stacks/{name}/git/sync", h.SyncGitSource)
 
 			// Stack templates (P.11.12) — split create/update/delete +
@@ -377,6 +378,8 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Post("/stacks/{name}/swarm-deploy", h.SwarmDeploy)
 				r.Post("/stacks/{name}/swarm-services/{service}/resume", h.SwarmServiceResume)
 				r.Get("/stacks/{name}/swarm-image-updates", h.SwarmImageUpdates)
+				r.Get("/stacks/{name}/swarm-keep-live", h.SwarmKeepLivePreview)
+				r.Post("/stacks/{name}/swarm-keep-live", h.SwarmKeepLive)
 				// Service scaling (P.8)
 				r.Get("/stacks/{name}/scale", h.ListServiceScale)
 				r.Get("/stacks/{name}/services/{service}/scale", h.GetScale)

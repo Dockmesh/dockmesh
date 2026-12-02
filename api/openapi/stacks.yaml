@@ -420,8 +420,10 @@ paths:
         of its managers with a verified node identity, as `docker stack
         deploy` would, from the same snapshot of the stack files the
         preview used. The body confirms the `plan_hash` of the preview; when
-        the files, the environment or the global env changed since, the
-        answer is 409 `swarm_plan_changed`.
+        the files, the environment or the global env changed since, or a
+        service was changed outside Dockmesh after the preview, the answer is
+        409 `swarm_plan_changed`. A service scaled outside Dockmesh whose file
+        sets no `deploy.replicas` goes back to the count Dockmesh last set.
 
         Needs `stacks.deploy` on the stack on that cluster. A stack deployed
         on a host, or on another cluster, is refused; so is a dependency
@@ -473,6 +475,13 @@ paths:
                     networks Dockmesh created for the stack that the file no
                     longer has), only after every write of the deploy was applied.
                     Without it they keep running and are listed in `not_pruned`.
+                overwrite_outside:
+                  type: boolean
+                  description: |
+                    Confirms that the deploy replaces the changes made outside
+                    Dockmesh the preview listed under `changed_outside` (or
+                    could not check, `changed_outside_unknown`). Without it
+                    such a deploy answers 409 `swarm_changed_outside`.
       responses:
         "200":
           description: Every write was applied.
@@ -490,7 +499,9 @@ paths:
             create for this stack), `swarm_environment_not_active`,
             `modified_outside`, `migration_active`, `stack_busy`, `swarm_prune_unknown`
             (prune asked for while the cluster's services and networks can't be read),
-            or `swarm_agent_too_old` (no manager agent takes the file's container options).
+            `swarm_agent_too_old` (no manager agent takes the file's container options),
+            or `swarm_changed_outside` (services were changed outside Dockmesh and
+            `overwrite_outside` was not set).
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -504,6 +515,157 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SwarmDeployResult"}
+        "503":
+          description: No verified manager is online, or clusters are not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /stacks/{name}/swarm-changes:
+    get:
+      operationId: stacks.swarm_changes
+      tags: [stacks]
+      summary: List services of a stack on its Swarm cluster changed outside Dockmesh
+      description: |
+        Reads the stack's services through a verified manager and compares each
+        service Dockmesh deployed with what it wrote: the spec hash of the
+        running spec with the service's `dockmesh.spec-hash` label (or the hash
+        kept with `swarm-keep-live`), and the replica count with the one
+        Dockmesh last deployed or scaled to. Only changed services are listed,
+        each with what differs from the stack's file. Env variables and labels
+        are named by key only; command, entrypoint and other fields by name
+        only. Needs `stacks.view` on the stack on its cluster. When the
+        services can't be read the answer is 200 with `unknown` set.
+      parameters:
+        - $ref: "#/components/parameters/StackNamePath"
+      responses:
+        "200":
+          description: Changes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SwarmChanges"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: "`stack_not_on_cluster`: the stack is not deployed to a Swarm cluster."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: Clusters are not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /stacks/{name}/swarm-keep-live:
+    get:
+      operationId: stacks.swarm_keep_live_preview
+      tags: [stacks]
+      summary: Preview keeping the running specs of services changed outside Dockmesh
+      description: |
+        Writes the running specs of the stack's services changed outside
+        Dockmesh into a copy of its compose file (each service's entry is
+        replaced, missing network, volume, secret and config definitions are
+        added) and checks that the copy converts back to exactly those specs
+        and leaves every other service as it is. Env values go to the stack's
+        environment file under new variable names; only the names are
+        returned. Nothing is written. Refused for stacks with files changed
+        outside Dockmesh (`modified_outside`), an active environment override
+        (`swarm_keep_live_override`) or a git source (`swarm_keep_live_git`).
+        Needs `stacks.deploy` and `stacks.update` on the stack on its cluster
+        and the right to read its env.
+      parameters:
+        - $ref: "#/components/parameters/StackNamePath"
+        - name: service
+          in: query
+          required: false
+          description: Short service name to keep; repeat for several. Default all changed services.
+          schema:
+            type: array
+            items: {type: string}
+          style: form
+          explode: true
+      responses:
+        "200":
+          description: Preview.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SwarmKeepLivePreview"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: |
+            `stack_not_on_cluster`, `modified_outside`, `swarm_keep_live_override`,
+            `swarm_keep_live_git`, `swarm_not_changed_outside`, `swarm_refused`
+            or `swarm_keep_live_refused`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No verified manager is online, or clusters are not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+    post:
+      operationId: stacks.swarm_keep_live
+      tags: [stacks]
+      summary: Keep the running specs of services changed outside Dockmesh
+      description: |
+        Writes the previewed compose file and the new environment variables
+        into the stack's files, so the next deploy keeps the running settings,
+        and records the running specs as kept, so they no longer show as
+        changed outside Dockmesh. Nothing on the cluster is touched and no
+        task is replaced. The body confirms the `plan_hash` of the preview.
+        Same permissions as the preview.
+      parameters:
+        - $ref: "#/components/parameters/StackNamePath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_hash]
+              properties:
+                plan_hash: {type: string}
+                services:
+                  type: array
+                  description: Short service names as in the preview; default all changed services.
+                  items: {type: string}
+      responses:
+        "200":
+          description: Kept.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stack, cluster_id, services]
+                properties:
+                  stack: {type: string}
+                  cluster_id: {type: string}
+                  services:
+                    type: array
+                    items: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: |
+            `swarm_plan_changed`, `stack_busy`, `stack_modified_on_disk` or one of
+            the preview's codes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: "`swarm_keep_live_refused` with `not_carried`: the file can't carry every running setting."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "500":
+          description: The files were written but recording the kept specs failed.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "503":
           description: No verified manager is online, or clusters are not available.
           content:
@@ -2065,6 +2227,70 @@ components:
           type: array
           description: Stack files changed outside Dockmesh since they were last confirmed.
           items: {type: string}
+        changed_outside:
+          type: array
+          description: Services of the stack on the cluster changed outside Dockmesh; a deploy overwrites them only with `overwrite_outside`.
+          items: {$ref: "#/components/schemas/SwarmChangedService"}
+        changed_outside_unknown:
+          type: string
+          description: Set when the services could not be checked; a deploy then also needs `overwrite_outside`.
+        changed_outside_file:
+          type: boolean
+          description: The stack's file changed since the last deploy; `changes` are named against the file as it is.
+    SwarmChange:
+      type: object
+      required: [field]
+      properties:
+        field:
+          type: string
+          description: "`image`, `replicas`, `env`, `labels`, `container labels`, `ports`, `networks`, `mounts`, `placement constraints`, `mode`, `command`, `entrypoint`, `spec`, or the spec path of another field."
+        from: {type: string, description: Value Dockmesh deployed; only for fields that are never secret.}
+        to: {type: string, description: Running value; only for fields that are never secret.}
+        added: {type: array, items: {type: string}, description: Env variable or label keys added outside.}
+        removed: {type: array, items: {type: string}}
+        changed: {type: array, items: {type: string}, description: Keys whose value changed; values are never returned.}
+    SwarmChangedService:
+      type: object
+      required: [name, service, id, spec_changed, replicas_changed, changes]
+      properties:
+        name: {type: string, description: Full service name `<stack>_<service>`.}
+        service: {type: string}
+        id: {type: string}
+        spec_changed: {type: boolean}
+        replicas_changed: {type: boolean}
+        changes:
+          type: array
+          items: {$ref: "#/components/schemas/SwarmChange"}
+    SwarmChanges:
+      type: object
+      required: [stack, cluster_id, services]
+      properties:
+        stack: {type: string}
+        cluster_id: {type: string}
+        services:
+          type: array
+          items: {$ref: "#/components/schemas/SwarmChangedService"}
+        file_changed:
+          type: boolean
+          description: The stack's file changed since the last deploy; `changes` are named against the file as it is.
+        unknown:
+          type: string
+          description: Why the services could not be checked.
+    SwarmKeepLivePreview:
+      type: object
+      required: [stack, cluster_id, services, compose, current_compose, env_keys, not_carried, plan_hash]
+      properties:
+        stack: {type: string}
+        cluster_id: {type: string}
+        services: {type: array, items: {type: string}}
+        compose: {type: string, description: The compose file with the running specs written in.}
+        current_compose: {type: string}
+        env_keys: {type: array, items: {type: string}, description: Variables added to the environment file; values are never returned.}
+        not_carried:
+          type: array
+          description: What the file can't carry; keeping is refused while it is not empty.
+          items: {$ref: "#/components/schemas/SwarmPreviewFinding"}
+        plan_hash: {type: string}
     SwarmWriteResult:
       type: object
       required: [name, action]

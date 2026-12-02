@@ -129,8 +129,12 @@ func (s *DeploymentStore) DeleteStops(ctx context.Context, stackName string) (bo
 	return stop, err
 }
 
-// Delete removes a deployment row. Called by DeleteStack.
+// Delete removes a deployment row and what was recorded for the stack's
+// Swarm services. Called by DeleteStack.
 func (s *DeploymentStore) Delete(ctx context.Context, stackName string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM swarm_service_state WHERE stack_name = ?`, stackName); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM stack_deployments WHERE stack_name = ?`, stackName)
 	return err
 }

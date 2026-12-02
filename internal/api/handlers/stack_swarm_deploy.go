@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/api/types/swarm"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/audit"
@@ -236,16 +237,17 @@ func (h *Handlers) pruneCandidates(ctx context.Context, clusterID string, req ag
 // deploy without prune still goes ahead, one with prune is refused.
 var unknownPrune = swarmPrune{Services: []string{"?"}, Networks: []string{"?"}}
 
-// planHash names what a deploy writes and what it would leave behind or
-// prune; the deploy only runs when the caller confirms the hash its
+// planHash names what a deploy writes, what it would leave behind or
+// prune and which changes made outside Dockmesh it overwrites; the deploy only runs when the caller confirms the hash its
 // preview showed.
-func planHash(req agents.SwarmDeployReq, prune swarmPrune) string {
+func planHash(req agents.SwarmDeployReq, prune swarmPrune, outside []string) string {
 	b, err := json.Marshal(struct {
 		Networks []network.CreateRequest    `json:"networks"`
 		External []string                   `json:"external"`
 		Services []agents.SwarmServiceWrite `json:"services"`
 		Prune    swarmPrune                 `json:"prune"`
-	}{req.Networks, req.ExternalNetworks, req.Services, prune})
+		Outside  []string                   `json:"outside"`
+	}{req.Networks, req.ExternalNetworks, req.Services, prune, outside})
 	if err != nil {
 		return ""
 	}
@@ -269,6 +271,9 @@ type swarmDeployRequest struct {
 	// Prune removes what the preview listed under prune, once every
 	// write of the deploy was applied.
 	Prune bool `json:"prune,omitempty"`
+	// OverwriteOutside confirms that the deploy replaces the changes made
+	// outside Dockmesh the preview listed.
+	OverwriteOutside bool `json:"overwrite_outside,omitempty"`
 }
 
 type swarmServiceOutcome struct {
@@ -402,9 +407,21 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 		}
 		prune = unknownPrune
 	}
-	if planHash(b.req, prune) != body.PlanHash {
+	outside, oerr := h.readSwarmChanges(r.Context(), id, name, specsOf(b.req))
+	if oerr != nil {
+		slog.Info("swarm deploy: changes outside", "stack", name, "err", oerr)
+	} else {
+		resetReplicas(&b.req, outside)
+	}
+	if planHash(b.req, prune, outsideMarks(outside, oerr)) != body.PlanHash {
 		writeJSON(w, http.StatusConflict, map[string]string{
-			"error": "the stack or its environment changed since the preview; preview it again", "code": "swarm_plan_changed",
+			"error": "the stack, its environment or its services on the cluster changed since the preview; preview it again", "code": "swarm_plan_changed",
+		})
+		return
+	}
+	if (oerr != nil || len(outside.Services) > 0) && !body.OverwriteOutside {
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": "services of the stack were changed outside Dockmesh; confirm that the deploy overwrites the changes", "code": "swarm_changed_outside",
 		})
 		return
 	}
@@ -486,7 +503,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	default:
 		out.Outcome = swarmOutcomeApplied
 	}
-	h.readBack(wctx, id, b.req, &out)
+	live := h.readBack(wctx, id, b.req, &out)
 	if !prune.empty() && !slices.Equal(prune.Services, unknownPrune.Services) {
 		switch {
 		case !body.Prune:
@@ -502,6 +519,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	if err := h.Deployments.SetCluster(wctx, name, id, "deployed"); err != nil {
 		slog.Warn("set stack deployment", "stack", name, "cluster", id, "err", err)
 	}
+	h.recordDeployedServices(wctx, name, id, b.req, out, live)
 	if err := h.Stacks.RecordOverride(name, b.env); err != nil {
 		slog.Warn("record deployed environment override", "stack", name, "err", err)
 	}
@@ -653,18 +671,19 @@ func (h *Handlers) withRegistryAuth(ctx context.Context, manager string, req age
 }
 
 // readBack fills in the task counts of the stack's services, read through
-// the cluster's current reader. With an unknown outcome it also decides,
-// per service, whether the cluster runs the spec this deploy wrote.
-func (h *Handlers) readBack(ctx context.Context, clusterID string, req agents.SwarmDeployReq, out *swarmDeployResponse) {
+// the cluster's current reader, and returns them by name. With an unknown
+// outcome it also decides, per service, whether the cluster runs the spec
+// this deploy wrote.
+func (h *Handlers) readBack(ctx context.Context, clusterID string, req agents.SwarmDeployReq, out *swarmDeployResponse) map[string]agents.SwarmService {
 	reader, err := h.Clusters.ReadHost(ctx, clusterID)
 	if err != nil {
 		slog.Info("swarm deploy: read back", "cluster", clusterID, "err", err)
-		return
+		return nil
 	}
 	list, err := h.swarm().SwarmServices(ctx, reader)
 	if err != nil {
 		slog.Info("swarm deploy: read back", "cluster", clusterID, "err", err)
-		return
+		return nil
 	}
 	live := map[string]agents.SwarmService{}
 	for _, s := range list.Services {
@@ -700,6 +719,33 @@ func (h *Handlers) readBack(ctx context.Context, clusterID string, req agents.Sw
 			out.Services[i].DesiredTasks = s.DesiredTasks
 			out.Services[i].UpdateState = s.UpdateState
 		}
+	}
+	return live
+}
+
+// specsOf is the specs of req by service name.
+func specsOf(req agents.SwarmDeployReq) map[string]swarm.ServiceSpec {
+	out := map[string]swarm.ServiceSpec{}
+	for _, s := range req.Services {
+		out[s.Spec.Name] = s.Spec
+	}
+	return out
+}
+
+// recordDeployedServices records, for every service the deploy wrote and
+// the cluster runs with this deploy's spec hash, the replica count it runs
+// with: a file without replicas keeps the running count.
+func (h *Handlers) recordDeployedServices(ctx context.Context, stack, clusterID string, req agents.SwarmDeployReq, out swarmDeployResponse, live map[string]agents.SwarmService) {
+	for _, w := range req.Services {
+		s, ok := live[w.Spec.Name]
+		if !ok || s.SpecHash != w.Spec.Labels[agents.LabelSpecHash] {
+			continue
+		}
+		spec := w.Spec
+		if r := spec.Mode.Replicated; r != nil {
+			spec.Mode.Replicated = &swarm.ReplicatedService{Replicas: s.Replicas}
+		}
+		h.recordSwarmDeployed(ctx, stack, clusterID, spec)
 	}
 }
 

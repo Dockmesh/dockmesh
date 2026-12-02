@@ -38,6 +38,12 @@ var envVarUnsafe = regexp.MustCompile(`[^A-Z0-9_]+`)
 // AdoptStack writes the services of stack as a compose file. It covers
 // what Convert maps; Diff names the rest per service.
 func AdoptStack(stack string, services []swarm.Service, networks []network.Summary) (*Adopted, error) {
+	return adoptStack(stack, services, networks, nil)
+}
+
+// adoptStack is AdoptStack with environment variable names that are taken
+// already and must not be used.
+func adoptStack(stack string, services []swarm.Service, networks []network.Summary, taken map[string]bool) (*Adopted, error) {
 	a := &Adopted{}
 	netByID := map[string]network.Summary{}
 	for _, n := range networks {
@@ -51,7 +57,10 @@ func AdoptStack(stack string, services []swarm.Service, networks []network.Summa
 	topSecrets := map[string]any{}
 	topConfigs := map[string]any{}
 	var env []string
-	envNames := map[string]bool{}
+	envNames := maps.Clone(taken)
+	if envNames == nil {
+		envNames = map[string]bool{}
+	}
 	netKeys, secretKeys, configKeys := map[string]string{}, map[string]string{}, map[string]string{}
 	// toEnv moves value to the environment file, which is stored
 	// encrypted, and returns the reference the compose file uses.

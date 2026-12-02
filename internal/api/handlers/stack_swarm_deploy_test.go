@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/swarm"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
@@ -39,6 +41,76 @@ type fakeSwarm struct {
 	removes   []agents.SwarmRemoveReq
 	// old lists managers whose agent predates the container options.
 	old map[string]bool
+	// outside changes a deployed service as `docker service update` would;
+	// exportErr fails the export.
+	outside   map[string]func(*swarm.ServiceSpec)
+	exportErr error
+	// replicas is the running count of services whose deploy set none.
+	replicas map[string]uint64
+}
+
+// live is the last deploy's services as the daemon keeps them: images
+// pinned, networks by id, replicas filled in, outside changes applied.
+// The caller holds mu.
+func (f *fakeSwarm) live() ([]swarm.Service, []network.Summary) {
+	if !f.applied || len(f.deploys) == 0 {
+		return nil, nil
+	}
+	last := f.deploys[len(f.deploys)-1]
+	var svcs []swarm.Service
+	for _, w := range last.Services {
+		spec := w.Spec
+		cs := *spec.TaskTemplate.ContainerSpec
+		cs.Image += "@sha256:" + strings.Repeat("d", 64)
+		spec.TaskTemplate.ContainerSpec = &cs
+		spec.TaskTemplate.Networks = append([]swarm.NetworkAttachmentConfig(nil), spec.TaskTemplate.Networks...)
+		for i := range spec.TaskTemplate.Networks {
+			spec.TaskTemplate.Networks[i].Target = "n-" + spec.TaskTemplate.Networks[i].Target
+		}
+		if r := spec.Mode.Replicated; r != nil && r.Replicas == nil {
+			n, ok := f.replicas[spec.Name]
+			if !ok {
+				n = 1
+			}
+			spec.Mode.Replicated = &swarm.ReplicatedService{Replicas: &n}
+		}
+		spec.Labels = maps.Clone(spec.Labels)
+		if fn := f.outside[spec.Name]; fn != nil {
+			fn(&spec)
+		}
+		svcs = append(svcs, swarm.Service{ID: "s-" + spec.Name, Spec: spec})
+	}
+	var nets []network.Summary
+	for _, n := range last.Networks {
+		nets = append(nets, network.Summary{Network: network.Network{ID: "n-" + n.Name, Name: n.Name, Scope: "swarm", Labels: n.Labels}})
+	}
+	for _, n := range last.ExternalNetworks {
+		nets = append(nets, network.Summary{Network: network.Network{ID: "n-" + n, Name: n, Scope: "swarm"}})
+	}
+	return svcs, nets
+}
+
+func (f *fakeSwarm) SwarmAdopt(context.Context, string, agents.SwarmAdoptReq) (agents.SwarmAdoptResp, error) {
+	return agents.SwarmAdoptResp{}, agents.ErrSwarmWriteRefused
+}
+
+func (f *fakeSwarm) SwarmExport(_ context.Context, _ string, req agents.SwarmExportReq) (agents.SwarmExportResp, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.exportErr != nil {
+		return agents.SwarmExportResp{}, f.exportErr
+	}
+	svcs, nets := f.live()
+	out := agents.SwarmExportResp{Networks: nets}
+	for _, s := range svcs {
+		if s.Spec.Labels[agents.LabelStackNamespace] == req.Stack {
+			out.Services = append(out.Services, s)
+		}
+	}
+	if len(out.Services) == 0 {
+		return out, agents.ErrSwarmWriteRefused
+	}
+	return out, nil
 }
 
 func (f *fakeSwarm) SwarmTakesContainerOptions(hostID string) bool {
@@ -102,10 +174,14 @@ func (f *fakeSwarm) SwarmServices(context.Context, string) (agents.SwarmServices
 	if !f.applied || len(f.deploys) == 0 {
 		return out, nil
 	}
-	last := f.deploys[len(f.deploys)-1]
-	for _, s := range last.Services {
+	svcs, _ := f.live()
+	for _, s := range svcs {
+		var n *uint64
+		if r := s.Spec.Mode.Replicated; r != nil {
+			n = r.Replicas
+		}
 		out.Services = append(out.Services, agents.SwarmService{
-			ID: "s-" + s.Spec.Name, Name: s.Spec.Name, Stack: last.Stack,
+			ID: s.ID, Name: s.Spec.Name, Stack: s.Spec.Labels[agents.LabelStackNamespace], Replicas: n,
 			SpecHash: s.Spec.Labels[agents.LabelSpecHash], RunningTasks: 1, DesiredTasks: 1,
 		})
 	}
@@ -559,7 +635,7 @@ func TestSwarmDeployPruneOnlyAfterApplied(t *testing.T) {
 		Services: []agents.SwarmWriteResult{{Name: "web_db", Action: agents.SwarmActionFailed, Error: "no such image"}},
 		Error:    "web_db: no such image",
 	}
-	code, out, body := e.deployWith("root", "web", swarmDeployRequest{PlanHash: p.PlanHash, Prune: true})
+	code, out, body := e.deployWith("root", "web", swarmDeployRequest{PlanHash: p.PlanHash, Prune: true, OverwriteOutside: true})
 	if code != http.StatusBadGateway || out.PruneError == "" || out.NotPruned == nil || len(e.fake.removes) != 0 {
 		t.Fatalf("%d: %s", code, body)
 	}
