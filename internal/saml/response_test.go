@@ -139,7 +139,7 @@ func TestHandleACSAssertionShapes(t *testing.T) {
 	}{
 		{name: "normal assertion", parts: assertionParts{issuer: true, subject: samlNameID}},
 		{name: "missing issuer", parts: assertionParts{subject: samlNameID}, wantErr: ErrInvalidAssertion},
-		{name: "missing subject", parts: assertionParts{issuer: true, noSubject: true}, wantErr: ErrLoginFailed},
+		{name: "missing subject", parts: assertionParts{issuer: true, noSubject: true}, wantErr: ErrInvalidAssertion},
 		{name: "foreign-namespace NameID only", wantErr: ErrInvalidAssertion,
 			parts: assertionParts{issuer: true, subject: `<x:NameID xmlns:x="urn:example:other">persist-admin</x:NameID>`}},
 		{name: "NameID without namespace", wantErr: ErrInvalidAssertion,
