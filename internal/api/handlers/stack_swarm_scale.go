@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 
@@ -186,6 +187,13 @@ func (h *Handlers) scaleOnCluster(w http.ResponseWriter, r *http.Request) bool {
 			return prev, err
 		}}
 	result, err := target.Scale(wctx, "", "", req.Replicas)
+	if err == nil || errors.Is(err, host.ErrSwarmWriteUnknown) {
+		n := uint64(req.Replicas)
+		if serr := h.Deployments.SetSwarmReplicas(wctx, name, clusterID, full, n); serr != nil {
+			slog.Warn("record swarm replicas", "stack", name, "service", full, "err", serr)
+		}
+		h.forgetSwarmChanges(name)
+	}
 	if err != nil {
 		h.auditDetached(r, audit.ActionStackDeploy, name, map[string]any{
 			"action": "scale", "service": service, "replicas": req.Replicas, "cluster": clusterID, "manager": out.Manager, "error": err.Error(),

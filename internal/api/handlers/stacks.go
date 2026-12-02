@@ -799,6 +799,7 @@ func (h *Handlers) UpdateStack(w http.ResponseWriter, r *http.Request) {
 		writeStackError(w, err)
 		return
 	}
+	h.forgetSwarmChanges(name)
 	switch {
 	case req.Force:
 		h.audit(r, audit.ActionStackForceSave, name, map[string]any{"overwritten": overwritten, "modified_outside": outside})

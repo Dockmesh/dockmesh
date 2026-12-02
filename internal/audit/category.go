@@ -109,6 +109,7 @@ var categories = map[string]string{
 	ActionStackDeploy:               CategoryChanges,
 	ActionStackStop:                 CategoryChanges,
 	ActionStackAdopt:                CategoryChanges,
+	ActionStackKeepLive:             CategoryChanges,
 	"stack.accept_external_changes": CategoryChanges,
 	"stack.git_configure":           CategoryChanges,
 	"stack.git_disconnect":          CategoryChanges,

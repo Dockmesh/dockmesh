@@ -60,7 +60,10 @@ func (f *serviceSwarm) SwarmServices(ctx context.Context, h string) (agents.Swar
 	one := uint64(1)
 	for i := range out.Services {
 		out.Services[i].UpdateState = f.state
-		out.Services[i].Mode, out.Services[i].Replicas = "replicated", &one
+		out.Services[i].Mode = "replicated"
+		if out.Services[i].Replicas == nil {
+			out.Services[i].Replicas = &one
+		}
 		if img, ok := f.images[out.Services[i].Name]; ok {
 			out.Services[i].Image = img
 		}
@@ -75,6 +78,14 @@ func (f *serviceSwarm) SwarmServiceAction(_ context.Context, _ string, req agent
 	f.smu.Lock()
 	defer f.smu.Unlock()
 	f.actions = append(f.actions, req)
+	if req.Action == agents.SwarmServiceScale {
+		f.mu.Lock()
+		if f.replicas == nil {
+			f.replicas = map[string]uint64{}
+		}
+		f.replicas[req.Service] = *req.Replicas
+		f.mu.Unlock()
+	}
 	return agents.SwarmWriteResult{Name: req.Service, ID: req.ID, Action: agents.SwarmActionUpdated}, nil
 }
 

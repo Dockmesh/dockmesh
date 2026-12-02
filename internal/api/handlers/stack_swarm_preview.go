@@ -33,6 +33,11 @@ type swarmPreviewResponse struct {
 	Networks         []network.CreateRequest `json:"networks"`
 	ExternalNetworks []string                `json:"external_networks"`
 	ModifiedOutside  []string                `json:"modified_outside"`
+	// ChangedOutside are the stack's services on the cluster changed
+	// outside Dockmesh; a deploy overwrites them only when confirmed.
+	ChangedOutside        []swarmChangedService `json:"changed_outside"`
+	ChangedOutsideUnknown string                `json:"changed_outside_unknown,omitempty"`
+	ChangedOutsideFile    bool                  `json:"changed_outside_file,omitempty"`
 }
 
 // SwarmPreview converts a stack's files into the Swarm specs a deploy to
@@ -97,6 +102,7 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		Networks:         []network.CreateRequest{},
 		ExternalNetworks: []string{},
 		ModifiedOutside:  nonNil(snap.Changed),
+		ChangedOutside:   []swarmChangedService{},
 	}
 	if out.Deployable && len(b.req.ContainerOptions()) > 0 && (h.Hosts != nil || h.SwarmOps != nil) {
 		if managers, err := h.Clusters.WriteHosts(r.Context(), id); err == nil {
@@ -107,11 +113,20 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if out.Deployable {
+		outside, oerr := h.readSwarmChanges(r.Context(), id, name, specsOf(b.req))
+		if oerr != nil {
+			slog.Info("swarm preview: changes outside", "stack", name, "err", oerr)
+			out.ChangedOutsideUnknown = errChangesUnknown.Error()
+		} else {
+			resetReplicas(&b.req, outside)
+			out.ChangedOutside, out.ChangedOutsideFile = outside.Services, outside.FileChanged
+		}
+		marks := outsideMarks(outside, oerr)
 		if prune, err := h.pruneCandidates(r.Context(), id, b.req); err != nil {
 			slog.Info("swarm preview: prune candidates", "stack", name, "err", err)
-			out.PruneUnknown, out.PlanHash = errPruneUnknown.Error(), planHash(b.req, unknownPrune)
+			out.PruneUnknown, out.PlanHash = errPruneUnknown.Error(), planHash(b.req, unknownPrune, marks)
 		} else {
-			out.Prune, out.PlanHash = &prune, planHash(b.req, prune)
+			out.Prune, out.PlanHash = &prune, planHash(b.req, prune, marks)
 		}
 		for _, s := range b.req.Services {
 			out.Services = append(out.Services, s.Spec)

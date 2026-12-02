@@ -27,6 +27,8 @@
   import AdoptStackDialog from './_AdoptStackDialog.svelte';
   import ScaleServiceDialog from './_ScaleServiceDialog.svelte';
   import ImageUpdateDialog from './_ImageUpdateDialog.svelte';
+  import { changesText } from '$lib/swarmChanges';
+  import type { SwarmChanges } from '$lib/api';
   import { AlertTriangle, Info, CircleSlash, CircleDashed, Network, Waypoints, ShieldCheck, ShieldAlert } from 'lucide-svelte';
 
   const id = $derived(page.params.id ?? '');
@@ -62,6 +64,28 @@
   let taskFilter = $state<'current' | 'problems' | 'all'>('current');
   let taskSearch = $state('');
 
+  // Changes made outside Dockmesh per Dockmesh stack. A stack is read again
+  // only when one of its services changed (id, update time, replicas),
+  // since each read exports the stack's specs through a manager.
+  let outside = $state<Record<string, SwarmChanges>>({});
+  const outsideSig: Record<string, string> = {};
+  function loadChanges(list: SwarmService[]) {
+    const byStack: Record<string, SwarmService[]> = {};
+    for (const s of list) if (s.stack && s.spec_hash) (byStack[s.stack] ??= []).push(s);
+    for (const [stack, svcs] of Object.entries(byStack)) {
+      const sig = svcs.map((s) => `${s.id}/${s.updated_at}/${s.replicas ?? ''}`).sort().join(',');
+      if (outsideSig[stack] === sig) continue;
+      outsideSig[stack] = sig;
+      api.stacks
+        .swarmChanges(stack)
+        .then((c) => (outside = { ...outside, [stack]: c }))
+        .catch(() => {
+          delete outsideSig[stack];
+        });
+    }
+  }
+  const changedOf = (stack: string, name: string) => outside[stack]?.services.find((x) => x.name === name);
+
   const denied = (e: unknown) => e instanceof ApiError && e.status === 403;
   const errText = (e: unknown) => (e instanceof ApiError ? e.message : m.cl_read_failed());
 
@@ -95,7 +119,10 @@
       readError = null;
       if (d.status === 'fulfilled') dist = d.value;
       else readError = errText(d.reason);
-      if (sv.status === 'fulfilled') services = sv.value.services;
+      if (sv.status === 'fulfilled') {
+        services = sv.value.services;
+        loadChanges(sv.value.services);
+      }
       svcDenied = sv.status === 'rejected' && denied(sv.reason);
       if (tk.status === 'fulfilled') tasks = tk.value.tasks;
       if (nw.status === 'fulfilled') networks = nw.value.networks;
@@ -736,6 +763,7 @@
         {#each g.services as s (s.id)}
           {@const u = cpuMem(distSvcById[s.id])}
           {@const pin = pinningConstraint(s.constraints)}
+          {@const ch = g.stack ? changedOf(g.stack, s.name) : undefined}
           <div class="dm-tr" role="row" style="grid-template-columns: {SVC_COLS}">
             <span role="cell"><span class="dm-dot {svcTone(s)}"></span></span>
             <span role="cell" class="dm-nm svcname">
@@ -743,6 +771,9 @@
                 <span class="nm" title={s.name}>{s.name}</span>
                 {#if s.update_state && s.update_state !== 'completed'}
                   <span class="dm-pill {updateTone(s.update_state)}" title={s.update_message ?? ''} data-testid="update-state">{updateLabel(s.update_state)}</span>
+                {/if}
+                {#if ch}
+                  <a class="dm-pill dm-pill-warning" href="/stacks/{encodeURIComponent(g.stack)}" title={m.cl_changed_outside_title({ changes: changesText(ch.changes) })} data-testid="changed-outside">{m.cl_changed_outside()}</a>
                 {/if}
               </span>
               {#if s.spec_hash && g.stack && !readOnly}
@@ -840,6 +871,9 @@
           <span role="cell">
             {#if isOwn(g)}
               <span class="dm-pill ext">{m.cl_dockmesh()}</span> <span class="dm-dim small">{m.cl_dockmesh_title()}</span>
+              {#if (outside[g.stack]?.services.length ?? 0) > 0}
+                <a class="dm-pill dm-pill-warning" href="/stacks/{encodeURIComponent(g.stack)}" data-testid="stack-changed-outside">{m.cl_stack_changed_outside({ n: outside[g.stack].services.length })}</a>
+              {/if}
               {#if allowed('stacks.deploy') && !readOnly}
                 <Button size="xs" class="rowbtn" onclick={() => { imageStack = g.stack; imageOpen = true; }} data-testid="image-check">{m.cl_img_check()}</Button>
               {/if}

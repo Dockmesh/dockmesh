@@ -377,6 +377,8 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Post("/stacks/{name}/swarm-deploy", h.SwarmDeploy)
 				r.Post("/stacks/{name}/swarm-services/{service}/resume", h.SwarmServiceResume)
 				r.Get("/stacks/{name}/swarm-image-updates", h.SwarmImageUpdates)
+				r.Get("/stacks/{name}/swarm-keep-live", h.SwarmKeepLivePreview)
+				r.Post("/stacks/{name}/swarm-keep-live", h.SwarmKeepLive)
 				// Service scaling (P.8)
 				r.Get("/stacks/{name}/scale", h.ListServiceScale)
 				r.Get("/stacks/{name}/services/{service}/scale", h.GetScale)
@@ -403,6 +405,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 			// moves data between hosts.
 			r.With(middleware.RequirePerm(rbac.PermStacksOperate)).Post("/stacks/{name}/stop", h.StopStack)
 			r.With(middleware.RequirePerm(rbac.PermStacksOperate)).Post("/stacks/{name}/swarm-services/{service}/rollback", h.SwarmServiceRollback)
+			r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/stacks/{name}/swarm-changes", h.SwarmChanges)
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermStacksMigrate))
 				r.Post("/stacks/{name}/migrate", h.InitiateMigration)

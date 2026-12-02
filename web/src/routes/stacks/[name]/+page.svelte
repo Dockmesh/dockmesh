@@ -4,7 +4,7 @@
   import { goto } from '$app/navigation';
   import { untrack } from 'svelte';
   import HookCommandsConfirm from '$lib/components/HookCommandsConfirm.svelte';
-  import { api, ApiError, runRestorable, type ScalerPause, type StackDetail, type ScaleCheck, type PreflightResult, type Migration, type DeployHistoryEntry, type StackDependencies, type StackEnvironments, type StackFileNote, type StackDirMount } from '$lib/api';
+  import { api, ApiError, runRestorable, type ScalerPause, type StackDetail, type ScaleCheck, type PreflightResult, type Migration, type DeployHistoryEntry, type StackDependencies, type StackEnvironments, type StackFileNote, type StackDirMount, type SwarmChanges } from '$lib/api';
   import { Button, Badge, Skeleton, Modal } from '$lib/components/ui';
   import StatusChip, { type Tone } from '$lib/components/ui/StatusChip.svelte';
   import Tabs, { type TabItem } from '$lib/components/ui/Tabs.svelte';
@@ -23,6 +23,8 @@
   import type { StackGitSource, StackGitSourceInput } from '$lib/api';
   import DeleteStackDialog from '../_DeleteStackDialog.svelte';
   import SwarmPreviewDialog from '../_SwarmPreviewDialog.svelte';
+  import SwarmKeepLiveDialog from '../_SwarmKeepLiveDialog.svelte';
+  import SwarmChangeList from '$lib/components/SwarmChangeList.svelte';
   import SaveConflictDialog from '../_SaveConflictDialog.svelte';
   import DiffView from '../_DiffView.svelte';
   import { diffLines } from '$lib/diffLines';
@@ -1291,6 +1293,8 @@
         const hostOfStack = entry?.deployment?.host_id || entry?.target_host;
         everDeployed = !!entry?.deployment;
         homeHostId = hostOfStack || null;
+        onCluster = entry?.deployment?.target_kind === 'cluster';
+        loadSwarmChanges();
       } catch { /* ignore — fall back to the picker host */ }
       try {
         services = await api.stacks.status(name, stackHost);
@@ -1511,6 +1515,23 @@
 
   let showDelete = $state(false);
   let showSwarmPreview = $state(false);
+  let showKeepLive = $state(false);
+  let onCluster = $state(false);
+  let swarmChanges = $state<SwarmChanges | null>(null);
+  async function loadSwarmChanges() {
+    if (!onCluster) {
+      swarmChanges = null;
+      return;
+    }
+    try {
+      swarmChanges = await api.stacks.swarmChanges(name);
+    } catch {
+      swarmChanges = null;
+    }
+  }
+  $effect(() => {
+    if (!showSwarmPreview && !showKeepLive) untrack(() => loadSwarmChanges());
+  });
   function openDelete() {
     if (!anyBusy) showDelete = true;
   }
@@ -1807,6 +1828,26 @@
         {/if}
       </div>
       <Button size="sm" variant="ghost" onclick={() => (activeTab = 'settings')}>{m.stacks_d_git_source()}</Button>
+    </div>
+  {/if}
+
+  {#if swarmChanges && (swarmChanges.services.length > 0 || swarmChanges.unknown)}
+    <div class="stk-notice warn stk-notice-row" data-testid="stack-changed-outside">
+      <AlertTriangle size={15} />
+      <div class="stk-notice-t">
+        <b>{m.swch_title()}</b>
+        {#if swarmChanges.unknown}
+          <span>{m.swch_unknown({ reason: swarmChanges.unknown })}</span>
+        {:else}
+          <span>{m.swch_intro()}</span>
+          {#if swarmChanges.file_changed}<span>{m.swch_file_changed()}</span>{/if}
+          <div class="mt-1"><SwarmChangeList services={swarmChanges.services} /></div>
+        {/if}
+      </div>
+      {#if swarmChanges.services.length > 0 && canDeploy}
+        <Button size="sm" variant="ghost" onclick={() => (showKeepLive = true)} data-testid="keep-live">{m.swch_keep()}</Button>
+        <Button size="sm" variant="ghost" onclick={() => (showSwarmPreview = true)} data-testid="redeploy-dockmesh">{m.swch_redeploy()}</Button>
+      {/if}
     </div>
   {/if}
 
@@ -2716,6 +2757,7 @@
 />
 
 <SwarmPreviewDialog bind:open={showSwarmPreview} {name} />
+<SwarmKeepLiveDialog bind:open={showKeepLive} {name} onkept={load} />
 <DeleteStackDialog bind:open={showDelete} {name} host={stackHost} containers={services.length} ondeleted={() => goto('/stacks')} />
 
 <style>

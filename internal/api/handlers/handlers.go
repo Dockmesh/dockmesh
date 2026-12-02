@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/alerts"
 	"github.com/dockmesh/dockmesh/internal/apitokens"
@@ -84,6 +86,12 @@ type Handlers struct {
 	// swarmHolds maps a stack's cluster lock key to the cancel func of the
 	// goroutine that holds it while Swarm rolls out (holdWhileRollingOut).
 	swarmHolds sync.Map
+	// swarmChangesCache holds recent reads of GET swarm-changes by
+	// "<cluster>/<stack>".
+	swarmChangesCache  sync.Map
+	swarmChangesFlight singleflight.Group
+	// swarmChangesUncached reads the changes anew on every request.
+	swarmChangesUncached bool
 	// swarmNoGrace drops the wait for an update Swarm hasn't reported yet.
 	swarmNoGrace  bool
 	Operations    *operations.Service

@@ -3,6 +3,7 @@
   import { Button, Modal } from '$lib/components/ui';
   import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-svelte';
   import { m } from '$lib/paraglide/messages.js';
+  import SwarmChangeList from '$lib/components/SwarmChangeList.svelte';
 
   let { open = $bindable(false), name }: { open?: boolean; name: string } = $props();
 
@@ -13,6 +14,10 @@
   let busy = $state(false);
   let result = $state<SwarmDeployResult | null>(null);
   let prune = $state(false);
+  let overwrite = $state(false);
+  // A deploy over changes made outside Dockmesh, or over services that
+  // can't be checked, needs the explicit tick.
+  const outside = $derived((preview?.changed_outside.length ?? 0) > 0 || !!preview?.changed_outside_unknown);
   const leftovers = $derived(preview?.prune ? [...preview.prune.services, ...preview.prune.networks] : []);
 
   $effect(() => {
@@ -38,6 +43,7 @@
     error = null;
     result = null;
     prune = false;
+    overwrite = false;
     try {
       preview = await api.stacks.swarmPreview(name, cluster);
     } catch (err) {
@@ -53,7 +59,7 @@
     busy = true;
     error = null;
     try {
-      result = await api.stacks.swarmDeploy(name, preview.cluster_id, preview.plan_hash, prune, preview.modified_outside.length > 0);
+      result = await api.stacks.swarmDeploy(name, preview.cluster_id, preview.plan_hash, prune, preview.modified_outside.length > 0, overwrite);
     } catch (err) {
       if (err instanceof ApiError && err.body?.outcome) {
         result = err.body as SwarmDeployResult;
@@ -122,7 +128,7 @@
         {#if preview.deployable}
           <CheckCircle2 class="w-4 h-4 text-[var(--color-success-400)]" /> {m.stacks_swp_deployable()}
           {#if preview.plan_hash && !result}
-            <Button class="ml-auto" onclick={deploy} disabled={busy}>{m.stacks_swd_deploy({ cluster: preview.cluster_id })}</Button>
+            <Button class="ml-auto" onclick={deploy} disabled={busy || (outside && !overwrite)}>{m.stacks_swd_deploy({ cluster: preview.cluster_id })}</Button>
           {/if}
         {:else}
           <XCircle class="w-4 h-4 text-[var(--color-danger-400)]" /> {m.stacks_swp_refused()}
@@ -134,6 +140,23 @@
           <AlertTriangle class="w-3.5 h-3.5 shrink-0 mt-0.5" />
           {preview.prune_unknown}
         </div>
+      {/if}
+
+      {#if outside}
+        <section class="border border-[color-mix(in_srgb,var(--color-warning-500)_40%,transparent)] rounded-md p-2 space-y-1" data-testid="swarm-outside">
+          <h3 class="text-xs font-semibold">{m.swch_title()}</h3>
+          {#if preview.changed_outside_unknown}
+            <p class="text-xs text-[var(--color-warning-400)]">{m.swch_unknown({ reason: preview.changed_outside_unknown })}</p>
+          {:else}
+            <p class="text-xs text-[var(--fg-muted)]">{m.stacks_swd_outside_intro()}</p>
+            {#if preview.changed_outside_file}<p class="text-xs text-[var(--fg-muted)]">{m.swch_file_changed()}</p>{/if}
+            <SwarmChangeList services={preview.changed_outside} />
+          {/if}
+          <label class="flex items-center gap-2 text-xs">
+            <input type="checkbox" bind:checked={overwrite} disabled={busy || !!result} />
+            {preview.changed_outside_unknown ? m.stacks_swd_outside_unknown_confirm() : m.stacks_swd_outside_confirm({ count: preview.changed_outside.length })}
+          </label>
+        </section>
       {/if}
 
       {#if preview.prune && leftovers.length > 0}
