@@ -18,3 +18,26 @@ services:
     image: alpine:3.24
     command: ["sleep", "3600"]
     restart: unless-stopped
+  compose-always:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    restart: always
+  compose-on-failure:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    restart: on-failure:3
+  compose-on-failure-plain:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    restart: on-failure
+  compose-no:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    restart: "no"
+  both:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    restart: always
+    deploy:
+      restart_policy:
+        condition: none

@@ -159,3 +159,37 @@ func TestPinnedServiceHasNoNodeWarnings(t *testing.T) {
 		t.Fatalf("warnings %v", res.Warnings)
 	}
 }
+
+func TestTranslateRestart(t *testing.T) {
+	two, three := uint64(2), uint64(3)
+	tests := []struct {
+		in   string
+		want *swarm.RestartPolicy
+		err  string
+	}{
+		{"", nil, ""},
+		{"no", &swarm.RestartPolicy{Condition: swarm.RestartPolicyConditionNone}, ""},
+		{"always", &swarm.RestartPolicy{Condition: swarm.RestartPolicyConditionAny}, ""},
+		{"unless-stopped", &swarm.RestartPolicy{Condition: swarm.RestartPolicyConditionAny}, ""},
+		{"on-failure", &swarm.RestartPolicy{Condition: swarm.RestartPolicyConditionOnFailure}, ""},
+		{"on-failure:3", &swarm.RestartPolicy{Condition: swarm.RestartPolicyConditionOnFailure, MaxAttempts: &three}, ""},
+		{"on-failure:0", &swarm.RestartPolicy{Condition: swarm.RestartPolicyConditionOnFailure}, ""},
+		{"on-failure:-1", nil, "whole number"},
+		{"on-failure:x", nil, "whole number"},
+		{"no:2", nil, "no retry count"},
+		{"always:2", &swarm.RestartPolicy{Condition: swarm.RestartPolicyConditionAny, MaxAttempts: &two}, ""},
+		{"sometimes", nil, "is not no"},
+	}
+	for _, tt := range tests {
+		got, err := translateRestart(tt.in)
+		if tt.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("%q: err %v, want %q", tt.in, err, tt.err)
+			}
+			continue
+		}
+		if err != nil || !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%q: %+v, %v; want %+v", tt.in, got, err, tt.want)
+		}
+	}
+}

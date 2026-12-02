@@ -79,7 +79,6 @@ var Rules = []Rule{
 	{Key: "jobs.*", Refuse: true, Message: "Jobs are not deployed to a Swarm.", Hint: "deploy.mode: replicated-job"},
 	{Key: "models.*", Refuse: true, Message: "Models can't run on a Swarm."},
 
-	{Key: "restart", Message: "Swarm ignores restart:; tasks restart by deploy.restart_policy, which restarts them always by default.", Hint: "deploy.restart_policy"},
 	{Key: "build", Message: "build is ignored; every node pulls the image from its registry."},
 	{Key: "container_name", Message: "Swarm names tasks itself; container_name is ignored."},
 	{Key: "depends_on", Message: "Swarm starts services in no particular order; depends_on is ignored."},

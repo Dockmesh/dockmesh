@@ -54,22 +54,55 @@ func convertEndpointMode(deploy *types.DeployConfig) (swarm.ResolutionMode, erro
 	return "", fmt.Errorf("deploy.endpoint_mode %q is not vip or dnsrr", deploy.EndpointMode)
 }
 
-func convertRestartPolicy(deploy *types.DeployConfig) (*swarm.RestartPolicy, error) {
-	if deploy == nil || deploy.RestartPolicy == nil {
+func convertRestartPolicy(svc types.ServiceConfig) (*swarm.RestartPolicy, error) {
+	if svc.Deploy != nil && svc.Deploy.RestartPolicy != nil {
+		p := svc.Deploy.RestartPolicy
+		switch swarm.RestartPolicyCondition(p.Condition) {
+		case "", swarm.RestartPolicyConditionNone, swarm.RestartPolicyConditionOnFailure, swarm.RestartPolicyConditionAny:
+		default:
+			return nil, fmt.Errorf("deploy.restart_policy.condition %q is not none, on-failure or any", p.Condition)
+		}
+		return &swarm.RestartPolicy{
+			Condition:   swarm.RestartPolicyCondition(p.Condition),
+			Delay:       durationPtr(p.Delay),
+			MaxAttempts: p.MaxAttempts,
+			Window:      durationPtr(p.Window),
+		}, nil
+	}
+	return translateRestart(svc.Restart)
+}
+
+// translateRestart maps compose restart: to a restart condition as
+// docker/cli's convertRestartPolicy does, with one difference: the CLI
+// sends no policy for "no", which leaves Swarm's default (any); here it is
+// none, as the file asks.
+func translateRestart(restart string) (*swarm.RestartPolicy, error) {
+	if restart == "" {
 		return nil, nil
 	}
-	p := deploy.RestartPolicy
-	switch swarm.RestartPolicyCondition(p.Condition) {
-	case "", swarm.RestartPolicyConditionNone, swarm.RestartPolicyConditionOnFailure, swarm.RestartPolicyConditionAny:
-	default:
-		return nil, fmt.Errorf("deploy.restart_policy.condition %q is not none, on-failure or any", p.Condition)
+	name, count, hasCount := strings.Cut(restart, ":")
+	var attempts *uint64
+	if hasCount {
+		n, err := strconv.ParseUint(count, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("restart %q: the retry count is not a whole number", restart)
+		}
+		if n > 0 {
+			attempts = &n
+		}
 	}
-	return &swarm.RestartPolicy{
-		Condition:   swarm.RestartPolicyCondition(p.Condition),
-		Delay:       durationPtr(p.Delay),
-		MaxAttempts: p.MaxAttempts,
-		Window:      durationPtr(p.Window),
-	}, nil
+	switch name {
+	case "no":
+		if hasCount {
+			return nil, fmt.Errorf("restart %q: no takes no retry count", restart)
+		}
+		return &swarm.RestartPolicy{Condition: swarm.RestartPolicyConditionNone}, nil
+	case "always", "unless-stopped":
+		return &swarm.RestartPolicy{Condition: swarm.RestartPolicyConditionAny, MaxAttempts: attempts}, nil
+	case "on-failure":
+		return &swarm.RestartPolicy{Condition: swarm.RestartPolicyConditionOnFailure, MaxAttempts: attempts}, nil
+	}
+	return nil, fmt.Errorf("restart %q is not no, always, unless-stopped or on-failure[:n]", restart)
 }
 
 // convertPlacement always returns a Placement, empty when nothing is set,

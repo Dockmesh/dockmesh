@@ -60,7 +60,6 @@ var ruleCases = map[string]struct {
 	"jobs.*":                                {"services:\n  a:\n    image: alpine\njobs:\n  j:\n    image: alpine\n    triggers:\n      manual: true\n", "", "jobs.j"},
 	"models.*":                              {"services:\n  a:\n    image: alpine\nmodels:\n  m:\n    model: ai/x\n", "", "models.m"},
 
-	"restart":                 {"services:\n  a:\n    image: alpine\n    restart: always\n", "a", "restart"},
 	"build":                   {"services:\n  a:\n    image: alpine\n    build: .\n", "a", "build"},
 	"container_name":          {"services:\n  a:\n    image: alpine\n    container_name: app-1\n", "a", "container_name"},
 	"depends_on":              {"services:\n  a:\n    image: alpine\n    depends_on: [b]\n  b:\n    image: alpine\n", "a", "depends_on"},

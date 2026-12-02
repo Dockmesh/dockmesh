@@ -1,5 +1,38 @@
 version: "3.13"
 services:
+  both:
+    command:
+      - sleep
+      - "3600"
+    deploy:
+      restart_policy:
+        condition: none
+    image: alpine:3.24
+    restart: always
+  compose-always:
+    command:
+      - sleep
+      - "3600"
+    image: alpine:3.24
+    restart: always
+  compose-no:
+    command:
+      - sleep
+      - "3600"
+    image: alpine:3.24
+    restart: "no"
+  compose-on-failure:
+    command:
+      - sleep
+      - "3600"
+    image: alpine:3.24
+    restart: on-failure:3
+  compose-on-failure-plain:
+    command:
+      - sleep
+      - "3600"
+    image: alpine:3.24
+    restart: on-failure
   compose-restart:
     command:
       - sleep

@@ -40,8 +40,8 @@ job and is tested there.
 pending:            # paths a later converter piece produces
   - "*:TaskTemplate/Networks"
 accepted:           # permanent, deliberate differences to the CLI
-  - path: "gt-restart-policy_compose-restart:TaskTemplate/RestartPolicy"
-    reason: compose `restart:` is not translated; the deploy preview hints at deploy.restart_policy
+  - path: "gt-restart-policy_compose-no:TaskTemplate/RestartPolicy"
+    reason: 'compose `restart: "no"` becomes condition none; the CLI sends no policy'
 ```
 
 A path is `<service spec name>:<key>/<key>/…` or `*:<key>/…` for every service
