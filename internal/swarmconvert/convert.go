@@ -213,6 +213,11 @@ func convertService(stack string, svc types.ServiceConfig, project *types.Projec
 	if err != nil {
 		return swarm.ServiceSpec{}, err
 	}
+	dns, err := convertDNS(svc)
+	if err != nil {
+		return swarm.ServiceSpec{}, err
+	}
+	capAdd, capDrop := effectiveCaps(svc.CapAdd, svc.CapDrop)
 	return swarm.ServiceSpec{
 		Annotations: swarm.Annotations{Name: scoped(stack, svc.Name), Labels: labels},
 		TaskTemplate: swarm.TaskSpec{
@@ -227,7 +232,24 @@ func convertService(stack string, svc types.ServiceConfig, project *types.Projec
 				Secrets:     secrets,
 				Configs:     configs,
 				Privileges:  &swarm.Privileges{},
+
+				User:            svc.User,
+				Dir:             svc.WorkingDir,
+				Hostname:        svc.Hostname,
+				Hosts:           convertExtraHosts(svc.ExtraHosts),
+				DNSConfig:       dns,
+				StopGracePeriod: durationPtr(svc.StopGracePeriod),
+				StopSignal:      svc.StopSignal,
+				TTY:             svc.Tty,
+				OpenStdin:       svc.StdinOpen,
+				ReadOnly:        svc.ReadOnly,
+				Init:            svc.Init,
+				Sysctls:         convertSysctls(svc.Sysctls),
+				CapabilityAdd:   capAdd,
+				CapabilityDrop:  capDrop,
+				Ulimits:         convertUlimits(svc.Ulimits),
 			},
+			LogDriver:     convertLogging(svc.Logging),
 			Resources:     resources,
 			RestartPolicy: restart,
 			Placement:     convertPlacement(svc.Deploy),
@@ -341,12 +363,15 @@ var serviceKeys = keyTable{
 		"volumes.bind.propagation", "volumes.volume.nocopy", "volumes.volume.subpath",
 		"volumes.tmpfs.size", "volumes.image.subpath",
 		"networks.aliases", "networks.driver_opts",
+		"user", "working_dir", "hostname", "extra_hosts", "dns", "dns_search", "dns_opt",
+		"stop_grace_period", "stop_signal", "tty", "stdin_open", "read_only", "init",
+		"sysctls", "cap_add", "cap_drop", "ulimits", "logging.driver", "logging.options",
 	),
 	walked: set(
 		"ports", "deploy", "deploy.placement", "deploy.update_config", "deploy.rollback_config",
 		"deploy.resources", "deploy.resources.limits", "deploy.resources.reservations",
 		"volumes", "volumes.bind", "volumes.volume", "volumes.tmpfs", "volumes.image",
-		"secrets", "configs",
+		"secrets", "configs", "logging",
 	),
 	// Service networks are keyed by network name; the walk goes through
 	// the names to the settings of each attachment.

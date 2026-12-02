@@ -181,3 +181,23 @@ func TestAdoptSecretAndConfigTargets(t *testing.T) {
 		}
 	}
 }
+
+// Log options often carry a token; they go to the environment file like
+// driver options.
+func TestAdoptLogOptionsGoToTheEnvironmentFile(t *testing.T) {
+	spec := swarm.ServiceSpec{
+		Annotations: swarm.Annotations{Name: "s_app", Labels: map[string]string{LabelNamespace: "s"}},
+		TaskTemplate: swarm.TaskSpec{
+			ContainerSpec: &swarm.ContainerSpec{Image: "alpine"},
+			LogDriver:     &swarm.Driver{Name: "splunk", Options: map[string]string{"splunk-token": "t0ken"}},
+		},
+		Mode: swarm.ServiceMode{Replicated: &swarm.ReplicatedService{}},
+	}
+	a, err := AdoptStack("s", []swarm.Service{{ID: "x", Spec: spec}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(a.Compose, "t0ken") || !strings.Contains(a.Env, "=t0ken") || !strings.Contains(a.Compose, "driver: splunk") {
+		t.Fatalf("compose:\n%s\nenv %q", a.Compose, a.Env)
+	}
+}

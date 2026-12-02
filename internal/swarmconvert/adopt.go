@@ -149,6 +149,14 @@ func AdoptStack(stack string, services []swarm.Service, networks []network.Summa
 			}
 			out["healthcheck"] = h
 		}
+		containerOptions(out, c)
+		if log := spec.TaskTemplate.LogDriver; log != nil {
+			l := map[string]any{"driver": esc(log.Name)}
+			if len(log.Options) > 0 {
+				l["options"] = driverOpts(name, "logging options", name+"_LOG", log.Options)
+			}
+			out["logging"] = l
+		}
 		if e := spec.EndpointSpec; e != nil && len(e.Ports) > 0 {
 			var ports []any
 			for _, p := range e.Ports {
@@ -548,4 +556,80 @@ func stripDigest(image string) string {
 		return image[:i]
 	}
 	return image
+}
+
+// containerOptions writes the container options of c as the compose keys
+// the converter reads them from.
+func containerOptions(out map[string]any, c *swarm.ContainerSpec) {
+	str := func(key, v string) {
+		if v != "" {
+			out[key] = esc(v)
+		}
+	}
+	flag := func(key string, v bool) {
+		if v {
+			out[key] = true
+		}
+	}
+	str("user", c.User)
+	str("working_dir", c.Dir)
+	str("hostname", c.Hostname)
+	str("stop_signal", c.StopSignal)
+	if c.StopGracePeriod != nil {
+		out["stop_grace_period"] = c.StopGracePeriod.String()
+	}
+	flag("tty", c.TTY)
+	flag("stdin_open", c.OpenStdin)
+	flag("read_only", c.ReadOnly)
+	if c.Init != nil {
+		out["init"] = *c.Init
+	}
+	if len(c.Sysctls) > 0 {
+		out["sysctls"] = escMap(c.Sysctls)
+	}
+	if len(c.CapabilityAdd) > 0 {
+		out["cap_add"] = escAll(c.CapabilityAdd)
+	}
+	if len(c.CapabilityDrop) > 0 {
+		out["cap_drop"] = escAll(c.CapabilityDrop)
+	}
+	if len(c.Ulimits) > 0 {
+		u := map[string]any{}
+		for _, l := range c.Ulimits {
+			if l == nil {
+				continue
+			}
+			if l.Soft == l.Hard {
+				u[esc(l.Name)] = l.Soft
+			} else {
+				u[esc(l.Name)] = map[string]any{"soft": l.Soft, "hard": l.Hard}
+			}
+		}
+		out["ulimits"] = u
+	}
+	if d := c.DNSConfig; d != nil {
+		var dns []string
+		for _, a := range d.Nameservers {
+			dns = append(dns, a.String())
+		}
+		if len(dns) > 0 {
+			out["dns"] = dns
+		}
+		if len(d.Search) > 0 {
+			out["dns_search"] = escAll(d.Search)
+		}
+		if len(d.Options) > 0 {
+			out["dns_opt"] = escAll(d.Options)
+		}
+	}
+	var hosts []string
+	for _, line := range c.Hosts {
+		f := strings.Fields(line)
+		for _, name := range f[min(1, len(f)):] {
+			hosts = append(hosts, esc(name)+"="+esc(f[0]))
+		}
+	}
+	if len(hosts) > 0 {
+		out["extra_hosts"] = hosts
+	}
 }

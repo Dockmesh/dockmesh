@@ -1,0 +1,47 @@
+services:
+  process:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    user: "405:100"
+    working_dir: /tmp
+    hostname: process-host
+    init: true
+    stop_grace_period: 25s
+    stop_signal: SIGINT
+    read_only: true
+    tty: true
+    stdin_open: true
+    labels:
+      app.role: process
+  caps:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    cap_add: [NET_ADMIN, sys_time]
+    cap_drop: [MKNOD, net_admin, CAP_NET_RAW]
+  kernel:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    sysctls:
+      net.core.somaxconn: "1024"
+      net.ipv4.tcp_syncookies: "0"
+    ulimits:
+      nproc: 65535
+      nofile:
+        soft: 20000
+        hard: 40000
+  resolver:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    dns: [9.9.9.9, 1.1.1.1]
+    dns_search: [example.internal]
+    extra_hosts:
+      - "cache.internal:10.0.0.6"
+      - "db.internal:10.0.0.5"
+  logs:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

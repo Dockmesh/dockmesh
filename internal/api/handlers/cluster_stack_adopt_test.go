@@ -63,7 +63,7 @@ func cliStack() ([]swarm.Service, []network.Summary) {
 				Image:  "nginx:1.29@sha256:" + strings.Repeat("b", 64),
 				Labels: map[string]string{agents.LabelStackNamespace: "shop"},
 				Env:    []string{"API_KEY=hunter2"},
-				User:   "nobody",
+				Groups: []string{"wheel"},
 			},
 			Networks:  []swarm.NetworkAttachmentConfig{{Target: "net1", Aliases: []string{"web"}}},
 			Placement: &swarm.Placement{},
@@ -118,7 +118,7 @@ func TestSwarmAdopt(t *testing.T) {
 	if len(p.EnvKeys) != 1 || p.EnvKeys[0] != "WEB_API_KEY" {
 		t.Fatalf("env keys %v", p.EnvKeys)
 	}
-	if len(p.Services) != 1 || strings.Join(p.Services[0].Changes, ",") != "TaskTemplate.ContainerSpec.User" {
+	if len(p.Services) != 1 || strings.Join(p.Services[0].Changes, ",") != "TaskTemplate.ContainerSpec.Groups" {
 		t.Fatalf("services %+v", p.Services)
 	}
 	if len(p.KeptNetworks) != 1 || p.KeptNetworks[0] != "shop_default" {

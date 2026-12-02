@@ -98,6 +98,14 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		ExternalNetworks: []string{},
 		ModifiedOutside:  nonNil(snap.Changed),
 	}
+	if out.Deployable && len(b.req.ContainerOptions()) > 0 && (h.Hosts != nil || h.SwarmOps != nil) {
+		if managers, err := h.Clusters.WriteHosts(r.Context(), id); err == nil {
+			if ok, tooOld := h.managersFor(b.req, managers); len(ok) == 0 {
+				out.Deployable = false
+				out.Refusals = append(out.Refusals, swarmconvert.Finding{Key: "manager agent", Message: h.tooOldMessage(r.Context(), b.req, tooOld)})
+			}
+		}
+	}
 	if out.Deployable {
 		if prune, err := h.pruneCandidates(r.Context(), id, b.req); err != nil {
 			slog.Info("swarm preview: prune candidates", "stack", name, "err", err)

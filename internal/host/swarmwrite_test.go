@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"github.com/moby/moby/api/types/network"
@@ -99,5 +100,32 @@ func TestRegistrySwarmDeployValidates(t *testing.T) {
 	}
 	if _, err := reg.SwarmRemove(context.Background(), "a1", agents.SwarmRemoveReq{Stack: "web", Services: []string{"api_app"}}); !errors.Is(err, agents.ErrSwarmWriteRefused) {
 		t.Fatalf("remove err %v, want a refusal before picking a host", err)
+	}
+}
+
+// An agent without the container options never gets a frame that uses
+// them; one that has them does, and a plain spec goes to either.
+func TestRemoteSwarmDeployContainerOptions(t *testing.T) {
+	ctx := context.Background()
+	var sent atomic.Int32
+	reply := func(string) (any, error) { sent.Add(1); return agents.SwarmDeployResp{}, nil }
+	withUser := writeReq()
+	withUser.Services[0].Spec.TaskTemplate.ContainerSpec.User = "101"
+	withUser.Services[0].Spec.TaskTemplate.LogDriver = &swarm.Driver{Name: "local"}
+
+	old := swarmAgent(t, reply, agents.CapSwarmWrite)
+	_, err := old.swarmDeploy(ctx, withUser)
+	if !errors.Is(err, ErrAgentNoContainerOptions) || err.Error() != ErrAgentNoContainerOptions.Error()+": logging, user" {
+		t.Fatalf("old agent: %v", err)
+	}
+	if sent.Load() != 0 {
+		t.Fatal("the frame went to an agent that predates the options")
+	}
+	if _, err := old.swarmDeploy(ctx, writeReq()); err != nil || sent.Load() != 1 {
+		t.Fatalf("plain spec to the old agent: %v, %d frames", err, sent.Load())
+	}
+	current := swarmAgent(t, reply, agents.CapSwarmWrite, agents.CapSwarmContainerOptions)
+	if _, err := current.swarmDeploy(ctx, withUser); err != nil || sent.Load() != 2 {
+		t.Fatalf("current agent: %v, %d frames", err, sent.Load())
 	}
 }

@@ -38,6 +38,7 @@ type swarmOps interface {
 	SwarmServices(ctx context.Context, hostID string) (agents.SwarmServicesResp, error)
 	SwarmNetworks(ctx context.Context, hostID string) (agents.SwarmNetworksResp, error)
 	RegistryAuthFor(ctx context.Context, hostID string, images []string) (map[string]string, error)
+	SwarmTakesContainerOptions(hostID string) bool
 }
 
 func (h *Handlers) swarm() swarmOps {
@@ -412,6 +413,13 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 		writeSwarmWriteError(w, err)
 		return
 	}
+	managers, tooOld := h.managersFor(b.req, managers)
+	if len(managers) == 0 {
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": h.tooOldMessage(r.Context(), b.req, tooOld), "code": "swarm_agent_too_old",
+		})
+		return
+	}
 
 	// The write must not stop half-way because the browser went away.
 	wctx := context.WithoutCancel(r.Context())
@@ -572,12 +580,44 @@ func (h *Handlers) auditSwarmRemoves(r *http.Request, stack, clusterID, manager 
 	}
 }
 
+// managersFor splits managers into those whose agent takes every
+// container option req uses and those whose agent is too old for them,
+// both in the order given.
+func (h *Handlers) managersFor(req agents.SwarmDeployReq, managers []string) (ok, tooOld []string) {
+	if len(req.ContainerOptions()) == 0 {
+		return managers, nil
+	}
+	for _, m := range managers {
+		if h.swarm().SwarmTakesContainerOptions(m) {
+			ok = append(ok, m)
+		} else {
+			tooOld = append(tooOld, m)
+		}
+	}
+	return ok, tooOld
+}
+
+// tooOldMessage names the options req uses and the managers whose agent
+// has to be updated for them.
+func (h *Handlers) tooOldMessage(ctx context.Context, req agents.SwarmDeployReq, managers []string) string {
+	names := make([]string, 0, len(managers))
+	for _, m := range managers {
+		if h.Agents == nil {
+			names = append(names, m)
+			continue
+		}
+		names = append(names, h.hostDisplayName(ctx, m))
+	}
+	return fmt.Sprintf("Manager agent too old for: %s. Update the agent on %s.",
+		strings.Join(req.ContainerOptions(), ", "), strings.Join(names, ", "))
+}
+
 // writeNotSent reports whether err proves the manager never got the write:
 // it is offline, or its agent answered without writing.
 func writeNotSent(err error) bool {
 	var busy *stacklock.BusyError
 	return errors.Is(err, host.ErrAgentOffline) || errors.Is(err, agents.ErrNotSwarmManager) ||
-		errors.Is(err, host.ErrAgentNoSwarmWrite) || errors.Is(err, host.ErrAgentNoSwarmAdopt) || errors.Is(err, host.ErrAgentNoSwarmService) || errors.Is(err, host.ErrAgentNoSwarmImages) || errors.As(err, &busy)
+		errors.Is(err, host.ErrAgentNoSwarmWrite) || errors.Is(err, host.ErrAgentNoContainerOptions) || errors.Is(err, host.ErrAgentNoSwarmAdopt) || errors.Is(err, host.ErrAgentNoSwarmService) || errors.Is(err, host.ErrAgentNoSwarmImages) || errors.As(err, &busy)
 }
 
 func writeSwarmWriteError(w http.ResponseWriter, err error) {
@@ -585,7 +625,7 @@ func writeSwarmWriteError(w http.ResponseWriter, err error) {
 	case errors.Is(err, agents.ErrSwarmWriteRefused):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "swarm_write_refused"})
 	case errors.Is(err, clusters.ErrNoWriter), errors.Is(err, host.ErrAgentOffline),
-		errors.Is(err, agents.ErrNotSwarmManager), errors.Is(err, host.ErrAgentNoSwarmWrite), errors.Is(err, host.ErrAgentNoSwarmAdopt), errors.Is(err, host.ErrAgentNoSwarmService), errors.Is(err, host.ErrAgentNoSwarmImages),
+		errors.Is(err, agents.ErrNotSwarmManager), errors.Is(err, host.ErrAgentNoSwarmWrite), errors.Is(err, host.ErrAgentNoContainerOptions), errors.Is(err, host.ErrAgentNoSwarmAdopt), errors.Is(err, host.ErrAgentNoSwarmService), errors.Is(err, host.ErrAgentNoSwarmImages),
 		errors.Is(err, host.ErrNoDocker):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	default:
