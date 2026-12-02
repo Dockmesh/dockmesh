@@ -52,6 +52,9 @@ func TestSpecHash(t *testing.T) {
 			s.EndpointSpec.Mode = swarm.ResolutionModeVIP
 			s.EndpointSpec.Ports[0].Protocol = "tcp"
 		}, true},
+		{"env order and a repeated variable", func(s *swarm.ServiceSpec) {
+			s.TaskTemplate.ContainerSpec.Env = []string{"A=0", "A=1"}
+		}, true},
 		{"image counts", func(s *swarm.ServiceSpec) { s.TaskTemplate.ContainerSpec.Image = "nginx:2" }, false},
 		{"an added env variable counts", func(s *swarm.ServiceSpec) {
 			s.TaskTemplate.ContainerSpec.Env = append(s.TaskTemplate.ContainerSpec.Env, "B=2")

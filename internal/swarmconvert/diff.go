@@ -42,6 +42,7 @@ func canonical(spec swarm.ServiceSpec, netNames map[string]string) map[string]an
 		if cc.Isolation == "default" {
 			cc.Isolation = ""
 		}
+		cc.Env = effectiveEnv(cc.Env)
 		if cc.StopGracePeriod == nil {
 			d := 10 * time.Second
 			cc.StopGracePeriod = &d
@@ -135,6 +136,20 @@ func canonical(spec swarm.ServiceSpec, netNames map[string]string) map[string]an
 		}
 	}
 	return out
+}
+
+// effectiveEnv is env as a container gets it: for a variable listed twice
+// the last entry wins, and the order doesn't matter.
+func effectiveEnv(env []string) []string {
+	if len(env) == 0 {
+		return env
+	}
+	last := map[string]string{}
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		last[k] = kv
+	}
+	return slices.Sorted(maps.Values(last))
 }
 
 // updateDefaults fills in what the daemon sets in an update or rollback
