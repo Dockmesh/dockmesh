@@ -36,7 +36,10 @@ type Case struct {
 	// StackConfig is the output of `docker stack config` for the case.
 	StackConfig []byte
 	Services    []swarm.ServiceSpec
-	Networks    []network.CreateRequest
+	// Stored are the same services as the daemon keeps them after the
+	// deploy (service-specs.json), sorted by name like Services.
+	Stored   []swarm.ServiceSpec
+	Networks []network.CreateRequest
 	// ExternalNetworks are the networks the recording created before the
 	// deploy because the case declares them external.
 	ExternalNetworks []string
@@ -148,6 +151,14 @@ func Load(dir string) (Case, error) {
 		}
 	}
 	sort.Slice(c.Services, func(i, j int) bool { return c.Services[i].Name < c.Services[j].Name })
+	raw, err := os.ReadFile(filepath.Join(dir, "recorded", "service-specs.json"))
+	if err != nil {
+		return c, err
+	}
+	if err := json.Unmarshal(raw, &c.Stored); err != nil {
+		return c, fmt.Errorf("service-specs.json: %w", err)
+	}
+	sort.Slice(c.Stored, func(i, j int) bool { return c.Stored[i].Name < c.Stored[j].Name })
 	sort.Slice(c.Networks, func(i, j int) bool { return c.Networks[i].Name < c.Networks[j].Name })
 	return c, nil
 }
