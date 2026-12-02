@@ -187,7 +187,7 @@ const (
 // ProtocolVersion is bumped whenever a frame or capability is added.
 // Agents that report an older version (or none) still work; the server
 // skips what they lack and recommends an update.
-const ProtocolVersion = 9
+const ProtocolVersion = 10
 
 // MaxFrameBytes bounds one inbound frame on either side; the largest
 // legitimate ones are 1 MiB file reads and exec output, base64-encoded.
@@ -257,6 +257,9 @@ const (
 	CapSwarmScale = "swarm.scale"
 	// CapSwarmImages, agent: answers req.swarm.images.check on a manager.
 	CapSwarmImages = "swarm.images"
+	// CapSwarmContainerOptions, agent: its Swarm deploy frame takes the
+	// container options listed by SwarmContainerOptions.
+	CapSwarmContainerOptions = "swarm.container_options"
 )
 
 // Stream control ops beyond the exec "resize".

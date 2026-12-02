@@ -210,8 +210,8 @@ func validNetwork(stack string, n network.CreateRequest) error {
 }
 
 // validService refuses what the converter never writes: other runtimes,
-// privileges, added capabilities, sysctls, attachments to networks the
-// request doesn't name.
+// privileges, container options outside their allow-list, attachments to
+// networks the request doesn't name.
 func validService(stack string, spec swarm.ServiceSpec, networks map[string]bool) error {
 	prefix := stack + "_"
 	if !strings.HasPrefix(spec.Name, prefix) || !swarmObjName.MatchString(spec.Name) {
@@ -240,11 +240,11 @@ func validService(stack string, spec swarm.ServiceSpec, networks map[string]bool
 	if reservedIn(c.Labels) {
 		return refuse("service %s: container labels carry a label reserved for Dockmesh", spec.Name)
 	}
-	if p := c.Privileges; p != nil && (p.CredentialSpec != nil || p.SELinuxContext != nil || p.Seccomp != nil || p.AppArmor != nil || p.NoNewPrivileges) {
-		return refuse("service %s: privileges are not set by a stack deploy", spec.Name)
+	if err := validContainerSpec(spec.Name, *c); err != nil {
+		return err
 	}
-	if len(c.CapabilityAdd) > 0 || len(c.CapabilityDrop) > 0 || len(c.Sysctls) > 0 || c.Init != nil || c.Isolation != "" {
-		return refuse("service %s: container options are not set by a stack deploy", spec.Name)
+	if err := validLogDriver(spec.Name, t.LogDriver); err != nil {
+		return err
 	}
 	for _, m := range c.Mounts {
 		switch m.Type {
