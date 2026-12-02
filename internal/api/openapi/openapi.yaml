@@ -8352,7 +8352,9 @@ paths:
         returned `plan_hash` is the confirmation a deploy needs. A preview with
         refusals is not deployable. Keys the converter does not map are
         refused unless they are known to be harmless, in which case they are
-        listed as warnings.
+        listed as warnings. When the file uses container options (`user`,
+        `logging`, …) and no reachable manager's agent takes them, the
+        preview refuses with key `manager agent`, naming the agents to update.
 
         The specs contain the stack's env values in plaintext, so the caller
         needs `stacks.deploy` on the stack on that cluster and the right to
@@ -8415,7 +8417,10 @@ paths:
         as with `--with-registry-auth`.
 
         A manager that is offline or no longer a manager is skipped before
-        anything is written. A write that gets no answer is never sent to
+        anything is written, and so is one whose agent is too old for the
+        container options the file uses (`user`, `logging`, …); when no
+        manager is left the answer is 409 `swarm_agent_too_old` naming the
+        options and the agents to update. A write that gets no answer is never sent to
         another manager: the outcome is read back from the cluster per
         service (`applied`) and the answer is 502 with outcome `unknown`
         unless every service runs the new spec.
@@ -8469,8 +8474,9 @@ paths:
             `swarm_plan_changed`, `stack_other_target`, `dependency_other_target`,
             `swarm_write_refused` (a name belongs to an object Dockmesh did not
             create for this stack), `swarm_environment_not_active`,
-            `modified_outside`, `migration_active`, `stack_busy`, or `swarm_prune_unknown`
-            (prune asked for while the cluster's services and networks can't be read).
+            `modified_outside`, `migration_active`, `stack_busy`, `swarm_prune_unknown`
+            (prune asked for while the cluster's services and networks can't be read),
+            or `swarm_agent_too_old` (no manager agent takes the file's container options).
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}

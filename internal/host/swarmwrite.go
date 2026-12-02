@@ -14,6 +14,10 @@ import (
 // ErrAgentNoSwarmWrite: the agent predates the Swarm write frames.
 var ErrAgentNoSwarmWrite = errors.New("the agent is too old to deploy to a Swarm; upgrade it")
 
+// ErrAgentNoContainerOptions: the agent predates the container options of
+// the Swarm deploy frame. It wraps the list of options the request uses.
+var ErrAgentNoContainerOptions = errors.New("the manager agent is too old for these container options; update it")
+
 // ErrSwarmWriteUnknown wraps a write frame that got no answer: the manager
 // may have applied all of it, part of it or nothing.
 var ErrSwarmWriteUnknown = errors.New("the manager did not answer; the outcome of the write is unknown")
@@ -117,7 +121,30 @@ func agentSwarmWriteError(err error) error {
 	return agentAnswerError(err)
 }
 
+// SwarmTakesContainerOptions reports whether host id's Swarm deploy frame
+// takes the container options of agents.SwarmContainerOptions. An offline
+// agent does not.
+func (r *Registry) SwarmTakesContainerOptions(id string) bool {
+	h, err := r.Pick(id)
+	if err != nil {
+		return false
+	}
+	rh, ok := h.(*RemoteHost)
+	if !ok {
+		return true
+	}
+	ag, err := rh.live()
+	return err == nil && ag.Hello.Has(agents.CapSwarmContainerOptions)
+}
+
 func (h *RemoteHost) swarmDeploy(ctx context.Context, req agents.SwarmDeployReq) (agents.SwarmDeployResp, error) {
+	if opts := req.ContainerOptions(); len(opts) > 0 {
+		if ag, err := h.live(); err != nil {
+			return agents.SwarmDeployResp{}, err
+		} else if !ag.Hello.Has(agents.CapSwarmContainerOptions) {
+			return agents.SwarmDeployResp{}, fmt.Errorf("%w: %s", ErrAgentNoContainerOptions, strings.Join(opts, ", "))
+		}
+	}
 	var out agents.SwarmDeployResp
 	err := h.swarmWrite(ctx, agents.FrameReqSwarmStackDeploy, req, &out)
 	return out, err
