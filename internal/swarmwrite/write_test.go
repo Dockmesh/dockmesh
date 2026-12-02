@@ -401,6 +401,10 @@ func TestValidateDeploy(t *testing.T) {
 		{"unknown network", func(r *agents.SwarmDeployReq) {
 			r.Services[0].Spec.TaskTemplate.Networks = []swarm.NetworkAttachmentConfig{{Target: "host"}}
 		}, "doesn't name"},
+		{"host network", func(r *agents.SwarmDeployReq) {
+			r.ExternalNetworks = []string{"host"}
+			r.Services[0].Spec.TaskTemplate.Networks = []swarm.NetworkAttachmentConfig{{Target: "host"}}
+		}, "local to each node"},
 		{"bridge network", func(r *agents.SwarmDeployReq) { r.Networks[0].Driver = "bridge" }, "only overlay"},
 		{"ingress network", func(r *agents.SwarmDeployReq) { r.Networks[0].Ingress = true }, "ingress"},
 		{"network without label", func(r *agents.SwarmDeployReq) { delete(r.Networks[0].Labels, agents.LabelDockmeshStack) }, "lacks the stack labels"},

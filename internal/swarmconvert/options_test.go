@@ -10,8 +10,9 @@ import (
 	"github.com/dockmesh/dockmesh/internal/agents"
 )
 
-// Cases the golden recordings can't hold: the CLI's compose schema has no
-// dns_opt, and it reads extra_hosts and caps the same way as below.
+// The CLI's compose schema has no dns_opt, so no golden recording holds
+// it; host-gateway, several addresses per host, ALL and RESET are covered
+// here too.
 func TestContainerOptionsBeyondTheGoldenCase(t *testing.T) {
 	res, err := convertYAML(t, `services:
   a:

@@ -15,7 +15,7 @@ import (
 var ErrAgentNoSwarmWrite = errors.New("the agent is too old to deploy to a Swarm; upgrade it")
 
 // ErrAgentNoContainerOptions: the agent predates the container options of
-// the Swarm deploy frame. It wraps the list of options the request uses.
+// the Swarm deploy frame.
 var ErrAgentNoContainerOptions = errors.New("the manager agent is too old for these container options; update it")
 
 // ErrSwarmWriteUnknown wraps a write frame that got no answer: the manager

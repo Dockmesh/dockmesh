@@ -144,6 +144,9 @@ func (r SwarmDeployReq) Validate() error {
 		if !swarmObjName.MatchString(n) {
 			return refuse("invalid external network name")
 		}
+		if nodeLocalNetwork(n) {
+			return refuse("network %s is local to each node; services attach to overlay networks", n)
+		}
 		if known[n] {
 			return refuse("network %s listed twice", n)
 		}
@@ -300,4 +303,11 @@ func (r SwarmRemoveReq) Validate() error {
 		}
 	}
 	return nil
+}
+
+// nodeLocalNetwork reports whether name is one of the networks every node
+// has for itself. A task on one of them shares the node's network stack or
+// none, which the converter refuses.
+func nodeLocalNetwork(name string) bool {
+	return name == "host" || name == "bridge" || name == "none"
 }

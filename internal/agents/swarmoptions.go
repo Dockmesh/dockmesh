@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/moby/moby/api/types/swarm"
@@ -181,7 +180,7 @@ func validContainerSpec(name string, c swarm.ContainerSpec) error {
 	}
 	for _, h := range c.Hosts {
 		if err := validHostsLine(h); err != nil {
-			return refuse("service %s: extra host %q: %s", name, h, err.Error())
+			return refuse("service %s: extra host %q: %v", name, h, err)
 		}
 	}
 	return nil
@@ -229,8 +228,8 @@ func validLogDriver(name string, d *swarm.Driver) error {
 		return refuse("service %s: too many logging options", name)
 	}
 	for k, v := range d.Options {
-		if !optKeyRe.MatchString(k) || len(v) > maxOptionValue || strings.ContainsAny(v, "\x00") {
-			return refuse("service %s: invalid logging option %s", name, strconv.Quote(k))
+		if !optKeyRe.MatchString(k) || len(v) > maxOptionValue || strings.ContainsAny(v, "\x00\r\n") {
+			return refuse("service %s: invalid logging option %q", name, k)
 		}
 	}
 	return nil

@@ -149,7 +149,14 @@ func AdoptStack(stack string, services []swarm.Service, networks []network.Summa
 			}
 			out["healthcheck"] = h
 		}
-		containerOptions(out, c, spec.TaskTemplate.LogDriver)
+		containerOptions(out, c)
+		if log := spec.TaskTemplate.LogDriver; log != nil {
+			l := map[string]any{"driver": esc(log.Name)}
+			if len(log.Options) > 0 {
+				l["options"] = driverOpts(name, "logging options", name+"_LOG", log.Options)
+			}
+			out["logging"] = l
+		}
 		if e := spec.EndpointSpec; e != nil && len(e.Ports) > 0 {
 			var ports []any
 			for _, p := range e.Ports {
@@ -551,9 +558,9 @@ func stripDigest(image string) string {
 	return image
 }
 
-// containerOptions writes the container options of c and the task's log
-// driver as the compose keys the converter reads them from.
-func containerOptions(out map[string]any, c *swarm.ContainerSpec, log *swarm.Driver) {
+// containerOptions writes the container options of c as the compose keys
+// the converter reads them from.
+func containerOptions(out map[string]any, c *swarm.ContainerSpec) {
 	str := func(key, v string) {
 		if v != "" {
 			out[key] = esc(v)
@@ -624,12 +631,5 @@ func containerOptions(out map[string]any, c *swarm.ContainerSpec, log *swarm.Dri
 	}
 	if len(hosts) > 0 {
 		out["extra_hosts"] = hosts
-	}
-	if log != nil {
-		l := map[string]any{"driver": esc(log.Name)}
-		if len(log.Options) > 0 {
-			l["options"] = escMap(log.Options)
-		}
-		out["logging"] = l
 	}
 }
