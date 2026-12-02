@@ -42,6 +42,7 @@ func TestConvertRefuses(t *testing.T) {
 		{"unknown endpoint mode", "services:\n  a:\n    image: alpine\n    deploy:\n      endpoint_mode: rr\n", "endpoint_mode"},
 		{"unknown failure action", "services:\n  a:\n    image: alpine\n    deploy:\n      update_config:\n        failure_action: retry\n", "update_config.failure_action"},
 		{"rollback that rolls back", "services:\n  a:\n    image: alpine\n    deploy:\n      rollback_config:\n        failure_action: rollback\n", "rollback_config.failure_action"},
+		{"failure ratio above one", "services:\n  a:\n    image: alpine\n    deploy:\n      update_config:\n        max_failure_ratio: 1.5\n", "update_config.max_failure_ratio"},
 		{"too precise cpus", "services:\n  a:\n    image: alpine\n    deploy:\n      resources:\n        limits:\n          cpus: \"0.0000000001\"\n", "too precise"},
 		{"two keys for one network", "services:\n  a:\n    image: alpine\n    networks: [n, m]\nnetworks:\n  n:\n    name: same\n  m:\n    name: same\n    internal: true\n", "both name the network same"},
 		{"generic resource without a spec", "services:\n  a:\n    image: alpine\n    deploy:\n      resources:\n        reservations:\n          generic_resources:\n            - x-note: 1\n", "discrete_resource_spec"},

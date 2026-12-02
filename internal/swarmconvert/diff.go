@@ -38,7 +38,7 @@ func canonical(spec swarm.ServiceSpec, netNames map[string]string) map[string]an
 	t := spec.TaskTemplate
 	if c := t.ContainerSpec; c != nil {
 		cc := *c
-		cc.Image = normalImage(cc.Image)
+		cc.Image = normalImage(cc.Image, strings.Contains(spec.Labels[LabelImage], "@"))
 		if cc.Isolation == "default" {
 			cc.Isolation = ""
 		}
@@ -172,12 +172,17 @@ func modeKind(m swarm.ServiceMode) string {
 }
 
 // normalImage writes image the way the manager names it after pinning:
-// with the default tag and without the digest it adds to a tag. An image
-// given by digest only keeps it.
-func normalImage(image string) string {
+// with the default tag and without the digest it adds to a tag. pinned
+// says the file named a digest itself (the stack image label carries it);
+// that digest stays, so an outside switch to another one shows. An image
+// given by digest only keeps it too.
+func normalImage(image string, pinned bool) string {
 	ref, err := reference.ParseNormalizedNamed(image)
 	if err != nil {
 		return stripDigest(image)
+	}
+	if _, ok := ref.(reference.Digested); ok && pinned {
+		return reference.FamiliarString(ref)
 	}
 	if t, ok := ref.(reference.Tagged); ok {
 		if tagged, err := reference.WithTag(reference.TrimNamed(ref), t.Tag()); err == nil {

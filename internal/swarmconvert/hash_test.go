@@ -88,12 +88,33 @@ func TestNormalImage(t *testing.T) {
 		{"nginx" + digest, "nginx" + digest},
 	}
 	for _, tt := range tests {
-		if got := normalImage(tt.in); got != tt.want {
+		if got := normalImage(tt.in, false); got != tt.want {
 			t.Errorf("normalImage(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
-	if normalImage("nginx") != normalImage("nginx:latest"+digest) {
+	if normalImage("nginx", false) != normalImage("nginx:latest"+digest, false) {
 		t.Error("an image without a tag and its pinned form differ")
+	}
+	if got := normalImage("nginx:1.29"+digest, true); got != "nginx:1.29"+digest {
+		t.Errorf("a digest from the file is dropped: %q", got)
+	}
+}
+
+// A digest the file pins is part of the hash; one the manager adds to a
+// tag is not.
+func TestSpecHashKeepsDigestFromTheFile(t *testing.T) {
+	a, b := "@sha256:"+strings.Repeat("a", 64), "@sha256:"+strings.Repeat("b", 64)
+	spec := func(image, label string) swarm.ServiceSpec {
+		return swarm.ServiceSpec{
+			Annotations:  swarm.Annotations{Name: "web_app", Labels: map[string]string{LabelImage: label}},
+			TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: image}},
+		}
+	}
+	if SpecHash(spec("app:1"+a, "app:1"+a), nil) == SpecHash(spec("app:1"+b, "app:1"+a), nil) {
+		t.Error("another digest than the file pins hashes the same")
+	}
+	if SpecHash(spec("app:1", "app:1"), nil) != SpecHash(spec("app:1"+b, "app:1"), nil) {
+		t.Error("the digest the manager pins counts")
 	}
 }
 
@@ -144,7 +165,7 @@ func storedNetworkNames(t *testing.T, sent, stored swarm.ServiceSpec) map[string
 func pinImage(spec swarm.ServiceSpec) swarm.ServiceSpec {
 	if c := spec.TaskTemplate.ContainerSpec; c != nil {
 		cc := *c
-		cc.Image = normalImage(cc.Image) + "@sha256:" + strings.Repeat("c", 64)
+		cc.Image = normalImage(cc.Image, false) + "@sha256:" + strings.Repeat("c", 64)
 		spec.TaskTemplate.ContainerSpec = &cc
 	}
 	return spec
