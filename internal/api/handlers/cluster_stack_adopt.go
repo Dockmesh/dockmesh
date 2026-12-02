@@ -368,6 +368,7 @@ func (h *Handlers) SwarmAdopt(w http.ResponseWriter, r *http.Request) {
 			h.recordSwarmDeployed(wctx, stack, clusterID, s.Spec)
 		}
 	}
+	h.forgetSwarmChanges(stack)
 	out.Outcome = swarmOutcomeApplied
 	h.auditDetached(r, audit.ActionStackAdopt, stack, map[string]any{
 		"cluster": clusterID, "manager": manager, "outcome": out.Outcome, "services": len(resp.Services),

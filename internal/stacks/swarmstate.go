@@ -42,9 +42,8 @@ func (s *DeploymentStore) SwarmServiceStates(ctx context.Context, stack, cluster
 	return out, rows.Err()
 }
 
-// SetSwarmReplicas records the replica count Dockmesh scaled a service
-// to.
-func (s *DeploymentStore) SetSwarmReplicas(ctx context.Context, stack, clusterID, service string, replicas *uint64) error {
+// SetSwarmReplicas records the replica count Dockmesh scaled a service to.
+func (s *DeploymentStore) SetSwarmReplicas(ctx context.Context, stack, clusterID, service string, replicas uint64) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO swarm_service_state (stack_name, service, cluster_id, replicas, updated_at)
 		VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
@@ -52,7 +51,7 @@ func (s *DeploymentStore) SetSwarmReplicas(ctx context.Context, stack, clusterID
 			cluster_id = excluded.cluster_id,
 			replicas   = excluded.replicas,
 			updated_at = CURRENT_TIMESTAMP`,
-		stack, service, clusterID, nullCount(replicas))
+		stack, service, clusterID, int64(replicas))
 	return err
 }
 

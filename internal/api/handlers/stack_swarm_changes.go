@@ -154,22 +154,18 @@ func (h *Handlers) readSwarmChanges(ctx context.Context, clusterID, stack string
 		}
 		label := s.Spec.Labels[agents.LabelSpecHash]
 		st, recorded := states[s.Spec.Name]
+		c := swarmChangedService{
+			Name: s.Spec.Name, Service: strings.TrimPrefix(s.Spec.Name, stack+"_"), ID: s.ID, live: s,
+			Changes: []swarmconvert.Change{},
+		}
 		if label == "" {
-			// A service Dockmesh deployed that lost its label was replaced
-			// by `docker stack deploy` or relabelled; deploys refuse it.
 			if recorded {
-				out.Services = append(out.Services, swarmChangedService{
-					Name: s.Spec.Name, Service: strings.TrimPrefix(s.Spec.Name, stack+"_"), ID: s.ID, live: s,
-					SpecChanged: true, Unmarked: true, Changes: []swarmconvert.Change{{Field: "unmarked"}},
-				})
+				c.SpecChanged, c.Unmarked, c.Changes = true, true, []swarmconvert.Change{{Field: "unmarked"}}
+				out.Services = append(out.Services, c)
 			}
 			continue
 		}
-		c := swarmChangedService{
-			Name: s.Spec.Name, Service: strings.TrimPrefix(s.Spec.Name, stack+"_"), ID: s.ID,
-			live: s, liveHash: swarmconvert.SpecHash(s.Spec, out.netNames), setReplicas: st.Replicas,
-			Changes: []swarmconvert.Change{},
-		}
+		c.liveHash, c.setReplicas = swarmconvert.SpecHash(s.Spec, out.netNames), st.Replicas
 		c.SpecChanged = c.liveHash != label && c.liveHash != st.KeptHash
 		live := c.liveReplicas()
 		c.ReplicasChanged = live != nil && st.Replicas != nil && *live != *st.Replicas && !rolledBack(s)
@@ -266,13 +262,13 @@ func (h *Handlers) SwarmChanges(w http.ResponseWriter, r *http.Request) {
 			if snap, err := h.Stacks.Snapshot(name); err == nil {
 				want = h.fileSpecs(ctx, name, snap)
 			}
-			ch, err := h.readSwarmChanges(ctx, d.TargetID, name, want)
+			fresh, err := h.readSwarmChanges(ctx, d.TargetID, name, want)
 			if err != nil {
 				slog.Info("swarm changes", "stack", name, "err", err)
-				ch.Services, ch.FileChanged, ch.Unknown = []swarmChangedService{}, false, errChangesUnknown.Error()
+				fresh.Services, fresh.FileChanged, fresh.Unknown = []swarmChangedService{}, false, errChangesUnknown.Error()
 			}
-			h.swarmChangesCache.Store(key, cachedChanges{at: time.Now(), changes: ch})
-			return ch, nil
+			h.swarmChangesCache.Store(key, cachedChanges{at: time.Now(), changes: fresh})
+			return fresh, nil
 		})
 		ch = v.(*swarmChanges)
 	}
@@ -342,5 +338,4 @@ func (h *Handlers) recordSwarmDeployed(ctx context.Context, stack, clusterID str
 	if err := h.Deployments.SetSwarmDeployed(ctx, stack, clusterID, spec.Name, n); err != nil {
 		slog.Warn("record swarm service", "stack", stack, "service", spec.Name, "err", err)
 	}
-	h.forgetSwarmChanges(stack)
 }

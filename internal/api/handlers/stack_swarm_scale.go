@@ -189,7 +189,7 @@ func (h *Handlers) scaleOnCluster(w http.ResponseWriter, r *http.Request) bool {
 	result, err := target.Scale(wctx, "", "", req.Replicas)
 	if err == nil || errors.Is(err, host.ErrSwarmWriteUnknown) {
 		n := uint64(req.Replicas)
-		if serr := h.Deployments.SetSwarmReplicas(wctx, name, clusterID, full, &n); serr != nil {
+		if serr := h.Deployments.SetSwarmReplicas(wctx, name, clusterID, full, n); serr != nil {
 			slog.Warn("record swarm replicas", "stack", name, "service", full, "err", serr)
 		}
 		h.forgetSwarmChanges(name)
