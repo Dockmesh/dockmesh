@@ -45,6 +45,7 @@ type fakeSwarm struct {
 	// exportErr fails the export.
 	outside   map[string]func(*swarm.ServiceSpec)
 	exportErr error
+	exports   int
 	// replicas is the running count of services whose deploy set none.
 	replicas map[string]uint64
 }
@@ -97,6 +98,7 @@ func (f *fakeSwarm) SwarmAdopt(context.Context, string, agents.SwarmAdoptReq) (a
 func (f *fakeSwarm) SwarmExport(_ context.Context, _ string, req agents.SwarmExportReq) (agents.SwarmExportResp, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.exports++
 	if f.exportErr != nil {
 		return agents.SwarmExportResp{}, f.exportErr
 	}

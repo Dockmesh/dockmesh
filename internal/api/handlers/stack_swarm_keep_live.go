@@ -320,7 +320,7 @@ func (h *Handlers) SwarmKeepLive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wctx := context.WithoutCancel(r.Context())
-	defer h.forgetSwarmChanges(clusterID, name)
+	defer h.forgetSwarmChanges(name)
 	if _, _, err := h.Stacks.Save(name, stacks.SaveInput{
 		Compose: b.view.Compose, Env: b.env,
 		ComposeVersion: b.snap.Detail.ComposeVersion, EnvVersion: b.snap.Detail.EnvVersion,

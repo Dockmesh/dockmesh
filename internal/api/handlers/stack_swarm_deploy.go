@@ -520,6 +520,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("set stack deployment", "stack", name, "cluster", id, "err", err)
 	}
 	h.recordDeployedServices(wctx, name, id, b.req, live)
+	h.forgetSwarmChanges(name)
 	if err := h.Stacks.RecordOverride(name, b.env); err != nil {
 		slog.Warn("record deployed environment override", "stack", name, "err", err)
 	}

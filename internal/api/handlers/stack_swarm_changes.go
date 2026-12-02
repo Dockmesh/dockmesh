@@ -260,16 +260,21 @@ func (h *Handlers) SwarmChanges(w http.ResponseWriter, r *http.Request) {
 	key := d.TargetID + "/" + name
 	ch, ok := h.cachedSwarmChanges(key)
 	if !ok {
-		var want map[string]swarm.ServiceSpec
-		if snap, err := h.Stacks.Snapshot(name); err == nil {
-			want = h.fileSpecs(r.Context(), name, snap)
-		}
-		var err error
-		if ch, err = h.readSwarmChanges(r.Context(), d.TargetID, name, want); err != nil {
-			slog.Info("swarm changes", "stack", name, "err", err)
-			ch.Services, ch.FileChanged, ch.Unknown = []swarmChangedService{}, false, errChangesUnknown.Error()
-		}
-		h.swarmChangesCache.Store(key, cachedChanges{at: time.Now(), changes: ch})
+		v, _, _ := h.swarmChangesFlight.Do(key, func() (any, error) {
+			ctx := context.WithoutCancel(r.Context())
+			var want map[string]swarm.ServiceSpec
+			if snap, err := h.Stacks.Snapshot(name); err == nil {
+				want = h.fileSpecs(ctx, name, snap)
+			}
+			ch, err := h.readSwarmChanges(ctx, d.TargetID, name, want)
+			if err != nil {
+				slog.Info("swarm changes", "stack", name, "err", err)
+				ch.Services, ch.FileChanged, ch.Unknown = []swarmChangedService{}, false, errChangesUnknown.Error()
+			}
+			h.swarmChangesCache.Store(key, cachedChanges{at: time.Now(), changes: ch})
+			return ch, nil
+		})
+		ch = v.(*swarmChanges)
 	}
 	out := *ch
 	if !h.canReadStackEnv(r, name) {
@@ -297,9 +302,14 @@ func (h *Handlers) cachedSwarmChanges(key string) (*swarmChanges, bool) {
 	return c.changes, time.Since(c.at) < swarmChangesTTL
 }
 
-// forgetSwarmChanges drops the cached changes of a stack on a cluster.
-func (h *Handlers) forgetSwarmChanges(clusterID, stack string) {
-	h.swarmChangesCache.Delete(clusterID + "/" + stack)
+// forgetSwarmChanges drops the cached changes of a stack, on any cluster.
+func (h *Handlers) forgetSwarmChanges(stack string) {
+	h.swarmChangesCache.Range(func(k, _ any) bool {
+		if strings.HasSuffix(k.(string), "/"+stack) {
+			h.swarmChangesCache.Delete(k)
+		}
+		return true
+	})
 }
 
 // withoutValues leaves only the field names and replica counts: the other
@@ -329,8 +339,8 @@ func (h *Handlers) recordSwarmDeployed(ctx context.Context, stack, clusterID str
 			return
 		}
 	}
-	h.forgetSwarmChanges(clusterID, stack)
 	if err := h.Deployments.SetSwarmDeployed(ctx, stack, clusterID, spec.Name, n); err != nil {
 		slog.Warn("record swarm service", "stack", stack, "service", spec.Name, "err", err)
 	}
+	h.forgetSwarmChanges(stack)
 }

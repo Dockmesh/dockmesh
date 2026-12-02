@@ -261,3 +261,27 @@ func TestSwarmKeepLive(t *testing.T) {
 		t.Fatalf("nothing left to keep: %d %s", rr.Code, rr.Body)
 	}
 }
+
+// Reads of the changes are reused for a while; a write by Dockmesh drops
+// them, an outside change shows once they expire.
+func TestSwarmChangesCache(t *testing.T) {
+	e, f := newChangesEnv(t)
+	e.h.swarmChangesUncached = false
+	count := func() int {
+		f.fakeSwarm.mu.Lock()
+		defer f.fakeSwarm.mu.Unlock()
+		return f.fakeSwarm.exports
+	}
+	e.changes(t, "root")
+	n := count()
+	f.scaleOutside("web_web", 4)
+	if _, ch, _ := e.changes(t, "root"); count() != n || len(ch.Services) != 0 {
+		t.Fatalf("second read exported again (%d → %d) or was fresh: %+v", n, count(), ch.Services)
+	}
+	if code, body := e.scale("root", "web", "db", scaleRequest{Replicas: 2}); code != http.StatusOK {
+		t.Fatalf("scale %d: %s", code, body)
+	}
+	if _, ch, body := e.changes(t, "root"); count() == n || len(ch.Services) != 1 {
+		t.Fatalf("read after a Dockmesh write was not fresh: %s", body)
+	}
+}
