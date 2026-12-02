@@ -6,7 +6,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/distribution/reference"
 	"github.com/moby/moby/api/types/swarm"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
@@ -17,24 +19,33 @@ import (
 // netNames maps network ids to names, as the converter names networks.
 // What every deploy sets anew (the image digest, the platforms, the spec
 // hash, the force-update counter, the ids of secrets and configs) and
-// what the daemon fills in with its defaults are left out.
+// what the daemon fills in with its defaults don't count.
 func Diff(running, deploy swarm.ServiceSpec, netNames map[string]string) []string {
-	a, b := diffForm(running, netNames), diffForm(deploy, netNames)
 	var out []string
-	walkDiff("", a, b, &out)
+	walkDiff("", canonical(running, netNames), canonical(deploy, netNames), &out)
 	slices.Sort(out)
 	return out
 }
 
-func diffForm(spec swarm.ServiceSpec, netNames map[string]string) any {
+// canonical is spec in a form that is the same before a deploy writes it
+// and after the daemon stored it: what the manager sets anew is left out,
+// the defaults the daemon fills in are filled in, network ids are named
+// and zero values are dropped. The kind of service mode stays even when it
+// has no settings.
+func canonical(spec swarm.ServiceSpec, netNames map[string]string) map[string]any {
 	spec.Labels = maps.Clone(spec.Labels)
 	delete(spec.Labels, agents.LabelSpecHash)
 	t := spec.TaskTemplate
 	if c := t.ContainerSpec; c != nil {
 		cc := *c
-		cc.Image = stripDigest(cc.Image)
+		cc.Image = normalImage(cc.Image, strings.Contains(spec.Labels[LabelImage], "@"))
 		if cc.Isolation == "default" {
 			cc.Isolation = ""
+		}
+		cc.Env = effectiveEnv(cc.Env)
+		if cc.StopGracePeriod == nil {
+			d := 10 * time.Second
+			cc.StopGracePeriod = &d
 		}
 		cc.Secrets = slices.Clone(cc.Secrets)
 		for i, r := range cc.Secrets {
@@ -62,6 +73,18 @@ func diffForm(spec swarm.ServiceSpec, netNames map[string]string) any {
 		pp.Platforms = nil
 		t.Placement = &pp
 	}
+	rp := swarm.RestartPolicy{}
+	if t.RestartPolicy != nil {
+		rp = *t.RestartPolicy
+	}
+	if rp.Condition == "" {
+		rp.Condition = swarm.RestartPolicyConditionAny
+	}
+	if rp.Delay == nil {
+		d := 5 * time.Second
+		rp.Delay = &d
+	}
+	t.RestartPolicy = &rp
 	t.ForceUpdate = 0
 	t.Networks = slices.Clone(t.Networks)
 	for i, n := range t.Networks {
@@ -71,6 +94,12 @@ func diffForm(spec swarm.ServiceSpec, netNames map[string]string) any {
 	}
 	slices.SortFunc(t.Networks, func(x, y swarm.NetworkAttachmentConfig) int { return strings.Compare(x.Target, y.Target) })
 	spec.TaskTemplate = t
+	spec.UpdateConfig = updateDefaults(spec.UpdateConfig)
+	spec.RollbackConfig = updateDefaults(spec.RollbackConfig)
+	if r := spec.Mode.Replicated; r != nil && r.Replicas == nil {
+		one := uint64(1)
+		spec.Mode.Replicated = &swarm.ReplicatedService{Replicas: &one}
+	}
 	if e := spec.EndpointSpec; e != nil {
 		ee := *e
 		if ee.Mode == swarm.ResolutionModeVIP {
@@ -92,7 +121,93 @@ func diffForm(spec swarm.ServiceSpec, netNames map[string]string) any {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		panic("swarmconvert: unmarshal service spec: " + err.Error())
 	}
-	return pruneZero(v)
+	out, _ := pruneZero(v).(map[string]any)
+	if out == nil {
+		out = map[string]any{}
+	}
+	if kind := modeKind(spec.Mode); kind != "" {
+		mode, _ := out["Mode"].(map[string]any)
+		if mode == nil {
+			mode = map[string]any{}
+			out["Mode"] = mode
+		}
+		if mode[kind] == nil {
+			mode[kind] = map[string]any{}
+		}
+	}
+	return out
+}
+
+// effectiveEnv is env as a container gets it: for a variable listed twice
+// the last entry wins, and the order doesn't matter.
+func effectiveEnv(env []string) []string {
+	if len(env) == 0 {
+		return env
+	}
+	last := map[string]string{}
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		last[k] = kv
+	}
+	return slices.Sorted(maps.Values(last))
+}
+
+// updateDefaults fills in what the daemon sets in an update or rollback
+// config it gets without them.
+func updateDefaults(u *swarm.UpdateConfig) *swarm.UpdateConfig {
+	c := swarm.UpdateConfig{Parallelism: 1}
+	if u != nil {
+		c = *u
+	}
+	if c.FailureAction == "" {
+		c.FailureAction = swarm.UpdateFailureActionPause
+	}
+	if c.Monitor == 0 {
+		c.Monitor = 5 * time.Second
+	}
+	if c.Order == "" {
+		c.Order = swarm.UpdateOrderStopFirst
+	}
+	return &c
+}
+
+// modeKind is the JSON name of the mode spec runs in.
+func modeKind(m swarm.ServiceMode) string {
+	switch {
+	case m.Replicated != nil:
+		return "Replicated"
+	case m.Global != nil:
+		return "Global"
+	case m.ReplicatedJob != nil:
+		return "ReplicatedJob"
+	case m.GlobalJob != nil:
+		return "GlobalJob"
+	}
+	return ""
+}
+
+// normalImage writes image the way the manager names it after pinning:
+// with the default tag and without the digest it adds to a tag. pinned
+// says the file named a digest itself (the stack image label carries it);
+// that digest stays, so an outside switch to another one shows. An image
+// given by digest only keeps it too.
+func normalImage(image string, pinned bool) string {
+	ref, err := reference.ParseNormalizedNamed(image)
+	if err != nil {
+		return stripDigest(image)
+	}
+	if _, ok := ref.(reference.Digested); ok && pinned {
+		return reference.FamiliarString(ref)
+	}
+	if t, ok := ref.(reference.Tagged); ok {
+		if tagged, err := reference.WithTag(reference.TrimNamed(ref), t.Tag()); err == nil {
+			return reference.FamiliarString(tagged)
+		}
+	}
+	if _, ok := ref.(reference.Digested); ok {
+		return reference.FamiliarString(ref)
+	}
+	return reference.FamiliarString(reference.TagNameOnly(ref))
 }
 
 // pruneZero drops null, zero and empty values, so a field the daemon
