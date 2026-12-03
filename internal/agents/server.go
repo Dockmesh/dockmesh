@@ -119,21 +119,6 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer ag.closeAllStreams()
 	defer ag.shutdown()
 
-	if err := h.svc.recordCert(r.Context(), agent.ID, fp, peer.NotAfter); err != nil {
-		slog.Warn("agent cert record", "agent", agent.Name, "err", err)
-	}
-	if hello.MirroredEnv {
-		h.svc.raiseEnvMirrorNotice(r.Context(), agent.ID, agent.Name)
-	}
-	if hello.UpdateResult != nil && hello.HelloLayout() == LayoutManaged {
-		h.svc.updateResultNotice(r.Context(), agent.ID, agent.Name, hello.Version, *hello.UpdateResult)
-	} else if agentIsUpToDate(ag) {
-		h.svc.updateResultNotice(r.Context(), agent.ID, agent.Name, hello.Version, AgentUpdateResult{Status: "updated"})
-	}
-	if agentIsUpToDate(ag) {
-		h.svc.resolveManagerNotices(r.Context(), agent.ID)
-	}
-
 	slog.Info("agent connected", "id", agent.ID, "name", agent.Name, "host", hello.Hostname,
 		"version", hello.Version, "protocol", hello.ProtocolVersion, "layout", hello.HelloLayout())
 
@@ -152,6 +137,9 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	go h.pump(ag, conn)
+	// Not before the welcome: the agent waits 15 s for it, and these writes
+	// wait for the database's write lock.
+	go h.svc.helloNotices(context.WithoutCancel(r.Context()), ag, hello)
 	h.svc.runConnectHooks(context.WithoutCancel(r.Context()), agent.ID)
 	if p, err := h.svc.setupFromHello(r.Context(), agent.ID, hello); err != nil {
 		slog.Warn("agent setup state", "agent", agent.Name, "err", err)
@@ -208,6 +196,21 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			go h.svc.handleMetrics(ctx, ag, in, f)
 		}
+	}
+}
+
+// helloNotices raises and resolves the notices that depend on hello.
+func (s *Service) helloNotices(ctx context.Context, ag *ConnectedAgent, hello HelloPayload) {
+	if hello.MirroredEnv {
+		s.raiseEnvMirrorNotice(ctx, ag.ID, ag.Name)
+	}
+	if hello.UpdateResult != nil && hello.HelloLayout() == LayoutManaged {
+		s.updateResultNotice(ctx, ag.ID, ag.Name, hello.Version, *hello.UpdateResult)
+	} else if agentIsUpToDate(ag) {
+		s.updateResultNotice(ctx, ag.ID, ag.Name, hello.Version, AgentUpdateResult{Status: "updated"})
+	}
+	if agentIsUpToDate(ag) {
+		s.resolveManagerNotices(ctx, ag.ID)
 	}
 }
 

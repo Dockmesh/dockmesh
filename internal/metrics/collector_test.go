@@ -174,3 +174,63 @@ func TestStoreAgentBatch(t *testing.T) {
 		t.Errorf("agent samples leaked into local: %+v", local)
 	}
 }
+
+// The rollup works in spans; a bucket must never be split between two.
+func TestRollupAcrossSpans(t *testing.T) {
+	c := newTestCollector(t)
+	ctx := context.Background()
+	start := time.Now().Add(-5*time.Hour).Unix() / 3600 * 3600
+	for i := range int64(240) {
+		if err := c.InsertHost(ctx, LocalHostID, start+i*30, system.Metrics{CPUPercent: float64(i % 2 * 10)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.downsample(ctx)
+	got, err := c.QueryHost(ctx, Query{Resolution: "1m", From: time.Unix(start, 0), To: time.Unix(start+7200, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 120 {
+		t.Fatalf("%d buckets, want 120", len(got))
+	}
+	for _, s := range got {
+		if s.CPUPercent != 5 {
+			t.Fatalf("bucket %d: cpu %v, want 5", s.TS, s.CPUPercent)
+		}
+	}
+}
+
+// A rollup over a long history must not hold up the shutdown.
+func TestStopEndsRollup(t *testing.T) {
+	c := newTestCollector(t)
+	ctx := context.Background()
+	if _, err := c.db.Exec(`INSERT INTO host_metrics_1m
+		(host_id, ts, cpu_percent, cpu_cores, mem_used, mem_total, disk_used, disk_total)
+		VALUES ('local', ?, 1, 1, 1, 1, 1, 1)`, time.Now().Add(-29*24*time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	c.Start(ctx)
+	time.Sleep(300 * time.Millisecond)
+	start := time.Now()
+	c.Stop()
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("Stop took %s", d)
+	}
+}
+
+func TestRollupSkipsEmptySpans(t *testing.T) {
+	c := newTestCollector(t)
+	ctx := context.Background()
+	for _, ts := range []int64{60, time.Now().Add(-2 * time.Hour).Unix()} {
+		if err := c.InsertHost(ctx, LocalHostID, ts, system.Metrics{CPUPercent: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	c.rollup(ctx, seriesTables[1], "_raw", "_1m", 60, 900, time.Now().Unix()-3600)
+	var n int
+	if err := c.db.QueryRow(`SELECT COUNT(*) FROM host_metrics_1m`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("%d buckets, %v, want 2", n, err)
+	}
+}

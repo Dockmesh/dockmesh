@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/ratelimit"
 )
 
@@ -154,14 +155,24 @@ func (s *Service) acquireAccount(ctx context.Context, userID, key string) (attem
 	}
 	now := time.Now().Unix()
 	window := int64(AccountLimitWindow / time.Second)
-	err := s.db.QueryRowContext(ctx,
-		`UPDATE users SET
-		   login_limit_count = CASE WHEN ? - login_limit_since >= ? THEN 1 ELSE login_limit_count + 1 END,
-		   login_limit_since = CASE WHEN ? - login_limit_since >= ? THEN ? ELSE login_limit_since END
-		 WHERE id = ? AND login_limit_until <= ?
-		   AND (? - login_limit_since >= ? OR login_limit_count < ?)
-		 RETURNING login_limit_since`,
-		now, window, now, window, now, userID, now, now, window, AccountLimitMax).Scan(&a.since)
+	// Nobody is signed in yet, so only a few callers may wait for long.
+	wait := time.Duration(0)
+	select {
+	case s.busyWaiters <- struct{}{}:
+		defer func() { <-s.busyWaiters }()
+		wait = busyRetry
+	default:
+	}
+	err := db.RetryBusy(ctx, wait, func() error {
+		return s.db.QueryRowContext(ctx,
+			`UPDATE users SET
+			   login_limit_count = CASE WHEN ? - login_limit_since >= ? THEN 1 ELSE login_limit_count + 1 END,
+			   login_limit_since = CASE WHEN ? - login_limit_since >= ? THEN ? ELSE login_limit_since END
+			 WHERE id = ? AND login_limit_until <= ?
+			   AND (? - login_limit_since >= ? OR login_limit_count < ?)
+			 RETURNING login_limit_since`,
+			now, window, now, window, now, userID, now, now, window, AccountLimitMax).Scan(&a.since)
+	})
 	if err == nil {
 		return a, true, time.Time{}, nil
 	}
@@ -189,9 +200,12 @@ func (s *Service) refundAccount(ctx context.Context, a attempt) {
 		s.unknownLimit.Refund(a.ticket)
 		return
 	}
-	_, _ = s.db.ExecContext(ctx,
-		`UPDATE users SET login_limit_count = login_limit_count - 1
-		  WHERE id = ? AND login_limit_count > 0 AND login_limit_since = ?`, a.userID, a.since)
+	_ = db.RetryBusy(ctx, busyRetry, func() error {
+		_, err := s.db.ExecContext(ctx,
+			`UPDATE users SET login_limit_count = login_limit_count - 1
+			  WHERE id = ? AND login_limit_count > 0 AND login_limit_since = ?`, a.userID, a.since)
+		return err
+	})
 }
 
 // settleAccount records that an acquired attempt failed and returns the

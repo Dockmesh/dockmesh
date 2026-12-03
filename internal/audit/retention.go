@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/layout"
 )
 
@@ -287,8 +288,8 @@ func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
 		`SELECT id FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1`,
 		ActionChainBridge).Scan(&res.BridgeRowID)
 
-	if _, err := r.db.ExecContext(ctx,
-		`DELETE FROM audit_log WHERE ts < ? AND action != ?`,
+	// The bridge row already counts these rows as pruned.
+	if err := db.DeleteBatched(context.WithoutCancel(ctx), r.db, "audit_log", "ts < ? AND action != ? ORDER BY id",
 		cutoff, ActionChainBridge); err != nil {
 		return nil, fmt.Errorf("prune: %w", err)
 	}

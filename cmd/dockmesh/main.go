@@ -1424,7 +1424,7 @@ func main() {
 	// Every request gets a server-side span named after method and path;
 	// HidePathSecrets keeps invite tokens out of the span. When OTel is
 	// disabled (Endpoint empty) the global tracer is a no-op.
-	tracedRouter := middleware.HidePathSecrets(router, func(next http.Handler) http.Handler {
+	tracedRouter := middleware.HidePathSecrets(middleware.DurableWrites(database, router), func(next http.Handler) http.Handler {
 		return otelhttp.NewHandler(next, "dockmesh.http",
 			otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
 				return r.Method + " " + r.URL.Path

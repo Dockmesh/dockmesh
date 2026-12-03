@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/system"
 )
@@ -207,6 +208,16 @@ func (c *Collector) StoreAgentBatch(ctx context.Context, agentID string, b agent
 
 func (c *Collector) downsampleLoop(ctx context.Context) {
 	defer c.wg.Done()
+	// Stop waits for this loop, so it has to end a rollup in progress.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-c.stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	// Run once on start to catch up if the server was down.
 	c.downsample(ctx)
 	ticker := time.NewTicker(time.Hour)
@@ -260,27 +271,52 @@ func (c *Collector) downsample(ctx context.Context) {
 		age    time.Duration
 	}{{"_raw", c.retention.Raw}, {"_1m", c.retention.OneMin}, {"_1h", c.retention.OneHr}}
 	for _, t := range seriesTables {
-		c.rollup(ctx, t, "_raw", "_1m", 60, now-3600)
-		c.rollup(ctx, t, "_1m", "_1h", 3600, now-7*86400)
+		c.rollup(ctx, t, "_raw", "_1m", 60, 900, now-3600)
+		c.rollup(ctx, t, "_1m", "_1h", 3600, 4*3600, now-7*86400)
 		for _, k := range keep {
-			if _, err := c.db.ExecContext(ctx,
-				`DELETE FROM `+t.prefix+k.suffix+` WHERE ts < ?`, now-int64(k.age.Seconds())); err != nil { //nolint:gosec // table names come from seriesTables
+			if ctx.Err() != nil {
+				return
+			}
+			if err := db.DeleteBatched(ctx, c.db, t.prefix+k.suffix, "ts < ?", now-int64(k.age.Seconds())); err != nil {
 				slog.Warn("metrics prune", "table", t.prefix+k.suffix, "err", err)
 			}
 		}
 	}
 }
 
-func (c *Collector) rollup(ctx context.Context, t series, from, to string, bucket, before int64) {
+// rollup aggregates the samples before the given time into buckets, one
+// span of seconds per transaction. span is a multiple of bucket, so no
+// bucket is split between two transactions.
+func (c *Collector) rollup(ctx context.Context, t series, from, to string, bucket, span, before int64) {
 	//nolint:gosec // table and column names come from seriesTables
 	q := fmt.Sprintf(`
 		INSERT OR REPLACE INTO %[2]s (%[3]s, ts, %[4]s)
 		SELECT %[3]s, (ts / %[6]d) * %[6]d AS bucket, %[5]s
 		  FROM %[1]s
-		 WHERE ts < ?
+		 WHERE ts >= ? AND ts < ?
 		 GROUP BY %[3]s, bucket`, t.prefix+from, t.prefix+to, t.keys, t.cols, t.aggs, bucket)
-	if _, err := c.db.ExecContext(ctx, q, before); err != nil {
-		slog.Warn("metrics downsample", "from", t.prefix+from, "to", t.prefix+to, "err", err)
+	//nolint:gosec // table names come from seriesTables
+	next := `SELECT MIN(ts) FROM ` + t.prefix + from + ` WHERE ts >= ? AND ts < ?`
+	for lo := int64(0); ; lo += span {
+		// Jump over empty spans: a wrong clock can leave a sample decades back.
+		var first sql.NullInt64
+		err := c.db.QueryRowContext(ctx, next, lo, before).Scan(&first)
+		if err == nil {
+			if !first.Valid {
+				return
+			}
+			lo = first.Int64 / span * span
+			_, err = c.db.ExecContext(ctx, q, lo, min(lo+span, before))
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("metrics downsample", "from", t.prefix+from, "to", t.prefix+to, "err", err)
+			}
+			return
+		}
+		if db.Yield(ctx) != nil {
+			return
+		}
 	}
 }
 

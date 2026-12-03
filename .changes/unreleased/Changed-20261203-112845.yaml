@@ -1,0 +1,3 @@
+kind: Changed
+body: Database writes no longer each wait for the disk, so a slow disk does not stall the server. Changes made through the UI or API are still on disk before they are confirmed; after a power cut the latest background records (metrics, host status, new sign-ins) can be missing
+time: 2026-12-03T11:28:45.213188937Z

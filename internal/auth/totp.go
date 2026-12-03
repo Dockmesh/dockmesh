@@ -13,9 +13,11 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 )
@@ -187,7 +189,7 @@ func (s *Service) verifyMFACode(ctx context.Context, userID, code string) (bool,
 		if step, ok := matchTOTPStep(code, secret.String, time.Now()); ok {
 			// Conditional on the stored step: a code (or an older one) that
 			// was already accepted is refused, also when two requests race.
-			res, err := s.db.ExecContext(ctx,
+			res, err := s.execBusy(ctx,
 				`UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?`, step, userID, step)
 			if err != nil {
 				return false, err
@@ -207,11 +209,14 @@ func (s *Service) verifyMFACode(ctx context.Context, userID, code string) (bool,
 					newJSON, _ := json.Marshal(remaining)
 					// Conditional on the old list: two requests racing with
 					// the same code can't both redeem it.
-					res, err := s.db.ExecContext(ctx,
+					res, err := s.execBusy(ctx,
 						`UPDATE users SET totp_recovery = ? WHERE id = ? AND totp_recovery = ?`,
 						string(newJSON), userID, recovery.String)
 					if err != nil {
 						return false, err
+					}
+					if err := db.Sync(ctx, s.db); err != nil {
+						slog.Warn("sync database log", "err", err)
 					}
 					n, _ := res.RowsAffected()
 					return n == 1, nil
@@ -220,6 +225,15 @@ func (s *Service) verifyMFACode(ctx context.Context, userID, code string) (bool,
 		}
 	}
 	return false, nil
+}
+
+// execBusy is ExecContext that waits out a long writer.
+func (s *Service) execBusy(ctx context.Context, q string, args ...any) (res sql.Result, err error) {
+	err = db.RetryBusy(ctx, busyRetry, func() (err error) {
+		res, err = s.db.ExecContext(ctx, q, args...)
+		return err
+	})
+	return res, err
 }
 
 // matchTOTPStep returns the 30-second time step a six-digit code belongs

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -86,6 +87,7 @@ func (h *Handlers) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		slog.Error("auth: login", "err", err)
 		writeError(w, http.StatusInternalServerError, "login failed")
 		return
 	}
@@ -230,6 +232,7 @@ func (h *Handlers) Refresh(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid token")
 		return
 	case err != nil:
+		slog.Error("auth: refresh", "err", err)
 		writeError(w, http.StatusInternalServerError, "refresh failed")
 		return
 	}
@@ -240,7 +243,9 @@ func (h *Handlers) Logout(w http.ResponseWriter, r *http.Request) {
 	var req refreshRequest
 	_ = decodeJSON(r, &req)
 	if req.RefreshToken != "" {
-		_ = h.Auth.Logout(r.Context(), req.RefreshToken)
+		if err := h.Auth.Logout(r.Context(), req.RefreshToken); err != nil {
+			slog.Error("auth: logout", "err", err)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/dockmesh/dockmesh/internal/db"
 )
 
 // Limits of one FrameAgentMetrics batch. An agent flushes every minute,
@@ -266,20 +268,11 @@ func (s *Service) deleteHistory(ctx context.Context, id string) {
 		defer s.historyDeletes.Done()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), metricsDeleteMax)
 		defer cancel()
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			slog.Warn("agent delete: metrics history", "err", err)
-			return
-		}
-		defer func() { _ = tx.Rollback() }()
 		for _, t := range metricsTables {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE host_id = ?`, id); err != nil { //nolint:gosec // t is from metricsTables
+			if err := db.DeleteBatched(ctx, s.db, t, "host_id = ?", id); err != nil {
 				slog.Warn("agent delete: metrics history", "table", t, "err", err)
 				return
 			}
-		}
-		if err := tx.Commit(); err != nil {
-			slog.Warn("agent delete: metrics history", "err", err)
 		}
 	}()
 }
