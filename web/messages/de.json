@@ -3191,6 +3191,7 @@
   "login_password": "Passwort",
   "login_recovery_code": "Wiederherstellungscode",
   "login_recovery_invalid": "Dieser Wiederherstellungscode ist ungültig oder wurde bereits verwendet.",
+  "login_saml_busy": "Zu viele Anmeldungen gleichzeitig. Gleich noch einmal versuchen.",
   "login_saml_idp_refused": "Der Identitätsanbieter hat die Anmeldung abgelehnt. Den Admin bitten, das Protokoll des Identitätsanbieters zu prüfen.",
   "login_saml_incomplete": "In der Antwort des Identitätsanbieters fehlen Angaben, die Dockmesh braucht. Den Admin bitten, das Audit-Log zu prüfen.",
   "login_saml_invalid": "Die Antwort des Identitätsanbieters konnte nicht überprüft werden. Den Admin bitten, das Audit-Log zu prüfen.",

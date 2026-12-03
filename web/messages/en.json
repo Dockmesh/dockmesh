@@ -3191,6 +3191,7 @@
   "login_password": "Password",
   "login_recovery_code": "Recovery code",
   "login_recovery_invalid": "That recovery code is not valid or was already used.",
+  "login_saml_busy": "Too many sign-ins at once. Try again in a moment.",
   "login_saml_idp_refused": "The identity provider refused the sign-in. Ask your admin to check its log.",
   "login_saml_incomplete": "The identity provider's response is missing information Dockmesh requires. Ask your admin to check the audit log.",
   "login_saml_invalid": "The identity provider's response could not be verified. Ask your admin to check the audit log.",

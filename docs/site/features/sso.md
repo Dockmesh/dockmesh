@@ -60,6 +60,7 @@ When a response is refused, the sign-in page says why in general terms. The exac
 | The response could not be verified | the IdP's signing certificate, the encryption certificate, the artifact resolution URL; with encrypted assertions also everything above |
 | The identity provider refused the sign-in | the IdP's own log |
 | This sign-in was already used or has expired | nothing; sign in again |
+| Too many sign-ins at once | nothing; try again. Dockmesh checks two responses at a time |
 
 The IdP answers with a cross-site POST. With an IdP on another domain, Dockmesh has to be reached over HTTPS: the state cookie then goes out with `SameSite=None; Secure`. Over plain HTTP only an IdP on the same site works, and the dialog shows a warning.
 

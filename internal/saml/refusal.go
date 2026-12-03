@@ -13,6 +13,7 @@ const (
 	RefusedSettings   = "saml_settings"
 	RefusedByIdP      = "saml_idp_refused"
 	RefusedUsed       = "saml_used"
+	RefusedBusy       = "saml_busy"
 	RefusedInvalid    = "saml_invalid"
 )
 
@@ -22,6 +23,8 @@ const (
 func RefusalCode(err error) string {
 	var status crewjam.ErrBadStatus
 	switch {
+	case errors.Is(err, ErrBusy):
+		return RefusedBusy
 	case errors.Is(err, ErrRequestUsed):
 		return RefusedUsed
 	case !errors.Is(err, ErrInvalidAssertion) && !errors.Is(err, ErrLoginFailed):

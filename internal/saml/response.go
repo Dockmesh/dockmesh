@@ -66,6 +66,8 @@ func parseResponse(sp *crewjam.ServiceProvider, r *http.Request, requestIDs []st
 		select {
 		case parseSlots <- struct{}{}:
 			defer func() { <-parseSlots }()
+		case <-time.After(parseWait):
+			return nil, ErrBusy
 		case <-r.Context().Done():
 			return nil, r.Context().Err()
 		}
@@ -176,6 +178,8 @@ func checkTokens(raw []byte) error {
 // parseSlots keeps posted responses, which anyone can send, from taking every
 // core.
 var parseSlots = make(chan struct{}, 2)
+
+const parseWait = 10 * time.Second
 
 func parseRecovering(sp *crewjam.ServiceProvider, r *http.Request, requestIDs []string) (a *crewjam.Assertion, err error) {
 	defer func() {

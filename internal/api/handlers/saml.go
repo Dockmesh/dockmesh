@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -118,7 +119,7 @@ func (h *Handlers) SAMLACS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) auditSAMLFailed(r *http.Request, slug string, err error) {
-	if h.Audit == nil {
+	if h.Audit == nil || errors.Is(err, context.Canceled) {
 		return
 	}
 	ip := clientIP(r)

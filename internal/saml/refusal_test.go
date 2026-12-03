@@ -2,6 +2,7 @@ package saml
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -206,5 +207,23 @@ func TestRefusalCode(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDisconnectedClientLeavesTheQueue(t *testing.T) {
+	e := newACSEnv(t)
+	pending, body := e.signIn(t, assertionParts{issuer: true, subject: samlNameID})
+	for range cap(parseSlots) {
+		parseSlots <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for range cap(parseSlots) {
+			<-parseSlots
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := e.postCtx(ctx, pending, body); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want %v", err, context.Canceled)
 	}
 }

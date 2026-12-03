@@ -195,10 +195,14 @@ func (e *acsEnv) signIn(t *testing.T, parts assertionParts) (*Pending, string) {
 }
 
 func (e *acsEnv) post(pending *Pending, body string) (*ACSResult, error) {
+	return e.postCtx(context.Background(), pending, body)
+}
+
+func (e *acsEnv) postCtx(ctx context.Context, pending *Pending, body string) (*ACSResult, error) {
 	form := url.Values{"SAMLResponse": {base64.StdEncoding.EncodeToString([]byte(body))}, "RelayState": {"relay"}}
 	r := httptest.NewRequest(http.MethodPost, testACS, strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	return e.s.HandleACS(context.Background(), pending, r, "test", "127.0.0.1")
+	return e.s.HandleACS(ctx, pending, r.WithContext(ctx), "test", "127.0.0.1")
 }
 
 func TestHandleACSAssertionShapes(t *testing.T) {

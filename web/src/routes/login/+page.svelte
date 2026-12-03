@@ -17,6 +17,7 @@
     ['saml_time', m.login_saml_time],
     ['saml_settings', m.login_saml_settings],
     ['saml_idp_refused', m.login_saml_idp_refused],
+    ['saml_busy', m.login_saml_busy],
     ['saml_used', m.login_saml_used],
     ['saml_invalid', m.login_saml_invalid]
   ]);
