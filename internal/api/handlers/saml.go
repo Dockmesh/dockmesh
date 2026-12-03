@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -99,7 +100,12 @@ func (h *Handlers) SAMLACS(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.SAML.HandleACS(r.Context(), claims.Pending, r, r.UserAgent(), clientIP(r))
 	if err != nil {
-		http.Redirect(w, r, "/login?sso_error="+encodeQuery(err.Error()), http.StatusFound)
+		h.auditSAMLFailed(r, claims.Pending.Slug, err)
+		msg := saml.RefusalCode(err)
+		if msg == "" {
+			msg = err.Error()
+		}
+		ssoErrorRedirect(w, r, msg)
 		return
 	}
 	if res.RekeyedUser != "" {
@@ -110,6 +116,15 @@ func (h *Handlers) SAMLACS(w http.ResponseWriter, r *http.Request) {
 		h.audit(r, "auth.sso_login", res.Login.User.ID, map[string]string{"provider": claims.Pending.Slug, "kind": "saml"})
 	}
 	h.finishSSOLogin(w, r, res.Login)
+}
+
+func (h *Handlers) auditSAMLFailed(r *http.Request, slug string, err error) {
+	if h.Audit == nil || errors.Is(err, context.Canceled) {
+		return
+	}
+	ip := clientIP(r)
+	h.Audit.WriteLoginFailed(r.Context(), audit.LoginFailure{IP: limitKey(ip), Reason: audit.LoginReasonSAML}, slug,
+		map[string]string{"ip": ip, "kind": "saml", "provider": slug, "reason": saml.RefusalReason(err)})
 }
 
 // SAMLMetadata serves the SP-side metadata XML for the given slug.

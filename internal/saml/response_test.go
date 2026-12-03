@@ -70,6 +70,10 @@ type assertionParts struct {
 	subject   string // the Subject children before SubjectConfirmation
 	noSubject bool
 	encrypt   bool // to the SP's certificate
+	noAuthn   bool
+	unsigned  bool
+	audience  string // instead of the SP's
+	attrs     string // signed attributes besides email
 }
 
 func (idp *testIdP) response(t *testing.T, requestID, acs, audience string, spCert *x509.Certificate, parts assertionParts) string {
@@ -87,13 +91,28 @@ func (idp *testIdP) response(t *testing.T, requestID, acs, audience string, spCe
 	if parts.noSubject {
 		subject = ""
 	}
+	authn := `<saml:AuthnStatement AuthnInstant="` + ts(0) + `"><saml:AuthnContext><saml:AuthnContextClassRef>` +
+		`urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>`
+	if parts.noAuthn {
+		authn = ""
+	}
+	if parts.audience != "" {
+		audience = parts.audience
+	}
 	a := `<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a1" Version="2.0" IssueInstant="` + ts(0) + `">` +
 		issuer + subject +
 		`<saml:Conditions NotBefore="` + ts(-time.Minute) + `" NotOnOrAfter="` + ts(5*time.Minute) + `">` +
-		`<saml:AudienceRestriction><saml:Audience>` + audience + `</saml:Audience></saml:AudienceRestriction></saml:Conditions>` +
-		`<saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue>ann@example.com</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>` +
-		`</saml:Assertion>`
+		`<saml:AudienceRestriction><saml:Audience>` + audience + `</saml:Audience></saml:AudienceRestriction></saml:Conditions>` + authn +
+		`<saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue>ann@example.com</saml:AttributeValue></saml:Attribute>` +
+		parts.attrs + `</saml:AttributeStatement></saml:Assertion>`
 	signed := idp.sign(t, a)
+	if parts.unsigned {
+		plain := etree.NewDocument()
+		if err := plain.ReadFromString(a); err != nil {
+			t.Fatal(err)
+		}
+		signed = plain.Root()
+	}
 
 	doc := etree.NewDocument()
 	if err := doc.ReadFromString(`<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"` +
@@ -131,6 +150,61 @@ func (idp *testIdP) response(t *testing.T, requestID, acs, audience string, spCe
 
 const samlNameID = `<saml:NameID Format="urn:oasis:names:tc:SAML:2.0:nameid-format:persistent">persist-ann</saml:NameID>`
 
+const testACS = "https://dm.example.com/api/v1/auth/saml/corp/acs"
+
+// acsEnv is a service with the provider corp, which maps the group
+// dockmesh-admins to admin.
+type acsEnv struct {
+	s   *Service
+	idp *testIdP
+}
+
+func newACSEnv(t *testing.T) *acsEnv {
+	t.Helper()
+	s := optionsService(t)
+	ctx := context.Background()
+	store := rbac.NewStore(s.db)
+	s.auth.SetAccessHooks(func(ctx context.Context) {
+		if err := store.Load(ctx); err != nil {
+			t.Error(err)
+		}
+	}, store.ReplaceIdPAssignments)
+	idp := newTestIdP(t)
+	if _, err := s.CreateProvider(ctx, ProviderInput{
+		Slug: "corp", DisplayName: "Corp", IdPMetadataXML: idp.metadata(t), Enabled: true, GroupsAttribute: "groups",
+		GroupMappings: []GroupMapping{{GroupValue: "dockmesh-admins", RoleName: "admin", Scope: rbac.Scope{Type: "global"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return &acsEnv{s: s, idp: idp}
+}
+
+// signIn starts a sign-in and returns the IdP's answer to it.
+func (e *acsEnv) signIn(t *testing.T, parts assertionParts) (*Pending, string) {
+	t.Helper()
+	ctx := context.Background()
+	_, pending, err := e.s.StartLogin(ctx, "corp", "relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, spCert, err := e.s.ensureSPKey(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pending, e.idp.response(t, pending.RequestID, testACS, "https://dm.example.com/api/v1/auth/saml/corp/metadata", spCert, parts)
+}
+
+func (e *acsEnv) post(pending *Pending, body string) (*ACSResult, error) {
+	return e.postCtx(context.Background(), pending, body)
+}
+
+func (e *acsEnv) postCtx(ctx context.Context, pending *Pending, body string) (*ACSResult, error) {
+	form := url.Values{"SAMLResponse": {base64.StdEncoding.EncodeToString([]byte(body))}, "RelayState": {"relay"}}
+	r := httptest.NewRequest(http.MethodPost, testACS, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return e.s.HandleACS(ctx, pending, r.WithContext(ctx), "test", "127.0.0.1")
+}
+
 func TestHandleACSAssertionShapes(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -152,33 +226,10 @@ func TestHandleACSAssertionShapes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := optionsService(t)
-			ctx := context.Background()
-			store := rbac.NewStore(s.db)
-			s.auth.SetAccessHooks(func(ctx context.Context) {
-				if err := store.Load(ctx); err != nil {
-					t.Error(err)
-				}
-			}, store.ReplaceIdPAssignments)
-			idp := newTestIdP(t)
-			if _, err := s.CreateProvider(ctx, ProviderInput{Slug: "corp", DisplayName: "Corp", IdPMetadataXML: idp.metadata(t), Enabled: true}); err != nil {
-				t.Fatal(err)
-			}
-			_, pending, err := s.StartLogin(ctx, "corp", "relay")
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, spCert, err := s.ensureSPKey(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			const acs = "https://dm.example.com/api/v1/auth/saml/corp/acs"
-			body := idp.response(t, pending.RequestID, acs, "https://dm.example.com/api/v1/auth/saml/corp/metadata", spCert, tt.parts)
-			form := url.Values{"SAMLResponse": {base64.StdEncoding.EncodeToString([]byte(body))}, "RelayState": {"relay"}}
-			r := httptest.NewRequest(http.MethodPost, acs, strings.NewReader(form.Encode()))
-			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-			res, err := s.HandleACS(ctx, pending, r, "test", "127.0.0.1")
+			e := newACSEnv(t)
+			s := e.s
+			pending, body := e.signIn(t, tt.parts)
+			res, err := e.post(pending, body)
 			if tt.wantErr != nil {
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tt.wantErr)
@@ -328,8 +379,9 @@ func TestProcessedResponse(t *testing.T) {
 }
 
 func TestParserPanicsEndInLoginFailed(t *testing.T) {
+	const xmlencNS = "http://www.w3.org/2001/04/xmlenc#"
 	encrypted := `<samlp:Response xmlns:samlp="` + protocolNS + `"><saml:EncryptedAssertion xmlns:saml="` + assertionNS + `">` +
-		`<xenc:EncryptedData xmlns:xenc="` + xmlencNS + `"/></saml:EncryptedAssertion></samlp:Response>`
+		`<xenc:EncryptedData xmlns:xenc="` + xmlencNS + `"/><xenc:EncryptedKey xmlns:xenc="` + xmlencNS + `"/></saml:EncryptedAssertion></samlp:Response>`
 	tests := []struct {
 		name  string
 		parse func() error

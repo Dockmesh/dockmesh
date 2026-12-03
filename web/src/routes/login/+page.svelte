@@ -11,6 +11,17 @@
   // Matches the lifetime of the server's pending-MFA token.
   const MFA_WINDOW_MS = 5 * 60_000;
 
+  // Codes the server sends when it refused the identity provider's response.
+  const SAML_REFUSALS = new Map([
+    ['saml_incomplete', m.login_saml_incomplete],
+    ['saml_time', m.login_saml_time],
+    ['saml_settings', m.login_saml_settings],
+    ['saml_idp_refused', m.login_saml_idp_refused],
+    ['saml_busy', m.login_saml_busy],
+    ['saml_used', m.login_saml_used],
+    ['saml_invalid', m.login_saml_invalid]
+  ]);
+
   let screen = $state<'signin' | 'mfa' | 'sso'>('signin');
   let username = $state('');
   let password = $state('');
@@ -60,7 +71,9 @@
       notice = m.login_notice_expired();
     }
     if (ssoError !== null) {
-      setError(m.login_sso_failed(), ssoError);
+      const refusal = SAML_REFUSALS.get(ssoError);
+      if (refusal) setError(refusal());
+      else setError(m.login_sso_failed(), ssoError);
     }
     if (ssoCode) void exchangeSSOCode(ssoCode);
     void loadProviders();

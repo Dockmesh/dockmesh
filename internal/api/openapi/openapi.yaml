@@ -1581,7 +1581,9 @@ paths:
           description: |
             Redirect to `/login?sso_code=...` (one-time code for `/auth/sso/exchange`), or to
             `/login?sso_error=...` when the sign-in failed (for example no
-            state cookie, a reused response, or no stable subject).
+            state cookie, a reused response, or no stable subject). For a refused response the
+            value is `saml_incomplete`, `saml_time`, `saml_settings`, `saml_idp_refused`,
+            `saml_busy`, `saml_used` or `saml_invalid`; the reason is audited as `auth.login_failed`.
   /auth/saml/{slug}/metadata:
     get:
       operationId: saml.sp_metadata

@@ -260,7 +260,7 @@ func (s *Service) HandleACS(ctx context.Context, pending *Pending, r *http.Reque
 	}
 	r.Body = http.MaxBytesReader(nil, r.Body, maxACSBody)
 	if err := r.ParseForm(); err != nil {
-		return nil, fmt.Errorf("parse acs form: %w", err)
+		return nil, fmt.Errorf("%w: parse acs form: %w", ErrInvalidAssertion, err)
 	}
 	assertion, err := parseResponse(sp, r, []string{pending.RequestID})
 	if err != nil {
