@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,10 +12,27 @@ import (
 
 const (
 	swarmLabelPrefix = "com.docker.stack."
-	// maxSwarmNameWarnings bounds the work on a file whose YAML aliases
-	// repeat the same labels many times.
+	// maxSwarmNameWarnings and the precision of %.100q bound the work and
+	// the answer for a file whose YAML aliases repeat the same content.
 	maxSwarmNameWarnings = 20
 )
+
+// swarmNamesDoc keeps labels as nodes: decoding them would copy an aliased
+// map for every service that uses it.
+type swarmNamesDoc struct {
+	Services map[string]struct {
+		Labels yaml.Node `yaml:"labels"`
+	} `yaml:"services"`
+	Networks map[string]swarmNamesResource `yaml:"networks"`
+	Volumes  map[string]swarmNamesResource `yaml:"volumes"`
+}
+
+type swarmNamesResource struct {
+	External yaml.Node `yaml:"external"`
+	Driver   string    `yaml:"driver"`
+	Name     string    `yaml:"name"`
+	Labels   yaml.Node `yaml:"labels"`
+}
 
 // SwarmNameWarnings names what the compose files of a host stack would
 // put in the way of a Swarm stack: labels that make its containers,
@@ -24,71 +42,83 @@ const (
 // maxSwarmNameWarnings are returned, one per object for its labels.
 func SwarmNameWarnings(stack string, composeFiles []string) []string {
 	var out []string
-	add := func(w string) {
-		if len(out) < maxSwarmNameWarnings && !slices.Contains(out, w) {
+	// add reports whether there is room for more.
+	add := func(format string, args ...any) bool {
+		if w := fmt.Sprintf(format, args...); !slices.Contains(out, w) {
 			out = append(out, w)
 		}
+		return len(out) < maxSwarmNameWarnings
 	}
-	labels := func(kind, name string, raw any) {
-		if len(out) == maxSwarmNameWarnings {
-			return
-		}
-		if k := swarmLabel(raw); k != "" {
-			add(fmt.Sprintf("%s %q: label %q makes it show as part of a Swarm stack", kind, name, k))
-		}
-	}
+	const labelText = "%s %.100q: label %.100q makes it show as part of a Swarm stack"
 	for _, file := range composeFiles {
-		var doc any
-		if yaml.Unmarshal([]byte(file), &doc) != nil {
+		var doc swarmNamesDoc
+		var typeErr *yaml.TypeError
+		// A type error leaves out only the parts it names.
+		if err := yaml.Unmarshal([]byte(file), &doc); err != nil && !errors.As(err, &typeErr) {
 			continue
 		}
-		top := asMap(doc)
-		services := asMap(top["services"])
-		for _, name := range slices.Sorted(maps.Keys(services)) {
-			labels("service", name, asMap(services[name])["labels"])
+		for _, name := range slices.Sorted(maps.Keys(doc.Services)) {
+			if k := swarmLabel(doc.Services[name].Labels); k != "" && !add(labelText, "service", name, k) {
+				return out
+			}
 		}
-		for _, kind := range []string{"network", "volume"} {
-			set := asMap(top[kind+"s"])
-			for _, key := range slices.Sorted(maps.Keys(set)) {
-				r := asMap(set[key])
-				if isExternal(r["external"]) {
-					continue
-				}
-				labels(kind, key, r["labels"])
-				if kind != "network" || r["driver"] != "overlay" {
-					continue
-				}
-				name, ok := r["name"].(string)
-				if !ok || name == "" {
-					name = stack + "_" + key
-				}
-				add(fmt.Sprintf("network %q: the overlay network %q exists in the whole Swarm; a Swarm stack that needs this name can't deploy", key, name))
+		for _, key := range slices.Sorted(maps.Keys(doc.Networks)) {
+			n := doc.Networks[key]
+			if externalNode(n.External) {
+				continue
+			}
+			if k := swarmLabel(n.Labels); k != "" && !add(labelText, "network", key, k) {
+				return out
+			}
+			if n.Driver != "overlay" {
+				continue
+			}
+			name := n.Name
+			if name == "" {
+				name = stack + "_" + key
+			}
+			if !add("network %.100q: the overlay network %.100q exists in the whole Swarm; a Swarm stack that needs this name can't deploy", key, name) {
+				return out
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(doc.Volumes)) {
+			v := doc.Volumes[key]
+			if externalNode(v.External) {
+				continue
+			}
+			if k := swarmLabel(v.Labels); k != "" && !add(labelText, "volume", key, k) {
+				return out
 			}
 		}
 	}
 	return out
 }
 
-// swarmLabel returns the first label of a decoded labels map or list that
-// belongs to Swarm stacks, or "".
-func swarmLabel(raw any) string {
-	first := ""
-	check := func(k string) {
-		if strings.HasPrefix(k, swarmLabelPrefix) && (first == "" || k < first) {
-			first = k
-		}
+func externalNode(n yaml.Node) bool {
+	return n.Kind == yaml.MappingNode || n.Kind == yaml.ScalarNode && n.Value == "true"
+}
+
+// swarmLabel returns the first key of a labels map or list that belongs to
+// Swarm stacks, or "".
+func swarmLabel(n yaml.Node) string {
+	if n.Kind == yaml.AliasNode && n.Alias != nil {
+		n = *n.Alias
 	}
-	if list, ok := raw.([]any); ok {
-		for _, e := range list {
-			if s, ok := e.(string); ok {
-				k, _, _ := strings.Cut(s, "=")
-				check(k)
+	step := 1
+	switch n.Kind {
+	case yaml.MappingNode:
+		step = 2
+	case yaml.SequenceNode:
+	default:
+		return ""
+	}
+	for i := 0; i < len(n.Content); i += step {
+		if k := n.Content[i].Value; strings.HasPrefix(k, swarmLabelPrefix) {
+			if step == 1 {
+				k, _, _ = strings.Cut(k, "=")
 			}
+			return k
 		}
-		return first
 	}
-	for k := range asMap(raw) {
-		check(k)
-	}
-	return first
+	return ""
 }

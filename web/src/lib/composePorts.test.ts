@@ -15,6 +15,7 @@ describe('parseEndpoints', () => {
     ['mixed, then another key', svc('    ports:\n      - target: 80\n        published: 81\n      - "90:90"\n    restart: always\n  db:\n    ports:\n      - 5432\n'), ['web 81 → 80 host', 'web 90 → 90 host', 'db 5432 internal']],
     ['items not indented', svc('    ports:\n    - "80:80"\n    - target: 81\n      published: 82\n    restart: always\n'), ['web 80 → 80 host', 'web 82 → 81 host']],
     ['comments and other top-level keys', `${svc('    ports: # public\n      # old: "1:1"\n      - "80:80" # http\n')}networks:\n  a:\n    ports:\n      - 1\n`, ['web 80 → 80 host']],
+    ['Windows line endings', svc('    ports:\n      - "80:80" # http\n').replaceAll('\n', '\r\n'), ['web 80 → 80 host']],
     ['empty', '', []]
   ];
   for (const [name, yaml, want] of cases) it(name, () => expect(show(yaml)).toEqual(want));

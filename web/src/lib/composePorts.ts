@@ -43,8 +43,8 @@ export function parseEndpoints(yaml: string): Endpoint[] {
     if (fields) out.push(longForm(service, fields));
     fields = null;
   };
-  for (const raw of yaml.split('\n')) {
-    const line = raw.replace(/(^|\s)#.*$/, '').trimEnd();
+  for (const raw of yaml.split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s)#[^]*$/, '').trimEnd();
     if (!line) continue;
     if (/^\S/.test(line)) {
       flush();

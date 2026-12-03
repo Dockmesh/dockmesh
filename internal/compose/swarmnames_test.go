@@ -39,18 +39,31 @@ func TestSwarmNameWarnings(t *testing.T) {
 	}
 }
 
-// Aliases let a small file repeat a large label map for every service.
+// Aliases let a small file repeat large labels or a long name many times.
 func TestSwarmNameWarningsBounded(t *testing.T) {
-	var b strings.Builder
-	b.WriteString("x-l: &l\n")
+	var labels strings.Builder
+	labels.WriteString("x-l: &l\n")
 	for i := range 2000 {
-		fmt.Fprintf(&b, "  com.docker.stack.%d: x\n", i)
+		fmt.Fprintf(&labels, "  com.docker.stack.%d: x\n", i)
 	}
-	b.WriteString("services:\n")
+	labels.WriteString("services:\n")
 	for i := range 90 {
-		fmt.Fprintf(&b, "  s%d:\n    labels: *l\n", i)
+		fmt.Fprintf(&labels, "  s%d:\n    labels: *l\n", i)
 	}
-	if n := len(SwarmNameWarnings("web", []string{b.String()})); n != maxSwarmNameWarnings {
-		t.Errorf("%d warnings", n)
+	var nets strings.Builder
+	fmt.Fprintf(&nets, "x-n: &n {driver: overlay, name: %s}\nnetworks:\n", strings.Repeat("a", 50_000))
+	for i := range 5000 {
+		fmt.Fprintf(&nets, "  n%d: *n\n", i)
+	}
+	for name, file := range map[string]string{"labels": labels.String(), "networks": nets.String()} {
+		got := SwarmNameWarnings("web", []string{file})
+		if len(got) != maxSwarmNameWarnings {
+			t.Errorf("%s: %d warnings", name, len(got))
+		}
+		for _, w := range got {
+			if len(w) > 400 {
+				t.Errorf("%s: a warning has %d bytes", name, len(w))
+			}
+		}
 	}
 }
