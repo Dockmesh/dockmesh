@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -35,6 +36,11 @@ type TOFU struct {
 	Label   string // what the notice names, e.g. "backup job nightly"
 	Link    string
 }
+
+// recordedNoticeFor is how long the notice about a recorded key stays at
+// least, so an admin can compare the fingerprint. The next connection may
+// follow within seconds.
+const recordedNoticeFor = 7 * 24 * time.Hour
 
 func RecordedNoticeKey(id string) string { return "backups.sftp-host-key-recorded:" + id }
 func ChangedNoticeKey(id string) string  { return "backups.sftp-host-key-changed:" + id }
@@ -68,6 +74,9 @@ func (tf TOFU) Handle(ctx context.Context, ev HostKeyEvent) error {
 	var notice error
 	switch ev.Kind {
 	case "recorded":
+		// Raise leaves an open notice as it is, with the previous key's
+		// fingerprint.
+		tf.resolveRecorded(ctx, 0)
 		notice = tf.raise(ctx, notices.RaiseInput{
 			Key:      RecordedNoticeKey(tf.ID),
 			Audience: notices.Admins(),
@@ -77,13 +86,12 @@ func (tf TOFU) Handle(ctx context.Context, ev HostKeyEvent) error {
 			Link:     tf.Link,
 		})
 	case "matched":
-		if tf.Notices != nil {
-			notice = tf.Notices.Resolve(ctx, RecordedNoticeKey(tf.ID))
-		}
+		tf.resolveRecorded(ctx, recordedNoticeFor)
 	case "changed":
 		if err := tf.Rec.SetPendingHostKey(ctx, ev.Key); err != nil {
 			return err
 		}
+		tf.resolveRecorded(ctx, 0)
 		notice = tf.raise(ctx, notices.RaiseInput{
 			Key:      ChangedNoticeKey(tf.ID),
 			Audience: notices.Admins(),
@@ -101,6 +109,17 @@ func (tf TOFU) Handle(ctx context.Context, ev HostKeyEvent) error {
 		return &HostKeyChangedError{Old: ev.OldFingerprint, New: ev.Fingerprint}
 	}
 	return nil
+}
+
+// resolveRecorded closes the notice about the recorded key once it has been
+// open for age.
+func (tf TOFU) resolveRecorded(ctx context.Context, age time.Duration) {
+	if tf.Notices == nil {
+		return
+	}
+	if err := tf.Notices.ResolveAfter(ctx, RecordedNoticeKey(tf.ID), age); err != nil {
+		slog.Warn("sftp host key notice", "target", tf.Label, "err", err)
+	}
 }
 
 func (tf TOFU) raise(ctx context.Context, in notices.RaiseInput) error {

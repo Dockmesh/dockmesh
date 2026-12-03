@@ -275,6 +275,16 @@ func (s *Service) Resolve(ctx context.Context, key string) error {
 	return nil
 }
 
+// ResolveAfter is Resolve for a notice people should get time to read: it
+// stays open until it has been open for age.
+func (s *Service) ResolveAfter(ctx context.Context, key string, age time.Duration) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE notices SET resolved_at = CURRENT_TIMESTAMP
+		  WHERE key = ? AND resolved_at IS NULL AND datetime(created_at) <= datetime(?, 'unixepoch')`,
+		key, s.now().Add(-age).Unix())
+	return err
+}
+
 // OpenWithBody reports whether the notice for key is open with body, so a
 // producer can tell an unchanged condition from a new one without
 // reopening the notice, which clears its dismissals. Rows from before

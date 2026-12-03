@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -179,6 +180,12 @@ func (h *Handlers) DeleteBackupTarget(w http.ResponseWriter, r *http.Request) {
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if h.Notices != nil {
+		// Nothing connects to the target anymore, which would end it.
+		if err := h.Notices.Resolve(r.Context(), targets.RecordedNoticeKey(fmt.Sprintf("target:%d", id))); err != nil {
+			slog.Warn("resolve host key notice", "target", id, "err", err)
+		}
 	}
 	h.audit(r, audit.ActionBackupTargetDelete, backupTargetRef(id), nil)
 	w.WriteHeader(http.StatusNoContent)
