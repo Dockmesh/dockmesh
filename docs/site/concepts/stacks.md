@@ -52,7 +52,7 @@ A stack directory you create by hand while the server is running does not appear
 
 ### One host per stack
 
-The deployment record is keyed by stack name, so a stack is deployed on exactly one host. If you deploy the same stack to a second host, the record now points at the second host and the containers on the first host keep running unmanaged. To run the same app on two hosts, create two stacks (`app-eu`, `app-us`).
+The deployment record is keyed by stack name, so a stack is deployed on exactly one host, or on one [Docker Swarm cluster](../features/swarm.md). If you deploy the same stack to a second host, the record now points at the second host and the containers on the first host keep running unmanaged. To run the same app on two hosts, create two stacks (`app-eu`, `app-us`).
 
 The stack page deploys to the host selected in the host switcher. With **All hosts** selected it uses the host from the deployment record, or the host the stack was created for.
 

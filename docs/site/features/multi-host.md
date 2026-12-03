@@ -11,8 +11,8 @@ Install commands and the agent's connection use two addresses of the server. Set
 
 | Field | Example | Used for |
 |---|---|---|
-| **Base URL** | `https://dockmesh.example.com` | The web UI address: invite links, sign-in callbacks and links in notifications. Install commands created before this version download the script from it. |
-| **Agent public URL** | `wss://dockmesh.example.com:8443/connect` | Enrollment, the permanent connection, certificate renewal and agent upgrades. Empty means `wss://<host of the base URL>:<agent port>/connect`. |
+| **Base URL** | `https://dockmesh.example.com` | The web UI address: invite links, sign-in callbacks and links in notifications. Install commands created before 0.6.0 download the script from it. |
+| **Agent public URL** | `wss://dockmesh.example.com:8443/connect` | Installer download, enrollment, the permanent connection, certificate renewal and agent upgrades. Empty means `wss://<host of the base URL>:<agent port>/connect`. |
 
 The setup wizard fills both from the address you enter there. Saving a new agent URL adds its host name to the agent listener's certificate; names and IPs already in the certificate stay, so enrolled agents keep connecting. Changing the base URL also needs Users & roles: Manage, and changing the agent URL Hosts: Manage; every change of either field writes an audit entry with the old and the new value.
 
@@ -30,17 +30,19 @@ The listener certificate always covers `localhost`, `127.0.0.1` and `::1`. Port 
 
 ### Check the agent URL
 
-**Check connection** under the **Agent public URL** field, and the same check that runs when you open the **Add host** dialog (above **Generate install command**), test the saved agent URL from the server: that it isn't `localhost` or a loopback address, that the listener certificate covers its host, that the name resolves, that the port accepts connections, and that the Dockmesh listener answers with its own certificate. A failed TLS check usually means a proxy terminates TLS in front of the port (a reverse proxy, or Cloudflare with proxying on). Agents authenticate with client certificates, so the connection must reach Dockmesh unchanged: use a DNS-only record, TCP passthrough or an address that bypasses the proxy.
+**Check connection** under the **Agent public URL** field, and the same check that runs when you open the **Add host** dialog, test the saved agent URL from the server: that it isn't `localhost` or a loopback address, that the listener certificate covers its host, that the name resolves, that the port accepts connections, and that the Dockmesh listener answers with its own certificate. A failed TLS check usually means a proxy terminates TLS in front of the port (a reverse proxy, or Cloudflare with proxying on). Agents authenticate with client certificates, so the connection must reach Dockmesh unchanged: use a DNS-only record, TCP passthrough or an address that bypasses the proxy.
 
 The check runs from the server. With split DNS or NAT, remote hosts can still get a different answer.
 
 ## Add a host
 
 1. Open **Hosts** and click **Add host**.
-2. Enter a **Hostname** (the name shown in Dockmesh) and, optionally, tags.
-3. Click **Generate install command**. The dialog shows a one-line command and the enrollment token, together with the time the token expires. **New command** replaces the token; the previous command stops working.
+2. Enter a **Name** (without one the host's own name is used) and, optionally, tags.
+3. Click **Create install command**. The dialog shows a one-line command and the time it expires; the token alone is under **Automation and flags**. **New command** replaces the token; the previous command stops working.
 4. Run the command on the remote host as root.
-5. The dialog checks every 2 seconds and closes once the host is online.
+5. Once the agent connects, click **Set up host** and confirm where stacks go: keep or change the directory on the host's **Setup** tab and click **Save and finish setup** (needs `hosts.update`).
+
+Until then the host shows **Waiting for setup** and refuses deploys, migrations to it and backups. Installing with `--stacks-dir <path>` skips this step.
 
 The command looks like this:
 
@@ -71,7 +73,7 @@ Flags: `--token <token>`, `--data-dir <path>` (first install only, default `/var
 
 ### Running the installer again
 
-Run the same command without `--token` to repair an agent: it keeps the certificate and the host's identity, installs the current binary and rewrites the config and units. An agent installed by an earlier release moves to the layout above: its binary in `<data dir>/bin/` and the copy script `/etc/dockmesh-agent/refresh-path-copy` are removed, and from then on it gets its updates through the root updater, checked against the release signature. On a host with an agent unit but no enrollment it stops with "This host is not enrolled"; run the command with a token there.
+Run the install command without `--token` to repair an agent: it keeps the certificate and the host's identity, installs the current binary and rewrites the config and units. An agent installed by an earlier release moves to the layout above: its binary in `<data dir>/bin/` and the copy script `/etc/dockmesh-agent/refresh-path-copy` are removed, and from then on it gets its updates through the root updater, checked against the release signature. On a host with an agent unit but no enrollment it stops with "This host is not enrolled"; run the command with a token there.
 
 With `--token` the host enrolls again (for example with a token from the host's Maintenance › Re-issue). The previous certificate stays in place until the new one is written; when the server refuses the token the agent keeps its previous enrollment and the installer says why.
 
@@ -91,7 +93,7 @@ curl -fsSLk --pinnedpubkey '<pin>' <install-url> | sudo bash -s -- --switch-to-s
 
 The installer and binary routes on the agent port need no sign-in. They and `/enroll` are limited per IP address with the limits of the sign-in endpoints: 100 requests in 15 minutes for the installer and binaries, and 100 failed enrollments in 15 minutes, after which the address waits 15 minutes. Behind TCP passthrough every agent host shares the proxy's address.
 
-Commands created before this version used `<base-url>/install/agent.sh?token=…` on the web port. That route still works for automation in 0.6.x and goes away in 0.7.0; the script it serves downloads the binary from the agent port with the pin, but the script itself still travels over the web port. Each use writes a warning to the server log and counts against the same per-IP limit as the installer on the agent port, and admins get a notice at most once a day while the route is in use.
+Commands created before 0.6.0 used `<base-url>/install/agent.sh?token=…` on the web port. That route still works for automation in 0.6.x and goes away in 0.7.0; the script it serves downloads the binary from the agent port with the pin, but the script itself still travels over the web port. Each use writes a warning to the server log and counts against the same per-IP limit as the installer on the agent port, and admins get a notice at most once a day while the route is in use.
 
 Re-running the installer keeps the data directory of an earlier install. Agents installed by older releases kept their files in `/var/lib/dockmesh`. On a host without a Dockmesh server the agent keeps using that directory. On a host that also runs the server, the installer moves the agent's own files out of the server's directory to `/var/lib/dockmesh-agent`. The stack copies in `stacks/`, with the data of relative bind mounts, are not moved, so those stacks start with empty bind directories at the next deploy: `/var/lib/dockmesh/stacks/` is the server's own stacks directory, so never move it; copy only the directories of the stacks deployed to this agent to `/var/lib/dockmesh-agent/stacks/`.
 
@@ -119,7 +121,9 @@ The host's details page shows the stacks directories the agent reports, with the
 
 ### Changing the stacks directory
 
-On a managed agent the root updater switches the stacks directory (`stacks-dir-apply`). The agent checks the path first with the same rules and only asks root when they pass; root then checks everything again on its own, because the request comes from the agent's account.
+Open the host's **Setup** tab, enter the new directory and save (`PUT /api/v1/hosts/{id}/stacks-dir` in the API). The agent restarts; existing stacks stay where they are. A legacy agent has to be [moved to the managed layout](#move-an-agent-to-the-managed-layout) first.
+
+The root updater switches the directory (`stacks-dir-apply`). The agent checks the path first with the same rules and only asks root when they pass; root then checks everything again on its own, because the request comes from the agent's account.
 
 Root accepts a directory in one of two cases:
 
@@ -137,7 +141,7 @@ An agent that runs as root owns every directory root made, so for it a prepared 
 - it is not inside the current or an earlier stacks directory, not on a bind mount of a subdirectory, not in the agent's data directory (except its default `stacks/`, only at install) and not in a Dockmesh server's data directory;
 - it is on a local filesystem with Unix permissions, not on a network share or a FUSE filesystem, with at least 200 MiB free (a warning below 2 GiB).
 
-The default `<data dir>/stacks` is accepted at install time; an agent already using another directory can't move back into its data directory, because from inside its sandbox that directory is a bind mount. Root writes `DOCKMESH_STACKS_DIR` to `agent.env`, rewrites the unit, reloads systemd and restarts the agent. It never changes the owner or mode of anything that exists and never deletes anything. Earlier stacks directories stay writable while they hold stacks; a switch is refused while two earlier ones still do. One switch runs at a time, and every switch and refusal is logged in `journalctl -u dockmesh-agent-update`. `sudo dockmesh-agent system install --stacks-dir <dir>` applies the same checks.
+The default `<data dir>/stacks` is accepted at install time; an agent already using another directory can't move back into its data directory, because from inside its sandbox that directory is a bind mount. Root writes `DOCKMESH_STACKS_DIR` to `agent.env`, rewrites the unit, reloads systemd and restarts the agent. It never changes the owner or mode of anything that exists and never deletes anything. Earlier stacks directories stay writable while they hold stacks; a switch is refused while two earlier ones still do. One switch runs at a time, and every switch and refusal is logged in `journalctl -u dockmesh-agent-update`. Use `--stacks-dir` of the installer or of `dockmesh-agent system install` only for the first install: on a host that already has stacks it doesn't remember the old directory, so the agent no longer finds them.
 
 Root does not create directories deeper down, in other trees or under other names on purpose: services that run as root load code and config from many places below `/opt` and elsewhere (a Python environment's `site-packages`, plugin directories, `/opt/cni` once Kubernetes or Podman is installed), and a directory the agent may write in one of them would hand the agent's account root.
 
@@ -179,7 +183,7 @@ Tags limit access (an assignment on a host tag covers every host with that tag, 
 
 When a host is a manager of a Docker Swarm, the **Hosts** page shows "Docker Swarm detected" to users who may create clusters (`clusters.create`, granted only on everything). **Create cluster** makes the Swarm a Dockmesh cluster; Dockmesh never creates one on its own, and nothing changes on the Swarm itself.
 
-When several hosts manage the Swarm, pick the one to create it from. That host becomes the cluster's origin, and Dockmesh refuses to create the cluster if another manager host doesn't list it as a manager.
+When several hosts manage the Swarm, pick the one to create it from. That host becomes the cluster's origin, and Dockmesh refuses to create the cluster if another manager host doesn't list it as a manager or reports a different root CA.
 
 The cluster's id is the Swarm's cluster ID. A host joins the cluster as a node only when the origin's node list contains the node ID that host reports (while the origin can't be read, a verified manager's list may add members but never removes or changes one), so a host can't add itself by claiming a cluster. Its role (manager or worker) comes from that node list. Dockmesh refreshes the links every minute: a host that left the Swarm or was revoked or removed in Dockmesh is unlinked, while a host it can't reach keeps its link. While no manager can be read, the links stay as they were. Links and unlinks appear in the audit log. Nodes without a Dockmesh agent are not hosts and are not linked. Listing the nodes needs an agent of this version on the origin.
 
@@ -187,11 +191,11 @@ The cluster's id is the Swarm's cluster ID. A host joins the cluster as a node o
 
 A node list shows which nodes are in the Swarm, but a host's claim to be one of them is only its own word. So every agent of this version also **proves** it is the node it claims: Dockmesh sends a fresh random challenge, and the agent signs it with the node's Swarm key. The agent reads the key from `<Docker root>/swarm/certificates/` through a short-lived helper container from the pinned busybox image, which is created, copied from and removed without ever running. The key never leaves the host and is not written anywhere; the agent holds it only for the signature and clears the bytes it read. Dockmesh accepts the proof when the node certificate chains to the cluster's root CA, names the claimed node, the Swarm and the role, is valid, and its key made the signature. Proofs are repeated when an agent reconnects, before the certificate expires, when the Swarm reports a new certificate issuer, and once a day.
 
-The cluster's root CA is pinned from the origin when the cluster is created, once at least one other manager host reports the same root; any manager host that reports a different one, or that says it manages the Swarm while the origin's node list leaves it out, stops the pin. A Swarm with a single manager, where no other host claims to manage it, pins the origin's root on its own; the **Nodes** tab shows the pinned fingerprint to compare with the manager. Clusters created before this version, or while no second manager agent could confirm the root, pin it at a later check. After `docker swarm ca --rotate` the managers report a new root. Dockmesh accepts it once two verified managers report it; in a Swarm with a single manager, a user with `clusters.create` confirms it on the cluster page (a notice says so), after comparing the fingerprint shown there with `openssl x509 -noout -fingerprint -sha256 -in /var/lib/docker/swarm/certificates/swarm-root-ca.crt` on the manager. Until then, proofs are checked against the old root. A proof counts for a day; a host that stops answering loses its verification after that.
+The cluster's root CA is pinned from the origin when the cluster is created, once at least one other manager host reports the same root; a manager host that says it manages the Swarm while the origin's node list leaves it out stops the pin. A Swarm with a single manager, where no other host claims to manage it, pins the origin's root on its own; the **Nodes** tab shows the pinned fingerprint to compare with the manager. Clusters created by an earlier pre-release, or while no second manager agent could confirm the root, pin it at a later check. After `docker swarm ca --rotate` the managers report a new root. Dockmesh accepts it once two verified managers report it; in a Swarm with a single manager, a user with `clusters.create` confirms it on the cluster page (a notice says so), after comparing the fingerprint shown there with `openssl x509 -noout -fingerprint -sha256 -in /var/lib/docker/swarm/certificates/swarm-root-ca.crt` on the manager. Until then, proofs are checked against the old root. A proof counts for a day; a host that stops answering loses its verification after that.
 
-The **Nodes** table marks each node with an agent as verified or not, with the reason in the tooltip: an agent too old to prove, no root CA pinned yet, a Swarm with autolock (the key on disk is encrypted and can't sign), or a refused proof. An unverified host stays linked, and an unverified origin keeps serving the read-only view ("origin not verified"). While no manager of a cluster is verified, users with `clusters.create` get a notice. When an agent connects from another address than the one the Swarm lists for its node, the table shows a warning to users who can view that host; NAT and proxies cause this too, so it never unlinks anything.
+The **Nodes** table marks each node with an agent as verified or not, with the reason in the tooltip: an agent too old to prove, no root CA pinned yet, a Swarm with autolock (the key on disk is encrypted and can't sign), or a refused proof. An unverified host stays linked, and an unverified origin keeps serving the read-only view ("origin not verified") only while no manager is verified. While no manager of a cluster is verified, users with `clusters.create` get a notice. When an agent connects from another address than the one the Swarm lists for its node, the table shows a warning to users who can view that host; NAT and proxies cause this too, so it never unlinks anything.
 
-**Delete…** in the menu of the cluster's row on the Hosts page (also `clusters.create`; API `DELETE /api/v1/clusters/{id}`) removes a cluster, for example one created from the wrong host; the Swarm itself is not touched. Access on the cluster goes with it: role assignments and IdP group mappings on the cluster are deleted, API tokens restricted to it are revoked, and unused invites lose the cluster (an invite with nothing else left expires). The confirmation lists each of them by name before you type the cluster's name, and the audit entry records the counts.
+**Delete…** in the menu of the cluster's row on the Hosts page (also `clusters.create`; API `DELETE /api/v1/clusters/{id}`) removes a cluster, for example one created from the wrong host; the Swarm itself is not touched. Access on the cluster goes with it: role assignments and IdP group mappings on the cluster are deleted, API tokens restricted to it are revoked, and unused invites lose the cluster (an invite with nothing else left expires). Stacks deployed to the cluster keep it as their target: they can't be deployed anywhere until you create the cluster again. The confirmation lists each of them by name before you type the cluster's name, and the audit entry records the counts.
 
 On the Hosts page a cluster is one expandable row: its state, how many managers and workers it has, how many nodes have no Dockmesh agent, and the leader or, when no manager can be read, when its state was last known. The linked hosts are listed indented below it with their role; a node without an agent is not a host and doesn't appear there. The state comes from the view of the manager it is read through, checked every minute:
 
@@ -200,15 +204,15 @@ On the Hosts page a cluster is one expandable row: its state, how many managers 
 - **No quorum**: a manager is online but its Swarm has no leader, so Swarm can't change anything.
 - **Unreachable**: no manager's agent is online and able to list the nodes; the row shows the last known state with its time.
 
-**Which manager Dockmesh reads through.** Dockmesh reads a cluster through one manager host at a time, shown as "read through X". It uses only manager hosts that proved their node identity (see below), and the server's own host when it is a manager. While the current one answers, Dockmesh stays with it. When it goes away, reads switch to the leader if its host has a verified agent, otherwise to the origin, otherwise to the next verified manager, and stay on the new one when the old one comes back. With fewer than two verified managers there is no failover, and the page says that failover needs agents on at least 2 managers. While no manager is verified, for example right after an upgrade, the cluster is read through the origin alone; once managers are verified, an origin that fails its proof is no longer used. While a changed root CA waits to be accepted, reads stay on the origin.
+**Which manager Dockmesh reads through.** Dockmesh reads a cluster through one manager host at a time, shown as "read through X". It uses only manager hosts that proved their node identity (see below), and the server's own host when it is a manager. While the current one answers, Dockmesh stays with it. When it goes away, reads switch to the leader if its host has a verified agent, otherwise to the origin, otherwise to the next verified manager, and stay on the new one when the old one comes back. With fewer than two verified managers there is no failover, and the page says that failover needs agents on at least 2 managers. While no manager is verified, for example right after an upgrade, the cluster is read through the origin alone; once managers are verified, an origin that fails its proof is no longer used. While a changed root CA waits to be accepted, reads stay on the origin if it is verified or no manager is; otherwise the cluster can't be read until the root is accepted.
 
-The last state is kept across a server restart: until the first check after the start, the row shows the stored state with the time it was checked, and an unreachable cluster keeps its last known state and time. A cluster that has never been checked reads "Not checked yet". The cluster's state and shape are shown to users with Hosts: View on the cluster or on everything. A user who can only see a node host sees the cluster's name on that row and "Member of cluster X" on the host page, without a link and without anything else about the cluster. Hosts that are not in a Swarm behave exactly as before.
+The last state is kept across a server restart: until the first check after the start, the row shows the stored state with the time it was checked, and an unreachable cluster keeps its last known state and time. A cluster that has never been checked reads "Not checked yet". The cluster's state and shape are shown to users with Hosts: View on the cluster or on everything. A user who can only see a node host sees the cluster's name on that row and "Member of cluster X" on the host page, without a link, and that node's own role and status, but nothing about the other nodes or services. Hosts that are not in a Swarm behave exactly as before.
 
 While a manager answers, the row also counts the running tasks and says whether the load is spread evenly or which node runs more than its share.
 
 ### Cluster page
 
-The cluster's name on the Hosts page, and on a node's host page, opens the cluster page for users with Hosts: View on the cluster or on everything. It is read-only and shows:
+The cluster's name on the Hosts page, and on a node's host page, opens the cluster page for users with Hosts: View on the cluster or on everything. Besides the actions on services and stacks described in [Docker Swarm](./swarm.md), it shows:
 
 - the state, the cluster ID and the host it is read through, with a notice for **Degraded** (which nodes are gone, how many more manager losses the Swarm survives), **No quorum** (what Swarm can't do until enough managers are back) and **Unreachable** (the last known node list and when);
 - key figures: nodes, managers reachable and the quorum they need, the leader, services and running tasks against the desired count;
@@ -216,7 +220,7 @@ The cluster's name on the Hosts page, and on a node's host page, opens the clust
 - **Nodes**: role, state (Ready, Down), availability (Active, Pause, Drain), manager status, tasks, engine version, the linked host and the address;
 - **Services**, grouped by stack: running against desired replicas, the nodes their tasks run on, and CPU (cores) and memory summed from the task containers on nodes with an agent, marked with `*` when some tasks run where no agent measures them;
 - **Tasks**: state, desired state, error and the failures of the task's slot in the last hour; failed and repeatedly failing tasks are marked, **Problems only** lists just those, and the overview links to them;
-- **Stacks** deployed with `docker stack deploy`, marked External, and the overlay **Networks** with the services attached to them.
+- **Stacks**, those deployed with `docker stack deploy` marked External, and the overlay **Networks** with the services attached to them.
 
 Services, tasks and stacks need Stacks: View on the cluster, networks Networks: View. The page refreshes every 15 seconds. When no manager can be read it shows the last node list Dockmesh knows, dimmed, and keeps the lists it read earlier on the open page.
 
@@ -233,7 +237,7 @@ The cluster's nodes, services, tasks and overlay networks are read through the m
 
 A host or host tag assignment on one of the nodes does not reach these. A service shows the names of its environment variables but never their values, and its secrets and configs by name only; their data never leaves the manager. Lists are capped (1000 services, 5000 tasks, 500 networks) and say so when they are cut.
 
-Only a Swarm manager answers: an agent on a worker refuses, and while no verified manager (or the origin) is online and still a manager the API answers 503. Reading services, tasks and networks needs an agent of this version on the origin.
+Only a Swarm manager answers: an agent on a worker refuses, and while no verified manager (or the origin) is online and still a manager the API answers 503. Reading services, tasks and networks needs an agent of 0.6.0 or newer on the manager the cluster is read through.
 
 ### Service logs
 
@@ -243,11 +247,11 @@ Only a Swarm manager answers: an agent on a worker refuses, and while no verifie
 - `since`: only lines from then on, as a duration back from now (`15m`, at most 90 days), an RFC 3339 time or unix seconds.
 - `follow=0`: end the stream after the existing lines instead of following.
 
-Closing the socket stops the stream on the manager. Of the log metadata only the task and node are passed on; attributes a log driver adds from labels or environment variables stay on the manager. At most 32 service log streams are open at once and 4 per user or API token; more answer 429. The origin's agent has to run this version, otherwise the request is refused with 503.
+Closing the socket stops the stream on the manager. Of the log metadata only the task and node are passed on; attributes a log driver adds from labels or environment variables stay on the manager. At most 32 service log streams are open at once and 4 per user or API token; more answer 429. The agent on the manager the cluster is read through has to run 0.6.0 or newer, otherwise the request is refused with 503.
 
 ## Agent upgrades
 
-When an agent runs a different build than the server, **Hosts** marks its version with an arrow. To upgrade it, use **Upgrade agent** in the row menu, **Upgrade to …** in the header of the host page or **Upgrade now** on its **Maintenance** tab, or select several hosts and click **Upgrade**. This needs `hosts.update`. The agent downloads `dockmesh-agent-linux-<arch>` from the agent listener over HTTPS with its client certificate, checks it against the SHA-256 the server sends, replaces itself and reconnects.
+When an agent runs a different build than the server, **Hosts** marks its version with an arrow. To upgrade it, use **Upgrade agent** in the row menu, **Upgrade to …** in the header of the host page or **Upgrade now** on its **Maintenance** tab, or select several hosts and click **Upgrade**. This needs `hosts.update`. A managed agent installs the server's signed release through its root updater and goes back to the old version when the new one doesn't connect within 180 seconds. A legacy agent downloads the binary from the agent listener, checks it against the SHA-256 the server sends and replaces itself.
 
 Agents that speak an older protocol than the server show **agent update recommended** on the host page.
 
@@ -270,6 +274,12 @@ curl -X PUT https://dockmesh.example.com/api/v1/agents/upgrade-policy \
 ```
 
 See also [Upgrade](../operations/upgrade.md#upgrading-agents).
+
+### Move an agent to the managed layout
+
+Agents installed by 0.5.x or earlier show **Legacy layout** on the Hosts page, and admins get the notice **Agents stop when Docker stops**. They keep working and updating, but they stop when Docker stops, don't start again with it, and check updates only against the server's checksum.
+
+To move one, open its host page while it is online, copy the command from **This agent uses the old layout** and run it on that host. It needs no token, and the host keeps its ID, certificate, stacks and backups. Don't reuse the install command from 0.5.x; it only works with a token. The notice goes away when no legacy agent is left.
 
 ## Remove a host
 

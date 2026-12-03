@@ -437,7 +437,7 @@
               </button>
             </div>
           {/if}
-          <a class="docs" href="{DOCS_BASE}features/multi-host#agent-upgrades" target="_blank" rel="noopener noreferrer">{m.hosts_legacy_docs()}</a>
+          <a class="docs" href="{DOCS_BASE}features/multi-host#move-an-agent-to-the-managed-layout" target="_blank" rel="noopener noreferrer">{m.hosts_legacy_docs()}</a>
         </div>
         <button type="button" class="dm-btn dm-btn-ghost dm-btn-xs infox" onclick={hideLegacy} aria-label={m.hosts_legacy_hide()} title={m.hosts_legacy_hide()}>
           <X size={13} strokeWidth={1.8} />

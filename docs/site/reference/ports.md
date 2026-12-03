@@ -9,14 +9,14 @@ Use this page when you write firewall rules or put Dockmesh behind a load balanc
 
 | Port | Bound by | Needed when | Who connects |
 |---|---|---|---|
-| 8080/tcp | `dockmesh` (`DOCKMESH_HTTP_ADDR`) | always | Browsers, dmctl, API clients, Prometheus; agent hosts while the install script and the agent binary download |
+| 8080/tcp | `dockmesh` (`DOCKMESH_HTTP_ADDR`) | always | Browsers, dmctl, API clients, Prometheus |
 | 8443/tcp | `dockmesh` (`DOCKMESH_AGENT_LISTEN`) | you have remote hosts | Agents: enrollment, the permanent connection, certificate renewal and upgrades |
 | 80/tcp | `dockmesh-proxy` container (host network) | the reverse proxy is enabled | Clients of the routed apps, ACME HTTP challenges, redirects to HTTPS |
 | 443/tcp | `dockmesh-proxy` container (host network) | at least one proxy site uses TLS | Clients of the routed apps |
 
-Port 8080 serves plain HTTP: the web UI, `/api/v1/*`, the WebSocket endpoints, `/metrics`, `/healthz/live`, `/healthz/ready` and the agent installer and binaries under `/install/`. Dockmesh does not terminate TLS on it. For HTTPS, put a reverse proxy in front (your own, or a site on the built-in proxy pointing at the server) and set the base URL under **Settings → General** to the `https://` address. SSO callback URLs and invite links use the same base URL. Forwarding headers (`X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`) are only believed from the addresses under **Trusted proxies** on the same page, by default localhost only.
+Port 8080 serves the web UI, `/api/v1/*`, the WebSocket endpoints, `/metrics`, `/healthz/live` and `/healthz/ready`, and until 0.7.0 `/install/` for install commands created before 0.6 (no sign-in). New installs serve HTTPS on port 8080 with Dockmesh's own certificate unless you chose another option in the setup wizard. Installs from before 0.6 keep plain HTTP until you set `DOCKMESH_TLS_MODE`. Behind a reverse proxy (your own, or a site on the built-in proxy), set the base URL under **Settings → General** to the `https://` address. SSO callback URLs and invite links use the same base URL. Forwarding headers (`X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`) are only believed from the addresses under **Trusted proxies** on the same page, by default localhost only.
 
-Port 8443 uses TLS with a certificate from Dockmesh's own agent CA. It serves three paths: `/enroll` (the enrollment token is the credential), `/connect` and `/agent-binary/` (both need a client certificate from that CA). It is not used by browsers or dmctl. The listener always starts, even if you have no agents; an empty `DOCKMESH_AGENT_LISTEN` falls back to `:8443`. Block the port in the firewall on single-host installs. Agents must reach it directly: a proxy that terminates TLS in front of it breaks the client certificates.
+Port 8443 uses TLS with a certificate from Dockmesh's own agent CA. It serves `/install/` (the agent installer and binaries, no sign-in), `/enroll` (the enrollment token is the credential), and `/connect`, `/agent-binary/` and `/agent-release/` (these need a client certificate from that CA). It is not used by browsers or dmctl. The listener always starts, even if you have no agents; an empty `DOCKMESH_AGENT_LISTEN` falls back to `:8443`. Block the port in the firewall on single-host installs. Agents must reach it directly: a proxy that terminates TLS in front of it breaks the client certificates.
 
 When the reverse proxy is enabled, Dockmesh runs Caddy (`caddy:2.11.7`, pinned by digest, unless `DOCKMESH_PROXY_IMAGE` names another image) as container `dockmesh-proxy` with host networking. Caddy listens on `:80` of the host, and on `:443` once a site uses TLS, so nothing else on the host may use those ports. Sites set to no TLS are served on port 80 only. Its admin API is not on a TCP port: it listens on a Unix socket in `<data dir>/caddy-admin/`, a directory only the Dockmesh user can enter, so other processes and host-network containers can't read or change the proxy configuration. See [Reverse proxy](../features/reverse-proxy.md).
 
@@ -49,12 +49,12 @@ The install command pins the agent listener's public key, and the agent trusts o
 
 ## Firewall examples
 
-The recommended layout puts a TLS reverse proxy in front of Dockmesh on the same server: users, CI and agent hosts reach the UI, API and installer on 443, port 8080 is only reachable from the server itself, and 8443 is open to agent hosts only. Bind Dockmesh to loopback with `DOCKMESH_HTTP_ADDR=127.0.0.1:8080`, or block 8080 in the firewall:
+The recommended layout puts a TLS reverse proxy in front of Dockmesh on the same server: users and CI reach the UI and API on 443, port 8080 is only reachable from the server itself, and 8443 is open to agent hosts only. Set `DOCKMESH_TLS_MODE=proxy` and `DOCKMESH_HTTP_ADDR=127.0.0.1:8080`, so Dockmesh serves plain HTTP to the proxy only. If you keep Dockmesh's own certificate, let the proxy connect over HTTPS and block 8080 in the firewall:
 
 ```bash
 # ufw on the Dockmesh server
 sudo ufw default deny incoming
-sudo ufw allow 443/tcp                                        # TLS proxy: users, CI, agent installer
+sudo ufw allow 443/tcp                                        # TLS proxy: users, CI
 sudo ufw allow from 10.0.20.0/24 to any port 8443 proto tcp   # agents: enrollment and connection
 sudo ufw enable
 ```
@@ -74,10 +74,10 @@ table inet filter {
 
 If you use the managed Caddy proxy for your apps, it already owns 80 and 443 on the host; allow `80/tcp` as well for ACME HTTP challenges, and serve Dockmesh itself through one of its sites or a separate proxy.
 
-> **Warning:** Opening 8080 directly (for example `ufw allow from 10.0.10.0/24 to any port 8080`) means plain HTTP: passwords, tokens and agent install commands cross the network unencrypted. Only do this on a trusted LAN or VPN. See [Security hardening](../operations/hardening.md).
+> **Warning:** Opening 8080 directly (for example `ufw allow from 10.0.10.0/24 to any port 8080`) on an install that serves plain HTTP means passwords, tokens and install commands created before 0.6 cross the network unencrypted. Only do this on a trusted LAN or VPN. See [Security hardening](../operations/hardening.md).
 
 Docker publishes container ports through its own iptables rules, which bypass ufw's `INPUT` chain. Ports your stacks publish are reachable regardless of the rules above unless you bind them to an address (`127.0.0.1:5432:5432`) or filter in the `DOCKER-USER` chain.
 
-On agent hosts, no inbound rule is needed for Dockmesh. Allow outbound traffic to the server on 8443, and on the port of the base URL (443 behind a proxy) while you install.
+On agent hosts, no inbound rule is needed for Dockmesh. Allow outbound traffic to the server on 8443.
 
 For a single-host install without agents, block 8443 (the listener always runs; an empty `DOCKMESH_AGENT_LISTEN` falls back to `:8443`) and expose only your TLS proxy. More advice in [Security hardening](../operations/hardening.md).

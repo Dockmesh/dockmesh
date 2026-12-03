@@ -17,7 +17,7 @@ The recommended path is the installer script on a Linux host that already runs D
 | Resources | Plan for at least 512 MB RAM. The data directory needs at least 200 MiB free (the setup wizard warns below 2 GiB); images and volumes of your stacks need space on top of that. |
 | Clock | Keep the clock synchronised (NTP). Agent TLS handshakes fail when server and host clocks drift apart. |
 
-The UI is served over plain HTTP. For anything beyond a trusted LAN, put it behind a TLS-terminating reverse proxy; see [Security hardening](../operations/hardening.md).
+New installs set up with the wizard or a setup file serve HTTPS on port 8080 with Dockmesh's own certificate unless you chose another option in the setup wizard. Installs from before 0.6 keep plain HTTP until you set `DOCKMESH_TLS_MODE`; see [Environment variables](../reference/environment-variables.md). For anything beyond a trusted LAN, see [Security hardening](../operations/hardening.md).
 
 ## Install with the script
 

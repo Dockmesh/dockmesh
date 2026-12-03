@@ -22,7 +22,7 @@ Release tarballs exist for `linux_amd64`, `linux_arm64`, `darwin_amd64` and `dar
 
 ## Log in
 
-`dmctl login <server>` stores the server URL and credentials in the config file and checks them against `GET /api/v1/me`. If you leave out the scheme, dmctl uses `http://` for `localhost`, `127.0.0.1`, `::1`, `*.local`, `*.lan`, `*.internal` and `10.*`, `172.*`, `192.168.*` addresses, and `https://` for everything else. The `172.*` rule also matches public addresses outside the private `172.16.0.0/12` range, so always type the scheme for a server reached over the internet.
+`dmctl login <server>` stores the server URL and credentials in the config file and checks them against `GET /api/v1/me`. If you leave out the scheme, dmctl uses `http://` for `localhost`, `127.0.0.1`, `::1`, `*.local`, `*.lan`, `*.internal` and `10.*`, `172.*`, `192.168.*` addresses, and `https://` for everything else. The `172.*` rule also matches public addresses outside the private `172.16.0.0/12` range, so always type the scheme for a server reached over the internet. New installs serve HTTPS on a LAN address too: `dmctl login https://192.168.1.20:8080`. With Dockmesh's own certificate, trust its CA on your machine or pass `--insecure`.
 
 With an API token (best for CI and scripts):
 
@@ -76,7 +76,7 @@ dmctl stacks deploy web
 | `--server` | from env/config | Server URL |
 | `--token` | from env/config | Bearer token (API token or access token) |
 | `--host` | server host | Host ID for stack and container commands, sent as `?host=` |
-| `--insecure` | `false` | Skip TLS certificate verification. Given to `login`, it is saved in the config file, so every later command skips it too; a later `login` to the same server keeps it with a warning (`--insecure=false` turns it off), and a `login` to another server without the flag turns it off. Only for test servers with self-signed certificates |
+| `--insecure` | `false` | Skip TLS certificate verification. Given to `login`, it is saved in the config file, so every later command skips it too; a later `login` to the same server keeps it with a warning (`--insecure=false` turns it off), and a `login` to another server without the flag turns it off. Only for servers on a network you trust whose certificate your machine does not know |
 | `-o`, `--output` | `table` | `table`, `json` or `yaml` |
 | `-h`, `--help` | | Help for any command |
 | `-v`, `--version` | | Print the version (root command only) |

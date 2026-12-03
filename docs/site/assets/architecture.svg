@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 432" width="940" height="432" role="img" aria-labelledby="arch-title arch-desc" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">
   <title id="arch-title">Dockmesh architecture</title>
-  <desc id="arch-desc">The browser and dmctl talk to the dockmesh server over HTTP on port 8080. The server contains the web UI, REST API, RBAC, stacks, SQLite and the scheduler. It drives the local Docker engine through the Docker SDK, runs grype as a subprocess and configures the dockmesh-proxy Caddy container through the Caddy admin API. Agents on remote hosts dial out to the server over a mutual-TLS WebSocket on port 8443.</desc>
+  <desc id="arch-desc">The browser and dmctl talk to the dockmesh server over HTTPS on port 8080. The server contains the web UI, REST API, RBAC, stacks, SQLite and the scheduler. It drives the local Docker engine through the Docker SDK, runs grype as a subprocess and configures the dockmesh-proxy Caddy container through the Caddy admin API. Agents on remote hosts dial out to the server over a mutual-TLS WebSocket on port 8443.</desc>
   <style>
     .box { fill: #ffffff; stroke: #64748b; stroke-width: 1.5; }
     .server { fill: #f8fafc; stroke: #2563eb; stroke-width: 2; }
@@ -33,7 +33,7 @@
 
   <line class="ln" x1="160" y1="68" x2="160" y2="128" marker-end="url(#arrow)"/>
   <line class="ln" x1="460" y1="68" x2="460" y2="128" marker-end="url(#arrow)"/>
-  <text class="m" x="310" y="96" text-anchor="middle">HTTP :8080</text>
+  <text class="m" x="310" y="96" text-anchor="middle">HTTPS :8080</text>
   <text class="m" x="310" y="112" text-anchor="middle">REST /api/v1 · WebSockets</text>
 
   <rect class="server" x="40" y="130" width="540" height="160" rx="8"/>

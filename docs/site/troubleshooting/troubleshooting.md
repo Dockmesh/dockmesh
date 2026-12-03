@@ -19,7 +19,7 @@ sudo journalctl -u dockmesh-agent -n 100     # on the agent host
 docker logs dockmesh-proxy                   # the reverse proxy (Caddy)
 ```
 
-The server logs JSON at `info` level. For more detail, set these in the env file (`/var/lib/dockmesh/dockmesh.env` on a default Linux install) and restart:
+The server logs JSON at `info` level. For more detail, set these in the env file (`/etc/dockmesh/dockmesh.env`) and restart:
 
 ```bash
 DOCKMESH_LOG_LEVEL=debug   # debug | info | warn | error
@@ -36,7 +36,7 @@ sudo -u dockmesh dockmesh doctor
 
 It checks that the configuration loads, that the database opens and answers, that the data directory exists (warning only), that the Docker daemon answers (warning only), that the agent CA and server certificate load, and that the data directory is writable. It exits non-zero if a check fails.
 
-Like the other `dockmesh` subcommands, `doctor` loads the first env file it finds among `/var/lib/dockmesh/dockmesh.env`, `/data/dockmesh.env` and `/usr/local/var/dockmesh/dockmesh.env`, unless `DOCKMESH_DB_PATH` is already set in your shell. For any other location pass it explicitly: `sudo -u dockmesh dockmesh doctor --env-file /srv/dockmesh/dockmesh.env`. Run it as the service user so files it creates keep the right owner.
+Like the other `dockmesh` subcommands, `doctor` loads the first env file it finds among `/etc/dockmesh/dockmesh.env`, `/var/lib/dockmesh/dockmesh.env`, `/data/dockmesh.env` and `/usr/local/var/dockmesh/dockmesh.env`, unless `DOCKMESH_DB_PATH` is already set in your shell. For any other location pass it explicitly: `sudo -u dockmesh dockmesh doctor --env-file /srv/dockmesh/dockmesh.env`. Run it as the service user so files it creates keep the right owner.
 
 ## Installation and sign-in
 
@@ -246,10 +246,10 @@ A scheduled backup of an agent host that isn't connected waits up to 5 minutes f
 
 **Cause:** `systemctl status dockmesh-agent` shows `status=203/EXEC` and the journal `Failed to locate executable /var/lib/dockmesh-agent/bin/dockmesh-agent: Permission denied`. SELinux is enforcing (`getenforce`) and the binary has the data directory's type `var_lib_t`, which systemd may not execute. Installers up to v0.5.x did not set the type.
 
-**Fix:** copy a new install command (**Hosts → Add host → New command**) and run it; the installer gives the binary the type `bin_t`. Check with:
+**Fix:** copy a new install command (**Hosts → Add host → New command**) and run it; the installer puts the binary in `/usr/local/bin`, where it gets the type `bin_t`. Check with:
 
 ```bash
-ls -Z /var/lib/dockmesh-agent/bin/dockmesh-agent   # ...:bin_t:...
+ls -Z /usr/local/bin/dockmesh-agent   # ...:bin_t:...
 sudo ausearch -m avc -ts recent | grep dockmesh
 ```
 
@@ -389,6 +389,12 @@ While testing, switch **Certificate authority** on the **Caddy** tab to **Let's 
 ## Backups and restore
 
 See [Backups](../operations/backups.md) for jobs, targets and restore modes.
+
+### A run shows "archive missing"
+
+**Cause:** the archive was moved or deleted on the target outside Dockmesh.
+
+**Fix:** put it back and click **Check again** on the run, or remove the run from the list. See [Missing archives](../operations/backups.md#missing-archives).
 
 ### A backup run fails because the target is unreachable
 
