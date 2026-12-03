@@ -20,7 +20,7 @@ function longForm(service: string, f: Record<string, string>): Endpoint {
   return { service, port: `${f.published} → ${f.target ?? '?'}${proto}`, mode: 'host' };
 }
 
-const FIELD = /^([a-z_-]+)\s*:\s*(.*)$/;
+const FIELD = /^([a-z_-]+)\s*:\s*([^]*)$/;
 
 function flowMap(s: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -75,7 +75,7 @@ export function parseEndpoints(yaml: string): Endpoint[] {
       service = svc[1];
       continue;
     }
-    const ports = service ? line.match(/^( {4})ports\s*:\s*(.*)$/) : null;
+    const ports = service ? line.match(/^( {4})ports\s*:\s*([^]*)$/) : null;
     if (!ports) continue;
     if (ports[2].startsWith('[')) {
       for (const p of ports[2].replace(/^\[|\]$/g, '').split(',')) if (p.trim()) out.push(shortForm(service, unquote(p)));

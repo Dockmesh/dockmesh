@@ -49,6 +49,19 @@ func SwarmNameWarnings(stack string, composeFiles []string) []string {
 		}
 		return len(out) < maxSwarmNameWarnings
 	}
+	// Aliased labels are searched once, however many objects use them.
+	aliased := map[*yaml.Node]string{}
+	swarmLabel := func(n yaml.Node) string {
+		if n.Kind != yaml.AliasNode {
+			return firstSwarmLabel(&n)
+		}
+		k, seen := aliased[n.Alias]
+		if !seen {
+			k = firstSwarmLabel(n.Alias)
+			aliased[n.Alias] = k
+		}
+		return k
+	}
 	const labelText = "%s %.100q: label %.100q makes it show as part of a Swarm stack"
 	for _, file := range composeFiles {
 		var doc swarmNamesDoc
@@ -98,12 +111,9 @@ func externalNode(n yaml.Node) bool {
 	return n.Kind == yaml.MappingNode || n.Kind == yaml.ScalarNode && n.Value == "true"
 }
 
-// swarmLabel returns the first key of a labels map or list that belongs to
+// firstSwarmLabel returns the first key of a labels map or list that belongs to
 // Swarm stacks, or "".
-func swarmLabel(n yaml.Node) string {
-	if n.Kind == yaml.AliasNode && n.Alias != nil {
-		n = *n.Alias
-	}
+func firstSwarmLabel(n *yaml.Node) string {
 	step := 1
 	switch n.Kind {
 	case yaml.MappingNode:

@@ -104,7 +104,7 @@
 
 <Modal bind:open title={m.stacks_swp_title({ name })} maxWidth="max-w-4xl">
   <div class="space-y-3 text-sm">
-    <p class="text-[var(--fg-muted)]"><SwarmPreviewBadge /> {m.stacks_swp_intro()}</p>
+    <p class="text-[var(--fg-muted)]">{m.stacks_swp_intro()}</p>
 
     {#if clusters && clusters.length === 0 && !error}
       <p class="text-xs text-[var(--fg-muted)]">{m.stacks_swp_no_clusters()}</p>
@@ -119,6 +119,7 @@
           </select>
         </label>
         <Button onclick={run} disabled={busy || !cluster}>{m.stacks_swp_run()}</Button>
+        <span class="ml-auto"><SwarmPreviewBadge /></span>
       </div>
     {/if}
 
