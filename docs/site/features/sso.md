@@ -50,14 +50,14 @@ Dockmesh accepts a SAML response only when all of this holds. Microsoft Entra ID
 - The assertion arrives within 90 seconds of being issued, and the IdP's clock is at most 3 minutes ahead of Dockmesh's.
 - If the IdP uses the artifact binding, its artifact resolution URL uses `https`.
 
-When a response is refused, the sign-in page says why in general terms. The exact reason is in the audit log as `auth.login_failed` with `"kind": "saml"`:
+When a response is refused, the sign-in page says why in general terms. The exact reason is in the audit log as `auth.login_failed` with `"kind": "saml"`, for the first 10 failures of a client address in 15 minutes:
 
 | Message on the sign-in page | What to check |
 |---|---|
 | The response is missing information Dockmesh requires | the parts listed above, usually `AuthnStatement` or `NameID` |
 | The response does not match this provider's settings | SP entity ID (audience), ACS URL and the IdP's entity ID on both sides |
 | The response has expired or is not valid yet | the clocks of both servers |
-| The response could not be verified | the IdP's signing certificate, and the encryption certificate if assertions are encrypted |
+| The response could not be verified | the IdP's signing certificate, the encryption certificate, the artifact resolution URL; with encrypted assertions also everything above |
 | The identity provider refused the sign-in | the IdP's own log |
 | This sign-in was already used or has expired | nothing; sign in again |
 

@@ -26,7 +26,7 @@ func RefusalCode(err error) string {
 		return RefusedUsed
 	case !errors.Is(err, ErrInvalidAssertion) && !errors.Is(err, ErrLoginFailed):
 		return ""
-	case errors.Is(err, crewjam.ErrDecryptionFailed), errors.Is(err, crewjam.ErrInvalidSignature), errors.Is(err, crewjam.ErrMalformedMessage):
+	case errors.Is(err, errEncrypted), errors.Is(err, crewjam.ErrDecryptionFailed), errors.Is(err, crewjam.ErrInvalidSignature), errors.Is(err, crewjam.ErrMalformedMessage):
 		return RefusedInvalid
 	case errors.As(err, &status):
 		return RefusedByIdP

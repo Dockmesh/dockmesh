@@ -376,7 +376,7 @@ func TestProcessedResponse(t *testing.T) {
 
 func TestParserPanicsEndInLoginFailed(t *testing.T) {
 	encrypted := `<samlp:Response xmlns:samlp="` + protocolNS + `"><saml:EncryptedAssertion xmlns:saml="` + assertionNS + `">` +
-		`<xenc:EncryptedData xmlns:xenc="` + xmlencNS + `"/></saml:EncryptedAssertion></samlp:Response>`
+		`<xenc:EncryptedData xmlns:xenc="` + xmlencNS + `"/><xenc:EncryptedKey xmlns:xenc="` + xmlencNS + `"/></saml:EncryptedAssertion></samlp:Response>`
 	tests := []struct {
 		name  string
 		parse func() error

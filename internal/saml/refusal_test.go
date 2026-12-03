@@ -1,11 +1,14 @@
 package saml
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/beevik/etree"
 	crewjam "github.com/crewjam/saml"
+	"github.com/crewjam/saml/xmlenc"
 )
 
 func attribute(name, value string) string {
@@ -78,6 +81,8 @@ func TestRefusedResponses(t *testing.T) {
 				}
 				return s[:i] + string(c) + s[i+1:]
 			}},
+		{name: "encrypted for another service", parts: with(func(p *assertionParts) { p.encrypt, p.audience = true, "https://other.example" }),
+			wantCode: RefusedInvalid, wantReason: "AudienceRestriction"},
 		{name: "for another service", parts: with(func(p *assertionParts) { p.audience = "https://other.example" }),
 			wantCode: RefusedSettings, wantReason: "AudienceRestriction"},
 		{name: "larger than the limit", parts: base, wantCode: RefusedInvalid, wantReason: "too large",
@@ -101,6 +106,68 @@ func TestRefusedResponses(t *testing.T) {
 				t.Errorf("reason = %q, want it to mention %q", reason, tt.wantReason)
 			}
 		})
+	}
+}
+
+// manyAttributes is an element whose check takes crewjam quadratic time.
+func manyAttributes(n int) string {
+	var b strings.Builder
+	b.WriteString("<a")
+	for i := range n {
+		fmt.Fprintf(&b, ` p%d:a=""`, i)
+	}
+	return b.String() + "/>"
+}
+
+func TestExpensiveResponsesAreRefusedBeforeParsing(t *testing.T) {
+	e := newACSEnv(t)
+	_, spCert, err := e.s.ensureSPKey(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypt := func(plain string) string {
+		data, err := xmlenc.OAEP().Encrypt(spCert, []byte(plain), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		el := etree.NewElement("saml:EncryptedAssertion")
+		el.CreateAttr("xmlns:saml", assertionNS)
+		el.AddChild(data)
+		doc := etree.NewDocument()
+		doc.SetRoot(el)
+		out, err := doc.WriteToString()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return `<samlp:Response xmlns:samlp="` + protocolNS + `">` + out + `</samlp:Response>`
+	}
+	encryptedKeys := strings.Repeat("<EncryptedKey/>", maxDecryptions+1)
+	tests := []struct{ name, body, wantReason string }{
+		{"attributes", manyAttributes(20000), "attributes"},
+		{"encrypted attributes", encrypt(manyAttributes(20000)), "attributes"},
+		{"comments", `<R>` + strings.Repeat("<!---->", 20000) + `</R>`, "comments"},
+		{"encrypted comments", encrypt(`<R>` + strings.Repeat("<!---->", 20000) + `</R>`), "comments"},
+		{"nesting", strings.Repeat("<a>", 5000) + strings.Repeat("</a>", 5000), "nested"},
+		{"encrypted keys in several assertions", `<R>` + strings.Repeat(`<EncryptedAssertion><EncryptedKey/><EncryptedData/></EncryptedAssertion>`, maxDecryptions+1) + `</R>`, "encrypted keys"},
+		{"encrypted data", `<R><EncryptedAssertion>` + strings.Repeat("<EncryptedData/>", 20000) + `</EncryptedAssertion></R>`, "EncryptedData"},
+		{"encrypted keys", `<R><EncryptedAssertion>` + encryptedKeys + `<EncryptedData/></EncryptedAssertion></R>`, "encrypted keys"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pending, _ := e.signIn(t, assertionParts{issuer: true, subject: samlNameID})
+			_, err := e.post(pending, tt.body)
+			if RefusalCode(err) != RefusedInvalid || !strings.Contains(RefusalReason(err), tt.wantReason) {
+				t.Errorf("err = %v, want it refused for its %s", err, tt.wantReason)
+			}
+		})
+	}
+}
+
+func TestDeclaredEncodingIsIgnored(t *testing.T) {
+	e := newACSEnv(t)
+	pending, body := e.signIn(t, assertionParts{issuer: true, subject: samlNameID})
+	if _, err := e.post(pending, `<?xml version="1.0" encoding="utf-16"?>`+body); err != nil {
+		t.Fatal(RefusalReason(err))
 	}
 }
 
