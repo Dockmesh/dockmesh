@@ -63,7 +63,9 @@ func (tf TOFU) Handle(ctx context.Context, ev HostKeyEvent) error {
 		if err != nil {
 			return err
 		}
-		if !won && stored != ev.Key {
+		if !won && stored == ev.Key {
+			ev.Kind = "matched"
+		} else if !won {
 			ev.Kind = "changed"
 			ev.OldFingerprint = stored
 			if old, _, _, _, perr := ssh.ParseAuthorizedKey([]byte(stored)); perr == nil {
