@@ -72,10 +72,12 @@ These are not touched by `uninstall.sh`. Remove them by hand if you want a clean
 **Stacks.** Containers, networks and volumes of your stacks keep running. To remove a stack, run `docker compose down` in its directory before purging the data root (add `-v` to delete its volumes as well). Dockmesh labels containers with the stack name as the Compose project name. If secrets encryption was on, the stack's variables are in `.env.age`, which Docker Compose cannot read. Decrypt the file with the age key when the compose file needs those variables:
 
 ```bash
-sudo age -d -i /var/lib/dockmesh/data/secrets.age-key \
-  -o /var/lib/dockmesh/stacks/<name>/.env /var/lib/dockmesh/stacks/<name>/.env.age
+sudo sh -c 'umask 077; age -d -i /var/lib/dockmesh/data/secrets.age-key \
+  -o /var/lib/dockmesh/stacks/<name>/.env /var/lib/dockmesh/stacks/<name>/.env.age'
 sudo docker compose -f /var/lib/dockmesh/stacks/<name>/compose.yaml -p <name> down
 ```
+
+The decrypted `.env` stays on disk; delete it when you no longer need it.
 
 **Reverse proxy.** If the proxy was enabled, the `dockmesh-proxy` container (restart policy `unless-stopped`) keeps running and keeps serving its last configuration on ports 80 and 443. Remove it together with its certificate and config volumes:
 
@@ -137,6 +139,6 @@ If you kept the data root, run the installer again:
 curl -fsSL https://get.dockmesh.dev | sudo bash
 ```
 
-It runs as an upgrade: it finds the kept `dockmesh.env` in `/var/lib/dockmesh`, `/data` or `/usr/local/var/dockmesh` (or at `$DOCKMESH_DATA_DIR/dockmesh.env`), moves an old config to `/etc/dockmesh/dockmesh.env` and uses the database, stacks and keys next to it. It does not open the setup wizard; sign in with your existing account. If the `dockmesh` user was removed anyway, a recreated one can get a new UID, so the installer hands `data/` and `stacks/` back to it.
+The installer treats this as an upgrade: it finds the kept `/etc/dockmesh/dockmesh.env` and uses the data directory it names. A `dockmesh.env` from before 0.6 in `/var/lib/dockmesh`, `/data` or `/usr/local/var/dockmesh` (or at `$DOCKMESH_DATA_DIR/dockmesh.env`) is moved there first. It does not open the setup wizard; sign in with your existing account. If the `dockmesh` user was removed anyway, a recreated one can get a new UID, so the installer hands `data/` and `stacks/` back to it.
 
 After `--purge` the installer runs a new install in setup mode and prints the setup code. Choose a new data directory in the wizard if the old one still holds kept paths. The installer refuses to reuse an env file when the file or its directory is writable by group or others, or belongs to an account other than root or `dockmesh`.

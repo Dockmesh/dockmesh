@@ -14,7 +14,7 @@ All hosts appear on the **Hosts** page. The host filter in the top bar limits ev
 
 The agent only makes outbound connections. Remote hosts need no open inbound ports. They need to reach one address on the server, the **agent URL** (`wss://<server>:8443/connect` by default). The install script, the agent binary, enrollment, the permanent connection, certificate renewal and agent upgrades all go through that port.
 
-Both URLs are set under **Settings → General** (**Base URL** and **Agent public URL**). `DOCKMESH_BASE_URL` and `DOCKMESH_AGENT_PUBLIC_URL` in `dockmesh.env` win over the fields. An empty agent URL is derived from the base URL's host and the agent port. See [Multi-host](../features/multi-host.md#before-you-add-the-first-agent).
+The agent URL and the base URL are set under **Settings → General** (**Agent public URL** and **Base URL**). `DOCKMESH_BASE_URL` and `DOCKMESH_AGENT_PUBLIC_URL` in `dockmesh.env` win over the fields. An empty agent URL is derived from the base URL's host and the agent port. See [Multi-host](../features/multi-host.md#before-you-add-the-first-agent).
 
 ### Adding a host
 

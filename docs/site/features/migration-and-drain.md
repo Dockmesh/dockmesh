@@ -3,7 +3,7 @@ title: Migration and drain
 description: Move a stack with its named volumes to another host, or empty a host by migrating its stacks, and what these operations do not move.
 ---
 
-A migration moves one stack to another host, with the data in its named volumes. A drain migrates every stack deployed on one host, but only stacks without named volumes.
+A migration moves one stack to another host, with the data in its named volumes. A drain migrates every stack deployed on one host; it doesn't start while one of them has named volumes.
 
 > **Warning:** Bind-mounted host paths aren't moved: the target starts the containers with whatever is at those paths there. Copy that data yourself before the migration. Files that belong to the stack directory are sent with the deploy ([Stacks](../concepts/stacks.md)), but don't rely on that for data.
 
@@ -14,7 +14,7 @@ A stack can be migrated when it is deployed. Its named volumes are copied to the
 - is `external` and doesn't exist on the target (external volumes are never copied),
 - uses a driver other than `local` or driver options,
 - belongs to a Swarm stack or another stack,
-- already exists on the target under the same name.
+- isn't `external` and already exists on the target under the same name.
 
 An agent that is too old to transfer volumes has to be updated first. Free space for the volume data isn't checked, so make sure the target has enough.
 
@@ -41,7 +41,7 @@ The target gets the same deploy as a manual one: global environment variables an
 | Check | Passes when |
 |---|---|
 | `target_online` | The target host is reachable |
-| `target_setup` | Shown only when the target is still **Waiting for setup** ([Add a host](./multi-host.md#add-a-host)) |
+| `target_setup` | The target host is set up. Listed only while it shows **Waiting for setup** ([Add a host](./multi-host.md#add-a-host)) |
 | `named_volumes` | Every named volume can be copied, or there is nothing to copy |
 | `swarm` | The stack is not a Swarm stack |
 | `no_concurrent` | No other migration of this stack is running |
@@ -77,11 +77,11 @@ The stack is down from `stopping` until the target containers are running.
 |---|---|
 | `preflight`, `preparing`, `pre_dump` | Nothing to undo: the stack still runs on the source. |
 | `stopping`, `syncing` | Removes the volumes it created on the target and deploys the stack on the source again. |
-| `starting`, `post_restore`, `health_check` | Stops the stack on the target, removes the volumes it created there, then deploys the stack on the source again. |
+| `starting`, `post_restore`, `health_check`, `committing` | Stops the stack on the target, removes the volumes it created there, then deploys the stack on the source again. |
 
-While Dockmesh restores the stack the status is `rolling_back`; it stays so until an offline source host is back. After a successful rollback it is `rolled_back`. The rollback deploys the stack files as they are; if they were changed outside Dockmesh in the meantime, it doesn't restart the source and the error says so. Review the files and deploy the stack on the source yourself.
+While Dockmesh restores the stack the status is `rolling_back`. If the source host is offline, it stays that way until the host is back. After a successful rollback it is `rolled_back`. The rollback deploys the stack files as they are; if they were changed outside Dockmesh in the meantime, it doesn't restart the source and the error says so. Review the files and deploy the stack on the source yourself.
 
-A running migration can't be cancelled. Until it or its rollback has finished, other changes to the stack are refused with 409 `migration_active`. After a server restart, a migration that had not stopped the source yet ends as `failed` with the stack still running there; a later one is rolled back to the source, and one that had already moved the stack is recorded as completed.
+A running migration can't be cancelled. Until it or its rollback has finished, other changes to the stack are refused with 409 `migration_active`. After a server restart, a migration that had not stopped the source yet ends as `failed` with the stack still running there. One that had stopped it is rolled back, and one that had already moved the stack is recorded as completed.
 
 ### Hooks
 
@@ -91,9 +91,9 @@ The migrate dialog shows a stack's hook commands with a **Run these commands** c
 
 ### Roll back and clean up
 
-A completed migration can be rolled back with `POST /api/v1/stacks/{name}/migrate/{id}/rollback`. Dockmesh stops the stack on the target and deploys it on the source again, with the source's data from before the migration. Data written on the target since then stays in the volumes there and is not copied back. It needs `stacks.migrate` on both hosts and `stacks.deploy` on the source. There is no button for this in the UI.
+A completed migration can be rolled back with `POST /api/v1/stacks/{name}/migrate/{id}/rollback`. Dockmesh stops the stack on the target and deploys it on the source again, with the source's data from before the migration. Data written on the target since then stays in the volumes there and is not copied back; remove those volumes by hand before you migrate the stack to that host again. It needs `stacks.migrate` on both hosts and `stacks.deploy` on the source. There is no button for this in the UI.
 
-`DELETE /api/v1/stacks/{name}/migrate/{id}/source` finalises a migration: it stops leftover containers on the source and **deletes the volumes that were copied from there**. Afterwards the migration can't be rolled back. It needs `stacks.migrate` on both hosts and `volumes.delete` on the source, and is refused when the stack is deployed on another host than the target. It doesn't delete files. Until you finalise, the old volumes also stop the stack from being migrated back to that host.
+`DELETE /api/v1/stacks/{name}/migrate/{id}/source` finalises a migration: it stops leftover containers on the source and **deletes the volumes that were copied from there**. Once copied volumes are removed, the migration can't be rolled back. The source host must be online; otherwise the call succeeds but removes nothing. It needs `stacks.migrate` on both hosts and `volumes.delete` on the source, and is refused when the stack is deployed on another host than the target. It doesn't delete files. Until you finalise, the old volumes also stop the stack from being migrated back to that host.
 
 ## Drain a host
 
@@ -112,7 +112,7 @@ Each stack is assumed to need 500 MB, whatever it actually uses. The candidates 
 
 ### What happens during a drain
 
-- Starting the drain makes the plan again on the server. Through the API, every stack in it with hook commands needs its digest in `confirm_hooks` (stack name to `entries[].hooks.digest` from the plan), otherwise the drain is refused with 409 `hooks_unconfirmed`. Stacks migrate one at a time, in that order.
+- Starting the drain makes the plan again on the server. Through the API, every stack in it with hook commands needs its digest in `confirm_hooks` (stack name to `entries[].hooks.digest` from the plan), otherwise the drain is refused with 409 `hooks_unconfirmed`. Stacks migrate one at a time, in the order of the plan.
 - If a migration fails or can't start, the drain pauses and waits. Resuming continues with the next stack; the failed one isn't tried again. Resume or abort it with `POST /api/v1/hosts/{id}/drain/{drain_id}/resume` or `/abort`; `/pause` pauses it before the next stack. There are no buttons for pause, resume or abort in the UI.
 - A drain doesn't mark the host as unschedulable. You can still deploy to it during and after the drain.
 - Stacks aren't moved back afterwards. Migrate them back one by one if you want them on the original host.

@@ -5,7 +5,7 @@ description: The pieces that make up a Dockmesh installation, where each kind of
 
 Dockmesh is one server binary, `dockmesh`. It serves the web UI and the REST API, talks to the Docker engine on its own machine, and accepts connections from agents on other machines. Two helpers are optional and run outside the binary: the Caddy reverse proxy (as a Docker container) and the Grype vulnerability scanner (as a subprocess).
 
-![Diagram: the browser and dmctl reach the dockmesh server over HTTP on port 8080; the server drives the local Docker engine, runs grype and configures the dockmesh-proxy container through the Caddy admin API; agents on other hosts dial out to the server over a mutual-TLS WebSocket on port 8443.](../assets/architecture.svg)
+![Diagram: the browser and dmctl reach the dockmesh server over HTTPS on port 8080; the server drives the local Docker engine, runs grype and configures the dockmesh-proxy container through the Caddy admin API; agents on other hosts dial out to the server over a mutual-TLS WebSocket on port 8443.](../assets/architecture.svg)
 
 ## Components
 
@@ -62,8 +62,8 @@ The deploy runs inside the HTTP request. The details of what reconcile does, inc
 
 | Port | Listener | Who connects |
 |---|---|---|
-| `8080/tcp` | UI, REST API, WebSockets, `/metrics` | Browsers, `dmctl` |
+| `8080/tcp` | UI, REST API, WebSockets, `/metrics`; until 0.7.0 `/install/` for install commands created before 0.6 | Browsers, `dmctl` |
 | `8443/tcp` | Agent enrollment (`/enroll`), mTLS WebSocket (`/connect`), agent installer and upgrade downloads | Agents only |
 | `80/tcp`, `443/tcp` | Caddy in `dockmesh-proxy` (host network) | Your users, only when the proxy is enabled |
 
-New installs serve HTTPS on port 8080 with Dockmesh's own certificate unless you chose another option in the setup wizard. Installs from before 0.6 keep plain HTTP until you set `DOCKMESH_TLS_MODE`. See [Ports](../reference/ports.md) and [Security hardening](../operations/hardening.md).
+New installs serve HTTPS on port 8080. See [Ports](../reference/ports.md) and [Security hardening](../operations/hardening.md).

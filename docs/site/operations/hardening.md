@@ -16,7 +16,7 @@ DOCKMESH_HTTP_ADDR=127.0.0.1:8080
 DOCKMESH_BASE_URL=https://dockmesh.example.com
 ```
 
-Set `DOCKMESH_BASE_URL` to the public `https://` address. Dockmesh uses it for SSO redirect URLs and invite links. It wins over **Base URL** under **Settings → General**.
+Set `DOCKMESH_BASE_URL` to the public `https://` address. Dockmesh uses it for SSO redirect URLs and invite links, and derives the agents' address from it when no agent URL is set. It wins over **Base URL** under **Settings → General**.
 
 **Tell Dockmesh which proxies to trust.** Dockmesh believes `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Proto` only from trusted proxies, by default loopback. A proxy on the same machine needs no configuration. For a proxy on another machine, add its address under **Settings → General → Trusted proxies** (or `DOCKMESH_TRUSTED_PROXIES`), and nothing else: whoever connects from a trusted address can set the client address that rate limits, sessions and the audit log use. Until it's configured, admins get a notice when forwarding headers arrive from an untrusted peer. See [Authentication](../features/authentication.md#client-address-and-trusted-proxies).
 

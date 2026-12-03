@@ -19,7 +19,7 @@ sudo journalctl -u dockmesh-agent -n 100     # on the agent host
 docker logs dockmesh-proxy                   # the reverse proxy (Caddy)
 ```
 
-The server logs JSON at `info` level. For more detail, set these in the env file (`/var/lib/dockmesh/dockmesh.env` on a default Linux install) and restart:
+The server logs JSON at `info` level. For more detail, set these in the env file (`/etc/dockmesh/dockmesh.env`) and restart:
 
 ```bash
 DOCKMESH_LOG_LEVEL=debug   # debug | info | warn | error
@@ -36,7 +36,7 @@ sudo -u dockmesh dockmesh doctor
 
 It checks that the configuration loads, that the database opens and answers, that the data directory exists (warning only), that the Docker daemon answers (warning only), that the agent CA and server certificate load, and that the data directory is writable. It exits non-zero if a check fails.
 
-Like the other `dockmesh` subcommands, `doctor` loads the first env file it finds among `/var/lib/dockmesh/dockmesh.env`, `/data/dockmesh.env` and `/usr/local/var/dockmesh/dockmesh.env`, unless `DOCKMESH_DB_PATH` is already set in your shell. For any other location pass it explicitly: `sudo -u dockmesh dockmesh doctor --env-file /srv/dockmesh/dockmesh.env`. Run it as the service user so files it creates keep the right owner.
+Like the other `dockmesh` subcommands, `doctor` loads the first env file it finds among `/etc/dockmesh/dockmesh.env`, `/var/lib/dockmesh/dockmesh.env`, `/data/dockmesh.env` and `/usr/local/var/dockmesh/dockmesh.env`, unless `DOCKMESH_DB_PATH` is already set in your shell. For any other location pass it explicitly: `sudo -u dockmesh dockmesh doctor --env-file /srv/dockmesh/dockmesh.env`. Run it as the service user so files it creates keep the right owner.
 
 ## Installation and sign-in
 
