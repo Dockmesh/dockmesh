@@ -1984,7 +1984,7 @@
                   <span class="dm-dim">{m.stacks_d_no_ports()}</span>
                 {:else}
                   {#each composeEndpoints as ep, i (ep.service + i)}
-                    <div class="whitespace-nowrap">{ep.service} :{ep.port}{' '}{#if ep.mode === 'host'}<ExternalLink size={10} />{:else}<span class="dm-dim">{m.topology_internal()}</span>{/if}</div>
+                    <div class="flex items-center gap-1 whitespace-nowrap">{ep.service} :{ep.port}{#if ep.mode === 'host'}<ExternalLink size={10} />{:else}<span class="dm-dim">{m.topology_internal()}</span>{/if}</div>
                   {/each}
                 {/if}
               </dd>
