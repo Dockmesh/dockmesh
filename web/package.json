@@ -17,7 +17,7 @@
     "test:e2e:report": "playwright show-report"
   },
   "devDependencies": {
-    "@inlang/paraglide-js": "^2.29.3",
+    "@inlang/paraglide-js": "^3.2.2",
     "@inlang/plugin-message-format": "^4.6.2",
     "@playwright/test": "^1.65.1",
     "@sveltejs/adapter-static": "^4.0.1",
