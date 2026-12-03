@@ -3,6 +3,7 @@ package targets
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -277,8 +278,17 @@ type sftpReader struct {
 	conn   *ssh.Client
 }
 
-func (r *sftpReader) Read(p []byte) (int, error) { return r.f.Read(p) }
-func (r *sftpReader) Break() error               { return r.conn.Close() }
+// Read reports a lost connection as io.ErrUnexpectedEOF: the library's error
+// matches io.EOF, which callers take for the end of the archive.
+func (r *sftpReader) Read(p []byte) (int, error) {
+	n, err := r.f.Read(p)
+	if errors.Is(err, sftp.ErrSSHFxConnectionLost) {
+		err = fmt.Errorf("sftp: connection lost: %w", io.ErrUnexpectedEOF)
+	}
+	return n, err
+}
+
+func (r *sftpReader) Break() error { return r.conn.Close() }
 func (r *sftpReader) Close() error {
 	r.f.Close()
 	r.client.Close()
