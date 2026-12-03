@@ -379,6 +379,7 @@ func TestProcessedResponse(t *testing.T) {
 }
 
 func TestParserPanicsEndInLoginFailed(t *testing.T) {
+	const xmlencNS = "http://www.w3.org/2001/04/xmlenc#"
 	encrypted := `<samlp:Response xmlns:samlp="` + protocolNS + `"><saml:EncryptedAssertion xmlns:saml="` + assertionNS + `">` +
 		`<xenc:EncryptedData xmlns:xenc="` + xmlencNS + `"/><xenc:EncryptedKey xmlns:xenc="` + xmlencNS + `"/></saml:EncryptedAssertion></samlp:Response>`
 	tests := []struct {

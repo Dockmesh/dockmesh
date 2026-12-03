@@ -22,15 +22,14 @@ const (
 	assertionNS = "urn:oasis:names:tc:SAML:2.0:assertion"
 	protocolNS  = "urn:oasis:names:tc:SAML:2.0:protocol"
 	soapNS      = "http://schemas.xmlsoap.org/soap/envelope/"
-	xmlencNS    = "http://www.w3.org/2001/04/xmlenc#"
 )
 
 // maxArtifactResponse bounds an artifact resolution answer; a larger one
 // is refused.
 const maxArtifactResponse = 1 << 20
 
-// maxACSBody bounds the posted form; signed and encrypted responses stay
-// far below it, and each EncryptedAssertion in it costs an RSA decryption.
+// maxACSBody bounds the posted form; signed and encrypted responses stay far
+// below it.
 const maxACSBody = 1 << 20
 
 // Limits on what is parsed before a signature is checked. SAML elements have
@@ -62,6 +61,8 @@ func parseResponse(sp *crewjam.ServiceProvider, r *http.Request, requestIDs []st
 			return nil, fmt.Errorf("%w: response is not base64", ErrInvalidAssertion)
 		}
 	}
+	var encrypted bool
+	// Artifact answers come from the IdP, so only posted ones are limited.
 	if artifact == nil {
 		select {
 		case parseSlots <- struct{}{}:
@@ -71,10 +72,10 @@ func parseResponse(sp *crewjam.ServiceProvider, r *http.Request, requestIDs []st
 		case <-r.Context().Done():
 			return nil, r.Context().Err()
 		}
-	}
-	encrypted, err := checkCost(raw, sp, artifact != nil)
-	if err != nil {
-		return nil, err
+		var err error
+		if encrypted, err = checkCost(raw, sp); err != nil {
+			return nil, err
+		}
 	}
 	a, err := parseRecovering(sp, r, requestIDs)
 	if errors.Is(err, ErrLoginFailed) {
@@ -104,17 +105,13 @@ func parseResponse(sp *crewjam.ServiceProvider, r *http.Request, requestIDs []st
 // checkCost refuses a response that would be expensive to parse, also when
 // the expensive part is encrypted to sp. Anyone can send one: no signature
 // was checked yet. It reports whether the response has encrypted assertions.
-// An artifact answer comes from the IdP and is not checked.
-func checkCost(raw []byte, sp *crewjam.ServiceProvider, artifact bool) (encrypted bool, err error) {
+func checkCost(raw []byte, sp *crewjam.ServiceProvider) (encrypted bool, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			slog.Error("saml: response check panicked", "panic", fmt.Sprint(v))
 			err = ErrLoginFailed
 		}
 	}()
-	if artifact {
-		return false, nil
-	}
 	if err := checkTokens(raw); err != nil {
 		return false, fmt.Errorf("%w: %w", ErrInvalidAssertion, err)
 	}
@@ -349,7 +346,7 @@ func (t *treeCheck) encrypted(el *etree.Element) error {
 
 // decryptAssertion returns what sp's key makes of an EncryptedAssertion, once
 // per content key: crewjam picks one of them. Each EncryptedKey takes one off
-// tries, which the assertions of a response share.
+// tries.
 func decryptAssertion(el *etree.Element, sp *crewjam.ServiceProvider, tries *int) ([][]byte, error) {
 	var data *etree.Element
 	for _, c := range el.ChildElements() {
