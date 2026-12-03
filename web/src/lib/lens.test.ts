@@ -28,6 +28,7 @@ describe('stackInLens', () => {
     ['deployed on another host', [on('a1'), 'local', false], false],
     ['deployed elsewhere but has containers here', [on('a1'), 'local', true], true],
     ['never deployed', [{}, 'a1', false], true],
+    ['deployed to a cluster', [{ deployment: { host_id: '', target_kind: 'cluster' } }, 'local', false], true],
     ['null deployment', [{ deployment: null }, 'local', false], true]
   ];
   for (const [name, args, want] of cases) {

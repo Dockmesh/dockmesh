@@ -2,6 +2,7 @@
   // Topology: how containers (or a Swarm cluster's services), networks and
   // the reverse proxy connect. Each stack is a group with its networks on
   // top and its containers below; edges are network memberships. Reloads on Docker and stack events.
+  import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import { api, ApiError, type Cluster, type Topology, type TopoNetwork, type TopoContainer, type TopoService } from '$lib/api';
   import { allowed } from '$lib/rbac.svelte';
   import { hosts } from '$lib/stores/host.svelte';
@@ -294,6 +295,7 @@
         {/each}
       </select>
     {/if}
+    {#if isCluster}<SwarmPreviewBadge />{/if}
     {#if !isCluster && hosts.isAll && realHosts.length > 0}
       <select bind:value={pick} class="dm-input text-sm" aria-label={m.common_host()}>
         {#each realHosts as h (h.id)}

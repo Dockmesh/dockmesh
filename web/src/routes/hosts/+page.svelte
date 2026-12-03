@@ -10,6 +10,7 @@
     api, ApiError, isFanOut,
     type Agent, type AgentUpgradePolicy, type HostInfo, type Cluster, type ClusterCandidate, type ClusterAccess, type ClusterMembership, type ClusterDistribution
   } from '$lib/api';
+  import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import { clusterTone, clusterStateLabel, clusterSummary, clusterLine, spreadLine } from '$lib/cluster';
   import { allowed } from '$lib/rbac.svelte';
   import { fmtVersion } from '$lib/version';
@@ -587,6 +588,7 @@
                 {#if g.cluster}
                   <StatusChip tone={clusterTone(st?.state)} label={clusterStateLabel(st?.state)} />
                 {/if}
+                <SwarmPreviewBadge />
               </span>
               <small title={summary}>{summary}{fresh ? ` · ${fresh.tasks === 1 ? m.hosts_cluster_tasks_one() : m.hosts_cluster_tasks({ n: fresh.tasks })}` : ''}</small>
             </span>

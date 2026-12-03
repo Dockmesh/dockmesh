@@ -101,6 +101,9 @@ type Detail struct {
 	// WritableStackDirMounts are the read-write bind mounts through which
 	// a service can rewrite the files the stack deploys from.
 	WritableStackDirMounts []StackDirMount `json:"writable_stack_dir_mounts,omitempty"`
+	// SwarmNameWarnings says where the files of a host stack use labels or
+	// network names of Swarm stacks.
+	SwarmNameWarnings []string `json:"swarm_name_warnings,omitempty"`
 	// Status is "ok" when compose.yaml exists and is non-empty.
 	// "needs_recovery" means the stack record exists (filesystem entry
 	// or deployment row) but the compose file is empty / missing — the

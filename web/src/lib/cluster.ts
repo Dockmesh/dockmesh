@@ -1,6 +1,6 @@
 import { m } from '$lib/paraglide/messages.js';
 import { fmtAgo } from '$lib/format';
-import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmTask } from '$lib/api';
+import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask } from '$lib/api';
 import type { Tone } from '$lib/components/ui/StatusChip.svelte';
 
 export function clusterTone(state: ClusterState | undefined): Tone {
@@ -177,4 +177,42 @@ export function availabilityLabel(a: string | undefined): string {
     default:
       return '—';
   }
+}
+
+export function serviceTone(s: SwarmService): Tone {
+  if (s.desired_tasks === 0) return 'off';
+  return s.running_tasks >= s.desired_tasks ? 'ok' : s.running_tasks === 0 ? 'bad' : 'warn';
+}
+
+export function updateLabel(state: string): string {
+  return (
+    {
+      updating: m.cl_upd_updating(),
+      paused: m.cl_upd_paused(),
+      rollback_started: m.cl_upd_rolling_back(),
+      rollback_paused: m.cl_upd_rollback_paused(),
+      rollback_completed: m.cl_upd_rolled_back()
+    }[state] ?? state
+  );
+}
+
+export function updateTone(state: string): string {
+  if (state === 'paused' || state === 'rollback_paused') return 'dm-pill-danger';
+  return state === 'rollback_completed' ? 'dm-pill-warning' : 'dm-pill-info';
+}
+
+/** Running and wanted tasks of a stack's services. */
+export function taskTotals(services: SwarmService[]): { running: number; desired: number } {
+  return {
+    running: services.reduce((a, s) => a + s.running_tasks, 0),
+    desired: services.reduce((a, s) => a + s.desired_tasks, 0)
+  };
+}
+
+/** The state of a stack on a cluster; null services could not be read. */
+export function clusterStackState(services: SwarmService[] | null): 'running' | 'partial' | 'stopped' | 'unknown' {
+  if (!services) return 'unknown';
+  const { running } = taskTotals(services);
+  if (running === 0) return 'stopped';
+  return services.every((s) => s.running_tasks >= s.desired_tasks) ? 'running' : 'partial';
 }

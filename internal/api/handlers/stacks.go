@@ -412,8 +412,12 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	d, err := h.Stacks.Get(name)
 	if err == nil {
-		d.WritableStackDirMounts = compose.WritableStackDirMounts(h.composeFilesOf(name, d.Compose), h.stackDirsOnHosts(r.Context(), name))
+		files := h.composeFilesOf(name, d.Compose)
+		d.WritableStackDirMounts = compose.WritableStackDirMounts(files, h.stackDirsOnHosts(r.Context(), name))
 		d.MountsStackDir = len(d.WritableStackDirMounts) > 0
+		if h.stackTargetRes(r.Context(), name).ClusterID == "" {
+			d.SwarmNameWarnings = compose.SwarmNameWarnings(name, files)
+		}
 		if d.ModifiedOutside, err = h.Stacks.ModifiedOutside(name); err != nil {
 			slog.Warn("stack file checksums", "stack", name, "err", err)
 		}

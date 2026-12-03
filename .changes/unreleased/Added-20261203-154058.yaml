@@ -1,0 +1,3 @@
+kind: Added
+body: Host stacks that use labels or overlay networks of Swarm stacks get a warning on their page
+time: 2026-12-03T15:40:58.102719Z

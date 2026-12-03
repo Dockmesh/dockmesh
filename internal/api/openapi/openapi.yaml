@@ -13344,6 +13344,13 @@ components:
         mounts_stack_dir:
           type: boolean
           description: Set when `writable_stack_dir_mounts` is not empty.
+        swarm_name_warnings:
+          type: array
+          items: {type: string}
+          description: |
+            Where the compose files of a host stack use `com.docker.stack.*`
+            labels or create overlay networks, which can get in the way of a
+            Swarm stack. A deploy is not refused for them.
         writable_stack_dir_mounts:
           type: array
           description: |

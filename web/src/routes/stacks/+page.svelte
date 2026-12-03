@@ -2,10 +2,11 @@
   import { untrack } from 'svelte';
   import {
     api, ApiError, isFanOut,
-    type StackDeployment, type DiscoveredStack, type StackGitSourceInput, type EnvDrift, type GitPendingDeploy,
+    type StackDeployment, type DiscoveredStack, type StackGitSourceInput, type EnvDrift, type GitPendingDeploy, type SwarmService,
   } from '$lib/api';
   import { goto } from '$app/navigation';
   import { stackInLens } from '$lib/lens';
+  import { clusterStackState, taskTotals } from '$lib/cluster';
   import { Button, Modal, Input, Skeleton, Segmented, LiveIndicator, Menu, EmptyState, StatusChip } from '$lib/components/ui';
   import StackHealth from '$lib/components/ui/StackHealth.svelte';
   import { confirm } from '$lib/stores/confirm.svelte';
@@ -28,7 +29,7 @@
   type SortMode = 'name' | 'state' | 'deployed';
   let sortMode = $state<SortMode>('state');
 
-  type StackState = 'running' | 'stopped' | 'partial' | 'unhealthy' | 'undeployed';
+  type StackState = 'running' | 'stopped' | 'partial' | 'unhealthy' | 'undeployed' | 'unknown';
   interface StackCard {
     name: string;
     state: StackState;
@@ -38,9 +39,43 @@
     targetHost?: string;
     status?: 'ok' | 'needs_recovery';
     pendingDeploy?: GitPendingDeploy;
+    // Tasks of a stack on a Swarm cluster.
+    tasks?: { running: number; desired: number };
   }
 
-  let stackCards = $state<StackCard[]>([]);
+  let listed = $state<StackCard[]>([]);
+  // Services per Swarm cluster that stacks are deployed to; null when the
+  // caller can't read the cluster or it doesn't answer.
+  let swarmServices = $state<Record<string, SwarmService[] | null>>({});
+  const clusterOf = (s: StackCard) => (s.deployment?.target_kind === 'cluster' ? s.deployment.target_id : '');
+  const stackCards = $derived(
+    listed.map((s) => {
+      const id = clusterOf(s);
+      if (!id) return s;
+      const own = swarmServices[id]?.filter((x) => x.stack === s.name) ?? null;
+      return {
+        ...s,
+        state: clusterStackState(own),
+        services: (own ?? []).map((x) => ({
+          name: x.name.slice(s.name.length + 1),
+          state: x.running_tasks >= x.desired_tasks ? 'running' : 'stopped',
+          status: `${x.running_tasks}/${x.desired_tasks}`
+        })),
+        tasks: taskTotals(own ?? [])
+      };
+    })
+  );
+  const clusterIds = $derived([...new Set(listed.map(clusterOf).filter(Boolean))].sort().join(','));
+  async function loadSwarm() {
+    const ids = clusterIds ? clusterIds.split(',') : [];
+    const lists = await Promise.all(ids.map((id) => api.clusters.services(id).then((r) => r.services).catch(() => null)));
+    swarmServices = Object.fromEntries(ids.map((id, i) => [id, lists[i]]));
+  }
+  $effect(() => {
+    if (!clusterIds) return;
+    untrack(loadSwarm);
+    return autoRefresh(loadSwarm, 15_000);
+  });
   let loading = $state(true);
   let refreshing = $state(false);
   let lastLoaded = $state<number | null>(null);
@@ -102,7 +137,7 @@
   async function load() {
     const current = nextLoad();
     // Skeleton only on the first load; polls update the list in place.
-    const isFirstLoad = untrack(() => stackCards.length === 0);
+    const isFirstLoad = untrack(() => listed.length === 0);
     if (isFirstLoad) loading = true;
     refreshing = true;
     try {
@@ -125,7 +160,7 @@
         byStack.get(proj)!.push(c);
       }
 
-      stackCards = stackList.filter((s) => stackInLens(s, hosts.id, byStack.has(s.name))).map((s) => {
+      listed = stackList.filter((s) => stackInLens(s, hosts.id, byStack.has(s.name))).map((s) => {
         const cs = byStack.get(s.name) ?? [];
         const running = cs.filter((c) => c.State === 'running').length;
         const unhealthy = cs.filter((c) =>
@@ -367,7 +402,7 @@
         if (sortMode === 'state') {
           // Attention first, then running, stopped, not deployed.
           const order: Record<string, number> = {
-            unhealthy: 0, partial: 1, running: 2, stopped: 3, undeployed: 4,
+            unhealthy: 0, partial: 1, running: 2, stopped: 3, unknown: 4, undeployed: 5,
           };
           return (order[a.state] ?? 9) - (order[b.state] ?? 9) || a.name.localeCompare(b.name);
         }
@@ -396,7 +431,7 @@
     return s.deployment?.host_id ?? s.hosts[0]?.id ?? s.targetHost ?? (hosts.isAll ? 'local' : hosts.id);
   }
   function hostLabel(s: StackCard): string {
-    if (s.deployment) return s.deployment.host_name || s.deployment.host_id;
+    if (s.deployment) return s.deployment.target_name || s.deployment.host_name || s.deployment.target_id;
     if (s.hosts.length) return s.hosts.map((h) => h.name).join(', ');
     if (s.targetHost) return hosts.available.find((h) => h.id === s.targetHost)?.name ?? s.targetHost;
     return '—';
@@ -561,13 +596,14 @@
           <span role="cell" class="dm-nm">
             <a href="/stacks/{encodeURIComponent(s.name)}" onclick={(e) => e.stopPropagation()}>{s.name}</a>
             <small title={s.services.map((x) => `${x.name}: ${x.status || x.state}`).join('\n')}>
-              {#if s.services.length}{s.services.map((x) => x.name).join(' · ')}{:else if s.state === 'undeployed'}{m.stacks_list_deploy_to_start()}{:else}{m.stacks_list_no_containers()}{/if}
+              {#if s.services.length}{s.services.map((x) => x.name).join(' · ')}{:else if s.state === 'undeployed'}{m.stacks_list_deploy_to_start()}{:else if clusterOf(s)}{m.cluster_swarm()}{:else}{m.stacks_list_no_containers()}{/if}
             </small>
           </span>
           <span role="cell" class="stk-st">
             <StackHealth
-              {running}
-              total={s.services.length}
+              running={s.tasks?.running ?? running}
+              total={s.tasks?.desired ?? s.services.length}
+              unknown={s.state === 'unknown'}
               unhealthy={s.services.filter(isUnhealthy).length}
               members={s.services.map((x) => ({ name: x.name, state: x.state, unhealthy: isUnhealthy(x) }))}
               notDeployed={s.state === 'undeployed'}
@@ -596,14 +632,14 @@
               label={m.stacks_actions_for({ name: s.name })}
               items={[
                 { label: m.common_open(), kbd: '↵', href: `/stacks/${encodeURIComponent(s.name)}` },
-                ...(canDeploy
+                ...(canDeploy && !clusterOf(s)
                   ? [
                       { separator: true },
                       { label: s.state === 'undeployed' ? m.common_deploy() : s.state === 'stopped' ? m.common_start() : m.stacks_redeploy(), disabled: stackOps.isBusy(host, s.name), onclick: () => deployStack(s.name, host) },
                       ...(running > 0 ? [{ label: m.common_stop(), disabled: stackOps.isBusy(host, s.name), onclick: () => stopStack(s.name, host) }] : [])
                     ]
                   : []),
-                ...(canDelete
+                ...(canDelete && !clusterOf(s)
                   ? [
                       { separator: true },
                       { label: m.common_delete_ellipsis(), danger: true, disabled: stackOps.isBusy(host, s.name), onclick: () => { deleting = { name: s.name, host, containers: s.services.length }; showDelete = true; } }
