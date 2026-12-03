@@ -148,6 +148,9 @@ func (h *Handlers) UpdateBackupTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if prev.Type == "sftp" && t.Type != "sftp" {
+		targets.ResolveHostKeyNotices(context.WithoutCancel(r.Context()), h.Notices, id)
+	}
 	details := map[string]any{"name": t.Name, "type": t.Type}
 	from := targets.DescribeLocation(prev.Type, targets.Location(prev.Type, prev.Config))
 	if to := targets.DescribeLocation(t.Type, targets.Location(t.Type, t.Config)); from != to {
@@ -180,6 +183,7 @@ func (h *Handlers) DeleteBackupTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	targets.ResolveHostKeyNotices(context.WithoutCancel(r.Context()), h.Notices, id)
 	h.audit(r, audit.ActionBackupTargetDelete, backupTargetRef(id), nil)
 	w.WriteHeader(http.StatusNoContent)
 }

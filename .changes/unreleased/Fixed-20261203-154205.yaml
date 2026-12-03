@@ -1,0 +1,3 @@
+kind: Fixed
+body: The notice with a newly recorded SFTP host key stays open long enough to compare the fingerprint
+time: 2026-12-03T15:42:05.982357518Z
