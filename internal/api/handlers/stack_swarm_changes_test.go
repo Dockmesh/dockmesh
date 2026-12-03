@@ -14,6 +14,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
+	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/swarmconvert"
 )
@@ -285,5 +286,76 @@ func TestSwarmChangesCache(t *testing.T) {
 	}
 	if _, ch, body := e.changes(t, "root"); count() == n || len(ch.Services) != 1 {
 		t.Fatalf("read after a Dockmesh write was not fresh: %s", body)
+	}
+}
+
+// An agent too old to read the stack's services is named as the cause; the
+// deploy doesn't ask to confirm changes nobody could have seen.
+func TestSwarmDeployOldAgentBeforeOutsideChanges(t *testing.T) {
+	e, _ := newChangesEnv(t)
+	hash := e.planHash(t, "web")
+	e.fake.exportErr = host.ErrAgentNoSwarmAdopt
+	const want = "Manager agent too old for this stack. Update the agent on local."
+
+	if p := e.preview(t, "web"); p.Deployable || p.PlanHash != "" || p.ChangedOutsideUnknown != "" ||
+		len(p.Refusals) != 1 || p.Refusals[0].Message != want {
+		t.Errorf("preview %+v", p)
+	}
+	n := len(e.fake.deploys)
+	for _, overwrite := range []bool{false, true} {
+		code, _, body := e.deployWith("root", "web", swarmDeployRequest{PlanHash: hash, OverwriteOutside: overwrite})
+		if code != http.StatusServiceUnavailable || !strings.Contains(body, "swarm_agent_too_old") || !strings.Contains(body, want) {
+			t.Errorf("deploy, overwrite %v: %d %s", overwrite, code, body)
+		}
+	}
+	if len(e.fake.deploys) != n {
+		t.Error("a refused deploy wrote")
+	}
+	if _, ch, body := e.changes(t, "root"); ch.Unknown != want {
+		t.Errorf("changes: %s", body)
+	}
+}
+
+func TestSwarmStackServices(t *testing.T) {
+	e, f := newChangesEnv(t)
+	e.router.Group(func(r chi.Router) {
+		r.Use(middleware.NewAuth(e.h.Auth))
+		r.Use(e.h.StackScope)
+		r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/api/v1/stacks/{name}/swarm-services", e.h.SwarmStackServices)
+	})
+	e.role("view-web", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeStack, Host: "c1", Value: "web"})
+	e.role("view-other", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeStack, Host: "c1", Value: "other"})
+	e.role("view-c1", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeCluster, Host: "c1"})
+	e.role("view-local", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeHost, Host: "local"})
+	e.role("images-c1", []rbac.Perm{rbac.PermImagesView}, rbac.Scope{Type: rbac.ScopeCluster, Host: "c1"})
+	f.extra = append(f.extra, agents.SwarmService{ID: "x", Name: "other_app", Stack: "other"})
+	for user, want := range map[string]int{
+		"root": http.StatusOK, "view-web": http.StatusOK, "view-c1": http.StatusOK,
+		"view-other": http.StatusForbidden, "view-local": http.StatusForbidden, "images-c1": http.StatusForbidden,
+	} {
+		if user != "root" {
+			e.user("u-"+user, user)
+			user = "u-" + user
+		}
+		rr := e.do(http.MethodGet, "/api/v1/stacks/web/swarm-services", e.login(user).AccessToken, nil)
+		if rr.Code != want {
+			t.Errorf("%s: %d, want %d: %s", user, rr.Code, want, rr.Body)
+		}
+		if want != http.StatusOK {
+			continue
+		}
+		var out stackSwarmServicesResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.ClusterID != "c1" || len(out.Services) != 2 {
+			t.Errorf("%s: %s", user, rr.Body)
+		}
+	}
+	if _, err := e.mgr.Create("host-only", "services:\n  a:\n    image: nginx\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if rr := e.do(http.MethodGet, "/api/v1/stacks/host-only/swarm-services", e.login("root").AccessToken, nil); rr.Code != http.StatusConflict {
+		t.Errorf("stack without a cluster: %d %s", rr.Code, rr.Body)
 	}
 }

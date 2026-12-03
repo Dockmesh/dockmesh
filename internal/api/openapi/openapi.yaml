@@ -8504,7 +8504,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/SwarmDeployResult"}
         "503":
-          description: No verified manager is online, or clusters are not available.
+          description: No verified manager is online, every manager agent is too old (`swarm_agent_too_old`), or clusters are not available.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -8543,6 +8543,51 @@ paths:
               schema: {$ref: "#/components/schemas/Error"}
         "503":
           description: Clusters are not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /stacks/{name}/swarm-services:
+    get:
+      operationId: stacks.swarm_services
+      tags: [stacks]
+      summary: List the services of a stack on its Swarm cluster
+      description: |
+        Each service with its running and desired tasks and Swarm's update
+        state, read through the cluster's manager. Needs `stacks.view` on the
+        stack on its cluster.
+      parameters:
+        - $ref: "#/components/parameters/StackNamePath"
+      responses:
+        "200":
+          description: Services.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stack, cluster_id, services]
+                properties:
+                  stack: {type: string}
+                  cluster_id: {type: string}
+                  services:
+                    type: array
+                    items: {$ref: "#/components/schemas/SwarmService"}
+                  truncated:
+                    type: boolean
+                    description: The cluster has more services than one read returns, so the list may be incomplete.
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: "`stack_not_on_cluster`: the stack is not deployed to a Swarm cluster."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager's answer could not be read.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The cluster can't be read right now.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -13357,6 +13402,9 @@ components:
         target_id:
           type: string
           description: Host id for `host`, Swarm cluster id for `cluster`.
+        target_name:
+          type: string
+          description: Name of the Swarm cluster for `cluster`.
         host_id:
           type: string
           description: Host the stack runs on; equals `target_id` for `host`, empty for `cluster`.

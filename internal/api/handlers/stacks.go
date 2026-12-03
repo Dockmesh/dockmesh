@@ -105,6 +105,7 @@ func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("list stacks: target hosts", "err", err)
 		}
 	}
+	h.nameClusterTargets(r.Context(), deps)
 	// One ContainerList → map of compose-project → running count. Cheap
 	// vs N+1 inspect calls. Local-host only for now; stacks deployed
 	// only on a remote agent stay at 0 until we batch across hosts.
