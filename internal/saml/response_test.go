@@ -153,7 +153,7 @@ const samlNameID = `<saml:NameID Format="urn:oasis:names:tc:SAML:2.0:nameid-form
 const testACS = "https://dm.example.com/api/v1/auth/saml/corp/acs"
 
 // acsEnv is a service with the provider corp, which maps the group
-// dockmesh-admins to admin and has no default role.
+// dockmesh-admins to admin.
 type acsEnv struct {
 	s   *Service
 	idp *testIdP
