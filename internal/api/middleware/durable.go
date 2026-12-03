@@ -43,7 +43,7 @@ func DurableWrites(database *sql.DB, next http.Handler) http.Handler {
 				return
 			}
 			answered = true
-			if code >= http.StatusBadRequest {
+			if code >= http.StatusMultipleChoices {
 				return
 			}
 			if err := db.Sync(ctx, database); err != nil {
