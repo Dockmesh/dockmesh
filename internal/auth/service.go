@@ -82,6 +82,9 @@ type Service struct {
 	// no user.
 	unknownLimit *ratelimit.Limiter
 	// lockoutMu serializes policy-lockout updates so a lockout starts once.
+	// busyWaiters bounds the sign-ins that wait for a busy database.
+	busyWaiters chan struct{}
+
 	lockoutMu sync.Mutex
 	// afterAcquire runs once an attempt is counted; tests use it to hang up
 	// mid-request.
@@ -104,6 +107,7 @@ func NewService(db *sql.DB, secret []byte) *Service {
 		tickets:      newTicketStore(),
 		refreshTTL:   30 * 24 * time.Hour,
 		unknownLimit: newUnknownNameLimiter(),
+		busyWaiters:  make(chan struct{}, 32),
 	}
 }
 
@@ -664,6 +668,10 @@ func (s *Service) VerifyLoginMFA(ctx context.Context, mfaToken, code, userAgent,
 		s.afterAcquire()
 	}
 	ok, err = s.verifyMFACode(ctx, claims.UserID, code)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		s.refundAccount(ctx, att)
+		return nil, err
+	}
 	if err != nil || !ok {
 		lockout := s.recordFailedLogin(ctx, claims.UserID, key)
 		return nil, &MFACodeError{Username: key, Err: s.failedAttempt(ctx, att, lockout)}
@@ -770,15 +778,13 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*LoginResul
 		}
 		idleCutoff := time.Now().Add(-time.Duration(cfg.SessionIdleTTLMin) * time.Minute)
 		if anchor.Before(idleCutoff) {
-			_, _ = s.db.ExecContext(ctx,
-				`UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ?`, claims.FamilyID)
+			s.endFamily(ctx, claims.FamilyID)
 			return nil, ErrInvalidToken
 		}
 	}
 	if claims.Seq != currentSeq {
 		// Reuse of an older refresh token → revoke the whole family.
-		_, _ = s.db.ExecContext(ctx,
-			`UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ?`, claims.FamilyID)
+		s.endFamily(ctx, claims.FamilyID)
 		return nil, ErrTokenReused
 	}
 	newSeq := currentSeq + 1
@@ -817,10 +823,25 @@ func (s *Service) Logout(ctx context.Context, refreshToken string) error {
 	if err != nil {
 		return nil // idempotent
 	}
-	_, err = s.db.ExecContext(ctx,
-		`UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at IS NULL`,
-		claims.FamilyID)
-	return err
+	return s.revokeFamily(ctx, claims.FamilyID)
+}
+
+// revokeFamily ends one session. A client that hangs up must not keep it
+// alive.
+func (s *Service) revokeFamily(ctx context.Context, id string) error {
+	ctx = context.WithoutCancel(ctx)
+	return db.RetryBusy(ctx, busyRetry, func() error {
+		_, err := s.db.ExecContext(ctx,
+			`UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at IS NULL`, id)
+		return err
+	})
+}
+
+// endFamily is revokeFamily for a caller that refuses the token either way.
+func (s *Service) endFamily(ctx context.Context, id string) {
+	if err := s.revokeFamily(ctx, id); err != nil {
+		slog.Error("auth: end session", "session", id, "err", err)
+	}
 }
 
 // Validate parses an access token and checks that its session is still
@@ -868,10 +889,13 @@ func (s *Service) SessionLive(ctx context.Context, userID, sessionID string) err
 // keepSessionID (pass "" to end all). Access tokens of those sessions stop
 // working on their next request because Validate checks the session.
 func (s *Service) RevokeUserSessions(ctx context.Context, userID, keepSessionID string) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP
-		 WHERE user_id = ? AND family_id != ? AND revoked_at IS NULL`, userID, keepSessionID)
-	if err != nil {
+	var res sql.Result
+	if err := db.RetryBusy(ctx, busyRetry, func() (err error) {
+		res, err = s.db.ExecContext(ctx, `
+			UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP
+			 WHERE user_id = ? AND family_id != ? AND revoked_at IS NULL`, userID, keepSessionID)
+		return err
+	}); err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()

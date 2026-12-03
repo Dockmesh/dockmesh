@@ -119,9 +119,6 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer ag.closeAllStreams()
 	defer ag.shutdown()
 
-	if err := h.svc.recordCert(r.Context(), agent.ID, fp, peer.NotAfter); err != nil {
-		slog.Warn("agent cert record", "agent", agent.Name, "err", err)
-	}
 	slog.Info("agent connected", "id", agent.ID, "name", agent.Name, "host", hello.Hostname,
 		"version", hello.Version, "protocol", hello.ProtocolVersion, "layout", hello.HelloLayout())
 

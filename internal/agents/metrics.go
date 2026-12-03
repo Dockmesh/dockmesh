@@ -269,7 +269,7 @@ func (s *Service) deleteHistory(ctx context.Context, id string) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), metricsDeleteMax)
 		defer cancel()
 		for _, t := range metricsTables {
-			if _, err := db.DeleteBatched(ctx, s.db, t, "host_id = ?", id); err != nil {
+			if err := db.DeleteBatched(ctx, s.db, t, "host_id = ?", id); err != nil {
 				slog.Warn("agent delete: metrics history", "table", t, "err", err)
 				return
 			}

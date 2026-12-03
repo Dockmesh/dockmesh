@@ -11,10 +11,13 @@ import (
 )
 
 // yieldPause lets writers waiting for the write lock in between two
-// batches: SQLite's busy handler polls at most every 100 ms.
+// batches: SQLite's busy handler sleeps up to 100 ms between tries.
 const yieldPause = 110 * time.Millisecond
 
-const deleteBatch = 5000
+const (
+	deleteBatch    = 5000
+	deleteBusyWait = 30 * time.Second
+)
 
 // IsBusy reports whether err means another connection held the write lock
 // for longer than busy_timeout. The statement had no effect.
@@ -52,25 +55,26 @@ func Yield(ctx context.Context) error {
 
 // DeleteBatched deletes the rows of table matching where, a batch per
 // transaction. where may end in an ORDER BY. Both must be constants.
-func DeleteBatched(ctx context.Context, d *sql.DB, table, where string, args ...any) (int64, error) {
+func DeleteBatched(ctx context.Context, d *sql.DB, table, where string, args ...any) error {
 	q := `DELETE FROM ` + table + ` WHERE rowid IN (SELECT rowid FROM ` + table + ` WHERE ` + where + ` LIMIT ?)` //nolint:gosec // constants, see above
 	args = append(args[:len(args):len(args)], deleteBatch)
-	var total int64
 	for {
-		res, err := d.ExecContext(ctx, q, args...)
-		if err != nil {
-			return total, err
+		var n int64
+		if err := RetryBusy(ctx, deleteBusyWait, func() error {
+			res, err := d.ExecContext(ctx, q, args...)
+			if err != nil {
+				return err
+			}
+			n, err = res.RowsAffected()
+			return err
+		}); err != nil {
+			return err
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return total, err
-		}
-		total += n
 		if n < deleteBatch {
-			return total, nil
+			return nil
 		}
 		if err := Yield(ctx); err != nil {
-			return total, err
+			return err
 		}
 	}
 }

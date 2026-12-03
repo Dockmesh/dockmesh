@@ -288,7 +288,8 @@ func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
 		`SELECT id FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1`,
 		ActionChainBridge).Scan(&res.BridgeRowID)
 
-	if _, err := db.DeleteBatched(ctx, r.db, "audit_log", "ts < ? AND action != ? ORDER BY id",
+	// The bridge row already counts these rows as pruned.
+	if err := db.DeleteBatched(context.WithoutCancel(ctx), r.db, "audit_log", "ts < ? AND action != ? ORDER BY id",
 		cutoff, ActionChainBridge); err != nil {
 		return nil, fmt.Errorf("prune: %w", err)
 	}

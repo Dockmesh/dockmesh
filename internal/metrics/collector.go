@@ -264,7 +264,7 @@ func (c *Collector) downsample(ctx context.Context) {
 		c.rollup(ctx, t, "_raw", "_1m", 60, 900, now-3600)
 		c.rollup(ctx, t, "_1m", "_1h", 3600, 4*3600, now-7*86400)
 		for _, k := range keep {
-			if _, err := db.DeleteBatched(ctx, c.db, t.prefix+k.suffix, "ts < ?", now-int64(k.age.Seconds())); err != nil {
+			if err := db.DeleteBatched(ctx, c.db, t.prefix+k.suffix, "ts < ?", now-int64(k.age.Seconds())); err != nil {
 				slog.Warn("metrics prune", "table", t.prefix+k.suffix, "err", err)
 			}
 		}

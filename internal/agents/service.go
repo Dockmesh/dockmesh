@@ -541,6 +541,10 @@ func (s *Service) ReissueAllEnrollTokens(ctx context.Context) ([]CreateResult, e
 		return nil, err
 	}
 
+	if err := db.Sync(ctx, s.db); err != nil {
+		slog.Warn("sync database log", "err", err)
+	}
+
 	out := make([]CreateResult, 0, len(ids))
 	for _, id := range ids {
 		a, err := s.Get(ctx, id)
@@ -709,6 +713,10 @@ func (s *Service) Enroll(ctx context.Context, req EnrollRequest) (*EnrollRespons
 	if n, _ := res.RowsAffected(); n != 1 {
 		return nil, ErrInvalidToken
 	}
+	// The token is spent once the agent holds its certificate.
+	if err := db.Sync(ctx, s.db); err != nil {
+		slog.Warn("sync database log", "err", err)
+	}
 	// A re-enrolled host replaces its credential; a session still open
 	// with the old cert must not outlive it or block the new agent.
 	s.disconnect(id)
@@ -766,11 +774,11 @@ func (s *Service) markOnline(ctx context.Context, ag *ConnectedAgent, hello Hell
 	write := func(ctx context.Context) error { return s.writeOnline(ctx, ag, hello) }
 	err := s.writeStatus(ctx, ag, true, write)
 	if db.IsBusy(err) {
-		// The write lock is held for longer than the agent waits for its
-		// welcome: accept the session and write the row later.
+		// Retrying here could outlast the agent's wait for its welcome:
+		// accept the session and write the row later.
 		slog.Warn("agent status write busy, retrying in the background", "agent", ag.Name)
 		if err = s.checkCert(ctx, ag); err == nil {
-			go s.retryStatus(ag, true, write)
+			go s.retryStatus(context.WithoutCancel(ctx), ag, true, write)
 			return nil
 		}
 	}
@@ -815,6 +823,9 @@ func (s *Service) writeOnline(ctx context.Context, ag *ConnectedAgent, hello Hel
 		       swarm_role = ?,
 		       swarm_cluster_id = ?,
 		       layout = ?,
+		       cert_fingerprint = ?,
+		       pending_cert_fingerprint = CASE WHEN pending_cert_fingerprint = ? THEN NULL ELSE pending_cert_fingerprint END,
+		       cert_expires_at = ?,
 		       last_seen_at = CURRENT_TIMESTAMP,
 		       online_since = COALESCE(online_since, CURRENT_TIMESTAMP),
 		       updated_at = CURRENT_TIMESTAMP
@@ -827,6 +838,7 @@ func (s *Service) writeOnline(ctx context.Context, ag *ConnectedAgent, hello Hel
 		d.swarmCol(func(s *SwarmState) string { return s.Role }),
 		d.swarmCol(func(s *SwarmState) string { return s.ClusterID }),
 		hello.HelloLayout(),
+		ag.certFP, ag.certFP, sqliteTime(ag.certNotAfter),
 		ag.ID, ag.certFP, ag.certFP)
 	if err != nil {
 		return err
@@ -852,6 +864,15 @@ func (s *Service) checkCert(ctx context.Context, ag *ConnectedAgent) error {
 	return err
 }
 
+// lockStatus serializes the status writes of agent id; call the result to
+// unlock.
+func (s *Service) lockStatus(id string) func() {
+	v, _ := s.statusLocks.LoadOrStore(id, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 // errStatusStale: the row belongs to a newer session or none.
 var errStatusStale = errors.New("agent status superseded")
 
@@ -859,10 +880,7 @@ var errStatusStale = errors.New("agent status superseded")
 // otherwise by then. Writes of one agent run one after the other, so a
 // late offline write can't overwrite a newer session.
 func (s *Service) writeStatus(ctx context.Context, ag *ConnectedAgent, online bool, write func(context.Context) error) error {
-	v, _ := s.statusLocks.LoadOrStore(ag.ID, &sync.Mutex{})
-	lock := v.(*sync.Mutex)
-	lock.Lock()
-	defer lock.Unlock()
+	defer s.lockStatus(ag.ID)()
 	s.mu.RLock()
 	cur := s.connected[ag.ID]
 	s.mu.RUnlock()
@@ -874,8 +892,7 @@ func (s *Service) writeStatus(ctx context.Context, ag *ConnectedAgent, online bo
 
 // retryStatus repeats a status write until the lock is free, for at most
 // statusRetryMax. A session whose certificate was replaced meanwhile ends.
-func (s *Service) retryStatus(ag *ConnectedAgent, online bool, write func(context.Context) error) {
-	ctx := context.Background()
+func (s *Service) retryStatus(ctx context.Context, ag *ConnectedAgent, online bool, write func(context.Context) error) {
 	err := db.RetryBusy(ctx, statusRetryMax, func() error { return s.writeStatus(ctx, ag, online, write) })
 	switch {
 	case err == nil && online:
@@ -909,7 +926,7 @@ func (s *Service) markOffline(ag *ConnectedAgent) {
 		return err
 	}
 	if err := s.writeStatus(context.Background(), ag, false, write); db.IsBusy(err) {
-		go s.retryStatus(ag, false, write)
+		go s.retryStatus(context.Background(), ag, false, write)
 	}
 	if s.notifs != nil {
 		_, _ = s.notifs.Emit(context.Background(), notifications.EmitInput{
@@ -1045,6 +1062,16 @@ func hashToken(token string) string {
 // markUninstalled records that the agent of ag removed itself from its
 // host. Only the session's own certificate may do that.
 func (s *Service) markUninstalled(ctx context.Context, ag *ConnectedAgent) error {
+	if err := s.setUninstalled(ctx, ag); err != nil {
+		return err
+	}
+	s.resolveManagerNotices(ctx, ag.ID)
+	s.syncLegacyLayoutNotice(ctx)
+	return nil
+}
+
+func (s *Service) setUninstalled(ctx context.Context, ag *ConnectedAgent) error {
+	defer s.lockStatus(ag.ID)()
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE agents
 		   SET status = ?, online_since = NULL, last_seen_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
@@ -1064,7 +1091,5 @@ func (s *Service) markUninstalled(ctx context.Context, ag *ConnectedAgent) error
 		delete(s.connected, ag.ID)
 	}
 	s.mu.Unlock()
-	s.resolveManagerNotices(ctx, ag.ID)
-	s.syncLegacyLayoutNotice(ctx)
 	return nil
 }

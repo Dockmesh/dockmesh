@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/i18n"
 	"github.com/dockmesh/dockmesh/internal/labtime"
 	"github.com/dockmesh/dockmesh/internal/notices"
@@ -32,20 +33,6 @@ var (
 	errRenewNotDue  = errors.New("certificate is not due for renewal")
 	errRenewedTwice = errors.New("certificate was already renewed in this session")
 )
-
-// recordCert stores the expiry of the cert an agent connected with. A
-// connection with the renewed cert makes it the current one, which
-// retires the old cert.
-func (s *Service) recordCert(ctx context.Context, id, fingerprint string, notAfter time.Time) error {
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE agents
-		   SET cert_fingerprint = CASE WHEN pending_cert_fingerprint = ? THEN ? ELSE cert_fingerprint END,
-		       pending_cert_fingerprint = CASE WHEN pending_cert_fingerprint = ? THEN NULL ELSE pending_cert_fingerprint END,
-		       cert_expires_at = ?
-		 WHERE id = ?`,
-		fingerprint, fingerprint, fingerprint, sqliteTime(notAfter), id)
-	return err
-}
 
 // handleCertRenew answers an agent.cert_renew frame on the agent's own
 // session, so the agent is already authenticated by its current cert.
@@ -91,6 +78,10 @@ func (s *Service) renewCert(ctx context.Context, ag *ConnectedAgent, raw json.Ra
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return nil, ErrNotFound
+	}
+	// The agent drops its old certificate for this one.
+	if err := db.Sync(ctx, s.db); err != nil {
+		return nil, err
 	}
 	ag.renewed.Store(true)
 	return &CertRenewRes{ClientCert: string(certPEM)}, nil

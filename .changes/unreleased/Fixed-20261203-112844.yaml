@@ -1,3 +1,3 @@
 kind: Fixed
-body: Sign-ins no longer fail with "login failed" and agents are no longer refused while the database is busy, for example right after a restart on a slow disk; the cause of a failed sign-in is now in the server log
+body: Sign-ins no longer fail with "login failed" and agents are no longer refused while the database is busy, for example right after a restart on a slow disk. When a sign-in fails with a server error, the cause is now in the server log
 time: 2026-12-03T11:28:44.131132664Z

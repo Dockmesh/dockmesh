@@ -90,7 +90,7 @@ func TestCertRenewalKeepsHostID(t *testing.T) {
 			t.Fatalf("lookup %s: %v", fp[:8], err)
 		}
 	}
-	if err := svc.recordCert(ctx, ag.ID, newFP, cert.NotAfter); err != nil {
+	if err := connectWithCert(svc, ag, newFP, cert.NotAfter); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.LookupByFingerprint(ctx, oldFP); !errors.Is(err, ErrNotFound) {
@@ -153,7 +153,7 @@ func TestCertNotices(t *testing.T) {
 		t.Fatal("notice for a fresh cert")
 	}
 
-	if err := svc.recordCert(ctx, ag.ID, fp, time.Now().Add(5*24*time.Hour)); err != nil {
+	if err := connectWithCert(svc, ag, fp, time.Now().Add(5*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.SyncCertNotices(ctx, n); err != nil {
@@ -163,7 +163,7 @@ func TestCertNotices(t *testing.T) {
 		t.Fatalf("expiring cert: notice %+v", got)
 	}
 
-	if err := svc.recordCert(ctx, ag.ID, fp, time.Now().Add(-time.Hour)); err != nil {
+	if err := connectWithCert(svc, ag, fp, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.SyncCertNotices(ctx, n); err != nil {
@@ -234,4 +234,14 @@ func TestEnvMirrorNoticeOncePerHost(t *testing.T) {
 	if got := count(); got != 1 {
 		t.Fatalf("%d notices after two connects, want 1", got)
 	}
+}
+
+func connectWithCert(svc *Service, ag *ConnectedAgent, fp string, notAfter time.Time) error {
+	ses := newConnectedAgent(ag.ID, ag.Name, func() {})
+	ses.certFP, ses.certNotAfter = fp, notAfter
+	if err := svc.markOnline(context.Background(), ses, HelloPayload{}); err != nil {
+		return err
+	}
+	svc.markOffline(ses)
+	return nil
 }

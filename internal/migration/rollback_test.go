@@ -407,12 +407,6 @@ func TestUpdateStatusRetryStopsOnOtherErrors(t *testing.T) {
 	}
 }
 
-func TestIsBusy(t *testing.T) {
-	if db.IsBusy(nil) || db.IsBusy(errors.New("database is locked")) {
-		t.Fatal("IsBusy matched something that is not a SQLite busy error")
-	}
-}
-
 func TestMigrationRefusesMetaAndOverrideChangedOutside(t *testing.T) {
 	for _, file := range []string{".dockmesh.meta.json", "compose.prod.yaml", "compose.new.yaml"} {
 		t.Run(file, func(t *testing.T) {

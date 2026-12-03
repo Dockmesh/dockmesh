@@ -105,8 +105,7 @@ func TestLateOfflineWriteKeepsNewerSession(t *testing.T) {
 	waitStatus(t, svc, old.ID, "online", true)
 }
 
-// A session accepted without a row write ends when its certificate was
-// replaced before the write went through.
+// A busy database must not let in a session whose certificate was replaced.
 func TestBusyStatusRefusesReplacedCert(t *testing.T) {
 	svc, _ := newTestService(t)
 	ag := enrolledSession(t, svc)

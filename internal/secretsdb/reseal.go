@@ -8,6 +8,7 @@ import (
 	"log/slog"
 
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
+	dockdb "github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/secrets"
 )
 
@@ -48,7 +49,7 @@ func Reseal(ctx context.Context, db *sql.DB, oldSvc, newSvc *secrets.Service) (i
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	return n, nil
+	return n, dockdb.Sync(ctx, db)
 }
 
 func reseal(table, raw string, oldSvc, newSvc *secrets.Service) (string, error) {

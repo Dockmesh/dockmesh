@@ -155,7 +155,15 @@ func (s *Service) acquireAccount(ctx context.Context, userID, key string) (attem
 	}
 	now := time.Now().Unix()
 	window := int64(AccountLimitWindow / time.Second)
-	err := db.RetryBusy(ctx, busyRetry, func() error {
+	// Nobody is signed in yet, so only a few callers may wait for long.
+	wait := time.Duration(0)
+	select {
+	case s.busyWaiters <- struct{}{}:
+		defer func() { <-s.busyWaiters }()
+		wait = busyRetry
+	default:
+	}
+	err := db.RetryBusy(ctx, wait, func() error {
 		return s.db.QueryRowContext(ctx,
 			`UPDATE users SET
 			   login_limit_count = CASE WHEN ? - login_limit_since >= ? THEN 1 ELSE login_limit_count + 1 END,
