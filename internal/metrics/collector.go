@@ -208,6 +208,16 @@ func (c *Collector) StoreAgentBatch(ctx context.Context, agentID string, b agent
 
 func (c *Collector) downsampleLoop(ctx context.Context) {
 	defer c.wg.Done()
+	// Stop waits for this loop, so it has to end a rollup in progress.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-c.stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	// Run once on start to catch up if the server was down.
 	c.downsample(ctx)
 	ticker := time.NewTicker(time.Hour)
@@ -264,6 +274,9 @@ func (c *Collector) downsample(ctx context.Context) {
 		c.rollup(ctx, t, "_raw", "_1m", 60, 900, now-3600)
 		c.rollup(ctx, t, "_1m", "_1h", 3600, 4*3600, now-7*86400)
 		for _, k := range keep {
+			if ctx.Err() != nil {
+				return
+			}
 			if err := db.DeleteBatched(ctx, c.db, t.prefix+k.suffix, "ts < ?", now-int64(k.age.Seconds())); err != nil {
 				slog.Warn("metrics prune", "table", t.prefix+k.suffix, "err", err)
 			}
@@ -278,6 +291,9 @@ func (c *Collector) rollup(ctx context.Context, t series, from, to string, bucke
 	var first sql.NullInt64
 	//nolint:gosec // table names come from seriesTables
 	if err := c.db.QueryRowContext(ctx, `SELECT MIN(ts) FROM `+t.prefix+from).Scan(&first); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		slog.Warn("metrics downsample", "from", t.prefix+from, "to", t.prefix+to, "err", err)
 		return
 	}
@@ -293,7 +309,9 @@ func (c *Collector) rollup(ctx context.Context, t series, from, to string, bucke
 		 GROUP BY %[3]s, bucket`, t.prefix+from, t.prefix+to, t.keys, t.cols, t.aggs, bucket)
 	for lo := first.Int64 / span * span; lo < before; lo += span {
 		if _, err := c.db.ExecContext(ctx, q, lo, min(lo+span, before)); err != nil {
-			slog.Warn("metrics downsample", "from", t.prefix+from, "to", t.prefix+to, "err", err)
+			if ctx.Err() == nil {
+				slog.Warn("metrics downsample", "from", t.prefix+from, "to", t.prefix+to, "err", err)
+			}
 			return
 		}
 		if db.Yield(ctx) != nil {

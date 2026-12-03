@@ -199,3 +199,21 @@ func TestRollupAcrossSpans(t *testing.T) {
 		}
 	}
 }
+
+// A rollup over a long history must not hold up the shutdown.
+func TestStopEndsRollup(t *testing.T) {
+	c := newTestCollector(t)
+	ctx := context.Background()
+	if _, err := c.db.Exec(`INSERT INTO host_metrics_1m
+		(host_id, ts, cpu_percent, cpu_cores, mem_used, mem_total, disk_used, disk_total)
+		VALUES ('local', ?, 1, 1, 1, 1, 1, 1)`, time.Now().Add(-29*24*time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	c.Start(ctx)
+	time.Sleep(300 * time.Millisecond)
+	start := time.Now()
+	c.Stop()
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("Stop took %s", d)
+	}
+}
