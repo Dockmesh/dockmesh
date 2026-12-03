@@ -41,6 +41,25 @@ Dockmesh fetches a **Metadata URL** when you save and once a day, so a rotated I
 
 The account is keyed by the NameID, or by the subject attribute when one is set. The Azure AD template sets it to `http://schemas.microsoft.com/identity/claims/objectidentifier`. **NameID format** offers `persistent` (default), `unspecified` and `emailAddress`, and Dockmesh asks the IdP for that format. A persistent NameID or an attribute that never changes is the safe choice: an `emailAddress` NameID changes when the user's email does, and the account then no longer matches. An assertion must carry exactly one value of the subject attribute. A response whose NameID or attributes are outside the SAML assertion namespace is refused.
 
+Dockmesh accepts a SAML response only when all of this holds. Microsoft Entra ID, Okta, Keycloak, Authentik and AD FS send the required parts in their standard setup.
+
+- The response or its assertion is signed with a certificate from the metadata, or with the **Signing certificate**. An unsigned response carries exactly one assertion.
+- The assertion names the user in a `NameID`, even if a subject attribute is set. On AD FS that needs a claim rule that issues a **Name ID**.
+- It has an `AuthnStatement`, which says that and how the user signed in.
+- Every `AudienceRestriction` names the SP entity ID, and there is at least one.
+- The clocks of the IdP and Dockmesh are less than 90 seconds apart.
+- If the IdP uses the artifact binding, its artifact resolution URL uses `https`.
+
+When a response is refused, the sign-in page says why in general terms. The exact reason is in the audit log as `auth.login_failed` with `"kind": "saml"`:
+
+| Message on the sign-in page | What to check |
+|---|---|
+| The response is missing information Dockmesh requires | the parts listed above, usually `AuthnStatement` or `NameID` |
+| The response does not match this provider's settings | SP entity ID (audience), ACS URL and the IdP's entity ID on both sides |
+| The response has expired or is not valid yet | the clocks of both servers |
+| The response could not be verified | the IdP's signing certificate, and the encryption certificate if assertions are encrypted |
+| The identity provider refused the sign-in | the IdP's own log |
+
 The IdP answers with a cross-site POST. With an IdP on another domain, Dockmesh has to be reached over HTTPS: the state cookie then goes out with `SameSite=None; Secure`. Over plain HTTP only an IdP on the same site works, and the dialog shows a warning.
 
 **LDAP:** **Host**, **Port**, **TLS mode** (LDAPS, StartTLS or none), **Skip TLS verification**, **Bind DN** and **Bind password** for the service account, **User search base**, **User search filter** (`%s` is replaced by the login name), **Subject attribute**, **Username attribute**, **Email attribute**, **Group search base**, **Group membership attribute** (`memberOf` for Active Directory). Dockmesh binds as the service account, finds the user, then binds as the user to check the password. With TLS mode none every password crosses the network in clear, and **Skip TLS verification** lets anyone in the path read them; use them only for tests. The account is keyed by the subject attribute; leave it empty to use `objectGUID` (Active Directory), else `entryUUID` (OpenLDAP), else the DN. Set it for directories that have neither, for example `nsUniqueId` (389 Directory Server) or `ipaUniqueID` (FreeIPA); the DN changes when a user is moved or renamed. Never use `uid` or `mail`.

@@ -1,0 +1,3 @@
+kind: Security
+body: 'SAML library updated to a version with fixes for published advisories: a user could rename an attribute in a signed response (with group mapping, possibly to get a role), and crafted responses could use a lot of CPU and memory without signing in'
+time: 2026-12-03T14:49:08.628624845Z

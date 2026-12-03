@@ -33,9 +33,8 @@ const maxACSBody = 1 << 20
 var errForeignElement = errors.New("assertion element outside the SAML assertion namespace")
 
 // parseResponse validates the IdP's answer with crewjam. The panic recovery
-// and the namespace check stay as a second layer: older crewjam releases
-// panicked on missing elements and read NameID and attributes from any
-// namespace, and the identity and roles come from exactly those elements.
+// and the namespace check are a second layer: the identity and the roles
+// come from the elements they cover.
 func parseResponse(sp *crewjam.ServiceProvider, r *http.Request, requestIDs []string) (*crewjam.Assertion, error) {
 	var raw []byte
 	var artifact *capturedBody
@@ -90,8 +89,7 @@ var checkedChildren = map[string][]string{
 
 // checkNamespaces refuses a response in which one of those children is
 // from another namespace, also inside assertions encrypted to sp.
-// Assertions that don't decrypt are skipped: crewjam can't accept them
-// either.
+// Assertions that don't decrypt with the first key are left to crewjam.
 func checkNamespaces(raw []byte, sp *crewjam.ServiceProvider) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -146,10 +144,8 @@ func checkTree(root, response *etree.Element, sp *crewjam.ServiceProvider) error
 }
 
 // checkPrefixes refuses a document that binds one prefix to two
-// namespaces. crewjam re-serialises an assertion with every prefix its
-// elements use declared once on the root, last binding winning, so the
-// XML it decodes could otherwise resolve a prefix differently from the
-// signed one checked here.
+// namespaces, so that no re-serialisation of an assertion can resolve a
+// prefix differently from the XML checked here.
 func checkPrefixes(root *etree.Element) error {
 	seen := map[string]string{}
 	for _, el := range append([]*etree.Element{root}, root.FindElements("//*")...) {

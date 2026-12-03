@@ -1,0 +1,3 @@
+kind: Changed
+body: A refused SAML sign-in says why on the sign-in page, and the audit log has the exact reason
+time: 2026-12-03T14:49:10.013921348Z

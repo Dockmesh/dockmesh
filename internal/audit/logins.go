@@ -27,6 +27,7 @@ const (
 	LoginReasonLocked   = "locked"
 	LoginReasonMFA      = "mfa"
 	LoginReasonMFAToken = "mfa_token"
+	LoginReasonSAML     = "saml"
 )
 
 // LoginFailure is one failed sign-in. IP and Account pick the budgets
