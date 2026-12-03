@@ -20,7 +20,7 @@ function longForm(service: string, f: Record<string, string>): Endpoint {
   return { service, port: `${f.published} → ${f.target ?? '?'}${proto}`, mode: 'host' };
 }
 
-const FIELD = /^([\w-]+)\s*:\s*(.*)$/;
+const FIELD = /^([a-z_-]+)\s*:\s*(.*)$/;
 
 function flowMap(s: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -44,7 +44,7 @@ export function parseEndpoints(yaml: string): Endpoint[] {
     fields = null;
   };
   for (const raw of yaml.split('\n')) {
-    const line = raw.replace(/\s+#.*$|^\s*#.*$/, '').trimEnd();
+    const line = raw.replace(/(^|\s)#.*$/, '').trimEnd();
     if (!line) continue;
     if (/^\S/.test(line)) {
       flush();
@@ -61,7 +61,7 @@ export function parseEndpoints(yaml: string): Endpoint[] {
       if (indent > portsIndent || (item && indent === portsIndent)) {
         const body = item ? text.slice(1).trim() : text;
         if (item) flush();
-        const f = body.match(/^["']/) ? null : body.match(/^([a-z_-]+)\s*:\s*(.*)$/);
+        const f = body.match(FIELD);
         if (body.startsWith('{')) out.push(longForm(service, flowMap(body)));
         else if (f) (fields ??= {})[f[1]] = unquote(f[2]);
         else if (item && body) out.push(shortForm(service, unquote(body)));

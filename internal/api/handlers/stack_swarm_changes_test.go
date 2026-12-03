@@ -304,14 +304,14 @@ func TestSwarmDeployOldAgentBeforeOutsideChanges(t *testing.T) {
 	n := len(e.fake.deploys)
 	for _, overwrite := range []bool{false, true} {
 		code, _, body := e.deployWith("root", "web", swarmDeployRequest{PlanHash: hash, OverwriteOutside: overwrite})
-		if code != http.StatusServiceUnavailable || !strings.Contains(body, "swarm_agent_too_old") || !strings.Contains(body, want) {
+		if code != http.StatusConflict || !strings.Contains(body, "swarm_agent_too_old") || !strings.Contains(body, want) {
 			t.Errorf("deploy, overwrite %v: %d %s", overwrite, code, body)
 		}
 	}
 	if len(e.fake.deploys) != n {
 		t.Error("a refused deploy wrote")
 	}
-	if _, ch, body := e.changes(t, "root"); ch.Unknown != want {
+	if _, ch, body := e.changes(t, "root"); !strings.Contains(ch.Unknown, "too old") || strings.Contains(ch.Unknown, "local") {
 		t.Errorf("changes: %s", body)
 	}
 }

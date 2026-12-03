@@ -94,8 +94,8 @@ func (h *Handlers) exportSwarmStack(ctx context.Context, clusterID, stack string
 	return exp, manager, err
 }
 
-// managersTooOldError: no manager could export a stack's services, and the
-// agents on hosts are too old to.
+// managersTooOldError names the hosts whose agents are too old to export a
+// stack's services.
 type managersTooOldError struct{ hosts []string }
 
 func (e *managersTooOldError) Error() string {
@@ -105,10 +105,10 @@ func (e *managersTooOldError) Error() string {
 func (e *managersTooOldError) Unwrap() error { return host.ErrAgentNoSwarmAdopt }
 
 // changesUnknown is the reason shown when a stack's changes can't be read.
+// It names no hosts: whoever views the stack may not see them.
 func changesUnknown(err error) string {
-	var old *managersTooOldError
-	if errors.As(err, &old) {
-		return old.Error()
+	if errors.Is(err, host.ErrAgentNoSwarmAdopt) {
+		return "the agents on the cluster's managers are too old; update them"
 	}
 	return errChangesUnknown.Error()
 }

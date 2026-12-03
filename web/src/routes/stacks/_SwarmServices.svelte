@@ -1,9 +1,8 @@
 <script lang="ts">
-  // The services of a stack on its Swarm cluster, with Swarm's own actions.
   import type { SwarmService } from '$lib/api';
   import { m } from '$lib/paraglide/messages.js';
   import { allowed } from '$lib/rbac.svelte';
-  import { serviceTone, updateLabel, updateTone } from '$lib/cluster';
+  import { serviceActions, serviceTone, updateLabel, updateTone } from '$lib/cluster';
   import { swarmServiceAction } from '$lib/swarmServiceAction';
   import Menu, { type MenuItem } from '$lib/components/ui/Menu.svelte';
   import ScaleServiceDialog from '../clusters/[id]/_ScaleServiceDialog.svelte';
@@ -19,20 +18,12 @@
     if (await swarmServiceAction(stack, s, action, (on) => (acting = on ? s.id : ''))) onchanged();
   }
 
-  // Services Dockmesh neither deployed nor adopted carry no spec hash and
-  // are read-only.
   function menu(s: SwarmService): MenuItem[] {
-    if (!s.spec_hash) return [];
+    const can = serviceActions(s);
     const out: MenuItem[] = [];
-    if ((s.update_state === 'paused' || s.update_state === 'rollback_paused') && allowed('stacks.deploy')) {
-      out.push({ label: m.cl_svc_resume(), disabled: acting === s.id, onclick: () => run(s, 'resume') });
-    }
-    if (s.mode === 'replicated' && allowed('stacks.deploy')) {
-      out.push({ label: m.cl_svc_scale(), onclick: () => { scaleOf = s; scaleOpen = true; } });
-    }
-    if (s.rollback && s.update_state !== 'rollback_started' && allowed('stacks.operate')) {
-      out.push({ label: m.cl_svc_rollback(), disabled: acting === s.id, onclick: () => run(s, 'rollback') });
-    }
+    if (can.resume && allowed('stacks.deploy')) out.push({ label: m.cl_svc_resume(), disabled: acting === s.id, onclick: () => run(s, 'resume') });
+    if (can.scale && allowed('stacks.deploy')) out.push({ label: m.cl_svc_scale(), onclick: () => { scaleOf = s; scaleOpen = true; } });
+    if (can.rollback && allowed('stacks.operate')) out.push({ label: m.cl_svc_rollback(), disabled: acting === s.id, onclick: () => run(s, 'rollback') });
     return out;
   }
 </script>

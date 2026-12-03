@@ -188,6 +188,31 @@ func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// nameClusterTargets sets the cluster's name on the deployments that
+// target one.
+func (h *Handlers) nameClusterTargets(ctx context.Context, deps map[string]*stacks.Deployment) {
+	if h.Clusters == nil {
+		return
+	}
+	var names map[string]string
+	for _, d := range deps {
+		if d.TargetKind != stacks.TargetCluster {
+			continue
+		}
+		if names == nil {
+			names = map[string]string{}
+			list, err := h.Clusters.List(ctx)
+			if err != nil {
+				slog.Warn("list stacks: cluster names", "err", err)
+			}
+			for _, c := range list {
+				names[c.ID] = c.Name
+			}
+		}
+		d.TargetName = names[d.TargetID]
+	}
+}
+
 // RecoverStack reconstructs a stack's compose.yaml from running
 // containers carrying its compose project label. Used when the on-disk
 // compose file is missing/empty but the containers are still running

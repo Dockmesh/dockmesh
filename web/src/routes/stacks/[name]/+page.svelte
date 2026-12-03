@@ -31,6 +31,7 @@
   import SaveConflictDialog from '../_SaveConflictDialog.svelte';
   import DiffView from '../_DiffView.svelte';
   import { diffLines } from '$lib/diffLines';
+  import { autoRefresh } from '$lib/autorefresh';
   import { parseEndpoints } from '$lib/composePorts';
   import { clusterStackState, taskTotals } from '$lib/cluster';
   import { isSecretKey } from '$lib/envSecrets';
@@ -1505,10 +1506,7 @@
   }
   $effect(() => {
     if (!cluster) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') loadSwarmServices();
-    }, 15_000);
-    return () => clearInterval(timer);
+    return autoRefresh(loadSwarmServices, 15_000);
   });
   // A deploy from the preview may have put the stack on a cluster.
   let swarmDialogWasOpen = false;

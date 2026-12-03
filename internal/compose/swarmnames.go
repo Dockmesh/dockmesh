@@ -9,25 +9,32 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const swarmLabelPrefix = "com.docker.stack."
+const (
+	swarmLabelPrefix = "com.docker.stack."
+	// maxSwarmNameWarnings bounds the work on a file whose YAML aliases
+	// repeat the same labels many times.
+	maxSwarmNameWarnings = 20
+)
 
 // SwarmNameWarnings names what the compose files of a host stack would
 // put in the way of a Swarm stack: labels that make its containers,
 // networks and volumes show as part of one, and overlay networks, which
 // exist in the whole Swarm under the name a Swarm stack may need. Labels
-// and names with variables are taken as written.
+// and names with variables are taken as written. At most
+// maxSwarmNameWarnings are returned, one per object for its labels.
 func SwarmNameWarnings(stack string, composeFiles []string) []string {
 	var out []string
 	add := func(w string) {
-		if !slices.Contains(out, w) {
+		if len(out) < maxSwarmNameWarnings && !slices.Contains(out, w) {
 			out = append(out, w)
 		}
 	}
 	labels := func(kind, name string, raw any) {
-		for _, k := range labelKeys(raw) {
-			if strings.HasPrefix(k, swarmLabelPrefix) {
-				add(fmt.Sprintf("%s %q: label %q makes it show as part of a Swarm stack", kind, name, k))
-			}
+		if len(out) == maxSwarmNameWarnings {
+			return
+		}
+		if k := swarmLabel(raw); k != "" {
+			add(fmt.Sprintf("%s %q: label %q makes it show as part of a Swarm stack", kind, name, k))
 		}
 	}
 	for _, file := range composeFiles {
@@ -62,15 +69,26 @@ func SwarmNameWarnings(stack string, composeFiles []string) []string {
 	return out
 }
 
-// labelKeys returns the keys of a decoded labels map or list.
-func labelKeys(raw any) []string {
-	if list, ok := raw.([]any); ok {
-		var out []string
-		for _, e := range list {
-			k, _, _ := strings.Cut(fmt.Sprint(e), "=")
-			out = append(out, k)
+// swarmLabel returns the first label of a decoded labels map or list that
+// belongs to Swarm stacks, or "".
+func swarmLabel(raw any) string {
+	first := ""
+	check := func(k string) {
+		if strings.HasPrefix(k, swarmLabelPrefix) && (first == "" || k < first) {
+			first = k
 		}
-		return out
 	}
-	return slices.Sorted(maps.Keys(asMap(raw)))
+	if list, ok := raw.([]any); ok {
+		for _, e := range list {
+			if s, ok := e.(string); ok {
+				k, _, _ := strings.Cut(s, "=")
+				check(k)
+			}
+		}
+		return first
+	}
+	for k := range asMap(raw) {
+		check(k)
+	}
+	return first
 }

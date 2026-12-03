@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -35,5 +36,21 @@ func TestSwarmNameWarnings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Aliases let a small file repeat a large label map for every service.
+func TestSwarmNameWarningsBounded(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("x-l: &l\n")
+	for i := range 2000 {
+		fmt.Fprintf(&b, "  com.docker.stack.%d: x\n", i)
+	}
+	b.WriteString("services:\n")
+	for i := range 90 {
+		fmt.Fprintf(&b, "  s%d:\n    labels: *l\n", i)
+	}
+	if n := len(SwarmNameWarnings("web", []string{b.String()})); n != maxSwarmNameWarnings {
+		t.Errorf("%d warnings", n)
 	}
 }

@@ -1,12 +1,9 @@
 package handlers
 
 import (
-	"context"
-	"log/slog"
 	"net/http"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
-	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 type stackSwarmServicesResponse struct {
@@ -42,26 +39,4 @@ func (h *Handlers) SwarmStackServices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// nameClusterTargets sets the cluster's name on the deployments that
-// target one.
-func (h *Handlers) nameClusterTargets(ctx context.Context, deps map[string]*stacks.Deployment) {
-	var names map[string]string
-	for _, d := range deps {
-		if d.TargetKind != stacks.TargetCluster || h.Clusters == nil {
-			continue
-		}
-		if names == nil {
-			names = map[string]string{}
-			list, err := h.Clusters.List(ctx)
-			if err != nil {
-				slog.Warn("list stacks: cluster names", "err", err)
-			}
-			for _, c := range list {
-				names[c.ID] = c.Name
-			}
-		}
-		d.TargetName = names[d.TargetID]
-	}
 }

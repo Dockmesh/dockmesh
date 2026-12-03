@@ -216,3 +216,14 @@ export function clusterStackState(services: SwarmService[] | null): 'running' | 
   if (running === 0) return 'stopped';
   return services.every((s) => s.running_tasks >= s.desired_tasks) ? 'running' : 'partial';
 }
+
+/** What Dockmesh offers for a service. One it neither deployed nor adopted
+ * carries no spec hash and is read-only. */
+export function serviceActions(s: SwarmService): { resume: boolean; scale: boolean; rollback: boolean } {
+  const own = !!s.spec_hash;
+  return {
+    resume: own && (s.update_state === 'paused' || s.update_state === 'rollback_paused'),
+    scale: own && s.mode === 'replicated',
+    rollback: own && !!s.rollback && s.update_state !== 'rollback_started'
+  };
+}

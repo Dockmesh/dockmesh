@@ -10,10 +10,10 @@
     api, ApiError, isFanOut,
     type Agent, type AgentUpgradePolicy, type HostInfo, type Cluster, type ClusterCandidate, type ClusterAccess, type ClusterMembership, type ClusterDistribution
   } from '$lib/api';
-  import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import { clusterTone, clusterStateLabel, clusterSummary, clusterLine, spreadLine } from '$lib/cluster';
   import { allowed } from '$lib/rbac.svelte';
   import { fmtVersion } from '$lib/version';
+  import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import { Skeleton, EmptyState, StatBar, Segmented, ChipList, TagPill, Menu, Modal, LiveIndicator, InfoTip, StatusChip } from '$lib/components/ui';
   import type { MenuItem } from '$lib/components/ui/Menu.svelte';
   import { toast } from '$lib/stores/toast.svelte';

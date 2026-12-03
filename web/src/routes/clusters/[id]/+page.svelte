@@ -12,7 +12,7 @@
   } from '$lib/api';
   import {
     clusterTone, clusterStateLabel, heaviest, taskProblems, servicesByStack,
-    nodeStateLabel, availabilityLabel, nodeLabel, pinningConstraint, serviceTone, updateLabel, updateTone, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
+    nodeStateLabel, availabilityLabel, nodeLabel, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
   } from '$lib/cluster';
   import { fmtAgo, fmtMem } from '$lib/format';
   import { allowed } from '$lib/rbac.svelte';
@@ -749,13 +749,14 @@
                 {/if}
               </span>
               {#if s.spec_hash && g.stack && !readOnly}
-                {#if (s.update_state === 'paused' || s.update_state === 'rollback_paused') && allowed('stacks.deploy')}
+                {@const can = serviceActions(s)}
+                {#if can.resume && allowed('stacks.deploy')}
                   <Button size="xs" class="svcact" disabled={acting === s.id} onclick={() => serviceAction(g.stack, s, 'resume')}>{m.cl_svc_resume()}</Button>
                 {/if}
-                {#if s.mode === 'replicated' && allowed('stacks.deploy')}
+                {#if can.scale && allowed('stacks.deploy')}
                   <Button size="xs" class="svcact" onclick={() => { scaleOf = { stack: g.stack, service: s }; scaleOpen = true; }}>{m.cl_svc_scale()}</Button>
                 {/if}
-                {#if s.rollback && s.update_state !== 'rollback_started' && allowed('stacks.operate')}
+                {#if can.rollback && allowed('stacks.operate')}
                   <Button size="xs" class="svcact" disabled={acting === s.id} onclick={() => serviceAction(g.stack, s, 'rollback')}>{m.cl_svc_rollback()}</Button>
                 {/if}
               {/if}

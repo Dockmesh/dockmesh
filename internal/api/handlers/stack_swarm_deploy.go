@@ -410,7 +410,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	outside, oerr := h.readSwarmChanges(r.Context(), id, name, specsOf(b.req))
 	var old *managersTooOldError
 	if errors.As(oerr, &old) {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": old.Error(), "code": "swarm_agent_too_old"})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": old.Error(), "code": "swarm_agent_too_old"})
 		return
 	}
 	if oerr != nil {
