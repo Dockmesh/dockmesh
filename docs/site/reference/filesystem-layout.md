@@ -96,7 +96,7 @@ Archives are written as `jobs/<job id>-<job name>/<timestamp>-r<run id>.tar.gz`,
 | `/var/lib/dockmesh-update/` | `dockmesh update apply` | Root-only working directory of the updater: the verified copy of the release archive, its journal and the files it replaced, until the update is confirmed |
 | `/usr/local/bin/dockmesh.prev` | `dockmesh update apply` | The binary the last update replaced |
 | `<data root>/update/` | the server | Release files the server downloaded and the request for the root updater; the updater writes `pending` while an update runs and `result.json` when it ends |
-| `<data directory>/agent-release/<version>/` | the server | Signed release of the server's own version (`checksums.txt`, its signature, the archive per agent architecture), fetched once and served to managed agents |
+| `<data root>/agent-release/<version>/` | the server | Signed release of the server's own version (`checksums.txt`, its signature, the archive per agent architecture), fetched once and served to managed agents |
 | `<database>.pre-update.bak` | `dockmesh update apply`, and `install.sh` on upgrade | Database as it was before the last update, put back on a rollback |
 | `/Library/LaunchDaemons/dev.dockmesh.service.plist` | macOS | launchd job; logs in `/usr/local/var/log/dockmesh.log` and `.err` |
 
@@ -115,22 +115,23 @@ The server writes its log to stdout and stderr, so on Linux read it with `journa
 | `/var/lib/dockmesh-agent/ca.crt` | Server CA received at enrollment |
 | `/var/lib/dockmesh-agent/enroll-ca.pem` | Server CA written by the installer, used to check the server during enrollment |
 | `/var/lib/dockmesh-agent/agent.url` | Saved `wss://` server URL |
-| `/var/lib/dockmesh-agent/bin/dockmesh-agent` | Agent binary; self-upgrades replace it in place |
+| `/var/lib/dockmesh-agent/bin/dockmesh-agent` | Legacy agents (installed by 0.5.x or earlier) only: the agent binary, replaced in place by upgrades |
 | `/var/lib/dockmesh-agent/stacks/<stack>/` | Mirror of stacks deployed to this host: `compose.yaml`, `.dockmesh.meta.json` and the other files of the stack directory on the server, plus relative bind-mount data. `DOCKMESH_STACKS_DIR` in `agent.env` puts new stacks elsewhere |
 | `/var/lib/dockmesh-agent/staging/` | Temporary deploy directories |
 | `/var/lib/dockmesh-agent/stackfiles/` | One record per stack of the files the agent wrote into its stack directory, so a later deploy replaces or removes only those |
-| `/usr/local/bin/dockmesh-agent` | Root-owned copy of the binary, refreshed at every service start; on a managed agent the binary itself, replaced only by its root updater (old one kept as `dockmesh-agent.prev`) |
+| `/usr/local/bin/dockmesh-agent` | Agent binary, owned by root and replaced only by the root updater (old one kept as `dockmesh-agent.prev`); on legacy agents a copy refreshed at every service start |
 | `/var/lib/dockmesh-agent/update/` | Managed agents: release staged for the root updater, its `request`, `pending` and `result.json`, and `running` (the version that connected last) |
 | `/var/lib/dockmesh-agent-update/` | Managed agents: the root updater's own working directory (root only) |
-| `/etc/dockmesh-agent/agent.env` | Environment file, including the enrollment token (0640) |
-| `/etc/dockmesh-agent/refresh-path-copy` | Script the service runs to refresh the copy in `/usr/local/bin` |
-| `/etc/systemd/system/dockmesh-agent.service` | Service unit |
+| `/etc/dockmesh-agent/agent.env` | Environment file (0640) |
+| `/var/lib/dockmesh-agent/enroll-token` | Enrollment token; the agent deletes it after enrolling |
+| `/etc/dockmesh-agent/refresh-path-copy` | Legacy agents only: script that refreshes the copy in `/usr/local/bin` |
+| `/etc/systemd/system/dockmesh-agent.service`, `dockmesh-agent-update.path`, `dockmesh-agent-update.service` | Service unit and the units of the root updater |
 
-With SELinux on, the installer gives `/var/lib/dockmesh-agent/bin/` and `/etc/dockmesh-agent/refresh-path-copy` the type `bin_t` (a `semanage fcontext` rule, or `chcon` without `semanage`); a new binary written by a self-upgrade inherits it from the directory. The root updaters reset the label of every file they swap in with `restorecon`.
+With SELinux on, the installer resets the label of `/usr/local/bin/dockmesh-agent` with `restorecon`, and the root updaters do the same for every file they swap in.
 
-Agents installed by older releases used `/var/lib/dockmesh` as their data directory, the same as the server default. A re-run of the installer keeps the data directory named in `agent.env`, but moves the agent's files out of a directory that belongs to a Dockmesh server. The agent binary itself falls back to `/var/lib/dockmesh` when `DOCKMESH_DATA_DIR` is not set.
+Agents installed by older releases used `/var/lib/dockmesh` as their data directory, the same as the server default. A re-run of the installer keeps the data directory named in `agent.env`, but moves the agent's files out of a directory that belongs to a Dockmesh server. Without `DOCKMESH_DATA_DIR` the agent uses `/var/lib/dockmesh-agent`, or `/var/lib/dockmesh` when only that directory holds an enrollment.
 
-Re-running the installer with a new token removes the old certificate, key, CA files, URL file and `staging/` first.
+Re-running the installer with a new token keeps the old certificate until the new one is written.
 
 ## Reverse proxy volumes
 

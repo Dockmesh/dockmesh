@@ -7,15 +7,16 @@ Dockmesh talks to the Docker socket, and access to the Docker socket amounts to 
 
 ## Network exposure
 
-**Put Dockmesh behind a TLS reverse proxy.** The server only speaks plain HTTP on `DOCKMESH_HTTP_ADDR` (default `:8080`, all interfaces). Terminate TLS in a reverse proxy and bind Dockmesh to loopback, so port 8080 is never reachable from the network:
+**Serve Dockmesh over TLS.** New installs serve HTTPS on port 8080 with Dockmesh's own certificate unless you chose another option in the setup wizard. Installs from before 0.6 keep plain HTTP until you set `DOCKMESH_TLS_MODE`. To put your own reverse proxy in front, terminate TLS there and bind Dockmesh to loopback, so port 8080 is never reachable from the network:
 
 ```bash
-# /var/lib/dockmesh/dockmesh.env
+# /etc/dockmesh/dockmesh.env
+DOCKMESH_TLS_MODE=proxy
 DOCKMESH_HTTP_ADDR=127.0.0.1:8080
 DOCKMESH_BASE_URL=https://dockmesh.example.com
 ```
 
-Set `DOCKMESH_BASE_URL` to the public `https://` address. Dockmesh uses it for SSO redirect URLs, invite links and the URLs in agent install commands; agents download their installer from it. It wins over **Base URL** under **Settings → General**.
+Set `DOCKMESH_BASE_URL` to the public `https://` address. Dockmesh uses it for SSO redirect URLs and invite links. It wins over **Base URL** under **Settings → General**.
 
 **Tell Dockmesh which proxies to trust.** Dockmesh believes `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Proto` only from trusted proxies, by default loopback. A proxy on the same machine needs no configuration. For a proxy on another machine, add its address under **Settings → General → Trusted proxies** (or `DOCKMESH_TRUSTED_PROXIES`), and nothing else: whoever connects from a trusted address can set the client address that rate limits, sessions and the audit log use. Until it's configured, admins get a notice when forwarding headers arrive from an untrusted peer. See [Authentication](../features/authentication.md#client-address-and-trusted-proxies).
 
@@ -46,7 +47,7 @@ location ~ ^/api/v1/auth/(login|mfa)$ {
 
 | Port | Purpose | Allow from |
 |---|---|---|
-| 443 (your proxy) | Web UI, API, agent installer | Users, CI, agent hosts |
+| 443 (your proxy) | Web UI, API | Users, CI |
 | 8080 | Dockmesh HTTP | Loopback only |
 | 8443 | Agent enrollment and mTLS connections (`DOCKMESH_AGENT_LISTEN`) | Agent hosts only |
 | 80, 443 | Managed Caddy proxy, only when enabled | As your published apps require |
@@ -83,7 +84,7 @@ The push webhook of a git-backed stack only works with a webhook secret of at le
 - The install command downloads the installer and the agent binary from the agent port and pins the agent listener's public key, so a wrong server stops curl before the script runs. Commands created by earlier versions (`<base-url>/install/agent.sh?token=…`) still work but fetch the script from the base URL: with an `http://` base URL, run those only from a trusted network, or copy a new command from **Hosts → Add host**.
 - The agent enrolls over HTTPS on the agent port and checks the server's certificate against the pinned CA fingerprint. It refuses plain-HTTP enrollment unless started with `--insecure-enroll` (or `DOCKMESH_INSECURE_ENROLL=true`); use that only in an isolated lab.
 - Enrollment tokens expire after 1 hour (`DOCKMESH_AGENT_ENROLL_TOKEN_TTL`, a Go duration such as `4h`). Treat an install command like a password until then, and revoke hosts you never finished enrolling.
-- Agent self-upgrades download the binary from the agent listener over the agent's mTLS connection and check it against the SHA-256 the server sends.
+- Managed agents install only releases with a valid signature, through a root updater that rolls back when the new version doesn't connect. Legacy agents check only the SHA-256 the server sends; [move them](../features/multi-host.md#move-an-agent-to-the-managed-layout).
 - Revoking a host closes a connected agent's session. Remove the agent on the host with `sudo dockmesh-agent uninstall`; see [Uninstall](./uninstall.md#remove-an-agent).
 
 ## Secrets and files
@@ -118,6 +119,7 @@ Dockmesh sends no telemetry. Everything below is a connection the server, the ag
 | Connection | Goes to | When | How to turn it off |
 |---|---|---|---|
 | Release check | `api.github.com` (latest Dockmesh release) and `github.com/Dockmesh/dockmesh/releases/download/…` (its `release-manifest.json`) | 30 seconds after start, then every 2 hours by default (15 minutes to 7 days), and on **Check now** | **Settings → Updates**: switch off **Check for updates**. **Check now** still works |
+| Release downloads | `github.com/Dockmesh/dockmesh/releases/download/…` | **Update now**, and once per version when managed agents are upgraded | Don't use **Update now**; place the [agent release files](./upgrade.md#upgrading-agents) by hand |
 | Image update checks | the registry of every image a running container on the server uses, through the server's Docker daemon, with credentials from **Registries** | every 30 minutes | Can't be turned off. Agent hosts aren't checked |
 | Update details | `hub.docker.com` (tag and description) and `api.github.com` (the project's latest release) for Docker Hub images | when you open a container's updates | Don't open it |
 | Image pulls | registries, through the Docker daemon of the host | deploys, **Pull**, image updates; helper images `alpine` and `busybox` from Docker Hub for volume backups, browsing and copies, and for deleting stack data owned by another user; the Caddy image when the proxy is enabled | Mirror the images and use a registry you control. Helper images are pinned by digest, so a release that changes one needs the new digest on the host before the first backup, browse or copy; a copy loaded with `docker load` may not carry its digest and then doesn't count |
@@ -151,4 +153,4 @@ The browser loads template icons from the HTTPS URLs the templates name; the Con
 | Self-upgrade | the agent listener's binary endpoint, mTLS | when an admin upgrades the agent | Don't upgrade from the UI |
 | Image pulls | registries, through the host's Docker daemon, with credentials the server sends for registries in scope | deploys, scaling and **Pull** on that host; `busybox` from Docker Hub for volume exports and for deleting stack data owned by another user; `alpine` from Docker Hub for browsing a volume the agent can't read directly | Mirror the images |
 
-Backups of agent volumes stream through the agent connection; the server writes them to the backup target. The agent installer itself downloads the installer script and binary from `DOCKMESH_BASE_URL` and, when Docker is missing, runs `https://get.docker.com`. The server installer `install.sh` downloads from GitHub and installs a pinned Grype release from `github.com/anchore/grype/releases`, checked against a SHA-256 in the script, unless `DOCKMESH_NO_SCANNER=1` is set.
+Backups of agent volumes stream through the agent connection; the server writes them to the backup target. The agent installer downloads its script and binary from the server's agent port and, when Docker is missing, runs `https://get.docker.com`. The server installer `install.sh` downloads from GitHub and installs a pinned Grype release from `github.com/anchore/grype/releases`, checked against a SHA-256 in the script, unless `DOCKMESH_NO_SCANNER=1` is set.

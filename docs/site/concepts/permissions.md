@@ -16,7 +16,7 @@ A role picks one level per area. Levels are cumulative: Deploy includes Operate 
 | Stacks | None, View, Operate, Deploy, Manage | View: stacks, services and compose, logs, templates. Operate: stop stacks, start, stop and restart their containers. Deploy: deploy and redeploy, edit compose and `.env`, roll back to an earlier deploy, deploy from a template. Manage: create and delete stacks, migrate to another host, adopt existing containers, connect git repositories, create, edit and delete templates |
 | Containers | None, View, Operate, Manage | View: containers and their metrics, logs. Operate: start, stop, restart, pause. Manage: remove containers, update and roll back images |
 | Images, volumes, networks & registries | None, View, Manage | View: images, volumes, networks, the registry list. Manage: pull, remove and prune, create volumes and networks, vulnerability scans, add, edit and remove registries |
-| Hosts | None, View, Manage | View: hosts and host metrics. Manage: add and revoke hosts, edit host tags, drain hosts and upgrade agents |
+| Hosts | None, View, Manage | View: hosts and host metrics. Manage: add and revoke hosts, edit host tags, drain hosts (also needs Stacks: Manage and Deploy) and upgrade agents |
 | Proxy | None, View, Manage | View: routes and certificates. Manage: add, edit and delete routes, start and stop the proxy |
 | Backups | None, View, Operate, Manage | View: jobs, runs and targets. Operate: run jobs now, restore a run. Manage: create and edit jobs and targets |
 | Alerts | None, View, Manage | View: rules and alert history. Manage: rules and notification channels |

@@ -53,7 +53,7 @@ Passwords, S3 secret keys and SFTP private keys are stored encrypted with the se
 
 Archives are written to `jobs/<job id>-<job name>/<UTC timestamp>-r<run id>.tar.gz`, with `.age` appended when the run is encrypted. The job name is lowercased and every character other than `a-z`, `0-9` and `-` becomes `-`. Archives that older versions wrote to `jobs/<job name>/` stay where they are and are still restored and pruned from there. A run remembers the target it wrote to and where that target pointed at the time (path, bucket, prefix, share or server, not the credentials). Renaming a job starts a new folder, and older archives stay in the old one. Changing a job's target, or a target's path, bucket, prefix or share, leaves the archives already written where they are: restore, verify, download and retention of those runs use the place they were written to, with the target's current credentials. Saving such a change says how many older backups stay at the old location. Credentials are only used for the server and user they were entered for: after a target moves to another server, URL, endpoint or user, the runs written before can't be read through it (restore and verify say so) until the target points at that server again.
 
-Runs taken before Dockmesh recorded this (before v0.6.0) are looked up on the job's current target. The first time such a target is edited or the job is switched after the upgrade, Dockmesh notes the previous location on those runs, so they stay readable. If the change happened before the upgrade, restore and verify answer that the archive was not found and name where it most likely is; point the target back there, or move the archives to the new location.
+Runs taken before Dockmesh recorded this (before v0.6.0) are looked up on the job's current target and then, by checksum, on every other saved target. The first time such a target is edited or the job is switched after the upgrade, Dockmesh notes the previous location on those runs, so they stay readable. If no saved target has the archive, restore and verify answer that it was not found and name where it most likely is; point the target back there, or move the archives to the new location.
 
 ### Target types: local, S3, SFTP, SMB, WebDAV
 
@@ -102,6 +102,10 @@ A job that is still running is not started a second time: a scheduled run is ski
 Retention runs after each successful run and has two settings, **Keep the newest N runs** (`retention_count`) and **Max age (days)** (`retention_days`). 0 turns a rule off. Both rules are applied independently: an archive is deleted if it is not among the newest N, or if it is older than the maximum age, even when it is among the newest N. The newest archive is never deleted.
 
 Retention works from the job's own run records, not from a listing of the target, so it never touches files of other jobs. It deletes each archive where its run wrote it, also after the target or the job's target changed; while that place can't be opened (an SFTP server without a recorded host key) the run stays listed and is retried. Only successful runs count. A failed run deletes its partial archive right away; if that fails, the next retention pass retries. Runs whose archive retention removed stay in the list as pruned and can no longer be restored. Deleting a job keeps its runs and archives.
+
+### Missing archives
+
+A run shows **archive missing** when its target answered but the archive was no longer there, for example because it was moved or deleted outside Dockmesh. Restore, verify, download and retention notice this; an unreachable target doesn't count. The run can't be restored or downloaded (the API answers 409 `archive_missing`), and retention no longer counts it as one of the newest runs. Open the run to see where Dockmesh looked. Put the file back and click **Check again**, or click **Remove from list…** (Backups: Manage), which deletes only the run and its log.
 
 ### Encryption
 
@@ -196,7 +200,7 @@ System restores need Settings & audit: Manage on everything. Restoring onto a fr
 
 ## Verify
 
-Verification of a single run has no UI. Both endpoints need the **Operate** level for backups (`backups.restore`):
+Apart from **Check again** on a run with a missing archive, verification has no UI. Both endpoints need the **Operate** level for backups (`backups.restore`):
 
 | Endpoint | What it checks |
 |---|---|
@@ -211,7 +215,7 @@ Backup permissions come from the **Backups** area of a role, on assignments that
 |---|---|
 | View | List jobs, targets and runs and read run logs on covered hosts |
 | Operate | Run jobs now, restore and verify runs |
-| Manage | Create, edit and delete jobs and targets |
+| Manage | Create, edit and delete jobs and targets, remove runs whose archive is missing |
 | Extra **Download backup archives** | Download decrypted archives of covered hosts; stack archives contain the stack's secrets |
 | Extra **Export the backup encryption key** | Download the key that decrypts every backup; needs an assignment on everything |
 

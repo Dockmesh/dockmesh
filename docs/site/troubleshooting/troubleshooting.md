@@ -246,10 +246,10 @@ A scheduled backup of an agent host that isn't connected waits up to 5 minutes f
 
 **Cause:** `systemctl status dockmesh-agent` shows `status=203/EXEC` and the journal `Failed to locate executable /var/lib/dockmesh-agent/bin/dockmesh-agent: Permission denied`. SELinux is enforcing (`getenforce`) and the binary has the data directory's type `var_lib_t`, which systemd may not execute. Installers up to v0.5.x did not set the type.
 
-**Fix:** copy a new install command (**Hosts → Add host → New command**) and run it; the installer gives the binary the type `bin_t`. Check with:
+**Fix:** copy a new install command (**Hosts → Add host → New command**) and run it; the installer puts the binary in `/usr/local/bin`, where it gets the type `bin_t`. Check with:
 
 ```bash
-ls -Z /var/lib/dockmesh-agent/bin/dockmesh-agent   # ...:bin_t:...
+ls -Z /usr/local/bin/dockmesh-agent   # ...:bin_t:...
 sudo ausearch -m avc -ts recent | grep dockmesh
 ```
 
@@ -389,6 +389,12 @@ While testing, switch **Certificate authority** on the **Caddy** tab to **Let's 
 ## Backups and restore
 
 See [Backups](../operations/backups.md) for jobs, targets and restore modes.
+
+### A run shows "archive missing"
+
+**Cause:** the archive was moved or deleted on the target outside Dockmesh.
+
+**Fix:** put it back and click **Check again** on the run, or remove the run from the list. See [Missing archives](../operations/backups.md#missing-archives).
 
 ### A backup run fails because the target is unreachable
 

@@ -3,7 +3,7 @@ title: First steps
 description: Sign in, find your way around, deploy a first stack, look at its containers and logs, invite a user, add a host and set up a backup.
 ---
 
-This page walks through a fresh install from first sign-in to a backed-up stack. It assumes the server is running on `http://<host>:8080` (see [Installation](./installation.md)).
+This page walks through a fresh install from first sign-in to a backed-up stack. It assumes the server is running on `https://<host>:8080` (see [Installation](./installation.md)).
 
 ## Sign in
 
@@ -93,12 +93,12 @@ The built-in roles are **Admin**, **Host Admin**, **Deployer**, **Operator** and
 
 ## Add a remote host
 
-A remote host runs `dockmesh-agent`, which connects out to the server on port 8443. Before you add one, check under **Settings** → **General** that the **Base URL** and **Agent public URL** point at an address the remote host can reach; [Multi-host](../features/multi-host.md) explains the settings.
+A remote host runs `dockmesh-agent`, which connects out to the server on port 8443. Before you add one, check under **Settings** → **General** that the **Agent public URL** points at an address the remote host can reach; [Multi-host](../features/multi-host.md) explains the settings.
 
 1. Open **Hosts** and click **Add host**.
-2. Enter a **Hostname** and optional tags, then click **Generate install command**.
+2. Enter a **Name** and tags if you want them, then click **Create install command**.
 3. Run the displayed `curl -fsSLk --pinnedpubkey '...' https://<server>:8443/install/agent.sh | sudo bash -s -- --token ...` command on the remote host as root. The token can be used once and is valid for 1 hour.
-4. The dialog waits until the agent connects and then shows the host as online.
+4. When the agent has connected, click **Set up host** and confirm the stacks directory. Until then the host shows **Waiting for setup** and you can't deploy to it.
 
 The agent installer needs Linux with systemd on an `amd64` or `arm64` host; it picks the matching agent binary and checks it against the checksum the server put into the script. It installs Docker from get.docker.com if Docker is missing (`--skip-docker` turns that off). Some features work on the local host only; [Multi-host](../features/multi-host.md) lists them.
 

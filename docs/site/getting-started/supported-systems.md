@@ -41,6 +41,6 @@ The server and agent binaries are statically linked, so the glibc or musl versio
 
 ## SELinux and AppArmor
 
-From v0.6.0, SELinux in enforcing mode is supported on the RHEL family: the server installer resets the labels of the files it installs, and the agent installer labels the agent binary so systemd may run it. Install `policycoreutils-python-utils` before you run the agent installer, so the label survives a full relabel. See [Multi-host](../features/multi-host.md#what-the-installer-does).
+From v0.6.0, SELinux in enforcing mode is supported on the RHEL family: the server installer resets the labels of the files it installs, and the agent installer labels the agent binary so systemd may run it. See [Multi-host](../features/multi-host.md#what-the-installer-does).
 
 The default AppArmor profiles of Ubuntu and Debian need no changes.

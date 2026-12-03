@@ -62,8 +62,8 @@ The deploy runs inside the HTTP request. The details of what reconcile does, inc
 
 | Port | Listener | Who connects |
 |---|---|---|
-| `8080/tcp` | UI, REST API, WebSockets, `/metrics`, agent install script and binaries (`/install/`) | Browsers, `dmctl`, hosts running the agent installer |
-| `8443/tcp` | Agent enrollment (`/enroll`), mTLS WebSocket (`/connect`) and agent upgrade downloads | Agents only |
+| `8080/tcp` | UI, REST API, WebSockets, `/metrics` | Browsers, `dmctl` |
+| `8443/tcp` | Agent enrollment (`/enroll`), mTLS WebSocket (`/connect`), agent installer and upgrade downloads | Agents only |
 | `80/tcp`, `443/tcp` | Caddy in `dockmesh-proxy` (host network) | Your users, only when the proxy is enabled |
 
-The `8080` listener speaks plain HTTP. Put TLS in front of it with a reverse proxy, or use the managed proxy. See [Ports](../reference/ports.md) and [Security hardening](../operations/hardening.md).
+New installs serve HTTPS on port 8080 with Dockmesh's own certificate unless you chose another option in the setup wizard. Installs from before 0.6 keep plain HTTP until you set `DOCKMESH_TLS_MODE`. See [Ports](../reference/ports.md) and [Security hardening](../operations/hardening.md).

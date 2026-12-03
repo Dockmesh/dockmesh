@@ -178,7 +178,7 @@
   <section class="sec">
     <div class="hrow">
       <h2>{m.hosts_setup_title()}</h2>
-      <a class="docs" href="{DOCS_BASE}features/multi-host#stacks-directory" target="_blank" rel="noopener noreferrer">Docs ↗</a>
+      <a class="docs" href="{DOCS_BASE}features/multi-host#changing-the-stacks-directory" target="_blank" rel="noopener noreferrer">Docs ↗</a>
     </div>
     <p class="sub">{m.hosts_setup_text()}</p>
 

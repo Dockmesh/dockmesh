@@ -60,7 +60,7 @@ The volume pages have no restore action. Restore a volume or stack backup from *
 
 Creating and deleting act on the volume's host. **Prune anonymous** and **System cleanup…** act on the selected host; under **All hosts** they run on every reachable host in view, one after the other. An agent that is older than the server refuses these actions until you update it from the **Hosts** page.
 
-There is no undo. Take a backup of volumes whose data matters first; see [Backups](../operations/backups.md). Stack migration refuses stacks with named volumes; see [Migration and drain](./migration-and-drain.md).
+There is no undo. Take a backup of volumes whose data matters first; see [Backups](../operations/backups.md). Stack migration copies a stack's named volumes to the target host; see [Migration and drain](./migration-and-drain.md).
 
 ## Permissions
 

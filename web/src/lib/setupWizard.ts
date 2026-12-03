@@ -17,18 +17,18 @@ export function isEarly(step: StepId): boolean {
 export const DOCS_BASE = 'https://dockmesh.dev/docs/';
 
 export const DOCS: Record<StepId, string> = {
-  W1: 'install/setup#setup-code',
-  W2: 'install/setup',
-  N1: 'admin/users',
-  N2: 'install/setup#data-directory',
-  N3: 'install/setup#tls',
+  W1: 'getting-started/installation#the-setup-wizard',
+  W2: 'getting-started/installation#the-setup-wizard',
+  N1: 'getting-started/installation#the-setup-wizard',
+  N2: 'getting-started/installation#the-setup-wizard',
+  N3: 'getting-started/installation#the-setup-wizard',
   N4: 'features/reverse-proxy',
   N5: 'features/notifications',
-  N6: 'install/setup',
-  N7: 'install/setup#what-setup-writes',
-  R1: 'install/setup#data-directory',
-  R2: 'features/backups#restore-on-a-new-server',
-  R3: 'features/backups#restore-on-a-new-server'
+  N6: 'getting-started/installation#the-setup-wizard',
+  N7: 'getting-started/installation#the-setup-wizard',
+  R1: 'getting-started/installation#the-setup-wizard',
+  R2: 'operations/disaster-recovery#rebuild-a-server',
+  R3: 'operations/disaster-recovery#rebuild-a-server'
 };
 
 /**

@@ -30,17 +30,19 @@ The listener certificate always covers `localhost`, `127.0.0.1` and `::1`. Port 
 
 ### Check the agent URL
 
-**Check connection** under the **Agent public URL** field, and the same check that runs when you open the **Add host** dialog (above **Generate install command**), test the saved agent URL from the server: that it isn't `localhost` or a loopback address, that the listener certificate covers its host, that the name resolves, that the port accepts connections, and that the Dockmesh listener answers with its own certificate. A failed TLS check usually means a proxy terminates TLS in front of the port (a reverse proxy, or Cloudflare with proxying on). Agents authenticate with client certificates, so the connection must reach Dockmesh unchanged: use a DNS-only record, TCP passthrough or an address that bypasses the proxy.
+**Check connection** under the **Agent public URL** field, and the same check that runs when you open the **Add host** dialog, test the saved agent URL from the server: that it isn't `localhost` or a loopback address, that the listener certificate covers its host, that the name resolves, that the port accepts connections, and that the Dockmesh listener answers with its own certificate. A failed TLS check usually means a proxy terminates TLS in front of the port (a reverse proxy, or Cloudflare with proxying on). Agents authenticate with client certificates, so the connection must reach Dockmesh unchanged: use a DNS-only record, TCP passthrough or an address that bypasses the proxy.
 
 The check runs from the server. With split DNS or NAT, remote hosts can still get a different answer.
 
 ## Add a host
 
 1. Open **Hosts** and click **Add host**.
-2. Enter a **Hostname** (the name shown in Dockmesh) and, optionally, tags.
-3. Click **Generate install command**. The dialog shows a one-line command and the enrollment token, together with the time the token expires. **New command** replaces the token; the previous command stops working.
+2. Enter a **Name** (without one the host's own name is used) and, optionally, tags.
+3. Click **Create install command**. The dialog shows a one-line command and the time it expires; the token alone is under **Automation and flags**. **New command** replaces the token; the previous command stops working.
 4. Run the command on the remote host as root.
-5. The dialog checks every 2 seconds and closes once the host is online.
+5. Once the agent connects, click **Set up host** and confirm where stacks go: keep or change the directory on the host's **Setup** tab and click **Save and finish setup** (needs `hosts.update`).
+
+Until then the host shows **Waiting for setup** and refuses deploys, migrations to it and backups. Installing with `--stacks-dir <path>` skips this step.
 
 The command looks like this:
 
@@ -71,7 +73,7 @@ Flags: `--token <token>`, `--data-dir <path>` (first install only, default `/var
 
 ### Running the installer again
 
-Run the same command without `--token` to repair an agent: it keeps the certificate and the host's identity, installs the current binary and rewrites the config and units. An agent installed by an earlier release moves to the layout above: its binary in `<data dir>/bin/` and the copy script `/etc/dockmesh-agent/refresh-path-copy` are removed, and from then on it gets its updates through the root updater, checked against the release signature. On a host with an agent unit but no enrollment it stops with "This host is not enrolled"; run the command with a token there.
+Run the command without `--token` to repair an agent: it keeps the certificate and the host's identity, installs the current binary and rewrites the config and units. An agent installed by an earlier release moves to the layout above: its binary in `<data dir>/bin/` and the copy script `/etc/dockmesh-agent/refresh-path-copy` are removed, and from then on it gets its updates through the root updater, checked against the release signature. On a host with an agent unit but no enrollment it stops with "This host is not enrolled"; run the command with a token there.
 
 With `--token` the host enrolls again (for example with a token from the host's Maintenance › Re-issue). The previous certificate stays in place until the new one is written; when the server refuses the token the agent keeps its previous enrollment and the installer says why.
 
@@ -119,7 +121,9 @@ The host's details page shows the stacks directories the agent reports, with the
 
 ### Changing the stacks directory
 
-On a managed agent the root updater switches the stacks directory (`stacks-dir-apply`). The agent checks the path first with the same rules and only asks root when they pass; root then checks everything again on its own, because the request comes from the agent's account.
+Open the host's **Setup** tab, enter the new directory and save (`PUT /api/v1/hosts/{id}/stacks-dir` in the API). The agent restarts; existing stacks stay where they are. A legacy agent has to be [moved to the managed layout](#move-an-agent-to-the-managed-layout) first.
+
+The root updater switches the directory (`stacks-dir-apply`). The agent checks the path first with the same rules and only asks root when they pass; root then checks everything again on its own, because the request comes from the agent's account.
 
 Root accepts a directory in one of two cases:
 
@@ -137,7 +141,7 @@ An agent that runs as root owns every directory root made, so for it a prepared 
 - it is not inside the current or an earlier stacks directory, not on a bind mount of a subdirectory, not in the agent's data directory (except its default `stacks/`, only at install) and not in a Dockmesh server's data directory;
 - it is on a local filesystem with Unix permissions, not on a network share or a FUSE filesystem, with at least 200 MiB free (a warning below 2 GiB).
 
-The default `<data dir>/stacks` is accepted at install time; an agent already using another directory can't move back into its data directory, because from inside its sandbox that directory is a bind mount. Root writes `DOCKMESH_STACKS_DIR` to `agent.env`, rewrites the unit, reloads systemd and restarts the agent. It never changes the owner or mode of anything that exists and never deletes anything. Earlier stacks directories stay writable while they hold stacks; a switch is refused while two earlier ones still do. One switch runs at a time, and every switch and refusal is logged in `journalctl -u dockmesh-agent-update`. `sudo dockmesh-agent system install --stacks-dir <dir>` applies the same checks.
+The default `<data dir>/stacks` is accepted at install time; an agent already using another directory can't move back into its data directory, because from inside its sandbox that directory is a bind mount. Root writes `DOCKMESH_STACKS_DIR` to `agent.env`, rewrites the unit, reloads systemd and restarts the agent. It never changes the owner or mode of anything that exists and never deletes anything. Earlier stacks directories stay writable while they hold stacks; a switch is refused while two earlier ones still do. One switch runs at a time, and every switch and refusal is logged in `journalctl -u dockmesh-agent-update`. Use `--stacks-dir` of the installer or of `dockmesh-agent system install` only for the first install: on a host that already has stacks it doesn't remember the old directory, so the agent no longer finds them.
 
 Root does not create directories deeper down, in other trees or under other names on purpose: services that run as root load code and config from many places below `/opt` and elsewhere (a Python environment's `site-packages`, plugin directories, `/opt/cni` once Kubernetes or Podman is installed), and a directory the agent may write in one of them would hand the agent's account root.
 
@@ -247,7 +251,7 @@ Closing the socket stops the stream on the manager. Of the log metadata only the
 
 ## Agent upgrades
 
-When an agent runs a different build than the server, **Hosts** marks its version with an arrow. To upgrade it, use **Upgrade agent** in the row menu, **Upgrade to …** in the header of the host page or **Upgrade now** on its **Maintenance** tab, or select several hosts and click **Upgrade**. This needs `hosts.update`. The agent downloads `dockmesh-agent-linux-<arch>` from the agent listener over HTTPS with its client certificate, checks it against the SHA-256 the server sends, replaces itself and reconnects.
+When an agent runs a different build than the server, **Hosts** marks its version with an arrow. To upgrade it, use **Upgrade agent** in the row menu, **Upgrade to …** in the header of the host page or **Upgrade now** on its **Maintenance** tab, or select several hosts and click **Upgrade**. This needs `hosts.update`. A managed agent installs the server's signed release through its root updater and goes back to the old version when the new one doesn't connect within 180 seconds. A legacy agent downloads the binary from the agent listener, checks it against the SHA-256 the server sends and replaces itself.
 
 Agents that speak an older protocol than the server show **agent update recommended** on the host page.
 
@@ -270,6 +274,12 @@ curl -X PUT https://dockmesh.example.com/api/v1/agents/upgrade-policy \
 ```
 
 See also [Upgrade](../operations/upgrade.md#upgrading-agents).
+
+### Move an agent to the managed layout
+
+Agents installed by 0.5.x or earlier show **Legacy layout** on the Hosts page, and admins get the notice **Agents stop when Docker stops**. They keep working and updating, but they stop when Docker stops, don't start again with it, and check updates only against the server's checksum.
+
+To move one, open its host page while it is online, copy the command from **This agent uses the old layout** and run it on that host. It needs no token, and the host keeps its ID, certificate, stacks and backups. Don't reuse the install command from 0.5.x; without its token it fails. The notice goes away when no legacy agent is left.
 
 ## Remove a host
 

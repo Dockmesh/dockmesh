@@ -120,12 +120,12 @@ Agents trust the CA they received at enrollment and connect to the address they 
 If the CA files were missing, Dockmesh creates a new CA on first start and the agents' certificates no longer match. The same happens after `dockmesh ca rotate`. Re-enroll every agent, in one of two ways:
 
 - `sudo -u dockmesh dockmesh ca rotate --reissue-all-agents` issues a new CA, sets every agent to pending with a fresh token, and prints one install command per agent. Run each command on its host.
-- Per host: **Revoke…** the host under **Hosts**, add it again with **Add host**, and run the new install command on the agent host. The installer removes the old certificates there before enrolling.
+- Per host: **Revoke…** the host under **Hosts**, add it again with **Add host**, and run the new install command on the agent host. The old certificate is replaced once the new one is written.
 
 Agent certificates are valid for 365 days. An agent of v0.5.0 or later renews its certificate on its own in the last 30 days; admins get a notice when a certificate is 14 days from expiry and has not been renewed.
 
 ## Other failures
 
 - **Single stack broken**: stop the stack, restore its last good stack run with **Replace**, deploy. Replace makes the volumes match the backup and leaves them untouched if the restore fails; take a fresh backup of the current state first if you might want it back.
-- **Remote host lost**: restore the stack runs of that host onto another host by picking it under **Host** in the restore dialog, then deploy the stacks there. Restoring onto an agent host with **Replace** needs an up-to-date agent. [Stack migration](../features/migration-and-drain.md) is no help here: it needs the source host and refuses stacks with named volumes.
+- **Remote host lost**: restore the stack runs of that host onto another host by picking it under **Host** in the restore dialog, then deploy the stacks there. Restoring onto an agent host with **Replace** needs an up-to-date agent. [Stack migration](../features/migration-and-drain.md) is no help here: it needs the source host to be online.
 - **Database damaged**: stop the server, then run `sqlite3 dockmesh.db "PRAGMA integrity_check;"`. If it reports errors, restore the database from a system backup as above.
