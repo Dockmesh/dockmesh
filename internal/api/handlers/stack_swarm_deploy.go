@@ -408,6 +408,11 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 		prune = unknownPrune
 	}
 	outside, oerr := h.readSwarmChanges(r.Context(), id, name, specsOf(b.req))
+	var old *managersTooOldError
+	if errors.As(oerr, &old) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": old.Error(), "code": "swarm_agent_too_old"})
+		return
+	}
 	if oerr != nil {
 		slog.Info("swarm deploy: changes outside", "stack", name, "err", oerr)
 	} else {
@@ -416,12 +421,6 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	if planHash(b.req, prune, outsideMarks(outside, oerr)) != body.PlanHash {
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"error": "the stack, its environment or its services on the cluster changed since the preview; preview it again", "code": "swarm_plan_changed",
-		})
-		return
-	}
-	if (oerr != nil || len(outside.Services) > 0) && !body.OverwriteOutside {
-		writeJSON(w, http.StatusConflict, map[string]string{
-			"error": "services of the stack were changed outside Dockmesh; confirm that the deploy overwrites the changes", "code": "swarm_changed_outside",
 		})
 		return
 	}
@@ -434,6 +433,12 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	if len(managers) == 0 {
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"error": h.tooOldMessage(r.Context(), b.req, tooOld), "code": "swarm_agent_too_old",
+		})
+		return
+	}
+	if (oerr != nil || len(outside.Services) > 0) && !body.OverwriteOutside {
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": "services of the stack were changed outside Dockmesh; confirm that the deploy overwrites the changes", "code": "swarm_changed_outside",
 		})
 		return
 	}
@@ -621,10 +626,6 @@ func (h *Handlers) managersFor(req agents.SwarmDeployReq, managers []string) (ok
 func (h *Handlers) tooOldMessage(ctx context.Context, req agents.SwarmDeployReq, managers []string) string {
 	names := make([]string, 0, len(managers))
 	for _, m := range managers {
-		if h.Agents == nil {
-			names = append(names, m)
-			continue
-		}
 		names = append(names, h.hostDisplayName(ctx, m))
 	}
 	return fmt.Sprintf("Manager agent too old for: %s. Update the agent on %s.",

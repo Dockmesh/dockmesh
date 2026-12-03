@@ -12,12 +12,13 @@
   } from '$lib/api';
   import {
     clusterTone, clusterStateLabel, heaviest, taskProblems, servicesByStack,
-    nodeStateLabel, availabilityLabel, nodeLabel, pinningConstraint, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
+    nodeStateLabel, availabilityLabel, nodeLabel, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
   } from '$lib/cluster';
   import { fmtAgo, fmtMem } from '$lib/format';
   import { allowed } from '$lib/rbac.svelte';
   import { toast } from '$lib/stores/toast.svelte';
-  import { confirm } from '$lib/stores/confirm.svelte';
+  import { swarmServiceAction } from '$lib/swarmServiceAction';
+  import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import { fmtNumber } from '$lib/i18n';
   import { latest } from '$lib/latest';
   import { urlTab } from '$lib/urlTab.svelte';
@@ -197,34 +198,8 @@
   const isOwn = (g: { services: SwarmService[] }) => g.services.length > 0 && g.services.every((s) => !!s.spec_hash);
   const externalStacks = $derived(namedStacks.filter((g) => !isOwn(g)));
   let acting = $state('');
-  const updateLabel = (st: string) =>
-    ({
-      updating: m.cl_upd_updating(),
-      paused: m.cl_upd_paused(),
-      rollback_started: m.cl_upd_rolling_back(),
-      rollback_paused: m.cl_upd_rollback_paused(),
-      rollback_completed: m.cl_upd_rolled_back()
-    })[st] ?? st;
-  const updateTone = (st: string) => (st === 'paused' || st === 'rollback_paused' ? 'dm-pill-danger' : st === 'rollback_completed' ? 'dm-pill-warning' : 'dm-pill-info');
-  async function serviceAction(stack: string, service: string, s: SwarmService, action: 'rollback' | 'resume') {
-    const ok = await confirm.ask({
-      title: action === 'rollback' ? m.cl_svc_rollback_title({ name: s.name }) : m.cl_svc_resume_title({ name: s.name }),
-      message: action === 'rollback' ? m.cl_svc_rollback_msg() : m.cl_svc_resume_msg(),
-      body: s.update_message || undefined,
-      confirmLabel: action === 'rollback' ? m.cl_svc_rollback() : m.cl_svc_resume(),
-      danger: action === 'rollback'
-    });
-    if (!ok) return;
-    acting = s.id;
-    try {
-      await api.stacks.swarmServiceAction(stack, service, action);
-      toast.success(action === 'rollback' ? m.cl_svc_rollback_done({ name: s.name }) : m.cl_svc_resume_done({ name: s.name }));
-      loadAll();
-    } catch (e) {
-      toast.error(action === 'rollback' ? m.cl_svc_rollback_failed() : m.cl_svc_resume_failed(), e instanceof ApiError ? e.message : undefined);
-    } finally {
-      acting = '';
-    }
+  async function serviceAction(stack: string, s: SwarmService, action: 'rollback' | 'resume') {
+    if (await swarmServiceAction(stack, s, action, (on) => (acting = on ? s.id : ''))) loadAll();
   }
   let imageStack = $state('');
   let imageOpen = $state(false);
@@ -300,10 +275,6 @@
       default:
         return '—';
     }
-  }
-  function svcTone(s: SwarmService): Tone {
-    if (s.desired_tasks === 0) return 'off';
-    return s.running_tasks >= s.desired_tasks ? 'ok' : s.running_tasks === 0 ? 'bad' : 'warn';
   }
   function nodesOf(s: SwarmService): string {
     const per = distSvcById[s.id]?.per_node;
@@ -399,7 +370,7 @@
       {#snippet action()}<a class="dm-btn" href="/hosts">{m.hosts_back()}</a>{/snippet}
     </EmptyState>
   {:else if memberOnly}
-    <div class="dm-ph"><h1>{memberOnly.cluster_name}</h1></div>
+    <div class="dm-ph"><h1>{memberOnly.cluster_name}</h1><SwarmPreviewBadge /></div>
     <div class="note info" role="note" data-testid="cluster-no-access">
       <Info size={14} strokeWidth={1.8} />
       <div><b>{m.cl_no_access_title()}</b> <span>{m.cl_no_access_text()}</span></div>
@@ -408,6 +379,7 @@
     <div class="dm-ph">
       <h1>{cluster.name}</h1>
       <StatusChip tone={clusterTone(cstate)} label={clusterStateLabel(cstate)} />
+      <SwarmPreviewBadge />
       <span class="dm-sp"></span>
       <LiveIndicator updatedAt={lastLoaded} onrefresh={loadAll} busy={refreshing} />
       {#if !netDenied && !svcDenied}
@@ -765,7 +737,7 @@
           {@const pin = pinningConstraint(s.constraints)}
           {@const ch = g.stack ? changedOf(g.stack, s.name) : undefined}
           <div class="dm-tr" role="row" style="grid-template-columns: {SVC_COLS}">
-            <span role="cell"><span class="dm-dot {svcTone(s)}"></span></span>
+            <span role="cell"><span class="dm-dot {serviceTone(s)}"></span></span>
             <span role="cell" class="dm-nm svcname">
               <span class="nmline">
                 <span class="nm" title={s.name}>{s.name}</span>
@@ -777,15 +749,15 @@
                 {/if}
               </span>
               {#if s.spec_hash && g.stack && !readOnly}
-                {@const short = s.name.slice(g.stack.length + 1)}
-                {#if (s.update_state === 'paused' || s.update_state === 'rollback_paused') && allowed('stacks.deploy')}
-                  <Button size="xs" class="svcact" disabled={acting === s.id} onclick={() => serviceAction(g.stack, short, s, 'resume')}>{m.cl_svc_resume()}</Button>
+                {@const can = serviceActions(s)}
+                {#if can.resume && allowed('stacks.deploy')}
+                  <Button size="xs" class="svcact" disabled={acting === s.id} onclick={() => serviceAction(g.stack, s, 'resume')}>{m.cl_svc_resume()}</Button>
                 {/if}
-                {#if s.mode === 'replicated' && allowed('stacks.deploy')}
+                {#if can.scale && allowed('stacks.deploy')}
                   <Button size="xs" class="svcact" onclick={() => { scaleOf = { stack: g.stack, service: s }; scaleOpen = true; }}>{m.cl_svc_scale()}</Button>
                 {/if}
-                {#if s.rollback && s.update_state !== 'rollback_started' && allowed('stacks.operate')}
-                  <Button size="xs" class="svcact" disabled={acting === s.id} onclick={() => serviceAction(g.stack, short, s, 'rollback')}>{m.cl_svc_rollback()}</Button>
+                {#if can.rollback && allowed('stacks.operate')}
+                  <Button size="xs" class="svcact" disabled={acting === s.id} onclick={() => serviceAction(g.stack, s, 'rollback')}>{m.cl_svc_rollback()}</Button>
                 {/if}
               {/if}
             </span>

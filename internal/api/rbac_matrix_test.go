@@ -153,6 +153,7 @@ var routeGates = []struct {
 	{"POST", "/api/v1/stacks/{name}/swarm-services/{service}/resume", rbac.PermStacksDeploy},
 	{"GET", "/api/v1/stacks/{name}/swarm-image-updates", rbac.PermStacksDeploy},
 	{"GET", "/api/v1/stacks/{name}/swarm-changes", rbac.PermStacksView},
+	{"GET", "/api/v1/stacks/{name}/swarm-services", rbac.PermStacksView},
 	{"GET", "/api/v1/stacks/{name}/swarm-keep-live", rbac.PermStacksDeploy},
 	{"POST", "/api/v1/stacks/{name}/swarm-keep-live", rbac.PermStacksDeploy},
 	{"POST", "/api/v1/stacks/{name}/swarm-services/{service}/rollback", rbac.PermStacksOperate},

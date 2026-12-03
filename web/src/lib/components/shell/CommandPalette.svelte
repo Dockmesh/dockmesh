@@ -42,7 +42,7 @@
       allowed('stacks.view') ? api.stacks.list().catch(() => []) : Promise.resolve([]),
       allowed('containers.view') ? api.containers.list(true, host).then((r) => (isFanOut(r) ? r.items : r)).catch(() => []) : Promise.resolve([])
     ]);
-    for (const s of stacks) out.push({ group: 'Stacks', label: s.name, sub: s.deployment?.host_name ?? '', href: `/stacks/${encodeURIComponent(s.name)}`, icon: Layers });
+    for (const s of stacks) out.push({ group: 'Stacks', label: s.name, sub: s.deployment?.host_name || s.deployment?.target_name || '', href: `/stacks/${encodeURIComponent(s.name)}`, icon: Layers });
     for (const c of containers as Array<{ Id?: string; id?: string; Names?: string[]; State?: string; host_id?: string; Labels?: Record<string, string> }>) {
       const id = c.Id ?? c.id ?? '';
       const name = (c.Names?.[0] ?? id).replace(/^\//, '');

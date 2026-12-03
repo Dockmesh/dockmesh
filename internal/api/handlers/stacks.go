@@ -105,6 +105,7 @@ func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("list stacks: target hosts", "err", err)
 		}
 	}
+	h.nameClusterTargets(r.Context(), deps)
 	// One ContainerList → map of compose-project → running count. Cheap
 	// vs N+1 inspect calls. Local-host only for now; stacks deployed
 	// only on a remote agent stay at 0 until we batch across hosts.
@@ -185,6 +186,31 @@ func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
 	}
 	out = h.filterStackListByScope(r, out)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// nameClusterTargets sets the cluster's name on the deployments that
+// target one.
+func (h *Handlers) nameClusterTargets(ctx context.Context, deps map[string]*stacks.Deployment) {
+	if h.Clusters == nil {
+		return
+	}
+	var names map[string]string
+	for _, d := range deps {
+		if d.TargetKind != stacks.TargetCluster {
+			continue
+		}
+		if names == nil {
+			names = map[string]string{}
+			list, err := h.Clusters.List(ctx)
+			if err != nil {
+				slog.Warn("list stacks: cluster names", "err", err)
+			}
+			for _, c := range list {
+				names[c.ID] = c.Name
+			}
+		}
+		d.TargetName = names[d.TargetID]
+	}
 }
 
 // RecoverStack reconstructs a stack's compose.yaml from running
@@ -411,8 +437,12 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	d, err := h.Stacks.Get(name)
 	if err == nil {
-		d.WritableStackDirMounts = compose.WritableStackDirMounts(h.composeFilesOf(name, d.Compose), h.stackDirsOnHosts(r.Context(), name))
+		files := h.composeFilesOf(name, d.Compose)
+		d.WritableStackDirMounts = compose.WritableStackDirMounts(files, h.stackDirsOnHosts(r.Context(), name))
 		d.MountsStackDir = len(d.WritableStackDirMounts) > 0
+		if h.stackTargetRes(r.Context(), name).ClusterID == "" {
+			d.SwarmNameWarnings = compose.SwarmNameWarnings(name, files)
+		}
 		if d.ModifiedOutside, err = h.Stacks.ModifiedOutside(name); err != nil {
 			slog.Warn("stack file checksums", "stack", name, "err", err)
 		}

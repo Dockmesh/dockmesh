@@ -478,6 +478,8 @@ export interface StackDeployment {
   stack_name: string;
   target_kind: 'host' | 'cluster';
   target_id: string;
+  /** Name of the cluster, for a stack on one. */
+  target_name?: string;
   host_id: string;
   host_name?: string;
   status: 'deployed' | 'stopped' | 'migrating' | 'delete_pending';
@@ -765,6 +767,7 @@ export interface StackDetail {
   modified_outside?: string[];
   scaler_paused?: ScalerPause;
   writable_stack_dir_mounts?: StackDirMount[];
+  swarm_name_warnings?: string[];
 }
 
 // Why the auto-scaler leaves a stack alone.
@@ -2323,6 +2326,8 @@ export const api = {
         body: JSON.stringify({ plan_hash: planHash, prune, overwrite_outside: overwriteOutside })
       });
     },
+    swarmServices: (name: string) =>
+      request<{ stack: string; cluster_id: string; services: SwarmService[]; truncated?: boolean }>(`/stacks/${encodeURIComponent(name)}/swarm-services`),
     swarmChanges: (name: string) => request<SwarmChanges>(`/stacks/${encodeURIComponent(name)}/swarm-changes`),
     swarmKeepLivePreview: (name: string, services: string[] = []) => {
       const params = new URLSearchParams();

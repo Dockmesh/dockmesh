@@ -5,6 +5,7 @@
   import { api, ApiError, type Cluster, type Topology, type TopoNetwork, type TopoContainer, type TopoService } from '$lib/api';
   import { allowed } from '$lib/rbac.svelte';
   import { hosts } from '$lib/stores/host.svelte';
+  import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import { Skeleton, EmptyState, StatusChip, Switch, LiveIndicator } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
   import { EventStream, type ConnStatus } from '$lib/events';
@@ -294,6 +295,7 @@
         {/each}
       </select>
     {/if}
+    {#if isCluster}<SwarmPreviewBadge />{/if}
     {#if !isCluster && hosts.isAll && realHosts.length > 0}
       <select bind:value={pick} class="dm-input text-sm" aria-label={m.common_host()}>
         {#each realHosts as h (h.id)}

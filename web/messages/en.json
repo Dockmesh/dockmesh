@@ -6879,5 +6879,13 @@
   "cl_changed_outside_title": "Changed outside Dockmesh: {changes}",
   "cl_stack_changed_outside": "{n} changed outside",
   "swch_unmarked": "no longer marked as deployed by Dockmesh (replaced by docker stack deploy or its label was removed); deploys refuse it",
-  "swkl_readable": "Command, healthcheck and label values are written into compose.yaml as they run, where everyone who can view the stack reads them; env values go to the encrypted environment file."
+  "swkl_readable": "Command, healthcheck and label values are written into compose.yaml as they run, where everyone who can view the stack reads them; env values go to the encrypted environment file.",
+  "swarm_preview_badge": "Preview",
+  "swarm_preview_tip": "Swarm support is a preview. Secrets, configs, networks, backups and node management come in 0.7.0.",
+  "stacks_d_sub_tasks": "{running} / {total} tasks running · ",
+  "stacks_d_deploy_cluster": "Deploy to cluster…",
+  "stacks_d_cluster_no_services": "No services of this stack run on the cluster. Deploy it to create them.",
+  "stacks_d_cluster_no_delete": "This stack is deployed to a Swarm cluster. Dockmesh can't delete stacks on a cluster yet.",
+  "stacks_d_swarm_names_title": "This stack uses labels or networks of Swarm stacks",
+  "stacks_d_swarm_names_hint": "On a Swarm node this can get in the way of a Swarm stack. Deploys still work."
 }

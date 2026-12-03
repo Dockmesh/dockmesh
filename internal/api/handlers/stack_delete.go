@@ -183,6 +183,9 @@ func (h *Handlers) stopBeforePendingDelete(ctx context.Context, hostID, name str
 }
 
 func (h *Handlers) hostDisplayName(ctx context.Context, hostID string) string {
+	if h.Agents == nil {
+		return hostID
+	}
 	if a, err := h.Agents.Get(ctx, hostID); err == nil {
 		return a.Name
 	}

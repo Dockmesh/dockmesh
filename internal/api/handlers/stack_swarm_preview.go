@@ -112,8 +112,19 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	var (
+		outside *swarmChanges
+		oerr    error
+	)
 	if out.Deployable {
-		outside, oerr := h.readSwarmChanges(r.Context(), id, name, specsOf(b.req))
+		outside, oerr = h.readSwarmChanges(r.Context(), id, name, specsOf(b.req))
+		var old *managersTooOldError
+		if errors.As(oerr, &old) {
+			out.Deployable = false
+			out.Refusals = append(out.Refusals, swarmconvert.Finding{Key: "manager agent", Message: old.Error()})
+		}
+	}
+	if out.Deployable {
 		if oerr != nil {
 			slog.Info("swarm preview: changes outside", "stack", name, "err", oerr)
 			out.ChangedOutsideUnknown = errChangesUnknown.Error()

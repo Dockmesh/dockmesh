@@ -4,7 +4,7 @@
   import { goto } from '$app/navigation';
   import { untrack } from 'svelte';
   import HookCommandsConfirm from '$lib/components/HookCommandsConfirm.svelte';
-  import { api, ApiError, runRestorable, type ScalerPause, type StackDetail, type ScaleCheck, type PreflightResult, type Migration, type DeployHistoryEntry, type StackDependencies, type StackEnvironments, type StackFileNote, type StackDirMount, type SwarmChanges } from '$lib/api';
+  import { api, ApiError, runRestorable, type ScalerPause, type StackDetail, type ScaleCheck, type PreflightResult, type Migration, type DeployHistoryEntry, type StackDependencies, type StackEnvironments, type StackFileNote, type StackDirMount, type SwarmChanges, type SwarmService } from '$lib/api';
   import { Button, Badge, Skeleton, Modal } from '$lib/components/ui';
   import StatusChip, { type Tone } from '$lib/components/ui/StatusChip.svelte';
   import Tabs, { type TabItem } from '$lib/components/ui/Tabs.svelte';
@@ -24,10 +24,16 @@
   import DeleteStackDialog from '../_DeleteStackDialog.svelte';
   import SwarmPreviewDialog from '../_SwarmPreviewDialog.svelte';
   import SwarmKeepLiveDialog from '../_SwarmKeepLiveDialog.svelte';
+  import SwarmServices from '../_SwarmServices.svelte';
+  import ImageUpdateDialog from '../../clusters/[id]/_ImageUpdateDialog.svelte';
+  import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import SwarmChangeList from '$lib/components/SwarmChangeList.svelte';
   import SaveConflictDialog from '../_SaveConflictDialog.svelte';
   import DiffView from '../_DiffView.svelte';
   import { diffLines } from '$lib/diffLines';
+  import { autoRefresh } from '$lib/autorefresh';
+  import { parseEndpoints } from '$lib/composePorts';
+  import { clusterStackState, taskTotals } from '$lib/cluster';
   import { isSecretKey } from '$lib/envSecrets';
   import { confirmOverride, confirmWritableMounts, formatMounts } from '$lib/deployOverride';
   import { m } from '$lib/paraglide/messages.js';
@@ -41,6 +47,10 @@
   // second copy of the stack there.
   let homeHostId = $state<string | null>(null);
   let everDeployed = $state(true);
+  // The Swarm cluster the stack is deployed to, if any. No host runs it then,
+  // so the page offers the cluster's actions instead of a host's.
+  let cluster = $state<{ id: string; name: string; deployedAt: string } | null>(null);
+  let targetLoaded = $state(false);
   const stackHost = $derived(homeHostId ?? (isAllHosts(hosts.id) ? 'local' : hosts.id));
   const isRemote = $derived(stackHost !== 'local');
 
@@ -142,6 +152,7 @@
   let externalChange = $state<{ file: string; type: string } | null>(null);
   let modifiedOutside = $state<string[]>([]);
   let writableMounts = $state<StackDirMount[]>([]);
+  let swarmNames = $state<string[]>([]);
   let scalerPaused = $state<ScalerPause | null>(null);
 
   // An action built from stack files changed outside Dockmesh needs an explicit OK.
@@ -289,80 +300,8 @@
   });
 
   // ── Compose-derived metadata for the Overview right rail.
-  // Lightweight regex parsing — good enough for the dashboard widgets;
+  // Lightweight regex parsing is good enough for the dashboard widgets;
   // the canonical parse still happens server-side at deploy time.
-  function parseEndpoints(yaml: string): Array<{ service: string; port: string; mode: 'host' | 'internal' }> {
-    if (!yaml) return [];
-    const out: Array<{ service: string; port: string; mode: 'host' | 'internal' }> = [];
-    // services: header → service blocks → ports: list. Track current
-    // service via 2-space indent on the service name.
-    const lines = yaml.split('\n');
-    let inServices = false;
-    let currentService = '';
-    let inPortsList = false;
-    let portsIndent = -1;
-    for (const raw of lines) {
-      const line = raw.replace(/\r$/, '');
-      // Top-level keys reset all blocks.
-      if (/^\S/.test(line)) {
-        inServices = /^services\s*:/.test(line);
-        currentService = '';
-        inPortsList = false;
-        portsIndent = -1;
-        continue;
-      }
-      if (!inServices) continue;
-      const svcMatch = line.match(/^ {2}([\w.-]+)\s*:\s*$/);
-      if (svcMatch) {
-        currentService = svcMatch[1];
-        inPortsList = false;
-        portsIndent = -1;
-        continue;
-      }
-      if (!currentService) continue;
-      const portsMatch = line.match(/^( {4,})ports\s*:\s*(.*)$/);
-      if (portsMatch) {
-        portsIndent = portsMatch[1].length;
-        inPortsList = true;
-        // Inline list form `ports: ["8080:80"]`
-        const inline = portsMatch[2].trim();
-        if (inline.startsWith('[')) {
-          const inner = inline.replace(/^\[|\]$/g, '');
-          for (const item of inner.split(',')) {
-            const p = item.trim().replace(/^["']|["']$/g, '');
-            if (p) out.push(parsePortSpec(currentService, p));
-          }
-          inPortsList = false;
-        }
-        continue;
-      }
-      if (inPortsList) {
-        const itemIndent = line.match(/^( *)/)?.[1].length ?? 0;
-        if (itemIndent <= portsIndent) {
-          inPortsList = false;
-          continue;
-        }
-        const item = line.trim();
-        if (item.startsWith('-')) {
-          const p = item.slice(1).trim().replace(/^["']|["']$/g, '');
-          if (p) out.push(parsePortSpec(currentService, p));
-        }
-      }
-    }
-    return out;
-  }
-
-  function parsePortSpec(service: string, spec: string): { service: string; port: string; mode: 'host' | 'internal' } {
-    // Forms we accept (best-effort):
-    //   "8080:80" / "127.0.0.1:8080:80" / "8080:80/tcp" / "80" (internal-only)
-    const mt = spec.match(/^(?:[\d.]+:)?(\d+):(\d+)(?:\/(\w+))?$/);
-    if (mt) {
-      const proto = mt[3] ? `/${mt[3]}` : '';
-      return { service, port: `:${mt[1]} → ${mt[2]}${proto}`, mode: 'host' };
-    }
-    return { service, port: spec, mode: 'internal' };
-  }
-
   function parseTopLevelList(yaml: string, key: 'volumes' | 'networks'): string[] {
     if (!yaml) return [];
     const out: string[] = [];
@@ -1279,6 +1218,7 @@
       envHidden = !!detail.env_hidden;
       modifiedOutside = detail.modified_outside ?? [];
       writableMounts = detail.writable_stack_dir_mounts ?? [];
+      swarmNames = detail.swarm_name_warnings ?? [];
       scalerPaused = detail.scaler_paused ?? null;
       stackStatus = detail.status === 'needs_recovery' ? 'needs_recovery' : 'ok';
       if (stackStatus === 'needs_recovery') {
@@ -1287,15 +1227,8 @@
       } else {
         latestBackupRun = null;
       }
-      try {
-        const stackList = await api.stacks.list();
-        const entry = stackList.find(s => s.name === name);
-        const hostOfStack = entry?.deployment?.host_id || entry?.target_host;
-        everDeployed = !!entry?.deployment;
-        homeHostId = hostOfStack || null;
-        onCluster = entry?.deployment?.target_kind === 'cluster';
-        loadSwarmChanges();
-      } catch { /* ignore — fall back to the picker host */ }
+      await loadTarget();
+      if (cluster) return;
       try {
         services = await api.stacks.status(name, stackHost);
       } catch {
@@ -1309,7 +1242,25 @@
     }
   }
 
+  async function loadTarget() {
+    const stack = name;
+    try {
+      const entry = (await api.stacks.list()).find((x) => x.name === stack);
+      if (stack !== name) return;
+      const d = entry?.deployment;
+      everDeployed = !!d;
+      homeHostId = d?.host_id || entry?.target_host || null;
+      cluster = d?.target_kind === 'cluster' ? { id: d.target_id, name: d.target_name || d.target_id, deployedAt: d.deployed_at } : null;
+    } catch {
+      /* keep the last known target */
+    }
+    targetLoaded = true;
+    if (cluster) services = [];
+    await Promise.all([loadSwarmServices(), loadSwarmChanges()]);
+  }
+
   async function refreshStatus() {
+    if (cluster) return loadSwarmServices();
     try {
       services = await api.stacks.status(name, stackHost);
     } catch { /* ignore */ }
@@ -1378,6 +1329,10 @@
 
   async function deploy() {
     if (anyBusy) return;
+    if (cluster) {
+      showSwarmPreview = true;
+      return;
+    }
     busy = true;
     try {
       if (!(await confirmWritableMounts(name, writableMounts))) return;
@@ -1516,10 +1471,10 @@
   let showDelete = $state(false);
   let showSwarmPreview = $state(false);
   let showKeepLive = $state(false);
-  let onCluster = $state(false);
+  let showImages = $state(false);
   let swarmChanges = $state<SwarmChanges | null>(null);
   async function loadSwarmChanges() {
-    if (!onCluster) {
+    if (!cluster) {
       swarmChanges = null;
       return;
     }
@@ -1529,8 +1484,36 @@
       swarmChanges = null;
     }
   }
+  // null while the cluster can't be read; swarmError says why.
+  let swarmServices = $state<SwarmService[] | null>(null);
+  let swarmError = $state('');
+  async function loadSwarmServices() {
+    const stack = name;
+    if (!cluster) {
+      swarmServices = null;
+      return;
+    }
+    try {
+      const list = (await api.stacks.swarmServices(stack)).services;
+      if (stack !== name) return;
+      swarmServices = list.sort((a, b) => a.name.localeCompare(b.name));
+      swarmError = '';
+    } catch (err) {
+      if (stack !== name) return;
+      swarmServices = null;
+      swarmError = err instanceof ApiError ? err.message : m.cl_read_failed();
+    }
+  }
   $effect(() => {
-    if (!showSwarmPreview && !showKeepLive) untrack(() => loadSwarmChanges());
+    if (!cluster) return;
+    return autoRefresh(loadSwarmServices, 15_000);
+  });
+  // A deploy from the preview may have put the stack on a cluster.
+  let swarmDialogWasOpen = false;
+  $effect(() => {
+    const open = showSwarmPreview || showKeepLive;
+    if (swarmDialogWasOpen && !open) untrack(() => loadTarget());
+    swarmDialogWasOpen = open;
   });
   function openDelete() {
     if (!anyBusy) showDelete = true;
@@ -1545,6 +1528,18 @@
   });
   // ── Page header, tabs and the header menu.
   const stackState = $derived.by<{ tone: Tone; label: string }>(() => {
+    if (cluster) {
+      switch (clusterStackState(swarmServices)) {
+        case 'running':
+          return { tone: 'ok', label: m.stacks_d_state_running() };
+        case 'partial':
+          return { tone: 'warn', label: m.stacks_d_state_degraded() };
+        case 'stopped':
+          return { tone: 'off', label: m.stacks_d_state_not_running() };
+        default:
+          return { tone: 'off', label: m.cluster_state_unknown() };
+      }
+    }
     if (services.length === 0) return { tone: 'off', label: everDeployed ? m.stacks_d_state_not_running() : m.stacks_d_state_not_deployed() };
     const running = services.filter((s) => s.state === 'running');
     if (running.length === 0) return { tone: 'off', label: m.stacks_d_state_stopped() };
@@ -1553,14 +1548,14 @@
     return { tone: 'ok', label: m.stacks_d_state_running() };
   });
   const lastDeploy = $derived(historyEntries[0]);
-
+  const swarmTasks = $derived(taskTotals(swarmServices ?? []));
 
   const tabItems = $derived<TabItem[]>([
-    { key: 'overview', label: m.common_overview(), count: services.length || null },
+    { key: 'overview', label: m.common_overview(), count: (cluster ? swarmServices?.length : services.length) || null },
     { key: 'compose', label: m.stacks_d_tab_compose(), dot: dirty },
     { key: 'environment', label: m.stacks_d_tab_environment(), count: envRows.length || null },
-    { key: 'logs', label: m.common_logs() },
-    ...(canDeploy ? [{ key: 'history', label: m.stacks_d_tab_history(), count: historyEntries.length || null }] : []),
+    ...(cluster ? [] : [{ key: 'logs', label: m.common_logs() }]),
+    ...(canDeploy && !cluster ? [{ key: 'history', label: m.stacks_d_tab_history(), count: historyEntries.length || null }] : []),
     { key: 'settings', label: m.common_settings() }
   ]);
 
@@ -1573,7 +1568,8 @@
     }
     out.push({ label: m.stacks_d_reload_disk(), icon: RefreshCw, onclick: load });
     if (canDeploy) out.push({ label: m.stacks_swp_menu(), icon: Eye, onclick: () => (showSwarmPreview = true) });
-    if (allowed('stacks.delete')) {
+    if (canDeploy && cluster) out.push({ label: m.cl_img_check(), icon: RefreshCw, onclick: () => (showImages = true) });
+    if (allowed('stacks.delete') && !cluster) {
       out.push({ separator: true });
       out.push({ label: m.stacks_d_delete_stack(), icon: Trash2, danger: true, disabled: anyBusy, onclick: openDelete });
     }
@@ -1658,8 +1654,13 @@
   <header class="dm-ph">
     <h1 class="stk-name">{name}</h1>
     <StatusChip tone={stackState.tone} label={stackState.label} />
+    {#if cluster}<SwarmPreviewBadge />{/if}
     <span class="dm-sub stk-sub">
-      {#if services.length > 0}{m.stacks_d_sub_running({ running: services.filter((s) => s.state === 'running').length, total: services.length })}{/if}{isRemote && hosts.selected ? hosts.selected.name : m.common_local()}{#if lastDeploy}{m.stacks_d_sub_deployed({ ago: fmtAgo(lastDeploy.deployed_at) })}{#if lastDeploy.deployed_by_name}{m.stacks_d_sub_by({ name: lastDeploy.deployed_by_name })}{/if}{/if}
+      {#if cluster}
+        {#if swarmServices}{m.stacks_d_sub_tasks({ running: swarmTasks.running, total: swarmTasks.desired })}{/if}<a href="/clusters/{cluster.id}" data-testid="stack-cluster">{cluster.name}</a>{m.stacks_d_sub_deployed({ ago: fmtAgo(cluster.deployedAt) })}
+      {:else}
+        {#if services.length > 0}{m.stacks_d_sub_running({ running: services.filter((s) => s.state === 'running').length, total: services.length })}{/if}{isRemote && hosts.selected ? hosts.selected.name : m.common_local()}{#if lastDeploy}{m.stacks_d_sub_deployed({ ago: fmtAgo(lastDeploy.deployed_at) })}{#if lastDeploy.deployed_by_name}{m.stacks_d_sub_by({ name: lastDeploy.deployed_by_name })}{/if}{/if}
+      {/if}
       {#if anyBusy || deployProgress}
         ·
         <span
@@ -1669,11 +1670,11 @@
       {/if}
     </span>
     <span class="dm-sp"></span>
-    {#if stackStatus !== 'needs_recovery' && canDeploy}
+    {#if stackStatus !== 'needs_recovery' && canDeploy && targetLoaded}
       <button type="button" class="dm-btn dm-btn-primary" onclick={deploy} disabled={anyBusy}>
-        <Play size={13} strokeWidth={1.8} /> {m.common_deploy()}
+        <Play size={13} strokeWidth={1.8} /> {cluster ? m.stacks_d_deploy_cluster() : m.common_deploy()}
       </button>
-      {#if hosts.available.length > 1}
+      {#if hosts.available.length > 1 && !cluster}
         <button type="button" class="dm-btn" onclick={openMigrate} disabled={anyBusy}>
           <ArrowRightLeft size={13} strokeWidth={1.8} /> {m.stacks_d_migrate()}
         </button>
@@ -1783,6 +1784,17 @@
     </div>
   {/if}
 
+  {#if swarmNames.length && !cluster}
+    <div class="stk-notice warn stk-notice-row" data-testid="swarm-names">
+      <AlertTriangle size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_d_swarm_names_title()}</b>
+        {#each swarmNames as w (w)}<span>{w}</span>{/each}
+        <span>{m.stacks_d_swarm_names_hint()}</span>
+      </div>
+    </div>
+  {/if}
+
   {#if activeMigration && !activeMigration.completed_at}
     <div class="stk-notice stk-notice-row">
       <Loader2 size={15} class="animate-spin" />
@@ -1863,6 +1875,12 @@
               <Skeleton width="30%" height="1rem" />
               <Skeleton width="100%" height="3rem" />
             </div>
+          {:else if cluster}
+            {#if swarmServices?.length}
+              <SwarmServices stack={name} services={swarmServices} onchanged={loadSwarmServices} />
+            {:else}
+              <div class="dm-tbl"><div class="dm-empty">{swarmServices ? m.stacks_d_cluster_no_services() : swarmError || m.common_loading()}</div></div>
+            {/if}
           {:else if services.length > 0}
             {@const cols = 'minmax(140px, 1.3fr) minmax(140px, 1.5fr) 120px 64px 84px 34px'}
             <div class="dm-tbl">
@@ -1909,7 +1927,7 @@
             <div class="dm-tbl"><div class="dm-empty">{m.stacks_d_no_containers()}</div></div>
           {/if}
 
-          {#if canDeploy}
+          {#if canDeploy && !cluster}
           <section>
             <div class="stk-sec-h">
               <h2 class="dm-h2">{m.stacks_d_recent_deploys()}</h2>
@@ -1943,10 +1961,14 @@
           <section>
             <h2 class="dm-h2">{m.stacks_d_resources()}</h2>
             <dl class="dm-kv">
+              {#if cluster}
+              <dt>{m.access_scope_cluster()}</dt><dd><a href="/clusters/{cluster.id}">{cluster.name}</a></dd>
+              {:else}
               <dt>CPU</dt><dd class="dm-num">{statsRollup.cpuLabel} <span class="dm-dim">{statsRollup.cpuMeta}</span></dd>
               <dt>{m.stacks_d_memory()}</dt><dd class="dm-num">{statsRollup.memLabel} <span class="dm-dim">{statsRollup.memMeta}</span></dd>
               <dt>{m.common_network()}</dt><dd class="dm-num">{statsRollup.netLabel} <span class="dm-dim">{statsRollup.netMeta}</span></dd>
               <dt>{m.common_host()}</dt><dd>{#if isRemote}<a href={`/hosts/${stackHost}`}>{hosts.selected?.name ?? stackHost}</a>{:else}<a href="/hosts/local">{m.common_local()}</a>{/if}</dd>
+              {/if}
               <dt>{m.common_source()}</dt>
               <dd>
                 {#if gitSource}
@@ -1962,7 +1984,7 @@
                   <span class="dm-dim">{m.stacks_d_no_ports()}</span>
                 {:else}
                   {#each composeEndpoints as ep, i (ep.service + i)}
-                    <div>{ep.service} :{ep.port}{#if ep.mode === 'host'} <ExternalLink size={10} />{:else} <span class="dm-dim">{m.topology_internal()}</span>{/if}</div>
+                    <div class="flex items-center gap-1 whitespace-nowrap">{ep.service} :{ep.port}{#if ep.mode === 'host'}<ExternalLink size={10} />{:else}<span class="dm-dim">{m.topology_internal()}</span>{/if}</div>
                   {/each}
                 {/if}
               </dd>
@@ -2275,13 +2297,17 @@
         <div class="dm-form-sec">
           <div>
             <h4 class="stk-bad">{m.stacks_d_delete_this()}</h4>
+            {#if cluster}
+            <p>{m.stacks_d_cluster_no_delete()}</p>
+            {:else}
             <p>
               {m.stacks_d_delete_desc_before({ services: m.stacks_d_n_services({ count: services.length }) })}
               <code>stacks/{name}/</code>{m.stacks_d_delete_desc_after()}
             </p>
+            {/if}
           </div>
           <div>
-            <button type="button" class="dm-btn dm-btn-danger" onclick={openDelete} disabled={anyBusy}><Trash2 size={13} /> {m.stacks_d_delete_stack()}</button>
+            <button type="button" class="dm-btn dm-btn-danger" onclick={openDelete} disabled={anyBusy || !!cluster}><Trash2 size={13} /> {m.stacks_d_delete_stack()}</button>
           </div>
         </div>
       </div>
@@ -2756,7 +2782,10 @@
   oncancel={() => (saveConflict = null)}
 />
 
-<SwarmPreviewDialog bind:open={showSwarmPreview} {name} />
+<SwarmPreviewDialog bind:open={showSwarmPreview} {name} target={cluster?.id} />
+{#if showImages && cluster}
+  <ImageUpdateDialog bind:open={showImages} cluster={cluster.id} stack={name} onupdated={loadSwarmServices} />
+{/if}
 <SwarmKeepLiveDialog bind:open={showKeepLive} {name} onkept={load} />
 <DeleteStackDialog bind:open={showDelete} {name} host={stackHost} containers={services.length} ondeleted={() => goto('/stacks')} />
 

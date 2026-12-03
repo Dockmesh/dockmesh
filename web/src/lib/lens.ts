@@ -14,13 +14,14 @@ export function filterHosts(list: HostInfo[], query: string): HostInfo[] {
 
 /** Whether a stack belongs to a single-host lens. A stack that was never
  * deployed has no host yet and shows everywhere, so it can be deployed from
- * any lens; one deployed elsewhere stays out unless it has containers here. */
+ * any lens; one deployed elsewhere stays out unless it has containers here.
+ * A Swarm cluster is no host, so its stacks show everywhere too. */
 export function stackInLens(
-  stack: { deployment?: { host_id: string } | null },
+  stack: { deployment?: { host_id: string; target_kind?: string } | null },
   lensId: string,
   hasContainersHere: boolean
 ): boolean {
-  if (lensId === 'all' || hasContainersHere || !stack.deployment) return true;
+  if (lensId === 'all' || hasContainersHere || !stack.deployment || stack.deployment.target_kind === 'cluster') return true;
   return stack.deployment.host_id === lensId;
 }
 

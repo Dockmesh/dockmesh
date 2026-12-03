@@ -499,7 +499,7 @@ paths:
             create for this stack), `swarm_environment_not_active`,
             `modified_outside`, `migration_active`, `stack_busy`, `swarm_prune_unknown`
             (prune asked for while the cluster's services and networks can't be read),
-            `swarm_agent_too_old` (no manager agent takes the file's container options),
+            `swarm_agent_too_old` (no manager agent takes the file's container options or can read the stack's services),
             or `swarm_changed_outside` (services were changed outside Dockmesh and
             `overwrite_outside` was not set).
           content:
@@ -555,6 +555,51 @@ paths:
               schema: {$ref: "#/components/schemas/Error"}
         "503":
           description: Clusters are not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /stacks/{name}/swarm-services:
+    get:
+      operationId: stacks.swarm_services
+      tags: [stacks]
+      summary: List the services of a stack on its Swarm cluster
+      description: |
+        Each service with its running and desired tasks and Swarm's update
+        state, read through the cluster's manager. Needs `stacks.view` on the
+        stack on its cluster.
+      parameters:
+        - $ref: "#/components/parameters/StackNamePath"
+      responses:
+        "200":
+          description: Services.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stack, cluster_id, services]
+                properties:
+                  stack: {type: string}
+                  cluster_id: {type: string}
+                  services:
+                    type: array
+                    items: {$ref: "#/components/schemas/SwarmService"}
+                  truncated:
+                    type: boolean
+                    description: The cluster has more services than one read returns, so the list may be incomplete.
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: "`stack_not_on_cluster`: the stack is not deployed to a Swarm cluster."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager's answer could not be read.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The cluster can't be read right now.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -1937,6 +1982,13 @@ components:
         mounts_stack_dir:
           type: boolean
           description: Set when `writable_stack_dir_mounts` is not empty.
+        swarm_name_warnings:
+          type: array
+          items: {type: string}
+          description: |
+            Where the compose files of a host stack use `com.docker.stack.*`
+            labels or create overlay networks, which can get in the way of a
+            Swarm stack. A deploy is not refused for them.
         writable_stack_dir_mounts:
           type: array
           description: |
@@ -1995,6 +2047,9 @@ components:
         target_id:
           type: string
           description: Host id for `host`, Swarm cluster id for `cluster`.
+        target_name:
+          type: string
+          description: Name of the Swarm cluster for `cluster`.
         host_id:
           type: string
           description: Host the stack runs on; equals `target_id` for `host`, empty for `cluster`.

@@ -15,6 +15,7 @@ type Deployment struct {
 	StackName  string    `json:"stack_name"`
 	TargetKind string    `json:"target_kind"`
 	TargetID   string    `json:"target_id"`
+	TargetName string    `json:"target_name,omitempty"` // cluster name, populated at query time, not stored
 	HostID     string    `json:"host_id"`
 	HostName   string    `json:"host_name,omitempty"` // populated at query time, not stored
 	Status     string    `json:"status"`              // deployed | stopped | migrating | delete_pending

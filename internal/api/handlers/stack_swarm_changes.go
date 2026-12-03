@@ -16,6 +16,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
+	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/dockmesh/dockmesh/internal/swarmconvert"
@@ -75,15 +76,41 @@ func (h *Handlers) exportSwarmStack(ctx context.Context, clusterID, stack string
 	var (
 		exp     agents.SwarmExportResp
 		manager string
+		tooOld  []string
 	)
 	for _, m := range managers {
 		manager = m
 		exp, err = h.swarmAdopt().SwarmExport(ctx, m, agents.SwarmExportReq{Stack: stack})
+		if errors.Is(err, host.ErrAgentNoSwarmAdopt) {
+			tooOld = append(tooOld, h.hostDisplayName(ctx, m))
+		}
 		if !writeNotSent(err) {
 			break
 		}
 	}
+	if writeNotSent(err) && len(tooOld) > 0 {
+		err = &managersTooOldError{hosts: tooOld}
+	}
 	return exp, manager, err
+}
+
+// managersTooOldError names the hosts whose agents are too old to export a
+// stack's services.
+type managersTooOldError struct{ hosts []string }
+
+func (e *managersTooOldError) Error() string {
+	return "Manager agent too old for this stack. Update the agent on " + strings.Join(e.hosts, ", ") + "."
+}
+
+func (e *managersTooOldError) Unwrap() error { return host.ErrAgentNoSwarmAdopt }
+
+// changesUnknown is the reason shown when a stack's changes can't be read.
+// It names no hosts: whoever views the stack may not see them.
+func changesUnknown(err error) string {
+	if errors.Is(err, host.ErrAgentNoSwarmAdopt) {
+		return "the agents on the cluster's managers are too old; update them"
+	}
+	return errChangesUnknown.Error()
 }
 
 // swarmNetNames maps the ids of the networks a stack's services attach to
@@ -228,32 +255,43 @@ func resetReplicas(req *agents.SwarmDeployReq, ch *swarmChanges) {
 	}
 }
 
+// viewedClusterStack is the stack of a read request and the Swarm cluster it
+// is deployed to, when the caller may view it there. On ok=false the answer
+// is written.
+func (h *Handlers) viewedClusterStack(w http.ResponseWriter, r *http.Request) (name, clusterID string, ok bool) {
+	if h.Clusters == nil || h.Deployments == nil || h.Hosts == nil && h.SwarmOps == nil {
+		writeError(w, http.StatusServiceUnavailable, "clusters are not available")
+		return "", "", false
+	}
+	name = chi.URLParam(r, "name")
+	d, err := h.Deployments.Get(r.Context(), name)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "load stack deployment failed")
+		return "", "", false
+	}
+	if d == nil || d.TargetKind != stacks.TargetCluster {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "stack " + name + " is not deployed to a Swarm cluster", "code": "stack_not_on_cluster"})
+		return "", "", false
+	}
+	res := h.stackTargetReq(stacks.Target{Kind: stacks.TargetCluster, ID: d.TargetID}, name)
+	if !middleware.AllowedOn(r.Context(), rbac.PermStacksView, res) {
+		h.writeScopeDenied(w, r, rbac.PermStacksView, res, "stack "+name)
+		return "", "", false
+	}
+	return name, d.TargetID, true
+}
+
 // SwarmChanges lists the services of a stack on its cluster that were
 // changed outside Dockmesh, with what differs. Env variables and labels
 // are named by key only.
 //
 //	GET /api/v1/stacks/{name}/swarm-changes
 func (h *Handlers) SwarmChanges(w http.ResponseWriter, r *http.Request) {
-	if h.Clusters == nil || h.Deployments == nil || h.Hosts == nil && h.SwarmOps == nil {
-		writeError(w, http.StatusServiceUnavailable, "clusters are not available")
+	name, clusterID, ok := h.viewedClusterStack(w, r)
+	if !ok {
 		return
 	}
-	name := chi.URLParam(r, "name")
-	d, err := h.Deployments.Get(r.Context(), name)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "load stack deployment failed")
-		return
-	}
-	if d == nil || d.TargetKind != stacks.TargetCluster {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "stack " + name + " is not deployed to a Swarm cluster", "code": "stack_not_on_cluster"})
-		return
-	}
-	res := h.stackTargetReq(stacks.Target{Kind: stacks.TargetCluster, ID: d.TargetID}, name)
-	if !middleware.AllowedOn(r.Context(), rbac.PermStacksView, res) {
-		h.writeScopeDenied(w, r, rbac.PermStacksView, res, "stack "+name)
-		return
-	}
-	key := d.TargetID + "/" + name
+	key := clusterID + "/" + name
 	ch, ok := h.cachedSwarmChanges(key)
 	if !ok {
 		ctx := context.WithoutCancel(r.Context())
@@ -263,10 +301,10 @@ func (h *Handlers) SwarmChanges(w http.ResponseWriter, r *http.Request) {
 			if snap, err := h.Stacks.Snapshot(name); err == nil {
 				want = h.fileSpecs(ctx, name, snap)
 			}
-			fresh, err := h.readSwarmChanges(ctx, d.TargetID, name, want)
+			fresh, err := h.readSwarmChanges(ctx, clusterID, name, want)
 			if err != nil {
 				slog.Info("swarm changes", "stack", name, "err", err)
-				fresh.Services, fresh.FileChanged, fresh.Unknown = []swarmChangedService{}, false, errChangesUnknown.Error()
+				fresh.Services, fresh.FileChanged, fresh.Unknown = []swarmChangedService{}, false, changesUnknown(err)
 			}
 			h.swarmChangesCache.Store(key, cachedChanges{at: time.Now(), changes: fresh})
 			return fresh, nil

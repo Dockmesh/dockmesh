@@ -406,6 +406,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 			r.With(middleware.RequirePerm(rbac.PermStacksOperate)).Post("/stacks/{name}/stop", h.StopStack)
 			r.With(middleware.RequirePerm(rbac.PermStacksOperate)).Post("/stacks/{name}/swarm-services/{service}/rollback", h.SwarmServiceRollback)
 			r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/stacks/{name}/swarm-changes", h.SwarmChanges)
+			r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/stacks/{name}/swarm-services", h.SwarmStackServices)
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermStacksMigrate))
 				r.Post("/stacks/{name}/migrate", h.InitiateMigration)
