@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/labtime"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/notifications"
@@ -141,7 +142,12 @@ type Service struct {
 
 	mu        sync.RWMutex
 	connected map[string]*ConnectedAgent // keyed by agent id
+
+	statusLocks sync.Map // agent id → *sync.Mutex, see writeStatus
 }
+
+// statusRetryMax bounds the background retries of a status write.
+const statusRetryMax = 10 * time.Minute
 
 // SetNotifier wires in the bell-icon notification center so agent
 // offline transitions emit an entry. Optional — nil disables.
@@ -757,6 +763,36 @@ func (s *Service) markOnline(ctx context.Context, ag *ConnectedAgent, hello Hell
 		s.mu.Unlock()
 		return err
 	}
+	write := func(ctx context.Context) error { return s.writeOnline(ctx, ag, hello) }
+	err := s.writeStatus(ctx, ag, true, write)
+	if db.IsBusy(err) {
+		// The write lock is held for longer than the agent waits for its
+		// welcome: accept the session and write the row later.
+		slog.Warn("agent status write busy, retrying in the background", "agent", ag.Name)
+		if err = s.checkCert(ctx, ag); err == nil {
+			go s.retryStatus(ag, true, write)
+			return nil
+		}
+	}
+	if err != nil {
+		// The caller doesn't defer markOffline on failure, so the entry
+		// would otherwise refuse every later connection as a duplicate.
+		s.mu.Lock()
+		if s.connected[ag.ID] == ag {
+			delete(s.connected, ag.ID)
+		}
+		s.mu.Unlock()
+		return err
+	}
+	// Only a change re-lists the notice; the periodic sync covers the rest.
+	if prevLayout.String != hello.HelloLayout() {
+		s.syncLegacyLayoutNotice(ctx)
+	}
+	return nil
+}
+
+// writeOnline stores the hello of ag and marks its row online.
+func (s *Service) writeOnline(ctx context.Context, ag *ConnectedAgent, hello HelloPayload) error {
 	d := hello.Daemon
 	// Set online_since on the transition; preserve a previous value if
 	// the agent reconnected within a short window (briefly flapped) by
@@ -792,26 +828,63 @@ func (s *Service) markOnline(ctx context.Context, ag *ConnectedAgent, hello Hell
 		d.swarmCol(func(s *SwarmState) string { return s.ClusterID }),
 		hello.HelloLayout(),
 		ag.ID, ag.certFP, ag.certFP)
-	if err == nil {
-		if n, _ := res.RowsAffected(); n != 1 {
-			err = ErrCertReplaced
-		}
-	}
 	if err != nil {
-		// The caller doesn't defer markOffline on failure, so the entry
-		// would otherwise refuse every later connection as a duplicate.
-		s.mu.Lock()
-		if s.connected[ag.ID] == ag {
-			delete(s.connected, ag.ID)
-		}
-		s.mu.Unlock()
 		return err
 	}
-	// Only a change re-lists the notice; the periodic sync covers the rest.
-	if prevLayout.String != hello.HelloLayout() {
-		s.syncLegacyLayoutNotice(ctx)
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrCertReplaced
 	}
 	return nil
+}
+
+// checkCert is the WHERE clause of writeOnline as a read, which the write
+// lock doesn't hold up.
+func (s *Service) checkCert(ctx context.Context, ag *ConnectedAgent) error {
+	var ok bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM agents
+		 WHERE id = ?
+		   AND status NOT IN ('revoked', 'pending')
+		   AND (cert_fingerprint = ? OR pending_cert_fingerprint = ?))`, ag.ID, ag.certFP, ag.certFP).Scan(&ok)
+	if err == nil && !ok {
+		err = ErrCertReplaced
+	}
+	return err
+}
+
+// errStatusStale: the row belongs to a newer session or none.
+var errStatusStale = errors.New("agent status superseded")
+
+// writeStatus runs write for the session of ag, unless the registry says
+// otherwise by then. Writes of one agent run one after the other, so a
+// late offline write can't overwrite a newer session.
+func (s *Service) writeStatus(ctx context.Context, ag *ConnectedAgent, online bool, write func(context.Context) error) error {
+	v, _ := s.statusLocks.LoadOrStore(ag.ID, &sync.Mutex{})
+	lock := v.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+	s.mu.RLock()
+	cur := s.connected[ag.ID]
+	s.mu.RUnlock()
+	if (online && cur != ag) || (!online && cur != nil) {
+		return errStatusStale
+	}
+	return write(ctx)
+}
+
+// retryStatus repeats a status write until the lock is free, for at most
+// statusRetryMax. A session whose certificate was replaced meanwhile ends.
+func (s *Service) retryStatus(ag *ConnectedAgent, online bool, write func(context.Context) error) {
+	ctx := context.Background()
+	err := db.RetryBusy(ctx, statusRetryMax, func() error { return s.writeStatus(ctx, ag, online, write) })
+	switch {
+	case err == nil && online:
+		s.syncLegacyLayoutNotice(ctx)
+	case errors.Is(err, ErrCertReplaced):
+		ag.shutdown()
+	case err != nil && !errors.Is(err, errStatusStale):
+		slog.Warn("agent status write", "agent", ag.Name, "online", online, "err", err)
+	}
 }
 
 func (s *Service) markOffline(ag *ConnectedAgent) {
@@ -830,7 +903,14 @@ func (s *Service) markOffline(ag *ConnectedAgent) {
 	}
 	// Clear online_since on offline so the next online transition starts
 	// the uptime clock fresh. Compliance + UX both want this behaviour.
-	_, _ = s.db.Exec(`UPDATE agents SET status = 'offline', online_since = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, ag.ID)
+	write := func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, `UPDATE agents SET status = 'offline', online_since = NULL, updated_at = CURRENT_TIMESTAMP
+		 WHERE id = ? AND status IN ('online', 'offline')`, ag.ID)
+		return err
+	}
+	if err := s.writeStatus(context.Background(), ag, false, write); db.IsBusy(err) {
+		go s.retryStatus(ag, false, write)
+	}
 	if s.notifs != nil {
 		_, _ = s.notifs.Emit(context.Background(), notifications.EmitInput{
 			Kind:     notifications.KindAgentOffline,

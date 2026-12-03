@@ -174,3 +174,28 @@ func TestStoreAgentBatch(t *testing.T) {
 		t.Errorf("agent samples leaked into local: %+v", local)
 	}
 }
+
+// The rollup works in spans; a bucket must never be split between two.
+func TestRollupAcrossSpans(t *testing.T) {
+	c := newTestCollector(t)
+	ctx := context.Background()
+	start := time.Now().Add(-5*time.Hour).Unix() / 3600 * 3600
+	for i := range int64(240) {
+		if err := c.InsertHost(ctx, LocalHostID, start+i*30, system.Metrics{CPUPercent: float64(i % 2 * 10)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.downsample(ctx)
+	got, err := c.QueryHost(ctx, Query{Resolution: "1m", From: time.Unix(start, 0), To: time.Unix(start+7200, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 120 {
+		t.Fatalf("%d buckets, want 120", len(got))
+	}
+	for _, s := range got {
+		if s.CPUPercent != 5 {
+			t.Fatalf("bucket %d: cpu %v, want 5", s.TS, s.CPUPercent)
+		}
+	}
+}

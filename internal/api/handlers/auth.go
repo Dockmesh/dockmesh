@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -86,6 +87,7 @@ func (h *Handlers) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		slog.Error("auth: login", "err", err)
 		writeError(w, http.StatusInternalServerError, "login failed")
 		return
 	}
@@ -230,6 +232,7 @@ func (h *Handlers) Refresh(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid token")
 		return
 	case err != nil:
+		slog.Error("auth: refresh", "err", err)
 		writeError(w, http.StatusInternalServerError, "refresh failed")
 		return
 	}

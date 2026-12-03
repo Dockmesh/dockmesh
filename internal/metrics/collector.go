@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/system"
 )
@@ -260,27 +261,44 @@ func (c *Collector) downsample(ctx context.Context) {
 		age    time.Duration
 	}{{"_raw", c.retention.Raw}, {"_1m", c.retention.OneMin}, {"_1h", c.retention.OneHr}}
 	for _, t := range seriesTables {
-		c.rollup(ctx, t, "_raw", "_1m", 60, now-3600)
-		c.rollup(ctx, t, "_1m", "_1h", 3600, now-7*86400)
+		c.rollup(ctx, t, "_raw", "_1m", 60, 900, now-3600)
+		c.rollup(ctx, t, "_1m", "_1h", 3600, 4*3600, now-7*86400)
 		for _, k := range keep {
-			if _, err := c.db.ExecContext(ctx,
-				`DELETE FROM `+t.prefix+k.suffix+` WHERE ts < ?`, now-int64(k.age.Seconds())); err != nil { //nolint:gosec // table names come from seriesTables
+			if _, err := db.DeleteBatched(ctx, c.db, t.prefix+k.suffix, "ts < ?", now-int64(k.age.Seconds())); err != nil {
 				slog.Warn("metrics prune", "table", t.prefix+k.suffix, "err", err)
 			}
 		}
 	}
 }
 
-func (c *Collector) rollup(ctx context.Context, t series, from, to string, bucket, before int64) {
+// rollup aggregates the samples before the given time into buckets, one
+// span of seconds per transaction. span is a multiple of bucket, so no
+// bucket is split between two transactions.
+func (c *Collector) rollup(ctx context.Context, t series, from, to string, bucket, span, before int64) {
+	var first sql.NullInt64
+	//nolint:gosec // table names come from seriesTables
+	if err := c.db.QueryRowContext(ctx, `SELECT MIN(ts) FROM `+t.prefix+from).Scan(&first); err != nil {
+		slog.Warn("metrics downsample", "from", t.prefix+from, "to", t.prefix+to, "err", err)
+		return
+	}
+	if !first.Valid {
+		return
+	}
 	//nolint:gosec // table and column names come from seriesTables
 	q := fmt.Sprintf(`
 		INSERT OR REPLACE INTO %[2]s (%[3]s, ts, %[4]s)
 		SELECT %[3]s, (ts / %[6]d) * %[6]d AS bucket, %[5]s
 		  FROM %[1]s
-		 WHERE ts < ?
+		 WHERE ts >= ? AND ts < ?
 		 GROUP BY %[3]s, bucket`, t.prefix+from, t.prefix+to, t.keys, t.cols, t.aggs, bucket)
-	if _, err := c.db.ExecContext(ctx, q, before); err != nil {
-		slog.Warn("metrics downsample", "from", t.prefix+from, "to", t.prefix+to, "err", err)
+	for lo := first.Int64 / span * span; lo < before; lo += span {
+		if _, err := c.db.ExecContext(ctx, q, lo, min(lo+span, before)); err != nil {
+			slog.Warn("metrics downsample", "from", t.prefix+from, "to", t.prefix+to, "err", err)
+			return
+		}
+		if db.Yield(ctx) != nil {
+			return
+		}
 	}
 }
 

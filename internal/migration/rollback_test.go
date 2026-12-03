@@ -17,6 +17,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
 	"github.com/dockmesh/dockmesh/internal/globalenv"
 	"github.com/dockmesh/dockmesh/internal/host"
@@ -375,7 +376,7 @@ func TestRolledBackStatusSurvivesBusyDatabase(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `UPDATE migrations SET phase = phase WHERE id = ?`, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.UpdateStatus(ctx, id, StatusRolledBack, "rollback", "done"); !isBusy(err) {
+	if err := store.UpdateStatus(ctx, id, StatusRolledBack, "rollback", "done"); !db.IsBusy(err) {
 		t.Fatalf("precondition: a plain write while locked = %v, want SQLITE_BUSY", err)
 	}
 	release := time.AfterFunc(200*time.Millisecond, func() { _ = tx.Commit() })
@@ -407,8 +408,8 @@ func TestUpdateStatusRetryStopsOnOtherErrors(t *testing.T) {
 }
 
 func TestIsBusy(t *testing.T) {
-	if isBusy(nil) || isBusy(errors.New("database is locked")) {
-		t.Fatal("isBusy matched something that is not a SQLite busy error")
+	if db.IsBusy(nil) || db.IsBusy(errors.New("database is locked")) {
+		t.Fatal("IsBusy matched something that is not a SQLite busy error")
 	}
 }
 

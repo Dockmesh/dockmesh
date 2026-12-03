@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -67,6 +68,7 @@ func (h *Handlers) LoginMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		slog.Error("auth: mfa", "err", err)
 		writeError(w, http.StatusInternalServerError, "mfa failed")
 		return
 	}

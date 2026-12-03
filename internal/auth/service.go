@@ -12,11 +12,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/ratelimit"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
+
+// busyRetry is how long a sign-in keeps trying a write while another
+// connection holds the database's write lock.
+const busyRetry = 20 * time.Second
 
 var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
@@ -539,10 +544,13 @@ func (s *Service) recordFailedLogin(ctx context.Context, userID, key string) *Bl
 
 // clearFailures resets the lockout counters after a completed sign-in.
 func (s *Service) clearFailures(ctx context.Context, userID string) {
-	_, _ = s.db.ExecContext(ctx,
-		`UPDATE users SET failed_login_attempts = 0, locked_until = NULL,
-		                  login_limit_count = 0, login_limit_since = 0, login_limit_until = 0
-		  WHERE id = ?`, userID)
+	_ = db.RetryBusy(ctx, busyRetry, func() error {
+		_, err := s.db.ExecContext(ctx,
+			`UPDATE users SET failed_login_attempts = 0, locked_until = NULL,
+			                  login_limit_count = 0, login_limit_since = 0, login_limit_until = 0
+			  WHERE id = ?`, userID)
+		return err
+	})
 }
 
 func (s *Service) Login(ctx context.Context, username, password, userAgent, ip string) (*LoginResult, error) {
@@ -689,9 +697,12 @@ func (s *Service) startSession(ctx context.Context, u User, userAgent, ip string
 	}
 	familyID := uuid.NewString()
 	expiresAt := time.Now().Add(absoluteTTL)
-	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO sessions (family_id, user_id, current_seq, user_agent, ip, expires_at) VALUES (?, ?, 0, ?, ?, ?)`,
-		familyID, u.ID, nullable(userAgent), nullable(ip), expiresAt); err != nil {
+	if err := db.RetryBusy(ctx, busyRetry, func() error {
+		_, err := s.db.ExecContext(ctx,
+			`INSERT INTO sessions (family_id, user_id, current_seq, user_agent, ip, expires_at) VALUES (?, ?, 0, ?, ?, ?)`,
+			familyID, u.ID, nullable(userAgent), nullable(ip), expiresAt)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	// Stamp last_login_at on the user row so the Account header can
@@ -780,10 +791,13 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*LoginResul
 	}
 	// Conditional on the sequence we read, so of two parallel refreshes with
 	// the same token only one rotates the session.
-	upd, err := s.db.ExecContext(ctx,
-		`UPDATE sessions SET current_seq = ?, expires_at = ? WHERE family_id = ? AND current_seq = ? AND revoked_at IS NULL`,
-		newSeq, newExpires, claims.FamilyID, currentSeq)
-	if err != nil {
+	var upd sql.Result
+	if err := db.RetryBusy(ctx, busyRetry, func() (err error) {
+		upd, err = s.db.ExecContext(ctx,
+			`UPDATE sessions SET current_seq = ?, expires_at = ? WHERE family_id = ? AND current_seq = ? AND revoked_at IS NULL`,
+			newSeq, newExpires, claims.FamilyID, currentSeq)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	if n, err := upd.RowsAffected(); err != nil {

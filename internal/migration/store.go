@@ -8,8 +8,7 @@ import (
 	"log/slog"
 	"time"
 
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
+	"github.com/dockmesh/dockmesh/internal/db"
 )
 
 var ErrNotFound = errors.New("migration not found")
@@ -71,7 +70,7 @@ var statusRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.S
 func (s *Store) updateStatusRetry(ctx context.Context, id, status, phase, errMsg string) error {
 	err := s.UpdateStatus(ctx, id, status, phase, errMsg)
 	for _, delay := range statusRetryDelays {
-		if !isBusy(err) {
+		if !db.IsBusy(err) {
 			return err
 		}
 		slog.Warn("migration status write busy, retrying", "migration", id, "status", status, "in", delay)
@@ -83,11 +82,6 @@ func (s *Store) updateStatusRetry(ctx context.Context, id, status, phase, errMsg
 		err = s.UpdateStatus(ctx, id, status, phase, errMsg)
 	}
 	return err
-}
-
-func isBusy(err error) bool {
-	var se *sqlite.Error
-	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
 func (s *Store) UpdateProgress(ctx context.Context, id string, p *Progress) error {
