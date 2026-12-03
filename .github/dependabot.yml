@@ -6,6 +6,10 @@ updates:
     schedule:
       interval: monthly
     labels: [dependencies, no-changelog]
+    # 0.6 changes which SAML responses are accepted.
+    ignore:
+      - dependency-name: github.com/crewjam/saml
+        update-types: [version-update:semver-minor, version-update:semver-major]
     groups:
       go-modules:
         patterns: ['*']
@@ -18,6 +22,8 @@ updates:
     # svelte-check 4 accepts TypeScript 5 and 6 only.
     ignore:
       - dependency-name: typescript
+        update-types: [version-update:semver-major]
+      - dependency-name: '@inlang/paraglide-js'
         update-types: [version-update:semver-major]
     groups:
       npm:
