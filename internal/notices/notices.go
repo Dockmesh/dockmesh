@@ -275,14 +275,20 @@ func (s *Service) Resolve(ctx context.Context, key string) error {
 	return nil
 }
 
-// ResolveAfter is Resolve for a notice people should get time to read: it
-// stays open until it has been open for age.
-func (s *Service) ResolveAfter(ctx context.Context, key string, age time.Duration) error {
-	_, err := s.db.ExecContext(ctx,
+// ResolveOlderThan closes the open notice for key if it was raised at least
+// age ago; a younger one stays open.
+func (s *Service) ResolveOlderThan(ctx context.Context, key string, age time.Duration) error {
+	res, err := s.db.ExecContext(ctx,
 		`UPDATE notices SET resolved_at = CURRENT_TIMESTAMP
 		  WHERE key = ? AND resolved_at IS NULL AND datetime(created_at) <= datetime(?, 'unixepoch')`,
 		key, s.now().Add(-age).Unix())
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		slog.Info("notice resolved", "key", key)
+	}
+	return nil
 }
 
 // OpenWithBody reports whether the notice for key is open with body, so a

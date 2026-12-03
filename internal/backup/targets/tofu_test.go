@@ -84,8 +84,6 @@ func TestStoredTargetHostKey(t *testing.T) {
 	}
 }
 
-// The first search for an archive connects to a target twice within
-// seconds; the recorded fingerprint must stay readable after that.
 func TestRecordedKeyNoticeStays(t *testing.T) {
 	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -146,5 +144,16 @@ func TestRecordedKeyNoticeStays(t *testing.T) {
 	handle(HostKeyEvent{Kind: "changed", Key: "ssh-ed25519 FOUR", Fingerprint: "SHA256:four", OldFingerprint: "SHA256:three"})
 	if recorded() != "" {
 		t.Error("the recorded key's notice is open next to the one about its change")
+	}
+
+	// The pending key and its notice move together.
+	handle(HostKeyEvent{Kind: "changed", Key: "ssh-ed25519 FIVE", Fingerprint: "SHA256:five", OldFingerprint: "SHA256:three"})
+	open, err := n.Open(ctx)
+	if err != nil || len(open) != 1 || !strings.Contains(open[0].Body, "SHA256:five") {
+		t.Errorf("notice after a second change: %+v (%v)", open, err)
+	}
+	ResolveHostKeyNotices(ctx, n, 1)
+	if open, _ := n.Open(ctx); len(open) != 0 {
+		t.Errorf("left open: %+v", open)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -149,6 +148,9 @@ func (h *Handlers) UpdateBackupTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if prev.Type == "sftp" && t.Type != "sftp" {
+		targets.ResolveHostKeyNotices(context.WithoutCancel(r.Context()), h.Notices, id)
+	}
 	details := map[string]any{"name": t.Name, "type": t.Type}
 	from := targets.DescribeLocation(prev.Type, targets.Location(prev.Type, prev.Config))
 	if to := targets.DescribeLocation(t.Type, targets.Location(t.Type, t.Config)); from != to {
@@ -181,12 +183,7 @@ func (h *Handlers) DeleteBackupTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if h.Notices != nil {
-		// Nothing connects to the target anymore, which would end it.
-		if err := h.Notices.Resolve(r.Context(), targets.RecordedNoticeKey(fmt.Sprintf("target:%d", id))); err != nil {
-			slog.Warn("resolve host key notice", "target", id, "err", err)
-		}
-	}
+	targets.ResolveHostKeyNotices(context.WithoutCancel(r.Context()), h.Notices, id)
 	h.audit(r, audit.ActionBackupTargetDelete, backupTargetRef(id), nil)
 	w.WriteHeader(http.StatusNoContent)
 }
