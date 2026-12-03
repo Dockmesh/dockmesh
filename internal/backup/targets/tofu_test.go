@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
@@ -80,5 +81,79 @@ func TestStoredTargetHostKey(t *testing.T) {
 	}
 	if err := st.AcceptHostKey(ctx, tgt.ID, n); !errors.Is(err, ErrNoPendingHostKey) {
 		t.Errorf("second accept: err = %v", err)
+	}
+}
+
+func TestRecordedKeyNoticeStays(t *testing.T) {
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	ctx := context.Background()
+	tgt, err := NewTargetStore(database, nil).Create(ctx, TargetInput{Name: "offsite", Type: "sftp", Config: map[string]any{"host": "a.example", "username": "u"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := notices.NewService(database)
+	tf := TOFU{Rec: TargetKeyRecorder(database, tgt.ID), Notices: n, ID: "target:1", Label: "t"}
+	recorded := func() string {
+		t.Helper()
+		open, err := n.Open(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range open {
+			if x.Key == RecordedNoticeKey("target:1") {
+				return x.Body
+			}
+		}
+		return ""
+	}
+	handle := func(ev HostKeyEvent) {
+		t.Helper()
+		var changed *HostKeyChangedError
+		if err := tf.Handle(ctx, ev); err != nil && !errors.As(err, &changed) {
+			t.Fatal(err)
+		}
+	}
+	handle(HostKeyEvent{Kind: "recorded", Key: "ssh-ed25519 ONE", Fingerprint: "SHA256:one"})
+	handle(HostKeyEvent{Kind: "matched", Key: "ssh-ed25519 ONE"})
+	if !strings.Contains(recorded(), "SHA256:one") {
+		t.Fatal("the notice was gone after the next connection")
+	}
+	if _, err := database.Exec(`UPDATE notices SET created_at = datetime('now', '-8 days')`); err != nil {
+		t.Fatal(err)
+	}
+	handle(HostKeyEvent{Kind: "matched", Key: "ssh-ed25519 ONE"})
+	if recorded() != "" {
+		t.Error("the notice is still open after a week")
+	}
+
+	// A new server for the target records a new key, and the notice names
+	// that one.
+	for _, fp := range []string{"SHA256:two", "SHA256:three"} {
+		if _, err := database.Exec(`UPDATE backup_targets SET config_json = json_remove(config_json, '$.host_key')`); err != nil {
+			t.Fatal(err)
+		}
+		handle(HostKeyEvent{Kind: "recorded", Key: "ssh-ed25519 " + fp, Fingerprint: fp})
+		if !strings.Contains(recorded(), fp) {
+			t.Errorf("notice doesn't name %s", fp)
+		}
+	}
+	handle(HostKeyEvent{Kind: "changed", Key: "ssh-ed25519 FOUR", Fingerprint: "SHA256:four", OldFingerprint: "SHA256:three"})
+	if recorded() != "" {
+		t.Error("the recorded key's notice is open next to the one about its change")
+	}
+
+	// The pending key and its notice move together.
+	handle(HostKeyEvent{Kind: "changed", Key: "ssh-ed25519 FIVE", Fingerprint: "SHA256:five", OldFingerprint: "SHA256:three"})
+	open, err := n.Open(ctx)
+	if err != nil || len(open) != 1 || !strings.Contains(open[0].Body, "SHA256:five") {
+		t.Errorf("notice after a second change: %+v (%v)", open, err)
+	}
+	ResolveHostKeyNotices(ctx, n, 1)
+	if open, _ := n.Open(ctx); len(open) != 0 {
+		t.Errorf("left open: %+v", open)
 	}
 }

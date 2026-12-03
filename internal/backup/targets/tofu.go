@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -36,6 +37,11 @@ type TOFU struct {
 	Link    string
 }
 
+// recordedNoticeFor is how long the notice about a recorded key stays at
+// least, so an admin can compare the fingerprint. The next connection may
+// follow within seconds.
+const recordedNoticeFor = 7 * 24 * time.Hour
+
 func RecordedNoticeKey(id string) string { return "backups.sftp-host-key-recorded:" + id }
 func ChangedNoticeKey(id string) string  { return "backups.sftp-host-key-changed:" + id }
 
@@ -57,7 +63,9 @@ func (tf TOFU) Handle(ctx context.Context, ev HostKeyEvent) error {
 		if err != nil {
 			return err
 		}
-		if !won && stored != ev.Key {
+		if !won && stored == ev.Key {
+			ev.Kind = "matched"
+		} else if !won {
 			ev.Kind = "changed"
 			ev.OldFingerprint = stored
 			if old, _, _, _, perr := ssh.ParseAuthorizedKey([]byte(stored)); perr == nil {
@@ -68,31 +76,35 @@ func (tf TOFU) Handle(ctx context.Context, ev HostKeyEvent) error {
 	var notice error
 	switch ev.Kind {
 	case "recorded":
-		notice = tf.raise(ctx, notices.RaiseInput{
-			Key:      RecordedNoticeKey(tf.ID),
-			Audience: notices.Admins(),
-			Severity: notices.SevInfo,
-			Title:    i18n.Msg("notice.sftp_recorded.title", tf.Label),
-			Body:     i18n.Msg("notice.sftp_recorded.body", ev.Fingerprint),
-			Link:     tf.Link,
-		})
+		notice = errors.Join(
+			tf.resolve(ctx, ChangedNoticeKey(tf.ID)),
+			tf.raise(ctx, notices.RaiseInput{
+				Key:      RecordedNoticeKey(tf.ID),
+				Audience: notices.Admins(),
+				Severity: notices.SevInfo,
+				Title:    i18n.Msg("notice.sftp_recorded.title", tf.Label),
+				Body:     i18n.Msg("notice.sftp_recorded.body", ev.Fingerprint),
+				Link:     tf.Link,
+			}))
 	case "matched":
 		if tf.Notices != nil {
-			notice = tf.Notices.Resolve(ctx, RecordedNoticeKey(tf.ID))
+			notice = tf.Notices.ResolveOlderThan(ctx, RecordedNoticeKey(tf.ID), recordedNoticeFor)
 		}
 	case "changed":
 		if err := tf.Rec.SetPendingHostKey(ctx, ev.Key); err != nil {
 			return err
 		}
-		notice = tf.raise(ctx, notices.RaiseInput{
-			Key:      ChangedNoticeKey(tf.ID),
-			Audience: notices.Admins(),
-			Severity: notices.SevCritical,
-			Blocking: true,
-			Title:    i18n.Msg("notice.sftp_changed.title", tf.Label),
-			Body:     i18n.Msg("notice.sftp_changed.body", ev.OldFingerprint, ev.Fingerprint),
-			Link:     tf.Link,
-		})
+		notice = errors.Join(
+			tf.resolve(ctx, RecordedNoticeKey(tf.ID)),
+			tf.raise(ctx, notices.RaiseInput{
+				Key:      ChangedNoticeKey(tf.ID),
+				Audience: notices.Admins(),
+				Severity: notices.SevCritical,
+				Blocking: true,
+				Title:    i18n.Msg("notice.sftp_changed.title", tf.Label),
+				Body:     i18n.Msg("notice.sftp_changed.body", ev.OldFingerprint, ev.Fingerprint),
+				Link:     tf.Link,
+			}))
 	}
 	if notice != nil {
 		slog.Warn("sftp host key notice", "target", tf.Label, "err", notice)
@@ -103,11 +115,39 @@ func (tf TOFU) Handle(ctx context.Context, ev HostKeyEvent) error {
 	return nil
 }
 
+func (tf TOFU) resolve(ctx context.Context, key string) error {
+	if tf.Notices == nil {
+		return nil
+	}
+	return tf.Notices.Resolve(ctx, key)
+}
+
+// raise opens the notice in. An open one about other fingerprints is
+// replaced, since Raise leaves open notices as they are and an admin would
+// compare the wrong key; one with the same text keeps its dismissals.
 func (tf TOFU) raise(ctx context.Context, in notices.RaiseInput) error {
 	if tf.Notices == nil {
 		return nil
 	}
-	return tf.Notices.Raise(ctx, in)
+	same, err := tf.Notices.OpenWithBody(ctx, in.Key, in.Body)
+	if err != nil || same {
+		return err
+	}
+	return errors.Join(tf.Notices.Resolve(ctx, in.Key), tf.Notices.Raise(ctx, in))
+}
+
+func targetNoticeID(id int64) string { return fmt.Sprintf("target:%d", id) }
+
+// ResolveHostKeyNotices closes the host key notices of a saved target that
+// no SFTP connection will close anymore.
+func ResolveHostKeyNotices(ctx context.Context, n *notices.Service, id int64) {
+	if n == nil {
+		return
+	}
+	tid := targetNoticeID(id)
+	if err := errors.Join(n.Resolve(ctx, RecordedNoticeKey(tid)), n.Resolve(ctx, ChangedNoticeKey(tid))); err != nil {
+		slog.Warn("resolve sftp host key notices", "target", id, "err", err)
+	}
 }
 
 // keyQueries keep the host key inside a JSON config column.
@@ -198,7 +238,7 @@ func (s *TargetStore) BuildChecked(ctx context.Context, t *StoredTarget, n *noti
 	TOFU{
 		Rec:     TargetKeyRecorder(s.db, t.ID),
 		Notices: n,
-		ID:      fmt.Sprintf("target:%d", t.ID),
+		ID:      targetNoticeID(t.ID),
 		Label:   "backup target " + t.Name,
 		Link:    "/backups",
 	}.Attach(ctx, built)
@@ -211,7 +251,7 @@ func (s *TargetStore) AcceptHostKey(ctx context.Context, id int64, n *notices.Se
 		return err
 	}
 	if n != nil {
-		return n.Resolve(ctx, ChangedNoticeKey(fmt.Sprintf("target:%d", id)))
+		return n.Resolve(ctx, ChangedNoticeKey(targetNoticeID(id)))
 	}
 	return nil
 }

@@ -63,7 +63,6 @@ func (s *SFTP) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
 	switch {
 	case s.cfg.HostKey == "":
 		ev.Kind = "recorded"
-		s.cfg.HostKey = got
 	case s.cfg.HostKey == got:
 		ev.Kind = "matched"
 	default:
@@ -80,6 +79,9 @@ func (s *SFTP) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
 	}
 	if ev.Kind == "changed" {
 		return &HostKeyChangedError{Old: ev.OldFingerprint, New: fp}
+	}
+	if ev.Kind == "recorded" {
+		s.cfg.HostKey = got
 	}
 	return nil
 }
