@@ -217,3 +217,20 @@ func TestStopEndsRollup(t *testing.T) {
 		t.Fatalf("Stop took %s", d)
 	}
 }
+
+func TestRollupSkipsEmptySpans(t *testing.T) {
+	c := newTestCollector(t)
+	ctx := context.Background()
+	for _, ts := range []int64{60, time.Now().Add(-2 * time.Hour).Unix()} {
+		if err := c.InsertHost(ctx, LocalHostID, ts, system.Metrics{CPUPercent: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	c.rollup(ctx, seriesTables[1], "_raw", "_1m", 60, 900, time.Now().Unix()-3600)
+	var n int
+	if err := c.db.QueryRow(`SELECT COUNT(*) FROM host_metrics_1m`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("%d buckets, %v, want 2", n, err)
+	}
+}

@@ -288,18 +288,6 @@ func (c *Collector) downsample(ctx context.Context) {
 // span of seconds per transaction. span is a multiple of bucket, so no
 // bucket is split between two transactions.
 func (c *Collector) rollup(ctx context.Context, t series, from, to string, bucket, span, before int64) {
-	var first sql.NullInt64
-	//nolint:gosec // table names come from seriesTables
-	if err := c.db.QueryRowContext(ctx, `SELECT MIN(ts) FROM `+t.prefix+from).Scan(&first); err != nil {
-		if ctx.Err() != nil {
-			return
-		}
-		slog.Warn("metrics downsample", "from", t.prefix+from, "to", t.prefix+to, "err", err)
-		return
-	}
-	if !first.Valid {
-		return
-	}
 	//nolint:gosec // table and column names come from seriesTables
 	q := fmt.Sprintf(`
 		INSERT OR REPLACE INTO %[2]s (%[3]s, ts, %[4]s)
@@ -307,8 +295,20 @@ func (c *Collector) rollup(ctx context.Context, t series, from, to string, bucke
 		  FROM %[1]s
 		 WHERE ts >= ? AND ts < ?
 		 GROUP BY %[3]s, bucket`, t.prefix+from, t.prefix+to, t.keys, t.cols, t.aggs, bucket)
-	for lo := first.Int64 / span * span; lo < before; lo += span {
-		if _, err := c.db.ExecContext(ctx, q, lo, min(lo+span, before)); err != nil {
+	//nolint:gosec // table names come from seriesTables
+	next := `SELECT MIN(ts) FROM ` + t.prefix + from + ` WHERE ts >= ? AND ts < ?`
+	for lo := int64(0); ; lo += span {
+		// Jump over empty spans: a wrong clock can leave a sample decades back.
+		var first sql.NullInt64
+		err := c.db.QueryRowContext(ctx, next, lo, before).Scan(&first)
+		if err == nil {
+			if !first.Valid {
+				return
+			}
+			lo = first.Int64 / span * span
+			_, err = c.db.ExecContext(ctx, q, lo, min(lo+span, before))
+		}
+		if err != nil {
 			if ctx.Err() == nil {
 				slog.Warn("metrics downsample", "from", t.prefix+from, "to", t.prefix+to, "err", err)
 			}
