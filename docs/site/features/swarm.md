@@ -1,24 +1,28 @@
 ---
 title: Docker Swarm
-description: See a Docker Swarm's nodes, services, tasks and logs, deploy stacks to it, and what Dockmesh does not manage there.
+description: Preview in 0.6. See a Docker Swarm's nodes, services, tasks and logs, deploy and update stacks on it, and what is not supported yet.
 ---
 
 Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks and networks and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, and can scale replicated services, but does not change nodes, secrets or configs.
 
 Hosts that are not Swarm nodes are unaffected. On a host that is a Swarm node, Dockmesh leaves the Swarm's task containers alone, refuses to migrate Swarm stacks and labels Swarm stack volumes and networks, even before a cluster exists. The Hosts page then offers to create one. Everything else on this page needs a cluster.
 
-> **Preview:** Swarm support is a preview in 0.6. Secrets, configs, networks, backups and node management come in 0.7.0; see [Not supported](#not-supported) for what is missing today.
+> **Preview:** Swarm support is a preview in 0.6. Managing secrets, configs, networks and nodes, and backups of Swarm stacks, are planned for 0.7.0; [Not in 0.6.0 yet](#not-in-060-yet) lists what is missing.
 
 ## What Dockmesh shows
 
 - **Clusters.** When a host manages a Swarm, the **Hosts** page shows "Docker Swarm detected" to users with `clusters.create`; **Create cluster** adds the Swarm as a cluster. Dockmesh never creates a cluster on its own. The Hosts page shows the cluster as one expandable row with its state and its linked hosts. See [Docker Swarm clusters](./multi-host.md#docker-swarm-clusters).
-- **Cluster page.** The cluster's name opens a read-only page with the state and resilience, the workload distribution per node or per service with a hint when one node runs markedly more than its share, and tabs for nodes, services (grouped by stack, with CPU and memory), tasks (failed and restarting ones marked), stacks and networks. See [Cluster page](./multi-host.md#cluster-page).
+- **Cluster page.** The cluster's name opens a page with the state and resilience, the workload distribution per node or per service with a hint when one node runs markedly more than its share, and tabs for nodes, services (grouped by stack, with CPU and memory), tasks (failed and restarting ones marked), stacks and networks. See [Cluster page](./multi-host.md#cluster-page).
 - **Nodes, services, tasks and networks.** The cluster page and the API read them through the cluster's manager ([Reading a cluster through the API](./multi-host.md#reading-a-cluster-through-the-api)). A service shows its environment variable names but never their values, and its secrets and configs by name only.
 - **Service logs.** Through the API, one WebSocket streams the logs of every task of a service, each line with its task and node. Tasks on nodes without an agent are included, as long as their log driver is one Docker can read back, such as `json-file`, `local` or `journald` ([Service logs](./multi-host.md#service-logs)).
 - **Topology.** The **Topology** page can show a cluster's services and the overlay networks they attach to ([Networks](./networks.md)). The page offers a cluster to users with Hosts: View, Networks: View and Stacks: View on it.
 - **Stack volumes.** Volumes and networks created by `docker stack deploy` show as **Swarm stack** with the stack's name on the node hosts ([Volumes](./volumes.md)). The API lists per stack which linked hosts (nodes with an agent) hold a copy of each volume ([Reading a cluster through the API](./multi-host.md#reading-a-cluster-through-the-api)).
 - **Task containers.** On any host that is a Swarm node, with or without a cluster, the containers Swarm runs for a service are not image-updated, recreated or restarted by Dockmesh; **Replace task** stops one so Swarm starts a new task ([Swarm task containers](./image-updates.md#swarm-task-containers)).
 - **Agent upgrades.** Agents on the managers of one cluster are upgraded one after another: the next once the previous has reconnected, or after five minutes ([Upgrading agents](../operations/upgrade.md#upgrading-agents)).
+
+## Agent version
+
+The agents on the Swarm's managers have to run 0.6.0 or newer; update them from the **Hosts** page right after the server. A manager with an older agent can't prove its node identity, so Dockmesh doesn't deploy through it, and without a verified manager it can't deploy at all. When an agent lacks something a stack needs, the preview names the hosts to update and the API answers `409` with code `swarm_agent_too_old`. Agents on workers are needed only to show those hosts, their containers and their CPU and memory.
 
 ## Deploying a stack to a Swarm
 
@@ -33,6 +37,36 @@ On a stack's page, **Preview Swarm deploy…** converts its compose file for a c
 - **Leftovers.** Services Dockmesh deployed for the stack and networks it created that the file no longer has are listed in the preview. A deploy leaves them running unless **Remove these … after the deploy has applied** is ticked; they are removed only after every write of the deploy was applied, and only objects Dockmesh created for this stack. A new leftover after the preview asks for a new preview.
 - **Same target.** A stack deployed on a host is not moved to a cluster, and a stack on a cluster is not deployed on a host. Dependencies must already run on the same cluster.
 - **Environment.** The deploy uses the stack's active environment. Its values are part of the service specs, readable with `docker service inspect` on a manager; use Swarm secrets for real secrets.
+
+## What a Swarm deploy refuses
+
+The preview lists every refusal and warning with the service, the key and the reason. Nothing is dropped silently: a key Dockmesh doesn't convert refuses the deploy. The common refusals:
+
+| In the compose file | Instead |
+|---|---|
+| `build` without `image` | Build and push the image, then set `image` |
+| `privileged`, `devices`, `gpus`, `pid`, `ipc`, `volumes_from` | Not possible for Swarm services |
+| `network_mode`, or the `host`, `bridge` or `none` network | Attach the service to an overlay network |
+| `links`, `external_links` | Service names or `networks.<name>.aliases` |
+| `depends_on` with a condition such as `service_healthy` | Let the service retry until its dependency is up |
+| A port bound to one address (`127.0.0.1:8080:80`) | Swarm publishes a port on every node, so leave the address out or don't publish the port |
+| Relative bind mounts (`./data:/data`) | A named volume, or an absolute path with a placement constraint |
+| `tmpfs` | `volumes` with `type: tmpfs` |
+| Fixed IP or MAC addresses | Service names |
+| Secrets and configs the stack defines itself | External ones, created with `docker secret create` or `docker config create` |
+
+Warnings don't stop a deploy. They name ignored keys (`container_name`, `expose`, `scale`, plain `depends_on`), how `restart` is translated, and storage that stays on one node: a `local` volume or a bind mount doesn't follow a task to another node. Use shared storage or pin the service with a placement constraint.
+
+## Changes made outside Dockmesh
+
+When a service of a Dockmesh stack is changed on the cluster, for example with `docker service update` or `docker service scale`, the stack page shows **Changed outside Dockmesh** with what differs per service, and the cluster page marks the service and its stack. Image, replicas, ports, networks, mounts and placement constraints show both values, environment variables and labels only their names. Scaling in Dockmesh never counts as a change. Dockmesh restores nothing by itself; there are two ways to resolve it:
+
+- **Redeploy from the files** opens the deploy preview, which lists the changes. The deploy overwrites them only when **Overwrite the changes made outside Dockmesh** is ticked; without it the API answers `409` with code `swarm_changed_outside`. A service scaled outside Dockmesh goes back to the count Dockmesh last set, unless the file sets one.
+- **Keep running state** writes the running settings into `compose.yaml` and new environment values into the stack's encrypted environment file, after showing the changes to the file. Nothing on the cluster changes and no task is replaced. Commands, healthchecks and labels end up readable in `compose.yaml`. It is refused when the stack's files changed outside Dockmesh, when the stack deploys with an environment override, when its files come from git, or when the file can't hold every running setting exactly; edit the file by hand then.
+
+A service replaced by `docker stack deploy` shows as **no longer marked as deployed by Dockmesh**. Dockmesh refuses to deploy over it, and it can't be kept or adopted again. To get it back, remove it on a manager with `docker service rm <stack>_<service>` and deploy the stack from Dockmesh; the service is down in between.
+
+If the changes can't be read, the page says why and a deploy asks for an extra confirmation. A new image under the same tag and a secret swapped under the same name are not detected.
 
 ## Updates, rollback and resume
 
@@ -58,19 +92,28 @@ The cluster page's **Stacks** tab marks stacks deployed with `docker stack deplo
 - **The file.** Services, images (without the digest), commands, labels, healthchecks, ports, replicas and mode, restart policy, placement, resources, update and rollback config, mounts, networks, and references to secrets and configs. Environment values and volume and network driver options go to the stack's environment file, which is stored encrypted; the preview shows only the variable names. Commands, labels and healthchecks stay in the compose file, which everyone with Stacks: View on the stack can read.
 - **What the next deploy would change.** Per service, the spec fields in which a deploy from this file differs from what runs. Settings the file can't hold are listed under **Not carried over**; a deploy from Dockmesh would drop them.
 - **Networks stay.** Networks the CLI created for the stack are used as external networks. Dockmesh never changes or removes them, also not when pruning.
-- **Refused.** A stack whose file Dockmesh would refuse to deploy (see the refuse list above) can't be adopted.
+- **Refused.** A stack whose file Dockmesh would refuse to deploy ([What a Swarm deploy refuses](#what-a-swarm-deploy-refuses)) can't be adopted.
 
 **Adopt as Dockmesh stack** confirms exactly that preview; if a service changed on the cluster since, it asks for a new preview. Each service gets the `dockmesh.spec-hash` label in a label-only update: no task is replaced and nothing is redeployed. Then the stack's files are written and the stack is recorded on the cluster. If not every service could be labelled, no stack is created and adopting again is safe. Adopting needs Stacks: Manage (`stacks.adopt`) and `containers.env` on the stack on the cluster, and a name no Dockmesh stack uses.
 
-## Not supported
+## Not in 0.6.0 yet
 
-- Deleting a stack that is deployed to a cluster.
-- Scaling global and job services (Swarm runs one task per node or until done), and the auto-scaler for Swarm services.
-- Creating or removing Swarm secrets and configs, changing node availability, adding or removing nodes.
-- Proxy routes to a Swarm service. A route can point at a published port of a node like any other upstream.
-- Backups of a Swarm stack as a whole. A volume job on a node host backs up the copy of the volume on that node.
-- Migrating or draining Swarm stacks. Migration refuses a stack whose containers on the source are Swarm tasks, and on a Swarm node also a stack with no running container there ([Migration and drain](./migration-and-drain.md#which-stacks-can-be-migrated)).
-- Kubernetes.
+Planned for 0.7.0:
+
+- Managing overlay networks, and proxy routes to Swarm services. A deploy creates the networks its stack needs, and a route can point at a published port of a node like any other upstream.
+- Backups of a Swarm stack. A volume job on a node host backs up the copy of the volume on that node.
+- Swarm secrets and configs. A stack can use external ones that exist on the Swarm.
+- Node availability, and adding or removing nodes.
+
+The auto-scaler for Swarm services comes later.
+
+Dockmesh also can't do these on a cluster:
+
+- Delete a stack that is deployed to it.
+- Scale global and job services, since Swarm runs one task per node or until done.
+- Migrate or drain Swarm stacks. Migration refuses a stack whose containers on the source are Swarm tasks, and on a Swarm node also a stack with no running container there ([Migration and drain](./migration-and-drain.md#which-stacks-can-be-migrated)).
+
+Kubernetes is not supported.
 
 ## Permissions
 
@@ -83,7 +126,8 @@ A role can be assigned on a cluster (scope type `cluster`). It covers the cluste
 - service logs with `containers.logs` (Containers: View or Stacks: View);
 - the stack volumes per node with Volumes: View and Hosts: View;
 - adopting an External stack with `stacks.adopt` (Stacks: Manage) and `containers.env`;
-- deploying the stacks already on the cluster with Stacks: Deploy, which also scales services and resumes a paused update;
+- deploying the stacks already on the cluster with Stacks: Deploy, which also checks images, scales services, resumes a paused update and keeps the running state;
+- changes made outside Dockmesh with Stacks: View; the changed values, apart from replicas, only with Stacks: Deploy or `containers.env`;
 - rolling back a service of a stack on the cluster with Stacks: Operate. A stack that is not deployed anywhere yet has no target; its first deploy to a cluster needs an assignment on everything or on the stack.
 
 A deploy runs its services on any node of the Swarm, so Stacks: Deploy on a cluster reaches every node. It does not cover the hosts that are its nodes or their containers; give those a host or host tag assignment. A role on a host that is a node does not reach the cluster: such a user sees "Member of cluster X" on the host, without the cluster's state, other nodes or services. Creating and deleting clusters needs `clusters.create`, which is only granted on everything. See [Permissions](../concepts/permissions.md).

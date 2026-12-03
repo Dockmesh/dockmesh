@@ -208,7 +208,7 @@ While a manager answers, the row also counts the running tasks and says whether 
 
 ### Cluster page
 
-The cluster's name on the Hosts page, and on a node's host page, opens the cluster page for users with Hosts: View on the cluster or on everything. It is read-only and shows:
+The cluster's name on the Hosts page, and on a node's host page, opens the cluster page for users with Hosts: View on the cluster or on everything. Besides the actions on services and stacks described in [Docker Swarm](./swarm.md), it shows:
 
 - the state, the cluster ID and the host it is read through, with a notice for **Degraded** (which nodes are gone, how many more manager losses the Swarm survives), **No quorum** (what Swarm can't do until enough managers are back) and **Unreachable** (the last known node list and when);
 - key figures: nodes, managers reachable and the quorum they need, the leader, services and running tasks against the desired count;
@@ -216,7 +216,7 @@ The cluster's name on the Hosts page, and on a node's host page, opens the clust
 - **Nodes**: role, state (Ready, Down), availability (Active, Pause, Drain), manager status, tasks, engine version, the linked host and the address;
 - **Services**, grouped by stack: running against desired replicas, the nodes their tasks run on, and CPU (cores) and memory summed from the task containers on nodes with an agent, marked with `*` when some tasks run where no agent measures them;
 - **Tasks**: state, desired state, error and the failures of the task's slot in the last hour; failed and repeatedly failing tasks are marked, **Problems only** lists just those, and the overview links to them;
-- **Stacks** deployed with `docker stack deploy`, marked External, and the overlay **Networks** with the services attached to them.
+- **Stacks**, those deployed with `docker stack deploy` marked External, and the overlay **Networks** with the services attached to them.
 
 Services, tasks and stacks need Stacks: View on the cluster, networks Networks: View. The page refreshes every 15 seconds. When no manager can be read it shows the last node list Dockmesh knows, dimmed, and keeps the lists it read earlier on the open page.
 
