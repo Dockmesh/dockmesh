@@ -89,7 +89,8 @@ var checkedChildren = map[string][]string{
 
 // checkNamespaces refuses a response in which one of those children is
 // from another namespace, also inside assertions encrypted to sp.
-// Assertions that don't decrypt with the first key are left to crewjam.
+// Assertions that don't decrypt with their first EncryptedKey are left to
+// crewjam.
 func checkNamespaces(raw []byte, sp *crewjam.ServiceProvider) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -185,7 +186,7 @@ func checkElement(el, response *etree.Element, sp *crewjam.ServiceProvider) erro
 	return nil
 }
 
-// decryptAssertion mirrors crewjam's decryption of an EncryptedAssertion.
+// decryptAssertion decrypts an EncryptedAssertion with its first EncryptedKey.
 func decryptAssertion(el *etree.Element, sp *crewjam.ServiceProvider) (*etree.Element, error) {
 	var data *etree.Element
 	for _, c := range el.ChildElements() {

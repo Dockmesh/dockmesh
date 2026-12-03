@@ -116,24 +116,6 @@ func TestResponseIsAcceptedOnce(t *testing.T) {
 	}
 }
 
-func TestSignInRekeysAMarkedAccount(t *testing.T) {
-	e := newACSEnv(t)
-	if _, err := e.s.db.Exec(`INSERT INTO users (id, username, email, password, saml_provider, saml_subject, saml_rekey_until)
-		VALUES ('u1', 'ann', 'ann@example.com', 'x', 'corp', 'G-old', datetime('now','+30 days'))`); err != nil {
-		t.Fatal(err)
-	}
-	for _, wantRekeyed := range []string{"u1", ""} {
-		pending, body := e.signIn(t, assertionParts{issuer: true, subject: samlNameID})
-		res, err := e.post(pending, body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.RekeyedUser != wantRekeyed || res.Login.User.ID != "u1" {
-			t.Errorf("rekeyed %q, signed in %q; want %q, u1", res.RekeyedUser, res.Login.User.ID, wantRekeyed)
-		}
-	}
-}
-
 func TestRefusalCode(t *testing.T) {
 	refused := func(private error) error {
 		return fmt.Errorf("%w: %w", ErrInvalidAssertion, &crewjam.InvalidResponseError{PrivateErr: private})

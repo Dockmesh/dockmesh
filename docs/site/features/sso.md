@@ -43,11 +43,11 @@ The account is keyed by the NameID, or by the subject attribute when one is set.
 
 Dockmesh accepts a SAML response only when all of this holds. Microsoft Entra ID, Okta, Keycloak, Authentik and AD FS send the required parts in their standard setup.
 
-- The response or its assertion is signed with a certificate from the metadata, or with the **Signing certificate**. An unsigned response carries exactly one assertion.
+- The response or its assertion is signed with a certificate from the metadata or, if one is set, with the **Signing certificate**. An unsigned response carries exactly one assertion.
 - The assertion names the user in a `NameID`, even if a subject attribute is set. On AD FS that needs a claim rule that issues a **Name ID**.
 - It has an `AuthnStatement`, which says that and how the user signed in.
 - Every `AudienceRestriction` names the SP entity ID, and there is at least one.
-- The clocks of the IdP and Dockmesh are less than 90 seconds apart.
+- The assertion arrives within 90 seconds of being issued, and the IdP's clock is at most 3 minutes ahead of Dockmesh's.
 - If the IdP uses the artifact binding, its artifact resolution URL uses `https`.
 
 When a response is refused, the sign-in page says why in general terms. The exact reason is in the audit log as `auth.login_failed` with `"kind": "saml"`:
@@ -59,6 +59,7 @@ When a response is refused, the sign-in page says why in general terms. The exac
 | The response has expired or is not valid yet | the clocks of both servers |
 | The response could not be verified | the IdP's signing certificate, and the encryption certificate if assertions are encrypted |
 | The identity provider refused the sign-in | the IdP's own log |
+| This sign-in was already used or has expired | nothing; sign in again |
 
 The IdP answers with a cross-site POST. With an IdP on another domain, Dockmesh has to be reached over HTTPS: the state cookie then goes out with `SameSite=None; Secure`. Over plain HTTP only an IdP on the same site works, and the dialog shows a warning.
 

@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: SAML sign-in now also refuses assertions without an AuthnStatement or NameID, several assertions in an unsigned response, and artifact resolution over plain http. Entra ID, Okta, Keycloak, Authentik and AD FS send these by default; on AD FS check that a claim rule issues a Name ID. If sign-ins fail, the audit log names the missing part
+body: 'SAML sign-in now also requires an AuthnStatement and a NameID in the assertion, a single assertion in an unsigned response, and https for artifact resolution. Entra ID, Okta, Keycloak, Authentik and AD FS meet this in their standard setup; on AD FS check that a claim rule issues a Name ID. If sign-ins fail, the audit log names the reason'
 time: 2026-12-03T14:49:11.421142175Z
 custom:
     Audience: admins

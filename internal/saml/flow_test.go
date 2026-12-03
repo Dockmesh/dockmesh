@@ -306,6 +306,24 @@ func TestRekey(t *testing.T) {
 	}
 }
 
+func TestSignInRekeysAMarkedAccount(t *testing.T) {
+	e := newACSEnv(t)
+	if _, err := e.s.db.Exec(`INSERT INTO users (id, username, email, password, saml_provider, saml_subject, saml_rekey_until)
+		VALUES ('u1', 'ann', 'ann@example.com', 'x', 'corp', 'G-old', datetime('now','+30 days'))`); err != nil {
+		t.Fatal(err)
+	}
+	for _, wantRekeyed := range []string{"u1", ""} {
+		pending, body := e.signIn(t, assertionParts{issuer: true, subject: samlNameID})
+		res, err := e.post(pending, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.RekeyedUser != wantRekeyed || res.Login.User.ID != "u1" {
+			t.Errorf("rekeyed %q, signed in %q; want %q, u1", res.RekeyedUser, res.Login.User.ID, wantRekeyed)
+		}
+	}
+}
+
 const testIdPMetadata = `<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.example/realm">
   <IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
     <SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://idp.example/sso"/>

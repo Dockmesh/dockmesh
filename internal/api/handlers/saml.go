@@ -104,7 +104,7 @@ func (h *Handlers) SAMLACS(w http.ResponseWriter, r *http.Request) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		http.Redirect(w, r, "/login?sso_error="+encodeQuery(msg), http.StatusFound)
+		ssoErrorRedirect(w, r, msg)
 		return
 	}
 	if res.RekeyedUser != "" {

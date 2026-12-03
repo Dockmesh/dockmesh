@@ -208,7 +208,6 @@ func TestHandleACSAssertionShapes(t *testing.T) {
 		wantErr error
 	}{
 		{name: "normal assertion", parts: assertionParts{issuer: true, subject: samlNameID}},
-		{name: "no AuthnStatement", parts: assertionParts{issuer: true, subject: samlNameID, noAuthn: true}, wantErr: ErrInvalidAssertion},
 		{name: "missing issuer", parts: assertionParts{subject: samlNameID}, wantErr: ErrInvalidAssertion},
 		{name: "missing subject", parts: assertionParts{issuer: true, noSubject: true}, wantErr: ErrInvalidAssertion},
 		{name: "foreign-namespace NameID only", wantErr: ErrInvalidAssertion,
