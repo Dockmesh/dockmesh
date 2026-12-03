@@ -5,19 +5,21 @@ import (
 	"database/sql"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/felixge/httpsnoop"
 
 	"github.com/dockmesh/dockmesh/internal/db"
 )
 
-// notSynced are requests that only write a session, which is no loss after
-// a power cut and must not wait for a slow disk. A redeemed recovery code
-// is synced where it is used.
+// notSynced are requests anyone can send. Sign-ins only write a session,
+// which is no loss after a power cut; ended sessions and redeemed recovery
+// codes are synced where they are written.
 var notSynced = map[string]bool{
 	"/api/v1/auth/login":   true,
 	"/api/v1/auth/mfa":     true,
 	"/api/v1/auth/refresh": true,
+	"/api/v1/auth/logout":  true,
 }
 
 // DurableWrites syncs the database log before the success answer to a
@@ -30,7 +32,7 @@ func DurableWrites(database *sql.DB, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if notSynced[r.URL.Path] {
+		if notSynced[r.URL.Path] || !strings.HasPrefix(r.URL.Path, "/api/") {
 			next.ServeHTTP(w, r)
 			return
 		}

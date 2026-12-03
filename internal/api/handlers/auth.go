@@ -243,7 +243,9 @@ func (h *Handlers) Logout(w http.ResponseWriter, r *http.Request) {
 	var req refreshRequest
 	_ = decodeJSON(r, &req)
 	if req.RefreshToken != "" {
-		_ = h.Auth.Logout(r.Context(), req.RefreshToken)
+		if err := h.Auth.Logout(r.Context(), req.RefreshToken); err != nil {
+			slog.Error("auth: logout", "err", err)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

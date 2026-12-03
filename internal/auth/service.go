@@ -81,10 +81,9 @@ type Service struct {
 	// unknownLimit is the per-account sign-in limit for names that match
 	// no user.
 	unknownLimit *ratelimit.Limiter
-	// lockoutMu serializes policy-lockout updates so a lockout starts once.
 	// busyWaiters bounds the sign-ins that wait for a busy database.
 	busyWaiters chan struct{}
-
+	// lockoutMu serializes policy-lockout updates so a lockout starts once.
 	lockoutMu sync.Mutex
 	// afterAcquire runs once an attempt is counted; tests use it to hang up
 	// mid-request.
@@ -830,11 +829,14 @@ func (s *Service) Logout(ctx context.Context, refreshToken string) error {
 // alive.
 func (s *Service) revokeFamily(ctx context.Context, id string) error {
 	ctx = context.WithoutCancel(ctx)
-	return db.RetryBusy(ctx, busyRetry, func() error {
+	if err := db.RetryBusy(ctx, busyRetry, func() error {
 		_, err := s.db.ExecContext(ctx,
 			`UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at IS NULL`, id)
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	return db.Sync(ctx, s.db)
 }
 
 // endFamily is revokeFamily for a caller that refuses the token either way.
@@ -889,6 +891,9 @@ func (s *Service) SessionLive(ctx context.Context, userID, sessionID string) err
 // keepSessionID (pass "" to end all). Access tokens of those sessions stop
 // working on their next request because Validate checks the session.
 func (s *Service) RevokeUserSessions(ctx context.Context, userID, keepSessionID string) (int64, error) {
+	// The password may be changed already: a client that gives up must not
+	// keep the old sessions alive.
+	ctx = context.WithoutCancel(ctx)
 	var res sql.Result
 	if err := db.RetryBusy(ctx, busyRetry, func() (err error) {
 		res, err = s.db.ExecContext(ctx, `
@@ -897,6 +902,9 @@ func (s *Service) RevokeUserSessions(ctx context.Context, userID, keepSessionID 
 		return err
 	}); err != nil {
 		return 0, err
+	}
+	if err := db.Sync(ctx, s.db); err != nil {
+		slog.Warn("sync database log", "err", err)
 	}
 	return res.RowsAffected()
 }
