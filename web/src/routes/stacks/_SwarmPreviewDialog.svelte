@@ -1,11 +1,18 @@
 <script lang="ts">
   import { api, ApiError, type Cluster, type SwarmDeployResult, type SwarmPreview, type SwarmPreviewFinding } from '$lib/api';
-  import { apiErrorText } from '$lib/apiErrors';
   import { Button, Modal } from '$lib/components/ui';
   import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-svelte';
   import { m } from '$lib/paraglide/messages.js';
   import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import SwarmChangeList from '$lib/components/SwarmChangeList.svelte';
+
+  const findingText: Record<string, (() => string) | undefined> = {
+    swarm_env_file_outside: m.stacks_swp_env_file_outside,
+    swarm_env_file_missing: m.stacks_swp_env_file_missing,
+    swarm_env_file_format: m.stacks_swp_env_file_format,
+    swarm_env_file_unreadable: m.stacks_swp_env_file_unreadable,
+    swarm_env_file_invalid: m.stacks_swp_env_file_invalid,
+  };
 
   // target is the cluster the stack is deployed to, if any.
   let { open = $bindable(false), name, target }: { open?: boolean; name: string; target?: string } = $props();
@@ -94,7 +101,7 @@
           <td class="py-1 pr-3 dm-mono">{f.service ?? '—'}</td>
           <td class="py-1 pr-3 dm-mono break-all {tone === 'danger' ? 'text-[var(--color-danger-400)]' : 'text-[var(--color-warning-400)]'}">{f.key}</td>
           <td class="py-1">
-            {f.code ? apiErrorText(f.code, 422, f.message) : f.message}
+            {findingText[f.code ?? '']?.() ?? f.message}
             {#if f.hint}<span class="block text-[var(--fg-muted)]">{m.stacks_swp_use({ hint: f.hint })}</span>{/if}
           </td>
         </tr>

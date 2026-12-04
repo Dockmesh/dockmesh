@@ -6888,9 +6888,9 @@
   "stacks_d_cluster_no_delete": "This stack is deployed to a Swarm cluster. Dockmesh can't delete stacks on a cluster yet.",
   "stacks_d_swarm_names_title": "This stack uses labels or networks of Swarm stacks",
   "stacks_d_swarm_names_hint": "On a Swarm node this can get in the way of a Swarm stack. Deploys still work.",
-  "apierr_swarm_env_file_outside": "The env_file is outside the stack folder. Use a relative path inside it.",
-  "apierr_swarm_env_file_missing": "The env_file doesn't exist in the stack folder. Create it or set required: false.",
-  "apierr_swarm_env_file_format": "This env_file format is not supported. Remove format:.",
-  "apierr_swarm_env_file_unreadable": "The env_file can't be read. It must be a regular file of at most 4 MiB that Dockmesh may read.",
-  "apierr_swarm_env_file_invalid": "An env_file has a line that can't be parsed. Every line must be KEY=VALUE."
+  "stacks_swp_env_file_outside": "The env_file is outside the stack folder. Use a relative path inside it.",
+  "stacks_swp_env_file_missing": "The env_file doesn't exist in the stack folder. Create it or set required: false.",
+  "stacks_swp_env_file_format": "This env_file format is not supported. Remove format:.",
+  "stacks_swp_env_file_unreadable": "The env_file can't be read. It must be a regular file of at most 4 MiB that Dockmesh may read.",
+  "stacks_swp_env_file_invalid": "An env_file has a line that can't be parsed. Every line must be KEY=VALUE."
 }
