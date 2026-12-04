@@ -80,7 +80,7 @@ SAML compares each attribute value as the IdP sent it, so a group name may conta
 
 When a SAML sign-in matches no mapping, its `auth.sso_login` entry in the audit log lists the received values under `unmatched_groups` (at most 50, names over 200 characters are shortened). Copy the value into the mapping exactly.
 
-Saving a provider needs that you could grant its default role and every mapping yourself. You also need to be able to manage every account it can sign in to: the accounts linked to it and, with linking by verified email on, the local accounts that could be linked. That applies to every save, including turning the provider on or off. If a sign-in would remove the last admin assignment on everything, Dockmesh keeps it and tells admins in a notice. See [Permissions](../concepts/permissions.md#identity-providers).
+Saving a provider needs that you could grant its default role and every mapping yourself. You also need to be able to manage every account it can sign in to: the accounts linked to it and, with linking by verified email on, every account with an email address. That applies to every save, including turning the provider on or off; deleting a provider needs it for the linked accounts. If a sign-in would remove the last admin assignment on everything, Dockmesh keeps it and tells admins in a notice. See [Permissions](../concepts/permissions.md#identity-providers).
 
 ## How sign-ins find their account
 

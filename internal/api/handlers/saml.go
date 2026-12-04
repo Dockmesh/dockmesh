@@ -250,12 +250,8 @@ func (h *Handlers) UpdateSAMLProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cur, err := h.SAML.GetProvider(r.Context(), id)
-	if errors.Is(err, saml.ErrProviderNotFound) {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderLoadError(w, err, saml.ErrProviderNotFound)
 		return
 	}
 	// Sign-ins keep using the stored mappings when the request has none.
@@ -289,6 +285,14 @@ func (h *Handlers) DeleteSAMLProvider(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	cur, err := h.SAML.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, saml.ErrProviderNotFound)
+		return
+	}
+	if !h.requireManageSSOUsers(w, r, "saml", cur.Slug, false) {
 		return
 	}
 	unlinked, err := h.SAML.DeleteProvider(r.Context(), id)

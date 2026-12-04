@@ -345,16 +345,17 @@ func (s *Service) CreateProvider(ctx context.Context, in ProviderInput) (*Provid
 		}
 		return nil, fmt.Errorf("insert saml provider: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
+	id, err := res.LastInsertId()
+	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
-	if len(in.GroupMappings) > 0 {
-		if err := s.SetGroupMappings(ctx, id, in.GroupMappings); err != nil {
-			return nil, err
-		}
+	if err := setGroupMappings(ctx, tx, id, in.GroupMappings); err != nil {
+		return nil, err
 	}
-	if err := s.auth.SetEmailLinking(ctx, "saml", id, in.AllowEmailLink); err != nil {
+	if err := auth.SetEmailLinking(ctx, tx, "saml", id, in.AllowEmailLink); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return s.GetProvider(ctx, id)
@@ -377,6 +378,11 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 	if err != nil {
 		return nil, 0, err
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 	// Re-parse metadata only if the body supplied a non-empty value; an
 	// empty string means "keep the stored XML" so admins can tweak
 	// attribute mappings without re-pasting the whole blob.
@@ -388,11 +394,6 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 		if meta.CertPEM == "" && opts.signingCert == "" {
 			return nil, 0, fmt.Errorf("%w: %w", ErrInvalidMetadata, errNoSigningCert)
 		}
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return nil, 0, err
-		}
-		defer tx.Rollback() //nolint:errcheck // no-op after Commit
 		var slug, oldEntity string
 		if err := tx.QueryRowContext(ctx, `SELECT slug, entity_id FROM saml_providers WHERE id = ?`, id).
 			Scan(&slug, &oldEntity); err != nil {
@@ -427,11 +428,8 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 		if err != nil {
 			return nil, 0, err
 		}
-		if err := tx.Commit(); err != nil {
-			return nil, 0, err
-		}
 	} else {
-		_, err := s.db.ExecContext(ctx, `
+		_, err := tx.ExecContext(ctx, `
 			UPDATE saml_providers SET
 				display_name = ?, nameid_format = ?, subject_attribute = ?, username_attribute = ?,
 				email_attribute = ?, groups_attribute = ?, groups_delimited = COALESCE(?, groups_delimited),
@@ -447,13 +445,18 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 			return nil, 0, err
 		}
 	}
+	// One transaction with the provider itself: new sign-in settings must
+	// never meet the mappings they replace.
 	if in.GroupMappings != nil {
-		if err := s.SetGroupMappings(ctx, id, in.GroupMappings); err != nil {
-			return nil, unlinked, err
+		if err := setGroupMappings(ctx, tx, id, in.GroupMappings); err != nil {
+			return nil, 0, err
 		}
 	}
-	if err := s.auth.SetEmailLinking(ctx, "saml", id, in.AllowEmailLink); err != nil {
-		return nil, unlinked, err
+	if err := auth.SetEmailLinking(ctx, tx, "saml", id, in.AllowEmailLink); err != nil {
+		return nil, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, 0, err
 	}
 	p, err := s.GetProvider(ctx, id)
 	return p, unlinked, err
@@ -485,12 +488,7 @@ func (s *Service) DeleteProvider(ctx context.Context, id int64) (int64, error) {
 	return n, tx.Commit()
 }
 
-func (s *Service) SetGroupMappings(ctx context.Context, providerID int64, mappings []GroupMapping) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+func setGroupMappings(ctx context.Context, tx *sql.Tx, providerID int64, mappings []GroupMapping) error {
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM saml_provider_group_mappings WHERE provider_id = ?`, providerID); err != nil {
 		return err
@@ -512,7 +510,7 @@ func (s *Service) SetGroupMappings(ctx context.Context, providerID int64, mappin
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Service) loadGroupMappings(ctx context.Context, p *Provider) error {

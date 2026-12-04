@@ -35,14 +35,16 @@ var ssoLinked = map[string]string{
 }
 
 // SSOReachableUsers returns the accounts a provider can sign in to: those
-// linked to it and, with emailLink, those it may link by email.
+// linked to it and, with emailLink, every account with an email. Accounts
+// that can't be linked today count too: deleting their provider or removing
+// a second factor makes them linkable.
 func (s *Service) SSOReachableUsers(ctx context.Context, kind, slug string, emailLink bool) ([]string, error) {
 	q, ok := ssoLinked[kind]
 	if !ok {
 		return nil, fmt.Errorf("unknown sso kind %q", kind)
 	}
 	if emailLink {
-		q += ` UNION SELECT id FROM users WHERE email <> '' AND ` + emailLinkable
+		q += ` UNION SELECT id FROM users WHERE email <> ''`
 	}
 	rows, err := s.db.QueryContext(ctx, q, slug)
 	if err != nil {

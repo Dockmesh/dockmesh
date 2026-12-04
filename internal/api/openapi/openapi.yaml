@@ -5690,7 +5690,7 @@ paths:
       operationId: oidc.delete_provider
       tags: [oidc]
       summary: Delete an OIDC provider
-      description: Unlinks the provider's accounts, so a new provider with the same slug cannot sign into them.
+      description: Unlinks the provider's accounts, so a new provider with the same slug cannot sign into them. 403 when the caller could not manage them.
       responses:
         "204": {description: Deleted.}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -5787,7 +5787,7 @@ paths:
       operationId: saml.provider_delete
       tags: [oidc]
       summary: Admin — delete SAML provider
-      description: Unlinks the provider's accounts, so a new provider with the same slug cannot sign into them.
+      description: Unlinks the provider's accounts, so a new provider with the same slug cannot sign into them. 403 when the caller could not manage them.
       parameters:
         - in: path
           name: id
@@ -5795,6 +5795,8 @@ paths:
           schema: {type: integer, format: int64}
       responses:
         "204": {description: Deleted.}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /saml/providers/{id}/test:
     post:
       operationId: saml.provider_test
@@ -5970,7 +5972,7 @@ paths:
       operationId: ldap.provider_delete
       tags: [oidc]
       summary: Admin — delete LDAP provider
-      description: Unlinks the provider's accounts, so a new provider with the same slug cannot sign into them.
+      description: Unlinks the provider's accounts, so a new provider with the same slug cannot sign into them. 403 when the caller could not manage them.
       parameters:
         - in: path
           name: id
@@ -5978,6 +5980,8 @@ paths:
           schema: {type: integer, format: int64}
       responses:
         "204": {description: Deleted.}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /ldap/providers/{id}/test:
     post:
       operationId: ldap.provider_test
@@ -6071,7 +6075,7 @@ paths:
       operationId: oauth2.provider_delete
       tags: [oidc]
       summary: Admin — delete OAuth2 provider
-      description: Unlinks the provider's accounts, so a new provider with the same slug cannot sign into them.
+      description: Unlinks the provider's accounts, so a new provider with the same slug cannot sign into them. 403 when the caller could not manage them.
       parameters:
         - in: path
           name: id
@@ -6079,6 +6083,8 @@ paths:
           schema: {type: integer, format: int64}
       responses:
         "204": {description: Deleted.}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /oauth2/providers/{id}/test:
     post:
       operationId: oauth2.provider_test

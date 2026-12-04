@@ -186,12 +186,8 @@ func (h *Handlers) UpdateOIDCProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cur, err := h.OIDC.GetProvider(r.Context(), id)
-	if errors.Is(err, oidc.ErrProviderNotFound) {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderLoadError(w, err, oidc.ErrProviderNotFound)
 		return
 	}
 	// Sign-ins keep using the stored mappings when the request has none.
@@ -224,6 +220,14 @@ func (h *Handlers) DeleteOIDCProvider(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	cur, err := h.OIDC.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, oidc.ErrProviderNotFound)
+		return
+	}
+	if !h.requireManageSSOUsers(w, r, "oidc", cur.Slug, false) {
 		return
 	}
 	unlinked, err := h.OIDC.DeleteProvider(r.Context(), id)

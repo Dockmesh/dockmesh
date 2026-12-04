@@ -158,12 +158,8 @@ func (h *Handlers) UpdateLDAPProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cur, err := h.LDAP.GetProvider(r.Context(), id)
-	if errors.Is(err, ldapauth.ErrProviderNotFound) {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderLoadError(w, err, ldapauth.ErrProviderNotFound)
 		return
 	}
 	// Sign-ins keep using the stored mappings when the request has none.
@@ -195,6 +191,14 @@ func (h *Handlers) DeleteLDAPProvider(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	cur, err := h.LDAP.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, ldapauth.ErrProviderNotFound)
+		return
+	}
+	if !h.requireManageSSOUsers(w, r, "ldap", cur.Slug, false) {
 		return
 	}
 	unlinked, err := h.LDAP.DeleteProvider(r.Context(), id)

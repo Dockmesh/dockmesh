@@ -63,12 +63,16 @@ func TestIdPUpdateChecksWhatTheProviderGrants(t *testing.T) {
 				r.Use(middleware.RequirePerm(rbac.PermSystemUpdate))
 				r.Post("/oidc/providers", e.h.CreateOIDCProvider)
 				r.Put("/oidc/providers/{id}", e.h.UpdateOIDCProvider)
+				r.Delete("/oidc/providers/{id}", e.h.DeleteOIDCProvider)
 				r.Post("/saml/providers", e.h.CreateSAMLProvider)
 				r.Put("/saml/providers/{id}", e.h.UpdateSAMLProvider)
+				r.Delete("/saml/providers/{id}", e.h.DeleteSAMLProvider)
 				r.Post("/ldap/providers", e.h.CreateLDAPProvider)
 				r.Put("/ldap/providers/{id}", e.h.UpdateLDAPProvider)
+				r.Delete("/ldap/providers/{id}", e.h.DeleteLDAPProvider)
 				r.Post("/oauth2/providers", e.h.CreateOAuth2Provider)
 				r.Put("/oauth2/providers/{id}", e.h.UpdateOAuth2Provider)
+				r.Delete("/oauth2/providers/{id}", e.h.DeleteOAuth2Provider)
 			})
 			viewer, _ := e.h.Roles.RolePerms(rbac.RoleViewer)
 			e.role("settings-mgr", append(slices.Collect(maps.Keys(viewer)), rbac.PermSystemUpdate))
@@ -118,6 +122,9 @@ func TestIdPUpdateChecksWhatTheProviderGrants(t *testing.T) {
 			exec(`UPDATE users SET `+tt.kind+`_provider = 'corp', `+tt.kind+`_subject = 'root' WHERE id = ?`, root.ID)
 			do("manager updates with an admin linked", http.MethodPut, base+"/1", mgr, http.StatusForbidden, tt.provider, viewerRole)
 			do("admin updates with an admin linked", http.MethodPut, base+"/1", admin, http.StatusOK, tt.provider, viewerRole)
+			do("manager deletes with an admin linked", http.MethodDelete, base+"/1", mgr, http.StatusForbidden)
+			badScope := map[string]any{"group_mappings": []map[string]any{{tt.groupKey: "g", tt.roleKey: "viewer", "scope": map[string]any{"type": "bogus"}}}}
+			do("invalid scope", http.MethodPut, base+"/1", admin, http.StatusBadRequest, tt.attacker, viewerRole, badScope)
 			do("unknown provider", http.MethodPut, base+"/99", admin, http.StatusNotFound, tt.provider, viewerRole)
 			exec(`UPDATE users SET ` + tt.kind + `_provider = NULL, ` + tt.kind + `_subject = NULL`)
 
@@ -129,7 +136,10 @@ func TestIdPUpdateChecksWhatTheProviderGrants(t *testing.T) {
 				want = http.StatusForbidden
 			}
 			do("manager turns on email linking", http.MethodPut, base+"/1", mgr, want, tt.provider, viewerRole, link)
+			exec(`UPDATE users SET ldap_provider = 'other', ldap_subject = 'op' WHERE id = ?`, op.ID)
+			do("manager turns on email linking, account linked elsewhere", http.MethodPut, base+"/1", mgr, want, tt.provider, viewerRole, link)
 			do("admin turns on email linking", http.MethodPut, base+"/1", admin, http.StatusOK, tt.provider, viewerRole, link)
+			do("manager deletes without linked accounts", http.MethodDelete, base+"/1", mgr, http.StatusNoContent)
 		})
 	}
 }

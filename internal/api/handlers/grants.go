@@ -227,8 +227,7 @@ type idpGrants struct {
 }
 
 // requireIdPGrants checks an identity provider's default role and group
-// mappings like assignments, and the accounts it signs in to like
-// requireManageUser: whoever configures the provider decides who signs in
+// mappings like assignments, and the accounts it signs in to: whoever configures the provider decides who signs in
 // through it.
 func (h *Handlers) requireIdPGrants(w http.ResponseWriter, r *http.Request, g idpGrants) bool {
 	if g.defaultRole != "" {
@@ -242,12 +241,22 @@ func (h *Handlers) requireIdPGrants(w http.ResponseWriter, r *http.Request, g id
 		if scope.Type == "" {
 			scope = rbac.Global
 		}
+		if err := scope.Validate(); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("group %s: %v", rule.Group, err))
+			return false
+		}
 		if err := h.checkGrant(r, rule.Role, scope); err != nil {
 			h.writeGrantError(w, r, fmt.Errorf("group %s: %w", rule.Group, err))
 			return false
 		}
 	}
-	ids, err := h.Auth.SSOReachableUsers(r.Context(), g.kind, g.slug, g.emailLink)
+	return h.requireManageSSOUsers(w, r, g.kind, g.slug, g.emailLink)
+}
+
+// requireManageSSOUsers checks that the caller may manage every account the
+// provider can sign in to.
+func (h *Handlers) requireManageSSOUsers(w http.ResponseWriter, r *http.Request, kind, slug string, emailLink bool) bool {
+	ids, err := h.Auth.SSOReachableUsers(r.Context(), kind, slug, emailLink)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return false
@@ -259,4 +268,14 @@ func (h *Handlers) requireIdPGrants(w http.ResponseWriter, r *http.Request, g id
 		}
 	}
 	return true
+}
+
+// writeProviderLoadError maps an identity provider's load error; notFound is
+// the not-found error of its kind.
+func writeProviderLoadError(w http.ResponseWriter, err, notFound error) {
+	status := http.StatusInternalServerError
+	if errors.Is(err, notFound) {
+		status = http.StatusNotFound
+	}
+	writeError(w, status, err.Error())
 }

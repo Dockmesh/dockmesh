@@ -181,12 +181,8 @@ func (h *Handlers) UpdateOAuth2Provider(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	cur, err := h.OAuth2.GetProvider(r.Context(), id)
-	if errors.Is(err, oauth2auth.ErrProviderNotFound) {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderLoadError(w, err, oauth2auth.ErrProviderNotFound)
 		return
 	}
 	// Sign-ins keep using the stored mappings when the request has none.
@@ -218,6 +214,14 @@ func (h *Handlers) DeleteOAuth2Provider(w http.ResponseWriter, r *http.Request) 
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	cur, err := h.OAuth2.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, oauth2auth.ErrProviderNotFound)
+		return
+	}
+	if !h.requireManageSSOUsers(w, r, "oauth2", cur.Slug, false) {
 		return
 	}
 	unlinked, err := h.OAuth2.DeleteProvider(r.Context(), id)
