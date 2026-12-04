@@ -164,8 +164,8 @@ func reservedSwarmLabels(p *composetypes.Project) []swarmconvert.Finding {
 	return out
 }
 
-// swarmPrune lists what the cluster runs for a stack that its file no
-// longer has: services Dockmesh deployed and networks it created.
+// swarmPrune lists services and networks of a stack to remove from its
+// cluster: services Dockmesh deployed or adopted, networks it created.
 type swarmPrune struct {
 	Services []string `json:"services"`
 	Networks []string `json:"networks"`

@@ -78,8 +78,9 @@
     busy = true;
     try {
       if (cluster) {
-        await stackOps.run(host, name, () => api.stacks.delete(name));
-        toast.success(m.stacks_del_deleted(), name);
+        const res = await stackOps.run(host, name, () => api.stacks.delete(name));
+        if (res?.cluster_removed && !removal?.cluster_removed) toast.warning(m.stacks_del_deleted(), m.stacks_del_cluster_removed({ cluster }));
+        else toast.success(m.stacks_del_deleted(), name);
         open = false;
         ondeleted?.();
         return;

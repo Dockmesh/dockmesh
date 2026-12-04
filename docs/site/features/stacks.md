@@ -179,6 +179,8 @@ When a stack's `compose.yaml` is missing or empty, the stack page hides the tabs
 | **Remove volumes** | off | Deletes the data permanently. External volumes are never removed. |
 | **Remove images** | off | Images shared with other projects are kept. |
 
+A stack on a Swarm cluster has no such options; see [Deleting a stack on a Swarm](./swarm.md#deleting-a-stack).
+
 The dialog lists exactly which networks, volumes and images would be removed. Network, volume and image cleanup only works on the server's host; for a stack on an agent host the dialog says **Resource cleanup unavailable for this host**. **Stop and remove containers** still works there, and the files are removed. Clean up on that host with `docker` afterwards.
 
 For a stack on an agent host, the agent removes its copy first and the dialog waits for its answer. If the agent fails, the stack stays on the server and on the agent and the error shows the agent's message, for example a helper image an air-gapped host can't pull. If the agent is offline, the stack list shows **Delete pending on &lt;host&gt;** and the delete finishes when the host reconnects. A failure at that point raises a notice with the agent's message, and the next reconnect tries again. Deploying the stack on that host before then cancels the delete; a deploy to another host is refused until the delete is done.

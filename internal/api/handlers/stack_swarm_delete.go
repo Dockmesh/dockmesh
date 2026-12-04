@@ -17,8 +17,7 @@ import (
 )
 
 // swarmStackRemoval is what deleting a stack removes from its cluster. Kept
-// are the stack's services and networks Dockmesh didn't create; volumes
-// always stay.
+// are the stack's other services and networks; volumes always stay.
 type swarmStackRemoval struct {
 	ClusterID string `json:"cluster_id"`
 	swarmPrune
@@ -28,7 +27,8 @@ type swarmStackRemoval struct {
 	ClusterRemoved bool `json:"cluster_removed,omitempty"`
 }
 
-// stackCluster is the cluster stack name is deployed to, "" without one.
+// stackCluster is the cluster stack name is deployed to, "" without one. It
+// answers the request itself when the caller may not delete the stack there.
 func (h *Handlers) stackCluster(w http.ResponseWriter, r *http.Request, name string) (id string, ok bool) {
 	if h.Deployments == nil {
 		return "", true
@@ -66,27 +66,20 @@ func (h *Handlers) previewClusterDelete(w http.ResponseWriter, r *http.Request, 
 	}
 	out := swarmStackRemoval{ClusterID: clusterID}
 	for _, m := range managers {
-		if out.swarmPrune, out.Kept, err = h.stackLeftovers(r.Context(), m, agents.SwarmDeployReq{Stack: name}); err == nil {
+		if out.swarmPrune, out.Kept, err = h.clusterStackObjects(r.Context(), m, name); err == nil {
 			writeJSON(w, http.StatusOK, out)
 			return
 		}
 	}
 	slog.Info("cluster stack delete: preview", "stack", name, "err", err)
-	writeError(w, http.StatusServiceUnavailable, errClusterStackUnknown.Error())
+	writeError(w, http.StatusServiceUnavailable, "the stack's cluster can't be read now; delete the stack once it can")
 }
 
-var errClusterStackUnknown = errors.New("the cluster's services and networks can't be read, so the stack can't be deleted now")
-
-// deleteFromCluster removes the services and networks Dockmesh created for
-// the stack through a verified manager, then the stack itself. Unless every
-// one of them is gone the stack stays, so the delete can be repeated.
+// deleteFromCluster removes the services Dockmesh manages and the networks it
+// created for the stack through a verified manager, then the stack itself. Unless every
+// one of them is gone the stack stays, so the delete can be repeated. The
+// caller holds the stack's target lock.
 func (h *Handlers) deleteFromCluster(w http.ResponseWriter, r *http.Request, name, clusterID string) {
-	targetRelease, err := h.StackLocks.TryLock(stacklock.TargetKey(name), stacklock.OpDelete)
-	if err != nil {
-		writeStackBusy(w, err)
-		return
-	}
-	defer targetRelease()
 	// A delete also resolves a stuck rollout, so it ends the hold on it.
 	release, ended, err := h.endSwarmHold(clusterID, name, stacklock.OpDelete)
 	if err != nil {
@@ -101,12 +94,6 @@ func (h *Handlers) deleteFromCluster(w http.ResponseWriter, r *http.Request, nam
 			release()
 		}
 	}(r.Context())
-	if now, ok := h.stackCluster(w, r, name); !ok {
-		return
-	} else if now != clusterID {
-		writeError(w, http.StatusConflict, "the stack was deployed elsewhere meanwhile; delete it again")
-		return
-	}
 	if h.refuseMigrating(w, r, name) {
 		return
 	}
@@ -128,7 +115,7 @@ func (h *Handlers) deleteFromCluster(w http.ResponseWriter, r *http.Request, nam
 			continue
 		}
 		manager = m
-		if out.swarmPrune, out.Kept, err = h.stackLeftovers(wctx, m, agents.SwarmDeployReq{Stack: name}); err != nil {
+		if out.swarmPrune, out.Kept, err = h.clusterStackObjects(wctx, m, name); err != nil {
 			hostRelease()
 			continue
 		}
@@ -157,7 +144,7 @@ func (h *Handlers) deleteFromCluster(w http.ResponseWriter, r *http.Request, nam
 		switch {
 		case writeStackBusy(w, err):
 		case errors.Is(err, errPruneUnknown):
-			writeError(w, http.StatusServiceUnavailable, errClusterStackUnknown.Error())
+			writeError(w, http.StatusServiceUnavailable, "the stack's cluster can't be read now; delete the stack once it can")
 		default:
 			writeSwarmWriteError(w, err)
 		}
@@ -174,6 +161,16 @@ func (h *Handlers) deleteFromCluster(w http.ResponseWriter, r *http.Request, nam
 		"kept": out.Kept, "cluster_removed": out.ClusterRemoved,
 	})
 	writeJSON(w, http.StatusOK, out)
+}
+
+// clusterStackObjects is everything of the stack on its cluster. An agent
+// too old to report which objects are Dockmesh's can't tell that none are.
+func (h *Handlers) clusterStackObjects(ctx context.Context, manager, stack string) (own swarmPrune, others []string, err error) {
+	own, others, err = h.stackLeftovers(ctx, manager, agents.SwarmDeployReq{Stack: stack})
+	if err == nil && own.empty() && len(others) > 0 && !h.swarm().SwarmTakesContainerOptions(manager) {
+		err = host.ErrAgentNoContainerOptions
+	}
+	return own, others, err
 }
 
 func emptyPrune() swarmPrune { return swarmPrune{Services: []string{}, Networks: []string{}} }

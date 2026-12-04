@@ -102,14 +102,14 @@ On the cluster page's **Stacks** tab, **Check images** on a Dockmesh stack compa
 
 ## Deleting a stack
 
-**Delete stack…** on a stack on a cluster lists what goes and asks for the stack's name. Dockmesh then removes the services and networks it created for the stack, through a verified manager, and after that the stack's files. It also works when someone already removed the stack with `docker stack rm`.
+**Delete stack…** on a stack on a cluster lists what goes and asks for the stack's name. Dockmesh then removes the services it deployed or adopted and the networks it created for the stack, through a verified manager, and after that the stack's files. It also works when someone already removed the stack with `docker stack rm`.
 
 - **Volumes stay** on the nodes with their data.
-- Services and networks of the stack that Dockmesh didn't create stay too; the dialog names them.
+- Other services and networks of the stack stay too, such as the networks of an adopted stack; the dialog names them.
 - If something can't be removed, for example a network another stack uses, the stack is kept and you can delete it again.
 - When the cluster can't be reached, the stack can't be deleted. When the cluster was deleted in Dockmesh, only the stack's files are removed.
 
-Deleting needs `stacks.delete` on the stack on the cluster.
+Deleting needs Stacks: Manage (`stacks.delete`) on the stack on the cluster.
 
 ## Adopting a stack deployed with `docker stack deploy`
 
@@ -153,6 +153,7 @@ A role can be assigned on a cluster (scope type `cluster`). It covers the cluste
 - the topology with Networks: View and Stacks: View;
 - service logs with `containers.logs` (Containers: View or Stacks: View);
 - the stack volumes per node with Volumes: View and Hosts: View;
+- deleting a stack on the cluster with `stacks.delete` (Stacks: Manage);
 - adopting an External stack with `stacks.adopt` (Stacks: Manage) and `containers.env`;
 - deploying the stacks already on the cluster with Stacks: Deploy, which also checks images, scales services, resumes a paused update and keeps the running state;
 - changes made outside Dockmesh with Stacks: View; the changed values, apart from replicas, only with Stacks: Deploy or `containers.env`;

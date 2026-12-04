@@ -869,6 +869,12 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	targetRelease, err := h.StackLocks.TryLock(stacklock.TargetKey(name), stacklock.OpDelete)
+	if err != nil {
+		writeStackBusy(w, err)
+		return
+	}
+	defer targetRelease()
 	if clusterID, ok := h.stackCluster(w, r, name); !ok {
 		return
 	} else if clusterID != "" {

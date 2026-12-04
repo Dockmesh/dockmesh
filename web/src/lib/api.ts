@@ -765,6 +765,8 @@ export interface StackCleanupDeleteResult {
   // Set on 202: the stack's agent is offline and the delete waits for it.
   pending_host_id?: string;
   pending_host_name?: string;
+  // Set when the stack's Swarm cluster is no longer in Dockmesh.
+  cluster_removed?: boolean;
 }
 
 export interface StackDetail {

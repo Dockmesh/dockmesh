@@ -119,6 +119,12 @@ func TestDeleteClusterStackLeftovers(t *testing.T) {
 			}},
 		{name: "manager offline", want: http.StatusServiceUnavailable, removes: 1,
 			prepare: func(_ *testing.T, e *swarmDeployEnv) { e.fake.removeErr = host.ErrAgentOffline }},
+		{name: "agent can't tell what Dockmesh created", want: http.StatusServiceUnavailable,
+			prepare: func(_ *testing.T, e *swarmDeployEnv) {
+				e.fake.applied = false
+				e.fake.extra = []agents.SwarmService{{Name: "web_web", Stack: "web"}}
+				e.fake.old = map[string]bool{"local": true}
+			}},
 		{name: "cluster only partly readable", want: http.StatusServiceUnavailable,
 			prepare: func(_ *testing.T, e *swarmDeployEnv) { e.fake.truncated = true }},
 		{name: "no verified manager", want: http.StatusServiceUnavailable,
