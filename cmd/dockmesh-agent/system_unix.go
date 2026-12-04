@@ -848,12 +848,17 @@ func writableStackDirs(dataDir, current, earlier string, rootOnly func(string) b
 	}
 	dirs := resolveStackDirs(current, earlier, dataDir)
 	for _, e := range dirs.earlier {
+		// Already writable, and the agent could put a symlink there that the
+		// checks below refuse.
+		if e == filepath.Join(dataDir, "stacks") {
+			continue
+		}
 		p, err := checkStacksDirFlag(e, dataDir)
 		if err == nil {
 			err = checkStacksDirParent(p, dataDir, rootOnly)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("DOCKMESH_EARLIER_STACKS_DIRS: %w", err)
+			return nil, fmt.Errorf("earlier stacks dir %s: %w; move its stacks to another directory first", e, err)
 		}
 		// The agent can make its own dir unreadable; that must not stop a
 		// root update, so such a dir counts as empty.

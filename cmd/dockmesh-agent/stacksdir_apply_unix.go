@@ -150,6 +150,7 @@ func (a *stacksDirApplier) run(ctx context.Context, path string) error {
 		a.result(agents.StacksDirDone, check, nil)
 		return nil
 	}
+	// Refuse before the directory is created; the install checks it again.
 	if _, err := keptStackDirs(a.dataDir, path, dirs); err != nil {
 		a.result(agents.StacksDirRefused, check, err)
 		return nil

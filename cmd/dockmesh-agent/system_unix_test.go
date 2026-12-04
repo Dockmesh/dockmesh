@@ -732,7 +732,6 @@ func TestSystemInstallKeepsEarlierStacksDirs(t *testing.T) {
 	data := ti.path("var/agent")
 	srv := func(n string) string { return ti.path("srv/" + n) }
 	install := func(dir string) error {
-		t.Helper()
 		_, err := ti.run(installOptions{DataDir: data, StacksDir: dir})
 		return err
 	}
@@ -768,6 +767,21 @@ func TestSystemInstallKeepsEarlierStacksDirs(t *testing.T) {
 				t.Errorf("%s: the unit can't write %s", s.dir, d)
 			}
 		}
+	}
+
+	// The agent owns its data dir; a symlink there must not block root.
+	stacks := filepath.Join(data, "stacks")
+	if err := os.Rename(stacks, stacks+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc", stacks); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ti.run(installOptions{}); err != nil {
+		t.Fatalf("install with a symlink in the data dir: %v", err)
+	}
+	if err := errors.Join(os.Remove(stacks), os.Rename(stacks+".old", stacks)); err != nil {
+		t.Fatal(err)
 	}
 
 	before := ti.snapshot(t)
