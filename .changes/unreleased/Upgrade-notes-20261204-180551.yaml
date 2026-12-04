@@ -1,0 +1,6 @@
+kind: Upgrade notes
+body: '**SAML with group mappings:** if your identity provider sends all groups in one value (separated by `;`, `,` or a line break), users lose their mapped roles at the next sign-in until you turn on "The identity provider sends all groups in one value" in the provider under Settings → Authentication. Keep a local admin account at hand. Providers that send one value per group are not affected, and groups sent as separate attributes now all count. The audit log lists the received groups when none matched'
+time: 2026-12-04T18:05:51.557137196Z
+custom:
+    Audience: admins
+    Id: saml-group-values

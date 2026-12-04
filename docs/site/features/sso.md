@@ -76,6 +76,10 @@ At every sign-in Dockmesh replaces the account's identity provider assignments w
 
 The groups come from the **Group claim** (OIDC), the **Groups field** (OAuth2), the **Groups attribute** (SAML) or the **Group membership attribute** (LDAP). LDAP mappings match the full DN or only the group's CN, so `Admins` matches `cn=Admins,ou=groups,…`; the other kinds compare exactly.
 
+SAML compares each attribute value as the IdP sent it, so a group name may contain `,` or `;` (an LDAP DN, for example). If your IdP sends all groups in one value, turn on **The identity provider sends all groups in one value** in the provider; Dockmesh then splits each value at `;`, or at `,` when it has no `;`, or at line breaks. Keep it off otherwise: with it on, anyone who can name a group at the IdP can write a mapped group's name into it and get that group's role.
+
+When a SAML sign-in matches no mapping, its `auth.sso_login` entry in the audit log lists the received values under `unmatched_groups`. Copy the value into the mapping exactly.
+
 Saving a provider needs that you could grant its default role and every mapping yourself. If a sign-in would remove the last admin assignment on everything, Dockmesh keeps it and tells admins in a notice. See [Permissions](../concepts/permissions.md#identity-providers).
 
 ## How sign-ins find their account

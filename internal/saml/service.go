@@ -96,6 +96,7 @@ type Provider struct {
 	UsernameAttribute string         `json:"username_attribute"`
 	EmailAttribute    string         `json:"email_attribute"`
 	GroupsAttribute   string         `json:"groups_attribute"`
+	GroupsDelimited   bool           `json:"groups_delimited"`
 	DefaultRole       string         `json:"default_role"`
 	GroupMappings     []GroupMapping `json:"group_mappings"`
 	Enabled           bool           `json:"enabled"`
@@ -132,6 +133,7 @@ type ProviderInput struct {
 	UsernameAttribute string         `json:"username_attribute"`
 	EmailAttribute    string         `json:"email_attribute"`
 	GroupsAttribute   string         `json:"groups_attribute"`
+	GroupsDelimited   bool           `json:"groups_delimited"`
 	DefaultRole       string         `json:"default_role"`
 	GroupMappings     []GroupMapping `json:"group_mappings,omitempty"`
 	Enabled           bool           `json:"enabled"`
@@ -179,7 +181,7 @@ func (s *Service) SetBaseURL(fn func() string) { s.baseURL = fn }
 func (s *Service) ListProviders(ctx context.Context) ([]Provider, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, slug, display_name, entity_id, sso_url, slo_url,
-		       nameid_format, subject_attribute, username_attribute, email_attribute, groups_attribute, default_role,
+		       nameid_format, subject_attribute, username_attribute, email_attribute, groups_attribute, groups_delimited, default_role,
 		       enabled, is_default, last_tested_at, last_test_ok, last_test_error,
 		       created_at, updated_at, idp_metadata_url, metadata_fetched_at, metadata_error,
 		       sp_entity_id, signing_cert_pem, encryption_cert_pem, encryption_key
@@ -238,7 +240,7 @@ func (s *Service) GetProvider(ctx context.Context, id int64) (*Provider, error) 
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, slug, display_name, entity_id, sso_url, slo_url,
 		       idp_metadata_xml, idp_cert_pem,
-		       nameid_format, subject_attribute, username_attribute, email_attribute, groups_attribute, default_role,
+		       nameid_format, subject_attribute, username_attribute, email_attribute, groups_attribute, groups_delimited, default_role,
 		       enabled, is_default, last_tested_at, last_test_ok, last_test_error,
 		       created_at, updated_at, idp_metadata_url, metadata_fetched_at, metadata_error,
 		       sp_entity_id, signing_cert_pem, encryption_cert_pem, encryption_key
@@ -265,7 +267,7 @@ func (s *Service) getProviderBySlug(ctx context.Context, slug string) (*Provider
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, slug, display_name, entity_id, sso_url, slo_url,
 		       idp_metadata_xml, idp_cert_pem,
-		       nameid_format, subject_attribute, username_attribute, email_attribute, groups_attribute, default_role,
+		       nameid_format, subject_attribute, username_attribute, email_attribute, groups_attribute, groups_delimited, default_role,
 		       enabled, is_default, last_tested_at, last_test_ok, last_test_error,
 		       created_at, updated_at, idp_metadata_url, metadata_fetched_at, metadata_error,
 		       sp_entity_id, signing_cert_pem, encryption_cert_pem, encryption_key
@@ -326,14 +328,14 @@ func (s *Service) CreateProvider(ctx context.Context, in ProviderInput) (*Provid
 		INSERT INTO saml_providers
 			(slug, display_name, entity_id, sso_url, slo_url,
 			 idp_metadata_xml, idp_cert_pem,
-			 nameid_format, subject_attribute, username_attribute, email_attribute, groups_attribute, default_role,
+			 nameid_format, subject_attribute, username_attribute, email_attribute, groups_attribute, groups_delimited, default_role,
 			 enabled, is_default,
 			 idp_metadata_url, metadata_fetched_at, metadata_error,
 			 sp_entity_id, signing_cert_pem, encryption_cert_pem, encryption_key)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, in.Slug, in.DisplayName, meta.EntityID, meta.SSOURL, nullable(meta.SLOURL),
 		in.IdPMetadataXML, meta.CertPEM,
-		in.NameIDFormat, in.SubjectAttribute, in.UsernameAttribute, in.EmailAttribute, in.GroupsAttribute, in.DefaultRole,
+		in.NameIDFormat, in.SubjectAttribute, in.UsernameAttribute, in.EmailAttribute, in.GroupsAttribute, boolInt(in.GroupsDelimited), in.DefaultRole,
 		boolInt(in.Enabled), boolInt(in.IsDefault),
 		opts.metadataURL, opts.fetchedAt, opts.fetchError,
 		opts.spEntityID, opts.signingCert, opts.encCert, opts.encKey)
@@ -409,7 +411,7 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 				display_name = ?, entity_id = ?, sso_url = ?, slo_url = ?,
 				idp_metadata_xml = ?, idp_cert_pem = ?,
 				nameid_format = ?, subject_attribute = ?, username_attribute = ?, email_attribute = ?,
-				groups_attribute = ?, default_role = ?,
+				groups_attribute = ?, groups_delimited = ?, default_role = ?,
 				enabled = ?, is_default = ?,
 				idp_metadata_url = ?, metadata_fetched_at = ?, metadata_error = ?,
 				sp_entity_id = ?, signing_cert_pem = ?, encryption_cert_pem = ?, encryption_key = ?,
@@ -418,7 +420,7 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 			in.DisplayName, meta.EntityID, meta.SSOURL, nullable(meta.SLOURL),
 			in.IdPMetadataXML, meta.CertPEM,
 			in.NameIDFormat, in.SubjectAttribute, in.UsernameAttribute, in.EmailAttribute,
-			in.GroupsAttribute, in.DefaultRole,
+			in.GroupsAttribute, boolInt(in.GroupsDelimited), in.DefaultRole,
 			boolInt(in.Enabled), boolInt(in.IsDefault),
 			opts.metadataURL, opts.fetchedAt, opts.fetchError,
 			opts.spEntityID, opts.signingCert, opts.encCert, opts.encKey, id)
@@ -432,13 +434,13 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 		_, err := s.db.ExecContext(ctx, `
 			UPDATE saml_providers SET
 				display_name = ?, nameid_format = ?, subject_attribute = ?, username_attribute = ?,
-				email_attribute = ?, groups_attribute = ?,
+				email_attribute = ?, groups_attribute = ?, groups_delimited = ?,
 				default_role = ?, enabled = ?, is_default = ?,
 				sp_entity_id = ?, signing_cert_pem = ?, encryption_cert_pem = ?, encryption_key = ?,
 				updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?`,
 			in.DisplayName, in.NameIDFormat, in.SubjectAttribute, in.UsernameAttribute,
-			in.EmailAttribute, in.GroupsAttribute,
+			in.EmailAttribute, in.GroupsAttribute, boolInt(in.GroupsDelimited),
 			in.DefaultRole, boolInt(in.Enabled), boolInt(in.IsDefault),
 			opts.spEntityID, opts.signingCert, opts.encCert, opts.encKey, id)
 		if err != nil {
@@ -669,11 +671,12 @@ func scanListRow(r scanner) (*Provider, error) {
 	var p Provider
 	var slo, lastTestErr sql.NullString
 	var enabled, isDefault int
+	var delimited sql.NullBool
 	var lastTestedAt, fetchedAt sql.NullTime
 	var lastTestOK sql.NullInt64
 	if err := r.Scan(
 		&p.ID, &p.Slug, &p.DisplayName, &p.EntityID, &p.SSOURL, &slo,
-		&p.NameIDFormat, &p.SubjectAttribute, &p.UsernameAttribute, &p.EmailAttribute, &p.GroupsAttribute, &p.DefaultRole,
+		&p.NameIDFormat, &p.SubjectAttribute, &p.UsernameAttribute, &p.EmailAttribute, &p.GroupsAttribute, &delimited, &p.DefaultRole,
 		&enabled, &isDefault, &lastTestedAt, &lastTestOK, &lastTestErr,
 		&p.CreatedAt, &p.UpdatedAt,
 		&p.IdPMetadataURL, &fetchedAt, &p.MetadataError,
@@ -689,6 +692,7 @@ func scanListRow(r scanner) (*Provider, error) {
 		p.SLOURL = slo.String
 	}
 	p.Enabled = enabled == 1
+	p.GroupsDelimited = delimited.Bool
 	p.IsDefault = isDefault == 1
 	if lastTestedAt.Valid {
 		t := lastTestedAt.Time
@@ -709,12 +713,13 @@ func scanFullRow(r scanner) (*Provider, error) {
 	var p Provider
 	var slo, lastTestErr sql.NullString
 	var enabled, isDefault int
+	var delimited sql.NullBool
 	var lastTestedAt, fetchedAt sql.NullTime
 	var lastTestOK sql.NullInt64
 	if err := r.Scan(
 		&p.ID, &p.Slug, &p.DisplayName, &p.EntityID, &p.SSOURL, &slo,
 		&p.IdPMetadataXML, &p.IdPCertPEM,
-		&p.NameIDFormat, &p.SubjectAttribute, &p.UsernameAttribute, &p.EmailAttribute, &p.GroupsAttribute, &p.DefaultRole,
+		&p.NameIDFormat, &p.SubjectAttribute, &p.UsernameAttribute, &p.EmailAttribute, &p.GroupsAttribute, &delimited, &p.DefaultRole,
 		&enabled, &isDefault, &lastTestedAt, &lastTestOK, &lastTestErr,
 		&p.CreatedAt, &p.UpdatedAt,
 		&p.IdPMetadataURL, &fetchedAt, &p.MetadataError,
@@ -730,6 +735,7 @@ func scanFullRow(r scanner) (*Provider, error) {
 		p.SLOURL = slo.String
 	}
 	p.Enabled = enabled == 1
+	p.GroupsDelimited = delimited.Bool
 	p.IsDefault = isDefault == 1
 	if lastTestedAt.Valid {
 		t := lastTestedAt.Time

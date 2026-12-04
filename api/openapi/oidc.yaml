@@ -591,6 +591,12 @@ components:
         username_attribute: {type: string}
         email_attribute: {type: string}
         groups_attribute: {type: string}
+        groups_delimited:
+          type: boolean
+          description: |
+            The IdP sends all groups in one value, separated by `;`, `,` or a
+            newline. Off by default, also when omitted on update: each attribute value is compared
+            exactly as sent.
         default_role: {type: string}
         group_mappings:
           type: array

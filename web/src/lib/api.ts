@@ -1884,6 +1884,7 @@ export interface SAMLProvider {
   username_attribute: string;
   email_attribute: string;
   groups_attribute: string;
+  groups_delimited?: boolean;
   default_role: string;
   allow_email_link?: boolean;
   group_mappings: GroupMapping[];
@@ -1909,6 +1910,7 @@ export interface SAMLProviderInput {
   username_attribute: string;
   email_attribute: string;
   groups_attribute: string;
+  groups_delimited?: boolean;
   default_role: string;
   allow_email_link?: boolean;
   group_mappings?: GroupMapping[];
