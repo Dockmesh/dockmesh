@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -721,5 +722,59 @@ func TestSystemInstallSwitchesRootAgent(t *testing.T) {
 		if after[p] != v {
 			t.Errorf("%s changed on the second run", p)
 		}
+	}
+}
+
+// Running the installer again with another --stacks-dir keeps the
+// directories that still hold stacks, up to maxEarlierStacksDirs.
+func TestSystemInstallKeepsEarlierStacksDirs(t *testing.T) {
+	ti := newTestInstaller(t)
+	data := ti.path("var/agent")
+	srv := func(n string) string { return ti.path("srv/" + n) }
+	install := func(dir string) error {
+		t.Helper()
+		_, err := ti.run(installOptions{DataDir: data, StacksDir: dir})
+		return err
+	}
+	if _, err := ti.run(installOptions{DataDir: data}); err != nil {
+		t.Fatal(err)
+	}
+	mkStack(t, filepath.Join(data, "stacks"), "zero")
+
+	steps := []struct {
+		dir, stack string
+		want       []string
+	}{
+		{"one", "a", []string{filepath.Join(data, "stacks")}},
+		{"one", "", []string{filepath.Join(data, "stacks")}},
+		{"empty", "", []string{srv("one"), filepath.Join(data, "stacks")}},
+		{"two", "b", []string{srv("one"), filepath.Join(data, "stacks")}},
+		{"three", "c", []string{srv("two"), srv("one"), filepath.Join(data, "stacks")}},
+	}
+	for _, s := range steps {
+		if err := install(srv(s.dir)); err != nil {
+			t.Fatalf("%s: %v", s.dir, err)
+		}
+		if s.stack != "" {
+			mkStack(t, srv(s.dir), s.stack)
+		}
+		env := ti.read(t, "etc/dockmesh-agent/agent.env")
+		if want := "DOCKMESH_EARLIER_STACKS_DIRS=" + strings.Join(s.want, ":") + "\n"; !strings.Contains(env, want) {
+			t.Errorf("%s: agent.env lacks %q:\n%s", s.dir, want, env)
+		}
+		unit := ti.read(t, "units/dockmesh-agent.service")
+		for _, d := range s.want[:len(s.want)-1] {
+			if !strings.Contains(unit, `ReadWritePaths="-`+d+`"`) {
+				t.Errorf("%s: the unit can't write %s", s.dir, d)
+			}
+		}
+	}
+
+	before := ti.snapshot(t)
+	if err := install(srv("four")); err == nil || !strings.Contains(err.Error(), "still hold stacks") {
+		t.Fatalf("a third earlier dir with stacks: err = %v", err)
+	}
+	if !maps.Equal(before, ti.snapshot(t)) {
+		t.Error("the refused install changed files")
 	}
 }

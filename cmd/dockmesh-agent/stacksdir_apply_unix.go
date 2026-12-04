@@ -150,8 +150,7 @@ func (a *stacksDirApplier) run(ctx context.Context, path string) error {
 		a.result(agents.StacksDirDone, check, nil)
 		return nil
 	}
-	earlier, err := keptStackDirs(a.dataDir, path, dirs)
-	if err != nil {
+	if _, err := keptStackDirs(a.dataDir, path, dirs); err != nil {
 		a.result(agents.StacksDirRefused, check, err)
 		return nil
 	}
@@ -188,7 +187,7 @@ func (a *stacksDirApplier) run(ctx context.Context, path string) error {
 			a.log.Warn("stacks-dir-apply: record the new directory", "path", path, "err", err)
 		}
 	}
-	if _, err := a.in.run(installOptions{StacksDir: path, earlier: earlier, setEarlier: true}); err != nil { //nolint:contextcheck // short local file writes
+	if _, err := a.in.run(installOptions{StacksDir: path}); err != nil { //nolint:contextcheck // short local file writes
 		return failed(err)
 	}
 	if err := a.in.activate(true); err != nil {
