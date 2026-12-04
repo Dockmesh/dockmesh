@@ -596,9 +596,6 @@ func (s *Service) ensureProvider(ctx context.Context, id int64, issuer, clientID
 }
 
 func (s *Service) jitProvision(ctx context.Context, cfg *Provider, subject string, claims map[string]any) (*auth.User, error) {
-	if cfg == nil {
-		return nil, errors.New("provider config missing")
-	}
 	email := strClaim(claims, "email")
 	if email == "" {
 		return nil, ErrEmailRequired
@@ -786,7 +783,6 @@ func (s *Service) loadGroupMappings(ctx context.Context, p *Provider) error {
 }
 
 // setGroupMappings replaces the full mapping list for a provider.
-// Used by UpdateProvider when the request body carries GroupMappings.
 func setGroupMappings(ctx context.Context, tx *sql.Tx, providerID int64, mappings []GroupMapping) error {
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM oidc_provider_group_mappings WHERE provider_id = ?`, providerID); err != nil {
