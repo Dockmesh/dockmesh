@@ -1,0 +1,8 @@
+services:
+  long:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    env_file:
+      - path: app.env
+      - path: none.env
+        required: false

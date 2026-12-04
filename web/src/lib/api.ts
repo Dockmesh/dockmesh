@@ -641,6 +641,7 @@ export interface SwarmPreviewFinding {
   key: string;
   message: string;
   hint?: string;
+  code?: string;
 }
 
 export interface SwarmPreview {

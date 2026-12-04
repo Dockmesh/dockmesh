@@ -1,0 +1,13 @@
+version: "3.13"
+services:
+  long:
+    command:
+      - sleep
+      - "3600"
+    environment:
+      EMPTY: ""
+      PLAIN: value
+      SHARED: app
+    env_file:
+      - app.env
+    image: alpine:3.24

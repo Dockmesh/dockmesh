@@ -4,6 +4,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/moby/moby/api/types/network"
@@ -43,9 +45,9 @@ type swarmPreviewResponse struct {
 // SwarmPreview converts a stack's files into the Swarm specs a deploy to
 // cluster would send and lists what it refuses and warns about. Nothing
 // is written. It builds from the same snapshot bytes and global env the
-// deploy uses. The specs carry the stack's env values, so the caller needs
-// deploy rights on the stack on that cluster and the right to read its
-// env where it is now.
+// deploy uses. Env values are masked, but interpolated ones can show
+// elsewhere in the specs, so the caller needs deploy rights on the stack on
+// that cluster and the right to read its env where it is now.
 //
 //	GET /api/v1/stacks/{name}/swarm-preview?cluster=<id>[&environment=<env>]
 func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +82,7 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		writeStackError(w, stacks.ErrNotFound)
 		return
 	}
-	snap, err := h.Stacks.Snapshot(name)
+	snap, err := h.swarmSnapshot(r.Context(), name)
 	if err != nil {
 		writeStackError(w, err)
 		return
@@ -149,7 +151,31 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		out.Networks = nonNil(plan.Result.Networks)
 		out.ExternalNetworks = nonNil(plan.Result.ExternalNetworks)
 	}
+	out.Services = withoutEnvValues(out.Services)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// withoutEnvValues replaces the env values of specs; the variable names
+// stay.
+func withoutEnvValues(specs []swarm.ServiceSpec) []swarm.ServiceSpec {
+	out := slices.Clone(specs)
+	for i, s := range out {
+		c := s.TaskTemplate.ContainerSpec
+		if c == nil || len(c.Env) == 0 {
+			continue
+		}
+		masked := *c
+		masked.Env = make([]string, len(c.Env))
+		for j, kv := range c.Env {
+			k, _, set := strings.Cut(kv, "=")
+			if set {
+				k += "=***"
+			}
+			masked.Env[j] = k
+		}
+		out[i].TaskTemplate.ContainerSpec = &masked
+	}
+	return out
 }
 
 func nonNil[T any](s []T) []T {

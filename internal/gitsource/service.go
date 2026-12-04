@@ -876,7 +876,30 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 	if err != nil {
 		return drift, created, nil // non-fatal — compose + env are already in place
 	}
-	return drift, created, copyTreeSiblings(repo, src.dir, dstDir)
+	if err := copyTreeSiblings(repo, src.dir, dstDir); err != nil {
+		return drift, created, err
+	}
+	envFiles, err := s.stacks.ConfirmedEnvFiles(stackName)
+	if err != nil {
+		return drift, created, err
+	}
+	for _, f := range envFiles {
+		if skipSibling(f) {
+			continue
+		}
+		p := filepath.Join(src.dir, filepath.FromSlash(f))
+		if fi, err := repo.Stat(p); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		b, err := repo.ReadFile(p)
+		if err != nil {
+			return drift, created, err
+		}
+		if err := s.stacks.RecordEnvFile(stackName, f, b); err != nil {
+			return drift, created, err
+		}
+	}
+	return drift, created, nil
 }
 
 type repoCompose struct {

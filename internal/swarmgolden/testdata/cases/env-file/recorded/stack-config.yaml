@@ -1,0 +1,37 @@
+version: "3.13"
+services:
+  list:
+    command:
+      - sleep
+      - "3600"
+    environment:
+      EMPTY: ""
+      MORE: "1"
+      PLAIN: value
+      SHARED: more
+    env_file:
+      - app.env
+      - more.env
+    image: alpine:3.24
+  precedence:
+    command:
+      - sleep
+      - "3600"
+    environment:
+      EMPTY: ""
+      PLAIN: value
+      SHARED: compose
+    env_file:
+      - app.env
+    image: alpine:3.24
+  short:
+    command:
+      - sleep
+      - "3600"
+    environment:
+      EMPTY: ""
+      PLAIN: value
+      SHARED: app
+    env_file:
+      - app.env
+    image: alpine:3.24

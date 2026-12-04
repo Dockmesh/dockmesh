@@ -34,6 +34,30 @@ func loadChecked(ctx context.Context, stackDir string, composeFiles []string, st
 		return nil, err
 	}
 	defer files.Close()
+	proj, err := loadUnresolved(ctx, files, composeFiles, stackName, envContent, resolvePaths)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkProjectFileRefs(files, proj, !resolvePaths); err != nil {
+		return nil, err
+	}
+	if !resolvePaths {
+		return proj, nil
+	}
+	proj, err = proj.WithServicesEnvironmentResolved(false)
+	if err != nil {
+		return nil, fmt.Errorf("resolve environment: %w", err)
+	}
+	proj, err = proj.WithServicesLabelsResolved(false)
+	if err != nil {
+		return nil, fmt.Errorf("resolve labels: %w", err)
+	}
+	return proj, nil
+}
+
+// loadUnresolved loads the project without checking or reading env and
+// label files; include and extends targets are checked.
+func loadUnresolved(ctx context.Context, files *stackFiles, composeFiles []string, stackName, envContent string, resolvePaths bool) (*types.Project, error) {
 	abs := make([]string, len(composeFiles))
 	for i, f := range composeFiles {
 		p, err := filepath.Abs(f)
@@ -66,20 +90,6 @@ func loadChecked(ctx context.Context, stackDir string, composeFiles []string, st
 	proj, err := opts.LoadProject(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load project: %w", err)
-	}
-	if err := checkProjectFileRefs(files, proj, !resolvePaths); err != nil {
-		return nil, err
-	}
-	if !resolvePaths {
-		return proj, nil
-	}
-	proj, err = proj.WithServicesEnvironmentResolved(false)
-	if err != nil {
-		return nil, fmt.Errorf("resolve environment: %w", err)
-	}
-	proj, err = proj.WithServicesLabelsResolved(false)
-	if err != nil {
-		return nil, fmt.Errorf("resolve labels: %w", err)
 	}
 	return proj, nil
 }
