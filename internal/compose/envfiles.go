@@ -109,6 +109,11 @@ func ResolveForSwarm(ctx context.Context, stackDir, stackName, envContent, overr
 	if err != nil {
 		return nil, &EnvFileError{err: err}
 	}
+	for _, svc := range proj.Services {
+		if _, ok := svc.Environment[""]; ok {
+			return nil, &EnvFileError{err: errors.New("variable without a name")}
+		}
+	}
 	return proj, nil
 }
 

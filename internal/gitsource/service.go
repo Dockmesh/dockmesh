@@ -887,10 +887,11 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 		if skipSibling(f) {
 			continue
 		}
-		b, err := repo.ReadFile(filepath.Join(src.dir, filepath.FromSlash(f)))
-		if errors.Is(err, fs.ErrNotExist) || safepath.IsRootEscape(err) {
+		p := filepath.Join(src.dir, filepath.FromSlash(f))
+		if fi, err := repo.Stat(p); err != nil || !fi.Mode().IsRegular() {
 			continue
 		}
+		b, err := repo.ReadFile(p)
 		if err != nil {
 			return drift, created, err
 		}

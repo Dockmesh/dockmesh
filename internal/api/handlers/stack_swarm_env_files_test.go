@@ -99,6 +99,7 @@ func TestSwarmDeployRefusesEnvFiles(t *testing.T) {
 		{"directory", "conf", "swarm_env_file_unreadable"},
 		{"raw", "{path: ok.env, format: raw}", "swarm_env_file_format"},
 		{"broken", "bad.env", "swarm_env_file_invalid"},
+		{"noname", "noname.env", "swarm_env_file_invalid"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,7 +108,7 @@ func TestSwarmDeployRefusesEnvFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			dir := writeStackFiles(t, e, tt.name, map[string]string{
-				"ok.env": "A=1\n", "conf/x": "", "bad.env": "TOKEN=\"hunter2\nnever closed\n",
+				"ok.env": "A=1\n", "conf/x": "", "noname.env": "=hunter2\n", "bad.env": "TOKEN=\"hunter2\nnever closed\n",
 			})
 			if err := os.Symlink("/etc/hostname", filepath.Join(dir, "link.env")); err != nil {
 				t.Fatal(err)

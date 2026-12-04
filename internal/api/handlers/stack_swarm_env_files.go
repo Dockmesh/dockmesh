@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"path/filepath"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -72,9 +71,14 @@ func (h *Handlers) stageSwarm(ctx context.Context, snap *stacks.Snapshot, env st
 	if err != nil {
 		return "", "", nil, err
 	}
-	files := ownFiles(snap, "", env)
-	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(staged, name), content, 0o600); err != nil {
+	root, err := os.OpenRoot(staged)
+	if err != nil {
+		cleanup()
+		return "", "", nil, err
+	}
+	defer root.Close()
+	for name, content := range ownFiles(snap, "", env) {
+		if err := root.WriteFile(name, content, 0o600); err != nil {
 			cleanup()
 			return "", "", nil, err
 		}
