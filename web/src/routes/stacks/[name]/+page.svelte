@@ -1569,7 +1569,7 @@
     out.push({ label: m.stacks_d_reload_disk(), icon: RefreshCw, onclick: load });
     if (canDeploy) out.push({ label: m.stacks_swp_menu(), icon: Eye, onclick: () => (showSwarmPreview = true) });
     if (canDeploy && cluster) out.push({ label: m.cl_img_check(), icon: RefreshCw, onclick: () => (showImages = true) });
-    if (allowed('stacks.delete') && !cluster) {
+    if (allowed('stacks.delete')) {
       out.push({ separator: true });
       out.push({ label: m.stacks_d_delete_stack(), icon: Trash2, danger: true, disabled: anyBusy, onclick: openDelete });
     }
@@ -2298,7 +2298,7 @@
           <div>
             <h4 class="stk-bad">{m.stacks_d_delete_this()}</h4>
             {#if cluster}
-            <p>{m.stacks_d_cluster_no_delete()}</p>
+            <p>{m.stacks_d_cluster_delete({ cluster: cluster.name })}</p>
             {:else}
             <p>
               {m.stacks_d_delete_desc_before({ services: m.stacks_d_n_services({ count: services.length }) })}
@@ -2307,7 +2307,7 @@
             {/if}
           </div>
           <div>
-            <button type="button" class="dm-btn dm-btn-danger" onclick={openDelete} disabled={anyBusy || !!cluster}><Trash2 size={13} /> {m.stacks_d_delete_stack()}</button>
+            <button type="button" class="dm-btn dm-btn-danger" onclick={openDelete} disabled={anyBusy}><Trash2 size={13} /> {m.stacks_d_delete_stack()}</button>
           </div>
         </div>
       </div>
@@ -2787,7 +2787,7 @@
   <ImageUpdateDialog bind:open={showImages} cluster={cluster.id} stack={name} onupdated={loadSwarmServices} />
 {/if}
 <SwarmKeepLiveDialog bind:open={showKeepLive} {name} onkept={load} />
-<DeleteStackDialog bind:open={showDelete} {name} host={stackHost} containers={services.length} ondeleted={() => goto('/stacks')} />
+<DeleteStackDialog bind:open={showDelete} {name} host={stackHost} containers={services.length} cluster={cluster?.name} ondeleted={() => goto('/stacks')} />
 
 <style>
   .stk { gap: 18px; }

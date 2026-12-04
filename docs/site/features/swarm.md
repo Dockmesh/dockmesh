@@ -26,7 +26,7 @@ The agents on the Swarm's managers have to run 0.6.0 or newer; update them from 
 
 ## Deploying a stack to a Swarm
 
-The page of a stack on a cluster shows the cluster, its services with their running and wanted tasks, and the actions below. A stack's host actions (stop, migrate, delete) are not offered there.
+The page of a stack on a cluster shows the cluster, its services with their running and wanted tasks, and the actions below. A stack's host actions (stop, migrate) are not offered there.
 
 On a stack's page, **Preview Swarm deploy…** converts its compose file for a cluster and lists what Dockmesh refuses and warns about. When the stack is deployable, **Deploy to …** deploys exactly the plan the preview showed; if the files, the active environment or the global environment changed since, the deploy asks for a new preview.
 
@@ -100,6 +100,17 @@ On the cluster page's **Stacks** tab, **Check images** on a Dockmesh stack compa
 
 **Scale** on a replicated service of a Dockmesh stack sets its replica count, 0 to 100; Swarm starts or stops tasks until the service runs that many. Tasks that can't be placed stay pending, and the **Tasks** tab shows Swarm's reason (for example no node left under `max_replicas_per_node`). A service that looks like a database with mounted volumes asks before it scales above one, as on hosts. The host-stack checks for `container_name` and published host ports don't apply: Swarm's routing mesh shares a published port between tasks. A stack being migrated can't be scaled, and neither can a service whose update is still running or paused: any change to the service would restart the paused rollout, so resume, roll back or deploy first. When the compose file sets `deploy.replicas`, the next deploy sets the service back to that count; a notification says so after scaling. Scaling is also refused while the stack's files changed outside Dockmesh. Scaling needs Stacks: Deploy on the stack's cluster.
 
+## Deleting a stack
+
+**Delete stack…** on a stack on a cluster lists what goes and asks for the stack's name. Dockmesh then removes the services and networks it created for the stack, through a verified manager, and after that the stack's files. It also works when someone already removed the stack with `docker stack rm`.
+
+- **Volumes stay** on the nodes with their data.
+- Services and networks of the stack that Dockmesh didn't create stay too; the dialog names them.
+- If something can't be removed, for example a network another stack uses, the stack is kept and you can delete it again.
+- When the cluster can't be reached, the stack can't be deleted. When the cluster was deleted in Dockmesh, only the stack's files are removed.
+
+Deleting needs `stacks.delete` on the stack on the cluster.
+
 ## Adopting a stack deployed with `docker stack deploy`
 
 The cluster page's **Stacks** tab marks stacks deployed with `docker stack deploy` as **External**. **Adopt** reads such a stack through a verified manager and shows the compose file Dockmesh would keep for it before anything is written:
@@ -124,7 +135,6 @@ The auto-scaler for Swarm services comes later.
 
 Dockmesh also can't do these on a cluster:
 
-- Delete a stack that is deployed to it.
 - Stop a stack; scale its services to 0 instead.
 - Show a stack's logs and deploy history on the stack page, or roll back to an earlier deploy.
 - Deploy a stack automatically from git: the files sync, the deploy is refused.

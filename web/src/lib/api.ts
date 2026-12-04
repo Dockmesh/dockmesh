@@ -742,6 +742,16 @@ export interface StackCleanupPlan {
   skipped_in_use?: string[];
 }
 
+// What deleting a stack on a Swarm cluster removes there; kept is what
+// Dockmesh didn't create.
+export interface ClusterStackRemoval {
+  cluster_id: string;
+  services: string[];
+  networks: string[];
+  kept: string[];
+  cluster_removed?: boolean;
+}
+
 export interface StackCleanupResult {
   networks: string[];
   volumes: string[];
@@ -2317,6 +2327,8 @@ export const api = {
     },
     cleanupPreview: (name: string) =>
       request<StackCleanupPlan>(`/stacks/${encodeURIComponent(name)}/cleanup-preview`),
+    clusterDeletePreview: (name: string) =>
+      request<ClusterStackRemoval>(`/stacks/${encodeURIComponent(name)}/cleanup-preview`),
     swarmPreview: (name: string, cluster: string) =>
       request<SwarmPreview>(`/stacks/${encodeURIComponent(name)}/swarm-preview?cluster=${encodeURIComponent(cluster)}`),
     swarmDeploy: (name: string, cluster: string, planHash: string, prune: boolean, confirmExternal = false, overwriteOutside = false) => {

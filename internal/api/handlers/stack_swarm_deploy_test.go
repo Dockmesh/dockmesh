@@ -39,6 +39,9 @@ type fakeSwarm struct {
 	extraNets []agents.SwarmNetwork
 	truncated bool
 	removes   []agents.SwarmRemoveReq
+	removeErr error
+	// stuck are objects a remove can't remove.
+	stuck map[string]bool
 	// old lists managers whose agent predates the container options.
 	old map[string]bool
 	// outside changes a deployed service as `docker service update` would;
@@ -125,12 +128,21 @@ func (f *fakeSwarm) SwarmRemove(_ context.Context, _ string, req agents.SwarmRem
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.removes = append(f.removes, req)
+	if f.removeErr != nil {
+		return agents.SwarmRemoveResp{}, f.removeErr
+	}
+	result := func(name string) agents.SwarmWriteResult {
+		if f.stuck[name] {
+			return agents.SwarmWriteResult{Name: name, Action: agents.SwarmActionFailed, Error: "in use"}
+		}
+		return agents.SwarmWriteResult{Name: name, Action: agents.SwarmActionRemoved}
+	}
 	out := agents.SwarmRemoveResp{}
 	for _, s := range req.Services {
-		out.Services = append(out.Services, agents.SwarmWriteResult{Name: s, Action: agents.SwarmActionRemoved})
+		out.Services = append(out.Services, result(s))
 	}
 	for _, n := range req.Networks {
-		out.Networks = append(out.Networks, agents.SwarmWriteResult{Name: n, Action: agents.SwarmActionRemoved})
+		out.Networks = append(out.Networks, result(n))
 	}
 	return out, nil
 }

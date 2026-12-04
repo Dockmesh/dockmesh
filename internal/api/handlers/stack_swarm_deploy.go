@@ -179,21 +179,28 @@ var errPruneUnknown = errors.New("the cluster's services and networks can't be r
 // behind. Only objects carrying Dockmesh's marks for the stack are listed;
 // the agent checks the marks again before it removes anything.
 func (h *Handlers) pruneCandidates(ctx context.Context, clusterID string, req agents.SwarmDeployReq) (swarmPrune, error) {
-	out := swarmPrune{Services: []string{}, Networks: []string{}}
 	reader, err := h.Clusters.ReadHost(ctx, clusterID)
 	if err != nil {
-		return out, fmt.Errorf("%w: %w", errPruneUnknown, err)
+		return emptyPrune(), fmt.Errorf("%w: %w", errPruneUnknown, err)
 	}
-	svcs, err := h.swarm().SwarmServices(ctx, reader)
+	out, _, err := h.stackLeftovers(ctx, reader, req)
+	return out, err
+}
+
+// stackLeftovers reads through manager hostID what the cluster has of the
+// stack besides req: what Dockmesh created, and the names of the rest.
+func (h *Handlers) stackLeftovers(ctx context.Context, hostID string, req agents.SwarmDeployReq) (out swarmPrune, others []string, err error) {
+	out, others = emptyPrune(), []string{}
+	svcs, err := h.swarm().SwarmServices(ctx, hostID)
 	if err != nil {
-		return out, fmt.Errorf("%w: %w", errPruneUnknown, err)
+		return out, others, fmt.Errorf("%w: %w", errPruneUnknown, err)
 	}
-	nets, err := h.swarm().SwarmNetworks(ctx, reader)
+	nets, err := h.swarm().SwarmNetworks(ctx, hostID)
 	if err != nil {
-		return out, fmt.Errorf("%w: %w", errPruneUnknown, err)
+		return out, others, fmt.Errorf("%w: %w", errPruneUnknown, err)
 	}
 	if svcs.Truncated || nets.Truncated {
-		return out, errPruneUnknown
+		return out, others, errPruneUnknown
 	}
 	keep := map[string]bool{}
 	for _, s := range req.Services {
@@ -206,21 +213,32 @@ func (h *Handlers) pruneCandidates(ctx context.Context, clusterID string, req ag
 		keep[n] = true
 	}
 	for _, s := range svcs.Services {
-		if s.Stack == req.Stack && s.SpecHash != "" && !keep[s.Name] && strings.HasPrefix(s.Name, req.Stack+"_") {
+		if s.Stack != req.Stack || keep[s.Name] {
+			continue
+		}
+		if s.SpecHash != "" && strings.HasPrefix(s.Name, req.Stack+"_") {
 			out.Services = append(out.Services, s.Name)
+		} else {
+			others = append(others, s.Name)
 		}
 	}
 	for _, n := range nets.Networks {
-		if n.Stack == req.Stack && n.Dockmesh && !keep[n.Name] {
+		if n.Stack != req.Stack || keep[n.Name] {
+			continue
+		}
+		if n.Dockmesh {
 			out.Networks = append(out.Networks, n.Name)
+		} else {
+			others = append(others, n.Name)
 		}
 	}
 	if len(out.Services) > agents.MaxSwarmWriteServices || len(out.Networks) > agents.MaxSwarmWriteNetworks {
-		return swarmPrune{Services: []string{}, Networks: []string{}}, errPruneUnknown
+		return emptyPrune(), others, errPruneUnknown
 	}
 	slices.Sort(out.Services)
 	slices.Sort(out.Networks)
-	return out, nil
+	slices.Sort(others)
+	return out, others, nil
 }
 
 // unknownPrune stands in the plan hash when the leftovers can't be read: a
@@ -553,26 +571,11 @@ func (h *Handlers) pruneSwarm(ctx context.Context, r *http.Request, stack, clust
 	res, err := h.swarm().SwarmRemove(ctx, manager, agents.SwarmRemoveReq{Stack: stack, Services: prune.Services, Networks: prune.Networks})
 	if err != nil {
 		out.NotPruned, out.PruneError = &prune, err.Error()
-		action := agents.SwarmActionFailed
-		if errors.Is(err, host.ErrSwarmWriteUnknown) {
-			action = agents.SwarmActionUnknown
-		}
-		for _, n := range prune.Services {
-			res.Services = append(res.Services, agents.SwarmWriteResult{Name: n, Action: action, Error: err.Error()})
-		}
-		for _, n := range prune.Networks {
-			res.Networks = append(res.Networks, agents.SwarmWriteResult{Name: n, Action: action, Error: err.Error()})
-		}
-		h.auditSwarmRemoves(r, stack, clusterID, manager, res)
+		h.auditSwarmRemoves(r, stack, clusterID, manager, notRemoved(prune, err))
 		return
 	}
 	out.Pruned = &res
-	for _, x := range append(slices.Clone(res.Services), res.Networks...) {
-		if x.Action == agents.SwarmActionFailed || x.Action == agents.SwarmActionUnknown {
-			out.PruneError = x.Name + ": " + x.Error
-			break
-		}
-	}
+	out.PruneError = removeError(res)
 	h.auditSwarmRemoves(r, stack, clusterID, manager, res)
 }
 
