@@ -595,8 +595,8 @@ components:
           type: boolean
           description: |
             The IdP sends all groups in one value, separated by `;`, `,` or a
-            newline. Off by default, also when omitted on update: each attribute value is compared
-            exactly as sent.
+            newline. When false, each value is compared exactly as sent. False
+            for a new provider; omit on update to keep it.
         default_role: {type: string}
         group_mappings:
           type: array

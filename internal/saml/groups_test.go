@@ -43,7 +43,7 @@ func TestGroupsAreComparedAsSent(t *testing.T) {
 			global := rbac.Scope{Type: "global"}
 			if _, _, err := e.s.UpdateProvider(context.Background(), 1, ProviderInput{
 				Slug: "corp", DisplayName: "Corp", Enabled: true, EmailAttribute: "email", GroupsAttribute: "groups",
-				GroupsDelimited: tt.delimited, DefaultRole: "viewer",
+				GroupsDelimited: &tt.delimited, DefaultRole: "viewer",
 				GroupMappings: []GroupMapping{
 					{GroupValue: "dockmesh-admins", RoleName: "admin", Scope: global},
 					{GroupValue: dn, RoleName: "admin", Scope: global},
@@ -99,19 +99,36 @@ func TestGroupValuesNotice(t *testing.T) {
 	if _, err := e.s.db.Exec(`UPDATE saml_providers SET groups_delimited = NULL`); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		if body := open(); !strings.Contains(body, "- Corp\n") {
-			t.Fatalf("notice = %q, want Corp listed", body)
-		}
+	if body := open(); !strings.Contains(body, "- Corp\n") {
+		t.Fatalf("notice = %q, want Corp listed", body)
+	}
+	// The next start, and a save that leaves the option out, keep the notice
+	// and with it the dismissals.
+	save := ProviderInput{Slug: "corp", DisplayName: "Corp", Enabled: true}
+	if _, _, err := e.s.UpdateProvider(ctx, 1, save); err != nil {
+		t.Fatal(err)
+	}
+	if body := open(); body == "" {
+		t.Fatal("notice gone although nobody set the option")
+	}
+	var rows int
+	if err := e.s.db.QueryRow(`SELECT COUNT(*) FROM notices WHERE key = ?`, GroupValuesNoticeKey).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("notice raised %d times, err %v", rows, err)
 	}
 	p, err := e.s.GetProvider(ctx, 1)
 	if err != nil || p.GroupsDelimited {
 		t.Fatalf("existing provider: delimited = %v, err %v; want off", p.GroupsDelimited, err)
 	}
-	if _, _, err := e.s.UpdateProvider(ctx, 1, ProviderInput{Slug: "corp", DisplayName: "Corp", Enabled: true}); err != nil {
+	on := true
+	save.GroupsDelimited = &on
+	if _, _, err := e.s.UpdateProvider(ctx, 1, save); err != nil {
 		t.Fatal(err)
 	}
 	if body := open(); body != "" {
 		t.Errorf("notice still open after saving the provider: %s", body)
+	}
+	save.GroupsDelimited = nil
+	if p, _, err = e.s.UpdateProvider(ctx, 1, save); err != nil || !p.GroupsDelimited {
+		t.Errorf("a save without the option turned it off, err %v", err)
 	}
 }

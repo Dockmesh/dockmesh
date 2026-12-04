@@ -57,7 +57,7 @@ func groupAssignments(p *Provider, groups []string) (assignments []rbac.Assignme
 
 // SyncGroupValuesNotice asks admins to check each enabled provider with
 // group mappings that was last saved before groups_delimited existed (NULL).
-// Saving the provider settles it.
+// Saving the provider with the option set either way settles it.
 func (s *Service) SyncGroupValuesNotice(ctx context.Context, n *notices.Service) error {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT display_name, slug FROM saml_providers p

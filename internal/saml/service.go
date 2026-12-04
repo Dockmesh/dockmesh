@@ -133,7 +133,7 @@ type ProviderInput struct {
 	UsernameAttribute string         `json:"username_attribute"`
 	EmailAttribute    string         `json:"email_attribute"`
 	GroupsAttribute   string         `json:"groups_attribute"`
-	GroupsDelimited   bool           `json:"groups_delimited"`
+	GroupsDelimited   *bool          `json:"groups_delimited,omitempty"`
 	DefaultRole       string         `json:"default_role"`
 	GroupMappings     []GroupMapping `json:"group_mappings,omitempty"`
 	Enabled           bool           `json:"enabled"`
@@ -335,7 +335,7 @@ func (s *Service) CreateProvider(ctx context.Context, in ProviderInput) (*Provid
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, in.Slug, in.DisplayName, meta.EntityID, meta.SSOURL, nullable(meta.SLOURL),
 		in.IdPMetadataXML, meta.CertPEM,
-		in.NameIDFormat, in.SubjectAttribute, in.UsernameAttribute, in.EmailAttribute, in.GroupsAttribute, boolInt(in.GroupsDelimited), in.DefaultRole,
+		in.NameIDFormat, in.SubjectAttribute, in.UsernameAttribute, in.EmailAttribute, in.GroupsAttribute, in.GroupsDelimited != nil && *in.GroupsDelimited, in.DefaultRole,
 		boolInt(in.Enabled), boolInt(in.IsDefault),
 		opts.metadataURL, opts.fetchedAt, opts.fetchError,
 		opts.spEntityID, opts.signingCert, opts.encCert, opts.encKey)
@@ -411,7 +411,7 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 				display_name = ?, entity_id = ?, sso_url = ?, slo_url = ?,
 				idp_metadata_xml = ?, idp_cert_pem = ?,
 				nameid_format = ?, subject_attribute = ?, username_attribute = ?, email_attribute = ?,
-				groups_attribute = ?, groups_delimited = ?, default_role = ?,
+				groups_attribute = ?, groups_delimited = COALESCE(?, groups_delimited), default_role = ?,
 				enabled = ?, is_default = ?,
 				idp_metadata_url = ?, metadata_fetched_at = ?, metadata_error = ?,
 				sp_entity_id = ?, signing_cert_pem = ?, encryption_cert_pem = ?, encryption_key = ?,
@@ -420,7 +420,7 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 			in.DisplayName, meta.EntityID, meta.SSOURL, nullable(meta.SLOURL),
 			in.IdPMetadataXML, meta.CertPEM,
 			in.NameIDFormat, in.SubjectAttribute, in.UsernameAttribute, in.EmailAttribute,
-			in.GroupsAttribute, boolInt(in.GroupsDelimited), in.DefaultRole,
+			in.GroupsAttribute, in.GroupsDelimited, in.DefaultRole,
 			boolInt(in.Enabled), boolInt(in.IsDefault),
 			opts.metadataURL, opts.fetchedAt, opts.fetchError,
 			opts.spEntityID, opts.signingCert, opts.encCert, opts.encKey, id)
@@ -434,13 +434,13 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 		_, err := s.db.ExecContext(ctx, `
 			UPDATE saml_providers SET
 				display_name = ?, nameid_format = ?, subject_attribute = ?, username_attribute = ?,
-				email_attribute = ?, groups_attribute = ?, groups_delimited = ?,
+				email_attribute = ?, groups_attribute = ?, groups_delimited = COALESCE(?, groups_delimited),
 				default_role = ?, enabled = ?, is_default = ?,
 				sp_entity_id = ?, signing_cert_pem = ?, encryption_cert_pem = ?, encryption_key = ?,
 				updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?`,
 			in.DisplayName, in.NameIDFormat, in.SubjectAttribute, in.UsernameAttribute,
-			in.EmailAttribute, in.GroupsAttribute, boolInt(in.GroupsDelimited),
+			in.EmailAttribute, in.GroupsAttribute, in.GroupsDelimited,
 			in.DefaultRole, boolInt(in.Enabled), boolInt(in.IsDefault),
 			opts.spEntityID, opts.signingCert, opts.encCert, opts.encKey, id)
 		if err != nil {
