@@ -57,10 +57,6 @@ type installOptions struct {
 	// SwitchToServiceUser moves an agent that runs as root to the
 	// dockmesh-agent account and hands its files over.
 	SwitchToServiceUser bool
-	// earlier replaces DOCKMESH_EARLIER_STACKS_DIRS when setEarlier is
-	// set; only root's stacks-dir-apply does.
-	earlier    []string
-	setEarlier bool
 }
 
 func systemInstall(args []string) error {
@@ -321,11 +317,17 @@ func (in *agentInstaller) run(o installOptions) (installResult, error) {
 	}
 
 	stacksDir := env["DOCKMESH_STACKS_DIR"]
+	earlier := env["DOCKMESH_EARLIER_STACKS_DIRS"]
 	if o.StacksDir != "" && o.StacksDir != stacksDir {
 		current := resolveStackDirs(stacksDir, "", dataDir).current
 		if r := in.checkStacks(o.StacksDir, dataDir, current, uid, env); !r.ok() {
 			return res, fmt.Errorf("stacks dir %s: %s", o.StacksDir, r.Message)
 		}
+		kept, err := keptStackDirs(dataDir, filepath.Clean(o.StacksDir), resolveStackDirs(stacksDir, earlier, dataDir))
+		if err != nil {
+			return res, err
+		}
+		earlier = strings.Join(kept, ":")
 		stacksDir = o.StacksDir
 	}
 	if stacksDir != "" {
@@ -367,10 +369,6 @@ func (in *agentInstaller) run(o installOptions) (installResult, error) {
 		User:                unitUser,
 		DataDir:             dataDir,
 		SupplementaryGroups: groups,
-	}
-	earlier := env["DOCKMESH_EARLIER_STACKS_DIRS"]
-	if o.setEarlier {
-		earlier = strings.Join(o.earlier, ":")
 	}
 	if unit.WritablePaths, err = writableStackDirs(dataDir, stacksDir, earlier, in.rootOnly); err != nil {
 		return res, err
@@ -850,12 +848,17 @@ func writableStackDirs(dataDir, current, earlier string, rootOnly func(string) b
 	}
 	dirs := resolveStackDirs(current, earlier, dataDir)
 	for _, e := range dirs.earlier {
+		// Already writable, and the agent could put a symlink there that the
+		// checks below refuse.
+		if e == filepath.Join(dataDir, "stacks") {
+			continue
+		}
 		p, err := checkStacksDirFlag(e, dataDir)
 		if err == nil {
 			err = checkStacksDirParent(p, dataDir, rootOnly)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("DOCKMESH_EARLIER_STACKS_DIRS: %w", err)
+			return nil, fmt.Errorf("earlier stacks dir %s: %w; move its stacks to another directory first", e, err)
 		}
 		// The agent can make its own dir unreadable; that must not stop a
 		// root update, so such a dir counts as empty.
