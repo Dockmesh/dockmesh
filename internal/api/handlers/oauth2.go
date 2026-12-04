@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/auth"
 	"github.com/dockmesh/dockmesh/internal/oauth2auth"
+	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -147,7 +149,10 @@ func (h *Handlers) CreateOAuth2Provider(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, oauth2auth.GroupRules(in.GroupMappings)) {
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "oauth2", slug: in.Slug, emailLink: in.AllowEmailLink,
+		defaultRole: cmp.Or(in.DefaultRole, rbac.RoleViewer), rules: oauth2auth.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, err := h.OAuth2.CreateProvider(r.Context(), in)
@@ -175,7 +180,19 @@ func (h *Handlers) UpdateOAuth2Provider(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, oauth2auth.GroupRules(in.GroupMappings)) {
+	cur, err := h.OAuth2.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, oauth2auth.ErrProviderNotFound)
+		return
+	}
+	// Sign-ins keep using the stored mappings when the request has none.
+	if in.GroupMappings == nil {
+		in.GroupMappings = cur.GroupMappings
+	}
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "oauth2", slug: cur.Slug, emailLink: in.AllowEmailLink,
+		defaultRole: cmp.Or(in.DefaultRole, rbac.RoleViewer), rules: oauth2auth.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, unlinked, err := h.OAuth2.UpdateProvider(r.Context(), id, in)
@@ -197,6 +214,14 @@ func (h *Handlers) DeleteOAuth2Provider(w http.ResponseWriter, r *http.Request) 
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	cur, err := h.OAuth2.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, oauth2auth.ErrProviderNotFound)
+		return
+	}
+	if !h.requireManageSSOUsers(w, r, "oauth2", cur.Slug, false) {
 		return
 	}
 	unlinked, err := h.OAuth2.DeleteProvider(r.Context(), id)

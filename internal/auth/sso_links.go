@@ -27,6 +27,41 @@ var ssoUnlink = map[string]string{
 	          WHERE ldap_provider = ?`,
 }
 
+var ssoLinked = map[string]string{
+	"oidc":   `SELECT id FROM users WHERE oidc_provider = ?`,
+	"saml":   `SELECT id FROM users WHERE saml_provider = ?`,
+	"oauth2": `SELECT id FROM users WHERE oauth2_provider = ?`,
+	"ldap":   `SELECT id FROM users WHERE ldap_provider = ?`,
+}
+
+// SSOReachableUsers returns the accounts a provider can sign in to: those
+// linked to it and, with emailLink, every account with an email. Accounts
+// that can't be linked today count too: deleting their provider or removing
+// a second factor makes them linkable.
+func (s *Service) SSOReachableUsers(ctx context.Context, kind, slug string, emailLink bool) ([]string, error) {
+	q, ok := ssoLinked[kind]
+	if !ok {
+		return nil, fmt.Errorf("unknown sso kind %q", kind)
+	}
+	if emailLink {
+		q += ` UNION SELECT id FROM users WHERE email <> ''`
+	}
+	rows, err := s.db.QueryContext(ctx, q, slug)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // UnlinkProvider detaches every account from the provider with this slug.
 // It runs when the provider is deleted or starts pointing at another
 // identity provider, whose subjects mean other people. The accounts stay

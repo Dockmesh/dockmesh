@@ -228,16 +228,17 @@ func (s *Service) CreateProvider(ctx context.Context, in ProviderInput) (*Provid
 	if err != nil {
 		return nil, fmt.Errorf("insert provider: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
+	id, err := res.LastInsertId()
+	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
-	if len(in.GroupMappings) > 0 {
-		if err := s.SetGroupMappings(ctx, id, in.GroupMappings); err != nil {
-			return nil, err
-		}
+	if err := setGroupMappings(ctx, tx, id, in.GroupMappings); err != nil {
+		return nil, err
 	}
-	if err := s.auth.SetEmailLinking(ctx, "oidc", id, in.AllowEmailLink); err != nil {
+	if err := auth.SetEmailLinking(ctx, tx, "oidc", id, in.AllowEmailLink); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return s.getProvider(ctx, id)
@@ -296,23 +297,23 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 			return nil, 0, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	// One transaction with the provider itself: new sign-in settings must
+	// never meet the mappings they replace.
+	if in.GroupMappings != nil {
+		if err := setGroupMappings(ctx, tx, id, in.GroupMappings); err != nil {
+			return nil, 0, err
+		}
+	}
+	if err := auth.SetEmailLinking(ctx, tx, "oidc", id, in.AllowEmailLink); err != nil {
 		return nil, 0, err
 	}
-	// Replace the group mappings if the request supplied any. Sending
-	// an empty list clears mappings.
-	if in.GroupMappings != nil {
-		if err := s.SetGroupMappings(ctx, id, in.GroupMappings); err != nil {
-			return nil, unlinked, err
-		}
+	if err := tx.Commit(); err != nil {
+		return nil, 0, err
 	}
 	// Invalidate cache
 	s.mu.Lock()
 	delete(s.cache, id)
 	s.mu.Unlock()
-	if err := s.auth.SetEmailLinking(ctx, "oidc", id, in.AllowEmailLink); err != nil {
-		return nil, unlinked, err
-	}
 	p, err := s.getProvider(ctx, id)
 	return p, unlinked, err
 }
@@ -558,17 +559,33 @@ func (s *Service) HandleCallback(ctx context.Context, pending *Pending, code, st
 // Helpers
 // -----------------------------------------------------------------------------
 
+// discoveryTimeout bounds the discovery request, during which other OIDC
+// sign-ins wait.
+const discoveryTimeout = 15 * time.Second
+
+var errProviderChanged = errors.New("the provider was changed during the sign-in; sign in again")
+
 func (s *Service) ensureProvider(ctx context.Context, id int64, issuer, clientID string) (*cachedProvider, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c, ok := s.cache[id]; ok && time.Since(c.fetchedAt) < 30*time.Minute {
 		return c, nil
 	}
-	p, err := goidc.NewProvider(ctx, issuer)
+	// Loaded before discovery, which the issuer can hold open: mappings
+	// saved meanwhile belong to other sign-in settings.
+	cfg, err := s.getProvider(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.IssuerURL != issuer || cfg.ClientID != clientID {
+		return nil, errProviderChanged
+	}
+	discoverCtx, cancel := context.WithTimeout(ctx, discoveryTimeout)
+	defer cancel()
+	p, err := goidc.NewProvider(discoverCtx, issuer)
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery: %w", err)
 	}
-	cfg := s.getProviderConfig(ctx, id)
 	s.cache[id] = &cachedProvider{
 		provider:  p,
 		config:    cfg,
@@ -578,18 +595,7 @@ func (s *Service) ensureProvider(ctx context.Context, id int64, issuer, clientID
 	return s.cache[id], nil
 }
 
-func (s *Service) getProviderConfig(ctx context.Context, id int64) *Provider {
-	p, err := s.getProvider(ctx, id)
-	if err != nil {
-		return nil
-	}
-	return p
-}
-
 func (s *Service) jitProvision(ctx context.Context, cfg *Provider, subject string, claims map[string]any) (*auth.User, error) {
-	if cfg == nil {
-		return nil, errors.New("provider config missing")
-	}
 	email := strClaim(claims, "email")
 	if email == "" {
 		return nil, ErrEmailRequired
@@ -776,14 +782,8 @@ func (s *Service) loadGroupMappings(ctx context.Context, p *Provider) error {
 	return rows.Err()
 }
 
-// SetGroupMappings replaces the full mapping list for a provider.
-// Used by UpdateProvider when the request body carries GroupMappings.
-func (s *Service) SetGroupMappings(ctx context.Context, providerID int64, mappings []GroupMapping) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+// setGroupMappings replaces the full mapping list for a provider.
+func setGroupMappings(ctx context.Context, tx *sql.Tx, providerID int64, mappings []GroupMapping) error {
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM oidc_provider_group_mappings WHERE provider_id = ?`, providerID); err != nil {
 		return err
@@ -805,7 +805,7 @@ func (s *Service) SetGroupMappings(ctx context.Context, providerID int64, mappin
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // RecordProviderTest persists the result of a discovery-probe test

@@ -277,16 +277,17 @@ func (s *Service) CreateProvider(ctx context.Context, in ProviderInput) (*Provid
 		}
 		return nil, fmt.Errorf("insert ldap provider: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
+	id, err := res.LastInsertId()
+	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
-	if len(in.GroupMappings) > 0 {
-		if err := s.SetGroupMappings(ctx, id, in.GroupMappings); err != nil {
-			return nil, err
-		}
+	if err := setGroupMappings(ctx, tx, id, in.GroupMappings); err != nil {
+		return nil, err
 	}
-	if err := s.auth.SetEmailLinking(ctx, "ldap", id, in.AllowEmailLink); err != nil {
+	if err := auth.SetEmailLinking(ctx, tx, "ldap", id, in.AllowEmailLink); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return s.GetProvider(ctx, id)
@@ -357,16 +358,18 @@ func (s *Service) UpdateProvider(ctx context.Context, id int64, in ProviderInput
 			return nil, 0, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, 0, err
-	}
+	// One transaction with the provider itself: new sign-in settings must
+	// never meet the mappings they replace.
 	if in.GroupMappings != nil {
-		if err := s.SetGroupMappings(ctx, id, in.GroupMappings); err != nil {
-			return nil, unlinked, err
+		if err := setGroupMappings(ctx, tx, id, in.GroupMappings); err != nil {
+			return nil, 0, err
 		}
 	}
-	if err := s.auth.SetEmailLinking(ctx, "ldap", id, in.AllowEmailLink); err != nil {
-		return nil, unlinked, err
+	if err := auth.SetEmailLinking(ctx, tx, "ldap", id, in.AllowEmailLink); err != nil {
+		return nil, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, 0, err
 	}
 	p, err := s.GetProvider(ctx, id)
 	return p, unlinked, err
@@ -404,12 +407,7 @@ func IdentityKey(host string, port int, subjectAttr string) string {
 	return fmt.Sprintf("%s:%d\n%s", strings.ToLower(strings.TrimSpace(host)), port, strings.ToLower(strings.TrimSpace(subjectAttr)))
 }
 
-func (s *Service) SetGroupMappings(ctx context.Context, providerID int64, mappings []GroupMapping) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+func setGroupMappings(ctx context.Context, tx *sql.Tx, providerID int64, mappings []GroupMapping) error {
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM ldap_provider_group_mappings WHERE provider_id = ?`, providerID); err != nil {
 		return err
@@ -431,7 +429,7 @@ func (s *Service) SetGroupMappings(ctx context.Context, providerID int64, mappin
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Service) loadGroupMappings(ctx context.Context, p *Provider) error {

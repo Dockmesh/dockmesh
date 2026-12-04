@@ -105,7 +105,7 @@ func ClaimTrue(claims map[string]any, key string) bool {
 
 // SetEmailLinking stores a provider's opt-in to attach an IdP identity to
 // an existing account with the same, verified email.
-func (s *Service) SetEmailLinking(ctx context.Context, kind string, providerID int64, allow bool) error {
+func SetEmailLinking(ctx context.Context, ex Execer, kind string, providerID int64, allow bool) error {
 	q, err := ssoKind(kind)
 	if err != nil {
 		return err
@@ -114,7 +114,7 @@ func (s *Service) SetEmailLinking(ctx context.Context, kind string, providerID i
 	if allow {
 		v = 1
 	}
-	_, err = s.db.ExecContext(ctx, q.setLinking, v, providerID)
+	_, err = ex.ExecContext(ctx, q.setLinking, v, providerID)
 	return err
 }
 
