@@ -200,6 +200,7 @@ func (h *Handlers) UpdateOIDCProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.requireIdPGrants(w, r, idpGrants{
 		kind: "oidc", slug: cur.Slug, emailLink: in.AllowEmailLink,
+		// Stored as sent: an empty one gives no access.
 		defaultRole: in.DefaultRole, rules: oidc.GroupRules(in.GroupMappings),
 	}) {
 		return

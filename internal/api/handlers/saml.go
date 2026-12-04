@@ -264,6 +264,7 @@ func (h *Handlers) UpdateSAMLProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.requireIdPGrants(w, r, idpGrants{
 		kind: "saml", slug: cur.Slug,
+		// Stored as sent: an empty one gives no access.
 		defaultRole: in.DefaultRole, rules: saml.GroupRules(in.GroupMappings),
 	}) {
 		return

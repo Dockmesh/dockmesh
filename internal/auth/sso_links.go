@@ -28,10 +28,10 @@ var ssoUnlink = map[string]string{
 }
 
 var ssoLinked = map[string]string{
-	"oidc":   `SELECT id FROM users WHERE oidc_provider = ?1`,
-	"saml":   `SELECT id FROM users WHERE saml_provider = ?1`,
-	"oauth2": `SELECT id FROM users WHERE oauth2_provider = ?1`,
-	"ldap":   `SELECT id FROM users WHERE ldap_provider = ?1`,
+	"oidc":   `SELECT id FROM users WHERE oidc_provider = ?`,
+	"saml":   `SELECT id FROM users WHERE saml_provider = ?`,
+	"oauth2": `SELECT id FROM users WHERE oauth2_provider = ?`,
+	"ldap":   `SELECT id FROM users WHERE ldap_provider = ?`,
 }
 
 // SSOReachableUsers returns the accounts a provider can sign in to: those

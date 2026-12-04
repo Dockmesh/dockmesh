@@ -19,8 +19,8 @@ import (
 	"github.com/dockmesh/dockmesh/internal/saml"
 )
 
-// An update that leaves out the group mappings keeps the stored ones, so a
-// settings manager could point an admin mapping at their own provider.
+// An update that leaves out the group mappings keeps the stored ones, so
+// they count as granted by it.
 func TestIdPUpdateChecksWhatTheProviderGrants(t *testing.T) {
 	cert := httptest.NewTLSServer(nil)
 	defer cert.Close()
