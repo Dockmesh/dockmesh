@@ -896,6 +896,7 @@ func main() {
 	})
 	noticesSvc.Register(saml.RekeyNoticeKey, samlSvc.SyncRekeyNotice)
 	noticesSvc.RegisterRefresh(saml.RekeyNoticeKey, samlSvc.SyncRekeyNotice)
+	noticesSvc.Register(saml.GroupValuesNoticeKey, samlSvc.SyncGroupValuesNotice)
 	noticesSvc.Register(auth.SSORekeyNoticeKey, authSvc.SyncSSORekeyNotice)
 	noticesSvc.RegisterRefresh(auth.SSORekeyNoticeKey, authSvc.SyncSSORekeyNotice)
 	noticesSvc.Register("backups.system-job-path", func(ctx context.Context, n *notices.Service) error {
