@@ -121,7 +121,7 @@
     {:else}
       <p>{m.stacks_del_cluster_intro({ cluster })}</p>
       <div class="p-2.5 rounded-md border border-[var(--border)] bg-[var(--surface)] text-xs space-y-1" data-testid="cluster-removal">
-        {#if removal.services.length}<div>{m.stacks_d_n_services({ services: removal.services.length })}: <span class="dm-mono break-all">{removal.services.join(', ')}</span></div>{/if}
+        {#if removal.services.length}<div>{m.stacks_d_n_services({ count: removal.services.length })}: <span class="dm-mono break-all">{removal.services.join(', ')}</span></div>{/if}
         {#if removal.networks.length}<div>{m.stacks_n_networks({ count: removal.networks.length })}: <span class="dm-mono break-all">{removal.networks.join(', ')}</span></div>{/if}
         {#if !removal.services.length && !removal.networks.length}<div>{m.stacks_del_cluster_none()}</div>{/if}
       </div>
