@@ -112,7 +112,7 @@ A token acts with its owner's **current** access. When you create it you can res
 
 ## Identity providers
 
-Group mappings on an OIDC, SAML, LDAP or OAuth2 provider map a group to a role on a scope. At every sign-in Dockmesh replaces the user's identity provider assignments with one per matching group; with no match, the provider's **Default role** applies on everything. Assignments you add by hand stay. Saving a provider needs that you could grant its default role and every mapping yourself.
+Group mappings on an OIDC, SAML, LDAP or OAuth2 provider map a group to a role on a scope. At every sign-in Dockmesh replaces the user's identity provider assignments with one per matching group; with no match, the provider's **Default role** applies on everything. Assignments you add by hand stay. Saving a provider needs that you could grant its default role and every mapping yourself. You must also be able to manage the accounts the provider can sign in to; see [Single sign-on](../features/sso.md#roles-from-groups).
 
 On the user's **Overview** tab, **Stop updating from groups** keeps sign-ins from changing the account's access; **Update from groups at sign-in** turns it back on.
 

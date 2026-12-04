@@ -229,6 +229,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"this host's agent is still installing an earlier upgrade; try again once it has reconnected", "agent_upgrade_in_progress"},
 	{"this invite grants no access any more", "this_invite_grants_no_access_any_more"},
 	{"this operation cannot be cancelled now: it has ended, or its current step must not be interrupted", "operation_not_cancellable"},
+	{"this provider can sign in to accounts with more access than you can grant", "sso_provider_above_own"},
 	{"ticket generation failed", "ticket_generation_failed"},
 	{"token not found", "token_not_found"},
 	{"token reuse detected", "token_reuse_detected"},

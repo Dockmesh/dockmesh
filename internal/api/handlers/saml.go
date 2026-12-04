@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/auth"
 	"github.com/dockmesh/dockmesh/internal/clientip"
+	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/saml"
 	"github.com/go-chi/chi/v5"
 )
@@ -216,7 +218,10 @@ func (h *Handlers) CreateSAMLProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, saml.GroupRules(in.GroupMappings)) {
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "saml", slug: in.Slug,
+		defaultRole: cmp.Or(in.DefaultRole, rbac.RoleViewer), rules: saml.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, err := h.SAML.CreateProvider(r.Context(), in)
@@ -244,7 +249,23 @@ func (h *Handlers) UpdateSAMLProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, saml.GroupRules(in.GroupMappings)) {
+	cur, err := h.SAML.GetProvider(r.Context(), id)
+	if errors.Is(err, saml.ErrProviderNotFound) {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Sign-ins keep using the stored mappings when the request has none.
+	if in.GroupMappings == nil {
+		in.GroupMappings = cur.GroupMappings
+	}
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "saml", slug: cur.Slug,
+		defaultRole: in.DefaultRole, rules: saml.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, unlinked, err := h.SAML.UpdateProvider(r.Context(), id, in)

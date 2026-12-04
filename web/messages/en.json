@@ -684,6 +684,7 @@
   "apierr_templates_not_configured": "templates not configured",
   "apierr_the_running_build_has_no_release_notes": "the running build has no release notes",
   "apierr_this_invite_grants_no_access_any_more": "this invite grants no access any more",
+  "apierr_sso_provider_above_own": "This provider can sign in to accounts with more access than you can grant",
   "apierr_ticket_generation_failed": "ticket generation failed",
   "apierr_token_cannot_widen_restriction": "a token can only create tokens restricted at least as far as itself",
   "apierr_token_not_found": "token not found",

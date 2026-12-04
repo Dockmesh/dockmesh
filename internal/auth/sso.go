@@ -29,6 +29,15 @@ const (
 	RoleSourceSSO    = "sso"
 )
 
+// emailLinkable matches the accounts an SSO sign-in may be linked to by
+// email. Only plain local ones: one already bound to an IdP would be taken
+// from it, and an account with 2FA or a role that manages users or settings
+// would be entered without its own factors.
+const emailLinkable = `totp_verified = 0
+	AND NOT EXISTS (SELECT 1 FROM role_assignments a JOIN role_levels l ON l.role_name = a.role_name WHERE a.user_id = users.id AND l.area IN ('users', 'settings') AND l.level = 'manage')
+	AND oidc_provider IS NULL AND saml_provider IS NULL
+	AND oauth2_provider IS NULL AND ldap_provider IS NULL`
+
 // ssoQueries holds, per SSO kind, the statements that read and write the
 // identity link on users and the provider's email-linking opt-in. They are
 // literals so no table or column name is ever built at runtime.
@@ -160,20 +169,12 @@ func (s *Service) ProvisionSSOUser(ctx context.Context, id SSOIdentity) (*User, 
 		return nil, err
 	}
 	if userID == "" && id.Email != "" {
-		// Only plain local accounts can be linked: one already bound to an
-		// IdP would be taken from it, and an account with 2FA or a role
-		// that manages users or settings would be entered without its own
-		// factors.
 		emailUser, err := s.lookupUserID(ctx, `SELECT id FROM users WHERE email = ? COLLATE NOCASE LIMIT 1`, id.Email)
 		if err != nil {
 			return nil, err
 		}
 		if emailUser != "" {
-			linkable, err := s.lookupUserID(ctx, `
-				SELECT id FROM users WHERE id = ? AND totp_verified = 0
-				   AND NOT EXISTS (SELECT 1 FROM role_assignments a JOIN role_levels l ON l.role_name = a.role_name WHERE a.user_id = users.id AND l.area IN ('users', 'settings') AND l.level = 'manage')
-				   AND oidc_provider IS NULL AND saml_provider IS NULL
-				   AND oauth2_provider IS NULL AND ldap_provider IS NULL`, emailUser)
+			linkable, err := s.lookupUserID(ctx, `SELECT id FROM users WHERE id = ? AND `+emailLinkable, emailUser)
 			if err != nil {
 				return nil, err
 			}

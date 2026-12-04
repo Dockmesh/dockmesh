@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/ldapauth"
+	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -124,7 +126,10 @@ func (h *Handlers) CreateLDAPProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, ldapauth.GroupRules(in.GroupMappings)) {
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "ldap", slug: in.Slug,
+		defaultRole: cmp.Or(in.DefaultRole, rbac.RoleViewer), rules: ldapauth.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, err := h.LDAP.CreateProvider(r.Context(), in)
@@ -152,7 +157,23 @@ func (h *Handlers) UpdateLDAPProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, ldapauth.GroupRules(in.GroupMappings)) {
+	cur, err := h.LDAP.GetProvider(r.Context(), id)
+	if errors.Is(err, ldapauth.ErrProviderNotFound) {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Sign-ins keep using the stored mappings when the request has none.
+	if in.GroupMappings == nil {
+		in.GroupMappings = cur.GroupMappings
+	}
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "ldap", slug: cur.Slug,
+		defaultRole: cmp.Or(in.DefaultRole, rbac.RoleViewer), rules: ldapauth.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, unlinked, err := h.LDAP.UpdateProvider(r.Context(), id, in)
