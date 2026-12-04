@@ -4748,7 +4748,7 @@
   "stacks_swp_networks": "Angelegte Netzwerke ({count})",
   "stacks_swp_external": "Externe Netzwerke, die der Cluster haben muss: {names}",
   "stacks_swp_modified": "Außerhalb von Dockmesh geändert: {files}. Die Vorschau nutzt die Dateien im jetzigen Stand.",
-  "stacks_swp_env_note": "Die Specs enthalten die Umgebungswerte des Stacks.",
+  "stacks_swp_env_note": "Umgebungswerte sind ausgeblendet.",
   "stacks_swd_deploy": "Auf {cluster} deployen",
   "stacks_swd_applied": "Deployt",
   "stacks_swd_partial": "Deploy abgebrochen: ein Schreibvorgang ist fehlgeschlagen; die davor bleiben angewendet",
@@ -6887,5 +6887,10 @@
   "stacks_d_cluster_no_services": "Auf dem Cluster laufen keine Services dieses Stacks. Deployen, um sie anzulegen.",
   "stacks_d_cluster_no_delete": "Dieser Stack läuft auf einem Swarm-Cluster. Dockmesh kann Stacks auf einem Cluster noch nicht löschen.",
   "stacks_d_swarm_names_title": "Dieser Stack verwendet Labels oder Netzwerke von Swarm-Stacks",
-  "stacks_d_swarm_names_hint": "Auf einem Swarm-Node kann das einen Swarm-Stack behindern. Deploys funktionieren weiterhin."
+  "stacks_d_swarm_names_hint": "Auf einem Swarm-Node kann das einen Swarm-Stack behindern. Deploys funktionieren weiterhin.",
+  "apierr_swarm_env_file_outside": "Die env_file liegt außerhalb des Stack-Ordners. Einen relativen Pfad innerhalb des Ordners verwenden.",
+  "apierr_swarm_env_file_missing": "Die env_file fehlt im Stack-Ordner. Datei anlegen oder required: false setzen.",
+  "apierr_swarm_env_file_format": "Dieses env_file-Format wird nicht unterstützt. format: entfernen.",
+  "apierr_swarm_env_file_unreadable": "Die env_file kann nicht gelesen werden. Sie muss eine normale Datei mit höchstens 4 MiB sein, die Dockmesh lesen darf.",
+  "apierr_swarm_env_file_invalid": "Eine env_file enthält eine ungültige Zeile. Jede Zeile muss KEY=WERT sein."
 }

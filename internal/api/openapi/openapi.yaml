@@ -8358,9 +8358,12 @@ paths:
         `logging`, …) and no reachable manager's agent takes them, the
         preview refuses with key `manager agent`, naming the agents to update.
 
-        The specs contain the stack's env values in plaintext, so the caller
-        needs `stacks.deploy` on the stack on that cluster and the right to
-        read the stack's env where it is deployed now.
+        Files named by `env_file` are read from the stack folder. An entry that
+        can't be applied is refused with a `swarm_env_file_*` code. Environment
+        values are masked (`KEY=***`), but a variable interpolated elsewhere in
+        the compose file shows there, so the caller needs `stacks.deploy` on the
+        stack on that cluster and the right to read the stack's env where it is
+        deployed now.
       parameters:
         - $ref: "#/components/parameters/StackNamePath"
         - name: cluster
@@ -13633,7 +13636,7 @@ components:
           items: {$ref: "#/components/schemas/SwarmPreviewFinding"}
         services:
           type: array
-          description: Docker Engine `ServiceSpec` objects, one per service; empty when the file could not be converted.
+          description: Docker Engine `ServiceSpec` objects with masked environment values, one per service; empty when the file could not be converted.
           items: {type: object, additionalProperties: true}
         networks:
           type: array
@@ -13817,6 +13820,9 @@ components:
         hint:
           type: string
           description: The key that does this on a Swarm, when there is one.
+        code:
+          type: string
+          description: Stable code of a finding about an `env_file`, e.g. `swarm_env_file_missing`.
     StackCleanupPlan:
       type: object
       description: |

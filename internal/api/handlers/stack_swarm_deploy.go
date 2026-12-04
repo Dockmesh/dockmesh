@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -73,29 +72,23 @@ func (h *Handlers) buildSwarm(ctx context.Context, name string, snap *stacks.Sna
 	if env != "" && snap.OverrideFile == nil {
 		return nil, fmt.Errorf("%w: compose.%s.yaml", compose.ErrEnvironmentNotFound, env)
 	}
-	envContent, err := h.mergeGlobalEnv(ctx, snap.Detail.Env)
-	if err != nil {
-		return nil, err
-	}
-	staged, cleanup, err := compose.NewStagingDir("", "dockmesh-swarm-"+name+"-")
+	staged, envContent, cleanup, err := h.stageSwarm(ctx, snap, env)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
-	root, err := os.OpenRoot(staged)
+	refusals, err := stageEnvFiles(ctx, staged, snap, envContent, env)
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
-	if err := root.WriteFile("compose.yaml", []byte(snap.Detail.Compose), 0o600); err != nil {
-		return nil, err
-	}
-	if env != "" {
-		if err := root.WriteFile("compose."+env+".yaml", snap.OverrideFile, 0o600); err != nil {
-			return nil, err
-		}
+	if len(refusals) > 0 {
+		return &swarmBuild{env: env, plan: &swarmconvert.Plan{Refusals: refusals}}, nil
 	}
 	project, _, err := compose.MergeEnvironment(ctx, staged, name, envContent, env, false)
+	var envErr *compose.EnvFileError
+	if errors.As(err, &envErr) {
+		return &swarmBuild{env: env, plan: &swarmconvert.Plan{Refusals: []swarmconvert.Finding{envFileInvalid}}}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +373,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	if h.refuseMigrating(w, r, name) {
 		return
 	}
-	snap, ok := h.checkStack(w, r, name)
+	snap, ok := h.checkSwarmStack(w, r, name)
 	if !ok {
 		return
 	}
@@ -469,6 +462,9 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			h.clearGitPending(wctx, name)
+			if err := h.Stacks.RecordSnapshotEnvFiles(snap); err != nil {
+				slog.Warn("record deployed env files", "stack", name, "err", err)
+			}
 			confirmed = true
 		}
 		manager = m

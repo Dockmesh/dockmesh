@@ -118,7 +118,7 @@ func envNames(env string) map[string]bool {
 // not empty) and checks that the files convert back to exactly those
 // specs and leave every other service as it is. Nothing is written.
 func (h *Handlers) buildKeepLive(ctx context.Context, clusterID, name string, services []string) (*keepLiveBuild, error) {
-	snap, err := h.Stacks.Snapshot(name)
+	snap, err := h.swarmSnapshot(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func (h *Handlers) buildKeepLive(ctx context.Context, clusterID, name string, se
 		Stack: name, ClusterID: clusterID, Services: []string{}, Compose: kept.Compose, CurrentCompose: snap.Detail.Compose,
 		EnvKeys: nonNil(kept.EnvKeys), NotCarried: nonNil(kept.Findings),
 	}
-	next := &stacks.Snapshot{Name: name, Detail: &stacks.Detail{Name: name, Compose: kept.Compose, Env: env}}
+	next := &stacks.Snapshot{Name: name, Detail: &stacks.Detail{Name: name, Compose: kept.Compose, Env: env}, EnvFiles: snap.EnvFiles}
 	b, err := h.buildSwarm(ctx, name, next, "")
 	if err != nil {
 		return nil, keepLiveConflict("swarm_keep_live_refused", err.Error())

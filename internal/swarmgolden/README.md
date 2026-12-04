@@ -16,6 +16,7 @@ testdata/
   cases/<name>/
     compose.yaml             the input, deployed as stack gt-<name>
     golden.env               optional; variables for interpolation (the CLI got them as its environment)
+    <name>.env               optional; files for env_file entries
     case.yaml                optional; pending and accepted differences, see below
     external-networks        optional; one network name per line (`gt-…`), created as swarm
                              overlay networks before the deploy and removed after it, for

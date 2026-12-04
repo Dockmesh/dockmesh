@@ -82,7 +82,7 @@ func (h *Handlers) scaleOnCluster(w http.ResponseWriter, r *http.Request) bool {
 	if h.refuseMigrating(w, r, name) {
 		return true
 	}
-	snap, ok := h.checkStack(w, r, name)
+	snap, ok := h.checkSwarmStack(w, r, name)
 	if !ok {
 		return true
 	}

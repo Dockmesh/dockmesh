@@ -1,0 +1,17 @@
+services:
+  short:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    env_file: app.env
+  list:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    env_file:
+      - app.env
+      - more.env
+  precedence:
+    image: alpine:3.24
+    command: ["sleep", "3600"]
+    env_file: app.env
+    environment:
+      SHARED: compose

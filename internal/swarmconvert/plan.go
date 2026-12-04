@@ -26,6 +26,8 @@ type Finding struct {
 	Message string `json:"message"`
 	// Hint names the key that does this on a Swarm, when there is one.
 	Hint string `json:"hint,omitempty"`
+	// Code is set when the message has a translation.
+	Code string `json:"code,omitempty"`
 }
 
 func (f Finding) String() string {

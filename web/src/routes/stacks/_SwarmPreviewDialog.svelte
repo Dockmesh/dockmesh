@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, ApiError, type Cluster, type SwarmDeployResult, type SwarmPreview, type SwarmPreviewFinding } from '$lib/api';
+  import { apiErrorText } from '$lib/apiErrors';
   import { Button, Modal } from '$lib/components/ui';
   import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-svelte';
   import { m } from '$lib/paraglide/messages.js';
@@ -93,7 +94,7 @@
           <td class="py-1 pr-3 dm-mono">{f.service ?? '—'}</td>
           <td class="py-1 pr-3 dm-mono break-all {tone === 'danger' ? 'text-[var(--color-danger-400)]' : 'text-[var(--color-warning-400)]'}">{f.key}</td>
           <td class="py-1">
-            {f.message}
+            {f.code ? apiErrorText(f.code, 422, f.message) : f.message}
             {#if f.hint}<span class="block text-[var(--fg-muted)]">{m.stacks_swp_use({ hint: f.hint })}</span>{/if}
           </td>
         </tr>

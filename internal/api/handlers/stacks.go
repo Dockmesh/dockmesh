@@ -1419,16 +1419,22 @@ func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name strin
 		writeStackError(w, err)
 		return nil, false
 	}
+	return snap, h.checkChanged(w, r, snap)
+}
+
+// checkChanged answers 409 when snap has outside changes the request
+// doesn't confirm.
+func (h *Handlers) checkChanged(w http.ResponseWriter, r *http.Request, snap *stacks.Snapshot) bool {
 	if len(snap.Changed) > 0 && r.URL.Query().Get("confirm_external") != "1" {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": stacks.ErrModifiedOutside.Error(),
 			"code":  "modified_outside",
-			"stack": name,
+			"stack": snap.Name,
 			"files": snap.Changed,
 		})
-		return nil, false
+		return false
 	}
-	return snap, true
+	return true
 }
 
 // confirmation is the outside changes of snap the request confirmed, nil
