@@ -1494,6 +1494,8 @@
   "authn_saml_enc_cert_hint": "Nur für einen IdP, der an ein eigenes Schlüsselpaar verschlüsseln muss: Zertifikat und privaten Schlüssel einfügen. Leer nutzt das von Dockmesh erzeugte Paar.",
   "authn_saml_gml_hint": "Werte des Gruppen-Attributs; bei mehreren Treffern gilt der zuletzt aufgeführte.",
   "authn_saml_gml_title": "Zuordnung SAML-Attribut → Rolle",
+  "authn_saml_groups_delimited": "Der Identitätsanbieter sendet alle Gruppen in einem Wert",
+  "authn_saml_groups_delimited_hint": "Trennt den Wert an \";\", \",\" oder Zeilenumbrüchen. Sonst ausgeschaltet lassen: Wer eine Gruppe benennen kann, könnte sich damit als Mitglied einer anderen ausgeben.",
   "authn_saml_http_warn": "Dieser Server ist über unverschlüsseltes HTTP erreichbar. Ein Identitätsanbieter auf einer anderen Domain kann Benutzer nur über HTTPS anmelden; die öffentliche URL auf https:// setzen.",
   "authn_saml_idp_metadata": "Metadaten des Identitätsanbieters",
   "authn_saml_idp_url": "IdP-Metadaten-URL",

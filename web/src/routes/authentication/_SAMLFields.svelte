@@ -209,6 +209,13 @@
     <input class="dm-input acc-input-mono" bind:value={config.groups_attribute} placeholder="groups" />
   </Field>
 </div>
+<label class="saml-check">
+  <input type="checkbox" bind:checked={config.groups_delimited} />
+  <span>
+    {m.authn_saml_groups_delimited()}
+    <span class="saml-check-hint">{m.authn_saml_groups_delimited_hint()}</span>
+  </span>
+</label>
 
 <GroupMappingList
   bind:mappings={config.group_mappings}
@@ -262,6 +269,18 @@
     border-color: var(--border);
     color: var(--fg);
     font-weight: 500;
+  }
+  .saml-check {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .saml-check-hint {
+    display: block;
+    font-size: 11px;
+    color: var(--fg-subtle);
   }
   .saml-grid-2 {
     display: grid;
