@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: 'Creating a Swarm cluster, reading its nodes, services, tasks, networks and service logs, and deploying, adopting, scaling, rolling back or resuming services, or checking a stack on it for image updates go through a manager''s agent, which has to run this version; an older agent is refused as too old (503, or 409 swarm_agent_too_old when the file uses container options it does not know); with such an agent, changes made outside Dockmesh show as unknown'
+body: 'Update the agents on your Swarm managers to this version. Until then, creating a cluster, reading it, deploying stacks to it and actions on its services can be refused, and changes made outside Dockmesh can show as unknown on the stack''s page'
 time: 2026-11-20T14:25:56.230800985Z
 custom:
     Audience: admins
