@@ -1,0 +1,3 @@
+kind: Added
+body: 'A stack on a Swarm cluster can be deleted: its services and networks are removed from the cluster, then its files; volumes stay'
+time: 2026-12-04T18:18:31.648834323Z

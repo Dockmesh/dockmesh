@@ -869,6 +869,19 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	targetRelease, err := h.StackLocks.TryLock(stacklock.TargetKey(name), stacklock.OpDelete)
+	if err != nil {
+		writeStackBusy(w, err)
+		return
+	}
+	defer targetRelease()
+	if clusterID, ok := h.stackCluster(w, r, name); !ok {
+		return
+	} else if clusterID != "" {
+		h.deleteFromCluster(w, r, name, clusterID)
+		return
+	}
+
 	// Optional cleanup flags. Containers are stopped iff ?stop=true;
 	// networks / volumes / images are removed per their own flag and
 	// fall through the compose.Cleanup safety filters (external volumes
@@ -1011,6 +1024,12 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 // cleanup flags. Read-only; does not mutate.
 func (h *Handlers) CleanupPreview(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
+	if clusterID, ok := h.stackCluster(w, r, name); !ok {
+		return
+	} else if clusterID != "" {
+		h.previewClusterDelete(w, r, name, clusterID)
+		return
+	}
 	deployHostID, ok := h.deploymentHost(w, r, name)
 	if !ok {
 		return

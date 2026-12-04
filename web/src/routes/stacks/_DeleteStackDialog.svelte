@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, ApiError, type StackCleanupPlan } from '$lib/api';
+  import { api, ApiError, type ClusterStackRemoval, type StackCleanupPlan } from '$lib/api';
   import { Button, Modal } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
   import { stackOps } from '$lib/stores/stackOps.svelte';
@@ -11,12 +11,15 @@
     name,
     host,
     containers,
+    cluster = '',
     ondeleted
   }: {
     open?: boolean;
     name: string;
     host: string;
     containers: number;
+    /** Name of the Swarm cluster the stack is deployed to, if any. */
+    cluster?: string;
     ondeleted?: () => void;
   } = $props();
 
@@ -30,6 +33,7 @@
   let images = $state(false);
   let typed = $state('');
   let plan = $state<StackCleanupPlan | null>(null);
+  let removal = $state<ClusterStackRemoval | null>(null);
   let planError = $state<string | null>(null);
   let planLoading = $state(false);
 
@@ -51,9 +55,14 @@
     images = false;
     typed = '';
     plan = null;
+    removal = null;
     planError = null;
     planLoading = true;
     try {
+      if (cluster) {
+        removal = await api.stacks.clusterDeletePreview(name);
+        return;
+      }
       const p = await api.stacks.cleanupPreview(name);
       // Empty lists come back as null.
       plan = { ...p, networks: p.networks ?? [], volumes: p.volumes ?? [], images: p.images ?? [], skipped_in_use: p.skipped_in_use ?? [] };
@@ -68,6 +77,14 @@
     if (busy || typed.trim() !== name) return;
     busy = true;
     try {
+      if (cluster) {
+        const res = await stackOps.run(host, name, () => api.stacks.delete(name));
+        if (res?.cluster_removed && !removal?.cluster_removed) toast.warning(m.stacks_del_deleted(), m.stacks_del_cluster_removed({ cluster }));
+        else toast.success(m.stacks_del_deleted(), name);
+        open = false;
+        ondeleted?.();
+        return;
+      }
       const res = await stackOps.run(host, name, () => api.stacks.delete(name, { stop, networks, volumes, images }));
       if (res?.pending_host_id) {
         const h = res.pending_host_name || res.pending_host_id;
@@ -95,6 +112,26 @@
 
 <Modal bind:open title={m.stacks_del_title({ name })} maxWidth="max-w-lg">
   <div class="space-y-3 text-sm">
+    {#if cluster}
+    {#if planError}
+      <p class="text-[var(--color-danger-400)]">{planError}</p>
+    {:else if !removal}
+      <p class="text-[var(--fg-muted)]">{m.common_loading()}</p>
+    {:else if removal.cluster_removed}
+      <p>{m.stacks_del_cluster_removed({ cluster })}</p>
+    {:else}
+      <p>{m.stacks_del_cluster_intro({ cluster })}</p>
+      <div class="p-2.5 rounded-md border border-[var(--border)] bg-[var(--surface)] text-xs space-y-1" data-testid="cluster-removal">
+        {#if removal.services.length}<div>{m.stacks_d_n_services({ count: removal.services.length })}: <span class="dm-mono break-all">{removal.services.join(', ')}</span></div>{/if}
+        {#if removal.networks.length}<div>{m.stacks_n_networks({ count: removal.networks.length })}: <span class="dm-mono break-all">{removal.networks.join(', ')}</span></div>{/if}
+        {#if !removal.services.length && !removal.networks.length}<div>{m.stacks_del_cluster_none()}</div>{/if}
+      </div>
+      {#if removal.kept.length}
+        <p class="text-xs text-[var(--color-warning-400)]">{m.stacks_del_cluster_kept()} <span class="dm-mono break-all">{removal.kept.join(', ')}</span></p>
+      {/if}
+      <p class="text-xs text-[var(--fg-muted)]">{m.stacks_del_cluster_volumes()}</p>
+    {/if}
+    {:else}
     <p>{m.stacks_del_intro_before()} <span class="dm-mono">compose.yaml</span>{m.stacks_del_intro_after()}</p>
 
     {#if planError}
@@ -180,6 +217,7 @@
         </span>
       </span>
     </label>
+    {/if}
     <div class="dm-field">
       <label for="del-typed">{m.stacks_del_type_before()} <b class="dm-mono">{name}</b> {m.stacks_del_type_after()}</label>
       <input id="del-typed" class="dm-input" bind:value={typed} autocomplete="off" spellcheck="false" />
@@ -187,7 +225,7 @@
   </div>
   {#snippet footer()}
     <Button variant="secondary" onclick={() => (open = false)} disabled={busy}>{m.common_cancel()}</Button>
-    <Button variant="danger" onclick={confirmDelete} loading={busy} disabled={busy || typed.trim() !== name}>
+    <Button variant="danger" onclick={confirmDelete} loading={busy} disabled={busy || typed.trim() !== name || (!!cluster && !removal)}>
       <Trash2 class="w-4 h-4" />
       {m.common_delete()}
     </Button>

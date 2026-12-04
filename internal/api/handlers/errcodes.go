@@ -50,6 +50,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"confirming the trust root failed", "cluster_trust_root_confirm_failed"},
 	{"fingerprint required", "fingerprint_required"},
 	{"cannot read the cluster's Swarm state", "cluster_swarm_unreadable"},
+	{"the stack's cluster can't be read now; delete the stack once it can", "cluster_stack_unreadable"},
 	{"service not found", "swarm_service_not_found"},
 	{"invalid service id", "invalid_service_id"},
 	{"since must be a duration like 15m (at most 90 days), an RFC 3339 time or unix seconds", "service_logs_since_invalid"},
