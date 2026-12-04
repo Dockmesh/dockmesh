@@ -2,12 +2,8 @@ package handlers
 
 import (
 	"context"
-	"errors"
-	"io/fs"
-	"log/slog"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
@@ -30,18 +26,17 @@ func (h *Handlers) swarmSnapshot(ctx context.Context, name string) (*stacks.Snap
 	}
 	staged, envContent, cleanup, err := h.stageSwarm(ctx, snap, snap.ActiveOverride)
 	if err != nil {
-		slog.Info("swarm: stage stack for env files", "stack", name, "err", err)
-		return snap, nil
+		return snap, nil //nolint:nilerr // buildSwarm does the same and reports it
 	}
 	defer cleanup()
-	refs, err := compose.EnvFileRefs(ctx, staged, name, envContent, snap.ActiveOverride)
+	_, refs, err := compose.LoadForSwarm(ctx, staged, name, envContent, snap.ActiveOverride)
 	if err != nil {
-		slog.Info("swarm: read env_file entries", "stack", name, "err", err)
-		return snap, nil
+		return snap, nil //nolint:nilerr // buildSwarm loads the same files and reports it
 	}
+	own := ownFiles(snap, envContent, snap.ActiveOverride)
 	var paths []string
 	for _, ref := range refs {
-		if !ref.Outside && !stagedFile(staged, ref.Path) {
+		if _, ok := own[ref.Path]; !ok && !ref.Outside {
 			paths = append(paths, ref.Path)
 		}
 	}
@@ -66,25 +61,18 @@ func (h *Handlers) checkSwarmStack(w http.ResponseWriter, r *http.Request, name 
 	return snap, h.checkChanged(w, r, snap)
 }
 
-// stageSwarm writes the compose files of snap and, as .env, the
-// environment its variables resolve with to a staging directory. The
-// environment is returned as well.
-func (h *Handlers) stageSwarm(ctx context.Context, snap *stacks.Snapshot, env string) (string, string, func(), error) {
-	envContent, err := h.mergeGlobalEnv(ctx, snap.Detail.Env)
+// stageSwarm writes the compose files of snap to a staging directory and
+// returns the environment its variables resolve with.
+func (h *Handlers) stageSwarm(ctx context.Context, snap *stacks.Snapshot, env string) (staged, envContent string, cleanup func(), err error) {
+	envContent, err = h.mergeGlobalEnv(ctx, snap.Detail.Env)
 	if err != nil {
 		return "", "", nil, err
 	}
-	staged, cleanup, err := compose.NewStagingDir("", "dockmesh-swarm-"+snap.Name+"-")
+	staged, cleanup, err = compose.NewStagingDir("", "dockmesh-swarm-"+snap.Name+"-")
 	if err != nil {
 		return "", "", nil, err
 	}
-	files := map[string][]byte{"compose.yaml": []byte(snap.Detail.Compose)}
-	if env != "" && snap.OverrideFile != nil {
-		files["compose."+env+".yaml"] = snap.OverrideFile
-	}
-	if envContent != "" {
-		files[".env"] = []byte(envContent)
-	}
+	files := ownFiles(snap, "", env)
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(staged, name), content, 0o600); err != nil {
 			cleanup()
@@ -94,67 +82,48 @@ func (h *Handlers) stageSwarm(ctx context.Context, snap *stacks.Snapshot, env st
 	return staged, envContent, cleanup, nil
 }
 
-func stagedFile(staged, name string) bool {
-	_, err := os.Lstat(filepath.Join(staged, filepath.FromSlash(name)))
-	return err == nil
+// ownFiles are the files of a stack an env_file entry takes from the
+// snapshot instead of the disk.
+func ownFiles(snap *stacks.Snapshot, envContent, env string) map[string][]byte {
+	out := map[string][]byte{"compose.yaml": []byte(snap.Detail.Compose)}
+	if env != "" && snap.OverrideFile != nil {
+		out["compose."+env+".yaml"] = snap.OverrideFile
+	}
+	if envContent != "" {
+		out[".env"] = []byte(envContent)
+	}
+	return out
 }
 
-// stageEnvFiles writes the env files of snap that the staged compose files
-// name next to them. Every entry that can't be applied is refused; a
-// missing optional file is skipped.
-func stageEnvFiles(ctx context.Context, staged string, snap *stacks.Snapshot, envContent, env string) ([]swarmconvert.Finding, error) {
-	refs, err := compose.EnvFileRefs(ctx, staged, snap.Name, envContent, env)
-	if err != nil {
-		return nil, err
-	}
-	root, err := os.OpenRoot(staged)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	var out []swarmconvert.Finding
+// swarmEnvFiles returns the contents of the env files refs name. Every
+// entry that can't be applied is refused; a missing optional file is
+// skipped.
+func swarmEnvFiles(snap *stacks.Snapshot, refs []compose.EnvFileRef, envContent, env string) (map[string][]byte, []swarmconvert.Finding) {
+	own := ownFiles(snap, envContent, env)
+	out := map[string][]byte{}
+	var refusals []swarmconvert.Finding
 	for _, ref := range refs {
 		refuse := func(code, msg string) {
-			out = append(out, swarmconvert.Finding{Service: ref.Service, Key: "env_file " + ref.Path, Code: code, Message: msg})
+			refusals = append(refusals, swarmconvert.Finding{Service: ref.Service, Key: "env_file " + ref.Path, Code: code, Message: msg})
 		}
-		if ref.Outside {
-			refuse("swarm_env_file_outside", "The env_file is outside the stack folder. Use a relative path inside it.")
-			continue
-		}
+		content, isOwn := own[ref.Path]
 		file, read := snap.EnvFiles[ref.Path]
-		present := stagedFile(staged, ref.Path)
 		switch {
-		case !present && file.Missing:
+		case ref.Outside:
+			refuse("swarm_env_file_outside", "The env_file is outside the stack folder. Use a relative path inside it.")
+		case !isOwn && file.Missing:
 			if ref.Required {
 				refuse("swarm_env_file_missing", "The env_file doesn't exist in the stack folder. Create it or set required: false.")
 			}
-			continue
 		case ref.Format != "" && ref.Format != ".env":
 			refuse("swarm_env_file_format", "This env_file format is not supported. Remove format:.")
-			continue
-		case present:
-			continue
+		case isOwn:
+			out[ref.Path] = content
 		case !read || file.Err != nil:
 			refuse("swarm_env_file_unreadable", "The env_file can't be read. It must be a regular file of at most 4 MiB that Dockmesh may read.")
-			continue
-		}
-		if err := root.MkdirAll(path.Dir(ref.Path), 0o700); err != nil {
-			return nil, err
-		}
-		f, err := root.OpenFile(ref.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if errors.Is(err, fs.ErrExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		_, err = f.Write(file.Content)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			return nil, err
+		default:
+			out[ref.Path] = file.Content
 		}
 	}
-	return out, nil
+	return out, refusals
 }

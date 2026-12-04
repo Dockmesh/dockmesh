@@ -54,7 +54,11 @@ func TestSwarmDeployEnvFiles(t *testing.T) {
 	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "hunter2") || !strings.Contains(rr.Body.String(), "SECRET=***") {
 		t.Fatalf("preview %d: %s", rr.Code, rr.Body)
 	}
-	code, _, body := e.deploy("root", "web", e.planHash(t, "web"))
+	if code, _, body := e.deploy("root", "web", e.planHash(t, "web")); code != http.StatusConflict || !strings.Contains(body, "app.env") {
+		t.Fatalf("deploy with unconfirmed env files %d: %s", code, body)
+	}
+	rr = e.do(http.MethodPost, "/api/v1/stacks/web/swarm-deploy?cluster=c1&confirm_external=1", e.login("root").AccessToken, swarmDeployRequest{PlanHash: e.planHash(t, "web")})
+	code, body := rr.Code, rr.Body.String()
 	if code != http.StatusOK || strings.Contains(body, "hunter2") {
 		t.Fatalf("deploy %d: %s", code, body)
 	}
@@ -116,8 +120,9 @@ func TestSwarmDeployRefusesEnvFiles(t *testing.T) {
 			if p.Deployable || len(p.Refusals) != 1 || p.Refusals[0].Code != tt.code {
 				t.Fatalf("preview %d: %s", rr.Code, rr.Body)
 			}
-			if code, _, body := e.deploy("root", tt.name, "x"); code != http.StatusUnprocessableEntity || !strings.Contains(body, tt.code) || strings.Contains(body, "hunter2") {
-				t.Fatalf("deploy %d: %s", code, body)
+			rr = e.do(http.MethodPost, "/api/v1/stacks/"+tt.name+"/swarm-deploy?cluster=c1&confirm_external=1", e.login("root").AccessToken, swarmDeployRequest{PlanHash: "x"})
+			if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), tt.code) || strings.Contains(rr.Body.String(), "hunter2") {
+				t.Fatalf("deploy %d: %s", rr.Code, rr.Body)
 			}
 		})
 	}
@@ -148,5 +153,24 @@ func TestSwarmEnvFileKeepsSnapshot(t *testing.T) {
 	c := b.req.Services[0].Spec.TaskTemplate.ContainerSpec
 	if c.Image != "nginx:1" || !slices.Contains(c.Env, "A=1") {
 		t.Fatalf("image %s, env %q", c.Image, c.Env)
+	}
+}
+
+// Nothing but env_file reads the env files: not label_file, not include.
+func TestSwarmEnvFileValuesStayInEnv(t *testing.T) {
+	e := newSwarmDeployEnv(t)
+	for name, src := range map[string]string{
+		"label":    "services:\n  web:\n    image: nginx:1\n    env_file: app.env\n    label_file: app.env\n",
+		"labelenv": "services:\n  web:\n    image: nginx:1\n    env_file: .env\n    label_file: .env\n",
+		"include":  "include:\n  - path: compose.yaml\n    env_file: .env\nservices:\n  web:\n    image: nginx:1\n    env_file: .env\n",
+	} {
+		if _, err := e.mgr.Create(name, src, "TOKEN=\"hunter2\n"); err != nil {
+			t.Fatal(err)
+		}
+		writeStackFiles(t, e, name, map[string]string{"app.env": "SECRET=hunter2\n"})
+		rr := e.do(http.MethodGet, "/api/v1/stacks/"+name+"/swarm-preview?cluster=c1", e.login("root").AccessToken, nil)
+		if strings.Contains(rr.Body.String(), "hunter2") || strings.Contains(rr.Body.String(), `"deployable":true`) {
+			t.Errorf("%s: %d %s", name, rr.Code, rr.Body)
+		}
 	}
 }

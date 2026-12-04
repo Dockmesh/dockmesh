@@ -539,11 +539,11 @@ func (m *Manager) ReleaseScaler(ctx context.Context, name string) {
 	}
 }
 
-// RecordFile records the current checksum of a tracked or deployed env
-// file that Dockmesh wrote itself, such as a file restored from a backup.
+// RecordFile records the current checksum of a tracked file that
+// Dockmesh wrote itself, such as a file restored from a backup.
 func (m *Manager) RecordFile(name, file string) error {
 	if !isTracked(file) {
-		return m.recordRestoredEnvFile(name, file)
+		return nil
 	}
 	dir, err := m.safeDir(name)
 	if err != nil {

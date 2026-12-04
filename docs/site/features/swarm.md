@@ -60,7 +60,15 @@ The preview lists every refusal and warning that comes from the compose file, wi
 
 Warnings don't stop a deploy. They name ignored keys (`container_name`, `expose`, plain `depends_on`), how `restart` is translated, and storage that stays on one node: a `local` volume or a bind mount doesn't follow a task to another node. Use shared storage or pin the service with a placement constraint. Set `deploy.replicas` instead of `scale`, which only takes effect when the service has a `deploy` section.
 
-A deploy reads `compose.yaml`, the active override, the stack's environment and the files named by `env_file`. Paths are relative to the stack folder on the Dockmesh server, variables under `environment` win over those in the file, and the files are parsed as `docker compose` does, so quotes are removed and `${VAR}` is replaced. `docker stack deploy` takes such lines as they are. A missing file is refused unless the entry has `required: false`. Also refused are paths outside the stack folder and `format: raw`. When an env file changed outside Dockmesh since the last deploy, the next one asks for confirmation, as for the other stack files. `include` and `extends` of other files don't work and fail the preview.
+A deploy reads `compose.yaml`, the active override, the stack's environment and the files named by `env_file`:
+
+- Paths are relative to the stack folder on the Dockmesh server. Paths outside it are refused, and so is `format: raw`.
+- A missing file is refused unless the entry has `required: false`.
+- Variables under `environment` win over those in a file, and a later file wins over an earlier one.
+- Files are parsed as `docker compose` does: quotes are removed and `${VAR}` is replaced. `docker stack deploy` keeps both as written.
+- The first deploy with an env file asks to confirm it, and so does one after the file changed outside Dockmesh.
+
+The preview names environment variables but hides their values. `include` and `extends` of other files don't work and fail the preview.
 
 ## Changes made outside Dockmesh
 

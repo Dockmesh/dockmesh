@@ -32,6 +32,7 @@ for c in "${cases[@]}"; do
   for f in compose.yaml external-networks; do
     if [ -f "$src/$f" ]; then ssh "$host" "cat > $remote/$c/$f" < "$src/$f"; fi
   done
+  if [ -f "$src/cli.yaml" ]; then ssh "$host" "cat > $remote/$c/compose.yaml" < "$src/cli.yaml"; fi
   for f in "$src"/*.env; do
     if [ -f "$f" ]; then ssh "$host" "cat > $remote/$c/$(basename "$f")" < "$f"; fi
   done

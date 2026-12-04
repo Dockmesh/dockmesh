@@ -77,22 +77,19 @@ func (h *Handlers) buildSwarm(ctx context.Context, name string, snap *stacks.Sna
 		return nil, err
 	}
 	defer cleanup()
-	refusals, err := stageEnvFiles(ctx, staged, snap, envContent, env)
+	unresolved, refs, err := compose.LoadForSwarm(ctx, staged, name, envContent, env)
 	if err != nil {
 		return nil, err
 	}
+	envFiles, refusals := swarmEnvFiles(snap, refs, envContent, env)
 	if len(refusals) > 0 {
 		return &swarmBuild{env: env, plan: &swarmconvert.Plan{Refusals: refusals}}, nil
 	}
-	project, _, err := compose.MergeEnvironment(ctx, staged, name, envContent, env, false)
+	project, err := compose.ResolveForSwarm(ctx, staged, name, envContent, env, envFiles)
 	var envErr *compose.EnvFileError
 	if errors.As(err, &envErr) {
 		return &swarmBuild{env: env, plan: &swarmconvert.Plan{Refusals: []swarmconvert.Finding{envFileInvalid}}}, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	unresolved, _, err := compose.MergeEnvironment(ctx, staged, name, envContent, env, true)
 	if err != nil {
 		return nil, err
 	}
@@ -462,9 +459,6 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			h.clearGitPending(wctx, name)
-			if err := h.Stacks.RecordSnapshotEnvFiles(snap); err != nil {
-				slog.Warn("record deployed env files", "stack", name, "err", err)
-			}
 			confirmed = true
 		}
 		manager = m

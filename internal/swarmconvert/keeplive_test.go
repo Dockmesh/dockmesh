@@ -67,6 +67,19 @@ func TestKeepLiveRoundTrip(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(kept.Compose), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			envFiles, err := filepath.Glob(filepath.Join(c.Dir, "*.env"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range envFiles {
+				b, err := os.ReadFile(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, filepath.Base(f)), b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			project, err := compose.LoadProject(context.Background(), dir, c.Stack(), env.String()+kept.Env)
 			if err != nil {
 				t.Fatalf("load kept file: %v\n%s", err, kept.Compose)

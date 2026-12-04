@@ -5,9 +5,13 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/compose-spec/compose-go/v2/types"
 
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
@@ -31,24 +35,18 @@ type EnvFileRef struct {
 	Outside bool
 }
 
-// EnvFileRefs lists the env_file entries of the services in stackDir's
-// compose.yaml merged with the override, without reading the files.
-func EnvFileRefs(ctx context.Context, stackDir, stackName, envContent, overrideName string) ([]EnvFileRef, error) {
+// LoadForSwarm loads stackDir's compose.yaml merged with the override
+// without resolving paths or reading any env or label file, and lists the
+// env_file entries of its services.
+func LoadForSwarm(ctx context.Context, stackDir, stackName, envContent, overrideName string) (*types.Project, []EnvFileRef, error) {
 	files, err := openStackFiles(stackDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer files.Close()
-	composeFiles := []string{filepath.Join(stackDir, "compose.yaml")}
-	if overrideName != "" {
-		if err := ValidateEnvironmentName(overrideName); err != nil {
-			return nil, err
-		}
-		composeFiles = append(composeFiles, filepath.Join(stackDir, "compose."+overrideName+".yaml"))
-	}
-	proj, err := loadUnchecked(ctx, files, composeFiles, stackName, envContent, false)
+	proj, err := loadUnresolved(ctx, files, composeFiles(stackDir, overrideName), stackName, envContent, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []EnvFileRef
 	for _, name := range slices.Sorted(maps.Keys(proj.Services)) {
@@ -62,7 +60,64 @@ func EnvFileRefs(ctx context.Context, stackDir, stackName, envContent, overrideN
 			out = append(out, ref)
 		}
 	}
-	return out, nil
+	return proj, out, nil
+}
+
+// ResolveForSwarm is LoadForSwarm with paths and the services' environment
+// resolved. env_file entries get their content from envFiles, by path in
+// the stack folder, and are skipped when it has none; label files are not
+// read. The contents are kept apart from stackDir, where include, extends
+// and label_file could reach them.
+func ResolveForSwarm(ctx context.Context, stackDir, stackName, envContent, overrideName string, envFiles map[string][]byte) (*types.Project, error) {
+	files, err := openStackFiles(stackDir)
+	if err != nil {
+		return nil, err
+	}
+	defer files.Close()
+	proj, err := loadUnresolved(ctx, files, composeFiles(stackDir, overrideName), stackName, envContent, true)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "dockmesh-env-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	staged := map[string]string{}
+	for path, content := range envFiles {
+		f := filepath.Join(dir, strconv.Itoa(len(staged)))
+		if err := os.WriteFile(f, content, 0o600); err != nil {
+			return nil, err
+		}
+		staged[filepath.Join(files.dir, filepath.FromSlash(path))] = f
+	}
+	for name, svc := range proj.Services {
+		var entries []types.EnvFile
+		for _, ef := range svc.EnvFiles {
+			if f, ok := staged[ef.Path]; ok {
+				ef.Path = f
+				entries = append(entries, ef)
+			}
+		}
+		svc.EnvFiles = entries
+		for i := range svc.PreStart {
+			svc.PreStart[i].EnvFiles = nil
+		}
+		proj.Services[name] = svc
+	}
+	proj, err = proj.WithServicesEnvironmentResolved(true)
+	if err != nil {
+		return nil, &EnvFileError{err: err}
+	}
+	return proj, nil
+}
+
+func composeFiles(stackDir, overrideName string) []string {
+	out := []string{filepath.Join(stackDir, "compose.yaml")}
+	if overrideName != "" {
+		out = append(out, filepath.Join(stackDir, "compose."+overrideName+".yaml"))
+	}
+	return out
 }
 
 // ReadStackFiles reads paths relative to stackDir with the limits of a

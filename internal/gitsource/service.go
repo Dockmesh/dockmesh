@@ -879,7 +879,7 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 	if err := copyTreeSiblings(repo, src.dir, dstDir); err != nil {
 		return drift, created, err
 	}
-	envFiles, err := s.stacks.DeployedEnvFiles(stackName)
+	envFiles, err := s.stacks.ConfirmedEnvFiles(stackName)
 	if err != nil {
 		return drift, created, err
 	}
@@ -888,8 +888,11 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 			continue
 		}
 		b, err := repo.ReadFile(filepath.Join(src.dir, filepath.FromSlash(f)))
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || safepath.IsRootEscape(err) {
 			continue
+		}
+		if err != nil {
+			return drift, created, err
 		}
 		if err := s.stacks.RecordEnvFile(stackName, f, b); err != nil {
 			return drift, created, err
