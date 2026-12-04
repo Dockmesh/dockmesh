@@ -92,7 +92,7 @@ func TestIdentity(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := &Provider{SubjectAttribute: tt.subjectAttr, EmailAttribute: "email", UsernameAttribute: "NameID"}
-			subject, email, _, _, err := identity(p, assertion(tt.nameID, tt.attrs))
+			subject, email, _, err := identity(p, assertion(tt.nameID, tt.attrs))
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}

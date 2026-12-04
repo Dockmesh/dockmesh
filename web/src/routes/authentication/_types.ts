@@ -59,6 +59,7 @@ export interface SAMLConfig extends ProviderBase {
   username_attribute: string;
   email_attribute: string;
   groups_attribute: string;
+  groups_delimited: boolean;
 }
 
 export interface LDAPConfig extends ProviderBase {
@@ -302,6 +303,7 @@ export function newSAMLConfig(): SAMLConfig {
     username_attribute: 'NameID',
     email_attribute: 'email',
     groups_attribute: 'groups',
+    groups_delimited: false,
     default_role: 'viewer',
     allow_email_link: false,
     group_mappings: [],
