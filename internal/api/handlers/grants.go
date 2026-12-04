@@ -227,8 +227,8 @@ type idpGrants struct {
 }
 
 // requireIdPGrants checks an identity provider's default role and group
-// mappings like assignments, and the accounts it signs in to: whoever configures the provider decides who signs in
-// through it.
+// mappings like assignments, and the accounts it signs in to: whoever
+// configures the provider decides who signs in through it.
 func (h *Handlers) requireIdPGrants(w http.ResponseWriter, r *http.Request, g idpGrants) bool {
 	if g.defaultRole != "" {
 		if err := h.checkGrant(r, g.defaultRole, rbac.Global); err != nil {

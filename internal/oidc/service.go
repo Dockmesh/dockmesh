@@ -559,17 +559,33 @@ func (s *Service) HandleCallback(ctx context.Context, pending *Pending, code, st
 // Helpers
 // -----------------------------------------------------------------------------
 
+// discoveryTimeout bounds the discovery request, during which other OIDC
+// sign-ins wait.
+const discoveryTimeout = 15 * time.Second
+
+var errProviderChanged = errors.New("the provider was changed during the sign-in; sign in again")
+
 func (s *Service) ensureProvider(ctx context.Context, id int64, issuer, clientID string) (*cachedProvider, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c, ok := s.cache[id]; ok && time.Since(c.fetchedAt) < 30*time.Minute {
 		return c, nil
 	}
-	p, err := goidc.NewProvider(ctx, issuer)
+	// Loaded before discovery, which the issuer can hold open: mappings
+	// saved meanwhile belong to other sign-in settings.
+	cfg, err := s.getProvider(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.IssuerURL != issuer || cfg.ClientID != clientID {
+		return nil, errProviderChanged
+	}
+	discoverCtx, cancel := context.WithTimeout(ctx, discoveryTimeout)
+	defer cancel()
+	p, err := goidc.NewProvider(discoverCtx, issuer)
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery: %w", err)
 	}
-	cfg := s.getProviderConfig(ctx, id)
 	s.cache[id] = &cachedProvider{
 		provider:  p,
 		config:    cfg,
@@ -577,14 +593,6 @@ func (s *Service) ensureProvider(ctx context.Context, id int64, issuer, clientID
 		fetchedAt: time.Now(),
 	}
 	return s.cache[id], nil
-}
-
-func (s *Service) getProviderConfig(ctx context.Context, id int64) *Provider {
-	p, err := s.getProvider(ctx, id)
-	if err != nil {
-		return nil
-	}
-	return p
 }
 
 func (s *Service) jitProvision(ctx context.Context, cfg *Provider, subject string, claims map[string]any) (*auth.User, error) {
