@@ -614,7 +614,8 @@ purge_class() {
     case "$n" in
       "$db"|"$db"-*|"$db".*) printf file; return ;;
       secrets.env|secrets.env.tmp-*|secrets.age-key|secrets.age-key.tmp-*|audit-genesis.sha256) printf file; return ;;
-      secrets.age-key.history|secrets.age-key.history.tmp-*|secrets.age-key.old|secrets.age-key.lock) printf file; return ;;
+      secrets.age-key.history|secrets.age-key.history.tmp-*|secrets.age-key.old) printf file; return ;;
+      secrets.age-key.lock) printf file; return ;;
       agents-ca.crt|agents-ca.key|agents-server.crt|agents-server.key|ui-server.crt|ui-server.key) printf file; return ;;
       .agents-*.tmp-*|.ui-server.*.tmp-*) printf file; return ;;
       scan-tmp|grype-db|git-cache|caddy-admin) printf tree; return ;;
