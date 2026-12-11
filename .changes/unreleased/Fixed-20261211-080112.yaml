@@ -1,3 +1,3 @@
 kind: Fixed
-body: A user limited to one stack sees only that stack's containers in the dashboard counts and stack list and as members of a network, no longer the whole host's
+body: A user limited to some stacks sees only those stacks' containers in the dashboard counts, the stack grid, the stacks list and a network's member list, and stacks they can't view are no longer named in a stack's dependencies or in the warning when stopping or deleting it
 time: 2026-12-11T08:01:12.032420845Z

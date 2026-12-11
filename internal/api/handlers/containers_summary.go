@@ -97,9 +97,9 @@ func (h *Handlers) summaryForHost(r *http.Request, target host.Host) (ContainerS
 	if err != nil {
 		return ContainerSummary{}, err
 	}
-	list = h.filterContainersByRoleScope(r, target.ID(), list)
-	out := ContainerSummary{ByStack: map[string]StackRollup{}}
 	hostID := target.ID()
+	list = h.filterContainersByRoleScope(r, hostID, list)
+	out := ContainerSummary{ByStack: map[string]StackRollup{}}
 	for _, c := range list {
 		out.Total++
 		switch c.State {

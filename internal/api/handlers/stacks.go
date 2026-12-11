@@ -112,7 +112,7 @@ func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
 	containerCounts := map[string]int{}
 	if h.Docker != nil {
 		if running, err := h.Docker.Raw().ContainerList(r.Context(), client.ContainerListOptions{All: false}); err == nil {
-			for _, c := range running.Items {
+			for _, c := range h.filterContainersByRoleScope(r, "local", running.Items) {
 				if c.Labels == nil {
 					continue
 				}
@@ -859,12 +859,7 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 	// a dep chain. P.12.7.
 	if h.Dependencies != nil && r.URL.Query().Get("force") != "true" {
 		if deps, err := h.Dependencies.Dependents(r.Context(), name); err == nil && len(deps) > 0 {
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error":        "stack has dependents",
-				"dependents":   deps,
-				"force_needed": true,
-				"message":      "The following stacks depend on this one: " + strings.Join(deps, ", ") + ". Re-send with ?force=true to delete anyway; their depends_on edges will be purged.",
-			})
+			h.dependentsConflict(w, r, "stack has dependents", deps, "Re-send with ?force=true to delete anyway; their depends_on edges will be purged.")
 			return
 		}
 	}
@@ -1671,12 +1666,7 @@ func (h *Handlers) StopStack(w http.ResponseWriter, r *http.Request) {
 	// stack that living dependents need is a foot-gun; 409 unless forced.
 	if h.Dependencies != nil && r.URL.Query().Get("force") != "true" {
 		if deps, err := h.Dependencies.Dependents(r.Context(), name); err == nil && len(deps) > 0 {
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error":        "stack has live dependents",
-				"dependents":   deps,
-				"force_needed": true,
-				"message":      "The following stacks depend on this one: " + strings.Join(deps, ", ") + ". Stopping it will likely break them. Re-send with ?force=true to stop anyway.",
-			})
+			h.dependentsConflict(w, r, "stack has live dependents", deps, "Stopping it will likely break them. Re-send with ?force=true to stop anyway.")
 			return
 		}
 	}

@@ -95,8 +95,9 @@ func (h *Handlers) filterNetworksByScope(r *http.Request, hostID string, in []ne
 //
 // Best-effort: if the container list fails, we return the unenriched
 // network list rather than 500 — the UI can still render everything
-// except the container counts. Only containers the caller may see are
-// listed as members.
+// except the container counts.
+//
+// Only containers the caller may see are listed as members.
 func (h *Handlers) enrichNetworkMembers(r *http.Request, hh host.Host, nets []network.Inspect) []network.Inspect {
 	if len(nets) == 0 {
 		return nets
@@ -178,8 +179,12 @@ func (h *Handlers) InspectNetwork(w http.ResponseWriter, r *http.Request) {
 		h.denyPerm(w, r, rbac.PermNetworksView, "out of scope: your role does not include this network")
 		return
 	}
-	if len(net.Containers) > 0 && !h.callerUnscoped(r) {
-		h.scopeNetworkContainers(r, target, &net)
+	if !h.callerUnscoped(r) {
+		// Swarm services and peers on the network may belong to other stacks.
+		net.Services, net.Peers = nil, nil
+		if len(net.Containers) > 0 {
+			h.scopeNetworkContainers(r, target, &net)
+		}
 	}
 	writeJSON(w, http.StatusOK, net)
 }
@@ -189,7 +194,8 @@ func (h *Handlers) InspectNetwork(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) scopeNetworkContainers(r *http.Request, hh host.Host, net *network.Inspect) {
 	list, err := hh.ListContainers(r.Context(), true)
 	if err != nil {
-		list = nil
+		net.Containers = map[string]network.EndpointResource{}
+		return
 	}
 	visible := map[string]bool{}
 	for _, c := range h.filterContainersByRoleScope(r, hh.ID(), list) {

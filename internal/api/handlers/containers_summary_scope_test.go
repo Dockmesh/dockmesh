@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 
@@ -16,6 +16,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 // summaryHost runs a container of stack web, one of stack other and one
@@ -99,7 +100,7 @@ func TestContainerViewsFollowStackScope(t *testing.T) {
 				for n := range s.ByStack {
 					names = append(names, n)
 				}
-				sort.Strings(names)
+				slices.Sort(names)
 				if s.Total != tt.total || s.Running != tt.running || strings.Join(names, ",") != tt.stacks {
 					t.Errorf("summary host=%s: total %d running %d stacks %v, want %d %d %s", q, s.Total, s.Running, names, tt.total, tt.running, tt.stacks)
 				}
@@ -142,4 +143,60 @@ func memberNames(n network.Inspect) string {
 	}
 	slices.Sort(names)
 	return strings.Join(names, ",")
+}
+
+// Stacks the caller can't view are counted but never named in a stack's
+// dependencies or in the 409 that refuses to stop it.
+func TestStackDependenciesFollowScope(t *testing.T) {
+	e := newScopeEnv(t)
+	ctx := context.Background()
+	e.h.Dependencies = stacks.NewDependencyStore(e.db)
+	for _, name := range []string{"web", "billing", "shop"} {
+		if err := e.h.Deployments.Set(ctx, name, "local", "running"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dep := range []string{"billing", "shop"} {
+		if err := e.h.Dependencies.Set(ctx, dep, []string{"web"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.router.Group(func(r chi.Router) {
+		r.Use(middleware.NewAuth(e.h.Auth))
+		r.Use(e.h.StackScope)
+		r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/api/v1/stacks/{name}/dependencies", e.h.GetStackDependencies)
+	})
+	e.role("web-viewer", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeStack, Host: "local", Value: "web"},
+		rbac.Scope{Type: rbac.ScopeStack, Host: "local", Value: "shop"})
+	e.user("everything", "viewer")
+	e.user("scoped", "web-viewer")
+
+	for _, tt := range []struct{ user, want string }{{"everything", "billing,shop"}, {"scoped", "shop"}} {
+		rr := e.do(http.MethodGet, "/api/v1/stacks/web/dependencies", e.login(tt.user).AccessToken, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tt.user, rr.Code, rr.Body)
+		}
+		var body struct{ Dependents []string }
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(body.Dependents)
+		if got := strings.Join(body.Dependents, ","); got != tt.want {
+			t.Errorf("%s: dependents %q, want %q", tt.user, got, tt.want)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/stop", nil)
+	req.Header.Set("Authorization", "Bearer "+e.login("scoped").AccessToken)
+	rr := httptest.NewRecorder()
+	e.router.Group(func(r chi.Router) {
+		r.Use(middleware.NewAuth(e.h.Auth))
+		r.Post("/stop", func(w http.ResponseWriter, r *http.Request) {
+			e.h.dependentsConflict(w, r, "stack has live dependents", []string{"billing", "shop"}, "")
+		})
+	})
+	e.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusConflict || strings.Contains(rr.Body.String(), "billing") || !strings.Contains(rr.Body.String(), "1 stack(s) you can't view") {
+		t.Errorf("409 = %d %s", rr.Code, rr.Body)
+	}
 }
