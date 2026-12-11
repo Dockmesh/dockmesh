@@ -121,7 +121,19 @@ func deployedToAgent(dataDir, id string) ([]string, error) {
 	if path == "" {
 		return nil, nil
 	}
-	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}).String()
+	// Opened by root in place, SQLite could leave root-owned -wal and -shm
+	// files the server can't open; a copy is read instead.
+	tmp, err := os.MkdirTemp("", "dockmesh-agent-adopt-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	for _, suffix := range []string{"", "-wal"} {
+		if err := copyRegular(path+suffix, filepath.Join(tmp, "dockmesh.db"+suffix)); err != nil && !(suffix != "" && errors.Is(err, fs.ErrNotExist)) {
+			return nil, err
+		}
+	}
+	dsn := (&url.URL{Scheme: "file", Path: filepath.Join(tmp, "dockmesh.db")}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -141,6 +153,23 @@ func deployedToAgent(dataDir, id string) ([]string, error) {
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+func copyRegular(from, to string) error {
+	in, err := os.OpenFile(from, os.O_RDONLY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- the server's database, read by root
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- in a fresh temp dir
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // hasStackData reports whether stack dir name below root holds anything

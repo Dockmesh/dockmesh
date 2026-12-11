@@ -122,8 +122,9 @@ func systemInstall(args []string) error {
 		fmt.Println("the agent's files are up to date")
 	}
 	if o.AdoptStacksFrom != "" {
+		// The agent works without the copy; it is retried on the next run.
 		if err := adoptFrom(in.envFile, o.AdoptStacksFrom); err != nil {
-			return err
+			fmt.Fprintln(os.Stderr, "warning:", err)
 		}
 	}
 	return in.activate(res.unitsChanged)
