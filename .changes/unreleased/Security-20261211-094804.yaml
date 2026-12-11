@@ -1,0 +1,3 @@
+kind: Security
+body: Failed LDAP sign-ins are written to the audit log like local ones, and an LDAP server that can't be reached no longer resets the per-username limit of failed attempts. The limit per address is 100 in 15 minutes, as for local sign-in, so users behind one NAT don't lock each other out
+time: 2026-12-11T09:48:04.381184094Z

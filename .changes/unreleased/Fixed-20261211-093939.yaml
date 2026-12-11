@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'The sign-in page lists enabled LDAP, SAML and OAuth2 providers next to OIDC: a choice between the Dockmesh account and each LDAP directory, and a button per SAML and OAuth2 provider. Before, those providers could only be used through the API (#344)'
+time: 2026-12-11T09:39:39.935843258Z

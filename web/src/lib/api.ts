@@ -2177,6 +2177,20 @@ async function saveDownload(path: string, filename: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export interface LoginResponse {
+  access_token?: string;
+  refresh_token?: string;
+  user?: { id: string; username: string; mfa_enabled?: boolean; permissions?: string[] };
+  mfa_required?: boolean;
+  mfa_token?: string;
+}
+
+// An enabled identity provider as the sign-in page lists it.
+export interface PublicProvider {
+  slug: string;
+  display_name: string;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
@@ -2237,13 +2251,7 @@ export const api = {
     callbackBase: () =>
       request<{ base_url: string; from_env: boolean; source: 'env' | 'setting' | 'default' }>('/auth/callback-base'),
     login: (username: string, password: string) =>
-      request<{
-        access_token?: string;
-        refresh_token?: string;
-        user?: { id: string; username: string; mfa_enabled?: boolean; permissions?: string[] };
-        mfa_required?: boolean;
-        mfa_token?: string;
-      }>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
+      request<LoginResponse>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
     verifyMFA: (mfaToken: string, code: string) =>
       request<{
         access_token: string;
@@ -3232,8 +3240,7 @@ export const api = {
   },
 
   oidc: {
-    listPublic: () =>
-      request<Array<{ slug: string; display_name: string }>>('/auth/oidc/providers'),
+    listPublic: () => request<PublicProvider[]>('/auth/oidc/providers'),
     listAdmin: () =>
       request<Array<OIDCProvider>>('/oidc/providers'),
     create: (input: OIDCProviderInput) =>
@@ -3259,6 +3266,7 @@ export const api = {
   },
 
   saml: {
+    listPublic: () => request<PublicProvider[]>('/auth/saml/providers'),
     listAdmin: () => request<SAMLProvider[]>('/saml/providers'),
     get: (id: number) => request<SAMLProvider>(`/saml/providers/${id}`),
     create: (input: SAMLProviderInput) =>
@@ -3281,6 +3289,12 @@ export const api = {
   },
 
   ldap: {
+    listPublic: () => request<PublicProvider[]>('/auth/ldap/providers'),
+    login: (slug: string, username: string, password: string) =>
+      request<LoginResponse>(`/auth/ldap/${encodeURIComponent(slug)}/login`, {
+        method: 'POST',
+        body: JSON.stringify({ username, password })
+      }),
     listAdmin: () => request<LDAPProvider[]>('/ldap/providers'),
     get: (id: number) => request<LDAPProvider>(`/ldap/providers/${id}`),
     create: (input: LDAPProviderInput) =>
@@ -3293,6 +3307,7 @@ export const api = {
   },
 
   oauth2: {
+    listPublic: () => request<PublicProvider[]>('/auth/oauth2/providers'),
     listAdmin: () => request<OAuth2Provider[]>('/oauth2/providers'),
     get: (id: number) => request<OAuth2Provider>(`/oauth2/providers/${id}`),
     create: (input: OAuth2ProviderInput) =>

@@ -11,7 +11,8 @@ import (
 // writeScopeDenied so they are audited. The listed messages answer 403
 // for something other than a missing permission (ownership, a refusal
 // that applies to everyone, a legacy token, a ticket for another
-// permission) or are audited right before.
+// permission, an SSO identity without a usable account) or are audited
+// right before.
 func TestForbiddenGoesThroughDenyPerm(t *testing.T) {
 	allowed := []string{
 		`"you can only change your own avatar"`,
@@ -21,6 +22,8 @@ func TestForbiddenGoesThroughDenyPerm(t *testing.T) {
 		`"out of scope: none of your assignments allows this here"`,
 		`"choose the host this stack is for: you can only create stacks on some hosts"`,
 		`"ticket not scoped for "`,
+		`"an account with this email already exists"`,
+		`"no account is linked to this identity"`,
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {

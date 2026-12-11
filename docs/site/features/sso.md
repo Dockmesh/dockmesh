@@ -14,6 +14,10 @@ Dockmesh supports four kinds of external identity providers for single sign-on (
 
 Every provider has a slug (used in its URLs), a display name, a **Default role** and an enabled flag. For OIDC, **Test discovery** in the dialog checks that the issuer URL answers. The other kinds have test endpoints in the API (`POST /api/v1/<kind>/providers/{id}/test`).
 
+## The sign-in page
+
+`/login` lists every enabled provider. OIDC, OAuth2 and SAML providers get a **Continue with <display name>** button that starts the sign-in at the provider; when two providers share a display name, the kind is added in brackets. When LDAP providers are enabled, **Sign in with** above the username lets users choose between **Dockmesh account** and each directory; the browser remembers the choice. A directory sign-in uses the same username and password fields and has its own limits: 10 failed attempts per username and 100 per address in 15 minutes. Failed attempts are in the audit log as `auth.login_failed` with `"kind": "ldap"`. **Forgot password?** is hidden while a directory is chosen. When the directory can't be reached or refuses the service account, the page says so in general terms and the server log has the details. Sign-in with a local Dockmesh account is always available.
+
 ## Callback URLs
 
 The URLs Dockmesh gives to providers are built from the **Base URL** under **Settings → General**, the address the setup wizard asks for. `DOCKMESH_BASE_URL` in `dockmesh.env` overrides it. With neither, redirects go to `http://localhost:8080`. A changed Base URL applies to the next sign-in without a restart; update the URLs registered at your providers to match.

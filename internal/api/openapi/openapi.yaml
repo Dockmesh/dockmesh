@@ -1646,14 +1646,31 @@ paths:
           content:
             application/json:
               schema: {type: object, additionalProperties: true}
+        "400":
+          description: Invalid body, or the directory entry has no email address (code `ldap_no_email`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "401":
           description: Bad credentials.
+        "403":
+          description: The password was right, but no Dockmesh account may be used for it (code `sso_email_in_use` or `sso_auto_create_off`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: No enabled LDAP provider with this slug.
         "429":
-          description: Too many failed logins from this IP or for this username (10 per 15 minutes each).
+          description: Too many failed logins for this username (10 per 15 minutes) or from this IP (100 per 15 minutes).
           headers:
             Retry-After:
               schema: {type: integer}
               description: Seconds until the lock expires.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: Any other sign-in error, such as a directory that can't be reached or refuses the service bind or search (code `ldap_signin_failed`); the details are in the server log.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
