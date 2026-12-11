@@ -1,0 +1,6 @@
+kind: Upgrade notes
+body: 'Hosts with the server and an agent that a 0.6 release candidate moved: if the agent installer warns that a stack has data in two places, the stack was deployed again after the move and runs with new, empty bind mount folders. Stop the stack, set those new folders (such as ./data) aside, move the old ones from the first folder the warning names (under /var/lib/dockmesh/stacks/) into the second, and start the stack'
+time: 2026-12-11T12:00:00.000000000Z
+custom:
+    Audience: admins
+    Id: agent-stack-data-manual-move
