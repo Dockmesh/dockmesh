@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -244,46 +245,61 @@ func TestRotatePicksUpKeysFromTheHistory(t *testing.T) {
 }
 
 func TestRotateFailureKeepsThePreviousKey(t *testing.T) {
-	tests := []struct{ name, breakIt, repair, want string }{
-		{"database kind", `CREATE TRIGGER no BEFORE UPDATE ON stack_git_sources WHEN NEW.webhook_secret IS NOT OLD.webhook_secret BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
-			`DROP TRIGGER no`, "Git credentials and webhook secrets"},
-		{"stack file", "", "", "stack .env files"},
+	tests := []struct {
+		name            string
+		breakIt, repair func(*rotateEnv)
+		want            string
+		rolledBack      []string
+	}{
+		{
+			name: "database kind",
+			breakIt: func(e *rotateEnv) {
+				must(e.db.Exec(`CREATE TRIGGER no BEFORE UPDATE ON stack_git_sources WHEN NEW.webhook_secret IS NOT OLD.webhook_secret BEGIN SELECT RAISE(ABORT, 'disk full'); END`))(e.t)
+			},
+			repair:     func(e *rotateEnv) { must(e.db.Exec(`DROP TRIGGER no`))(e.t) },
+			want:       "Git credentials and webhook secrets",
+			rolledBack: []string{"stack_git_sources.password_encrypted", "stack_git_sources.ssh_key_encrypted", "stack_git_sources.webhook_secret"},
+		},
+		{
+			name: "stack file",
+			breakIt: func(e *rotateEnv) {
+				if os.Geteuid() == 0 {
+					e.t.Skip("root writes everywhere")
+				}
+				if err := os.Chmod(filepath.Join(e.stacksDir, "web"), 0o500); err != nil {
+					e.t.Fatal(err)
+				}
+			},
+			repair: func(e *rotateEnv) {
+				if err := os.Chmod(filepath.Join(e.stacksDir, "web"), 0o700); err != nil {
+					e.t.Fatal(err)
+				}
+			},
+			want:       "stack .env files",
+			rolledBack: []string{"app/.env.age", "web/.env.age"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newRotateEnv(t)
-			bad := filepath.Join(e.stacksDir, "zzz", ".env.age")
-			if tt.breakIt != "" {
-				must(e.db.Exec(tt.breakIt))(t)
-			} else {
-				if err := os.MkdirAll(filepath.Dir(bad), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(bad, []byte("age-encryption.org/v1\nbroken"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
+			tt.breakIt(e)
 			recipient := e.sec.PublicRecipient()
 			if _, err := Rotate(context.Background(), e.sec, e.stacks, e.db); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want it to name %q", err, tt.want)
 			}
-			if got := e.sec.PublicRecipient(); got != recipient || e.currentKeyOnly().PublicRecipient() != recipient {
-				t.Fatalf("the key changed although the rotation failed")
+			if e.sec.PublicRecipient() != recipient || e.currentKeyOnly().PublicRecipient() != recipient {
+				t.Fatal("the key changed although the rotation failed")
 			}
 			e.wantOpen(e.sec)
 			e.wantOpen(must(secrets.New(e.keyPath, true))(t))
-			if tt.breakIt != "" {
-				// The kind is rolled back as a whole.
-				for _, c := range []string{"password_encrypted", "ssh_key_encrypted", "webhook_secret"} {
-					if _, closed := e.openAll(e.currentKeyOnly()); slices.Contains(closed, "stack_git_sources."+c) {
-						t.Errorf("%s was changed by the failed transaction", c)
-					}
+			_, closed := e.openAll(e.currentKeyOnly())
+			for _, place := range tt.rolledBack {
+				if slices.Contains(closed, place) {
+					t.Errorf("%s was changed although its kind failed", place)
 				}
-				must(e.db.Exec(tt.repair))(t)
-			} else if err := os.Remove(bad); err != nil {
-				t.Fatal(err)
 			}
 
+			tt.repair(e)
 			must(Rotate(context.Background(), e.sec, e.stacks, e.db))(t)
 			e.wantOpen(e.currentKeyOnly())
 		})
@@ -298,7 +314,7 @@ type saveBetween struct {
 	calls int
 }
 
-func (s *saveBetween) ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (int, error) {
+func (s *saveBetween) ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (int, []string, error) {
 	if s.calls++; s.calls == 2 {
 		ct := must(s.old.Encrypt([]byte("late-secret")))(s.t)
 		must(s.db.Exec(`INSERT INTO registries (name, url, password_encrypted) VALUES ('late', 'late.example.com', ?)`, ct))(s.t)
@@ -320,11 +336,14 @@ func TestRotateReportsUnreadableSecrets(t *testing.T) {
 	foreign := must(secrets.New(filepath.Join(t.TempDir(), "other"), true))(t)
 	ct := must(foreign.Encrypt([]byte("x")))(t)
 	must(e.db.Exec(`UPDATE registries SET password_encrypted = ?`, ct))(t)
+	if err := os.WriteFile(filepath.Join(e.stacksDir, "web", ".env.age"), ct, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	res := must(Rotate(context.Background(), e.sec, e.stacks, e.db))(t)
-	if want := []string{"registry passwords (password_encrypted, row 1)"}; !slices.Equal(res.Left, want) {
+	if want := []string{"stack web (.env.age)", "registry passwords (password_encrypted, row 1)"}; !slices.Equal(res.Left, want) {
 		t.Fatalf("left = %q, want %q", res.Left, want)
 	}
-	if opened, _ := e.openAll(e.currentKeyOnly()); len(opened) != len(e.want())-1 {
+	if opened, _ := e.openAll(e.currentKeyOnly()); len(opened) != len(e.want())-2 {
 		t.Errorf("opened %q", opened)
 	}
 }
@@ -340,9 +359,9 @@ func TestResealValueKeepsPlaintext(t *testing.T) {
 	}
 }
 
-// Every package that encrypts with the secrets key has its columns in kinds
-// and a secret in newRotateEnv.
-func TestRotateCoversEveryColumn(t *testing.T) {
+// A package that starts to encrypt with the secrets key needs an entry in
+// kinds and a secret in newRotateEnv.
+func TestRotateKnowsEveryPackage(t *testing.T) {
 	known := map[string]bool{
 		"backup/targets": true, "gitsource": true, "globalenv": true, "ldapauth": true, "oauth2auth": true,
 		"oidc": true, "registries": true, "saml": true, "stacks": true,
@@ -366,5 +385,88 @@ func TestRotateCoversEveryColumn(t *testing.T) {
 	}
 	if !maps.Equal(found, known) {
 		t.Fatalf("packages that encrypt with the secrets key: %v, known: %v; add the new column to kinds", slices.Sorted(maps.Keys(found)), slices.Sorted(maps.Keys(known)))
+	}
+}
+
+// The CLI can rotate beside a running server that doesn't know its key.
+func TestRotateTakesOverKeysOfAnotherProcess(t *testing.T) {
+	tests := []struct {
+		name string
+		fail bool
+	}{
+		{"after a successful rotation", false},
+		{"after a failed rotation", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newRotateEnv(t)
+			server := e.sec
+			cli := must(secrets.New(e.keyPath, true))(t)
+			if tt.fail {
+				must(e.db.Exec(`CREATE TRIGGER no BEFORE UPDATE ON registries BEGIN SELECT RAISE(ABORT, 'no'); END`))(t)
+			}
+			if _, err := Rotate(context.Background(), cli, e.stacks, e.db); (err != nil) != tt.fail {
+				t.Fatalf("CLI rotation: %v", err)
+			}
+			if tt.fail {
+				// The server's own rotation fails too, then works.
+				if _, err := Rotate(context.Background(), server, e.stacks, e.db); err == nil {
+					t.Fatal("rotation succeeded")
+				}
+				e.wantOpen(must(secrets.New(e.keyPath, true))(t))
+				must(e.db.Exec(`DROP TRIGGER no`))(t)
+			}
+			if res := must(Rotate(context.Background(), server, e.stacks, e.db))(t); len(res.Left) != 0 {
+				t.Fatalf("left = %q", res.Left)
+			}
+			e.wantOpen(e.currentKeyOnly())
+			e.wantOpen(must(secrets.New(e.keyPath, true))(t))
+		})
+	}
+}
+
+func TestRotateIsExclusive(t *testing.T) {
+	e := newRotateEnv(t)
+	unlock := must(must(secrets.New(e.keyPath, true))(t).LockRotation())(t)
+	if _, err := Rotate(context.Background(), e.sec, e.stacks, e.db); !errors.Is(err, secrets.ErrRotationRunning) {
+		t.Fatalf("err = %v", err)
+	}
+	unlock()
+	must(Rotate(context.Background(), e.sec, e.stacks, e.db))(t)
+}
+
+// A plain variable is literal text, whatever it looks like.
+func TestRotateLeavesPlainVariablesAlone(t *testing.T) {
+	e := newRotateEnv(t)
+	looksSealed := must(e.sec.SealString("x"))(t)
+	must(e.db.Exec(`UPDATE global_env SET value = ? WHERE key = 'PLAIN'`, looksSealed))(t)
+	must(Rotate(context.Background(), e.sec, e.stacks, e.db))(t)
+	var got string
+	if err := e.db.QueryRow(`SELECT value FROM global_env WHERE key = 'PLAIN'`).Scan(&got); err != nil || got != looksSealed {
+		t.Fatalf("plain variable changed: %v", err)
+	}
+}
+
+// Deploys and backups read .env files while the server rotates.
+func TestRotateNeverShowsHalfWrittenEnv(t *testing.T) {
+	e := newRotateEnv(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 3 {
+			if _, err := Rotate(context.Background(), e.sec, e.stacks, e.db); err != nil {
+				t.Errorf("rotate: %v", err)
+			}
+		}
+	}()
+	for {
+		if d, err := e.stacks.Get("app"); err != nil || d.Env != "TOKEN=app" {
+			t.Fatalf("env = %+v, %v", d, err)
+		}
+		select {
+		case <-done:
+			return
+		default:
+		}
 	}
 }

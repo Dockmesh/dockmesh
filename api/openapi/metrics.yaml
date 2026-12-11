@@ -397,6 +397,9 @@ paths:
                     type: array
                     description: Stored secrets no known key opens; enter them again.
                     items: {type: string}
+                  incomplete:
+                    type: boolean
+                    description: Secrets saved while the rotation ran may still need the previous key; rotate once more.
                   old_recipient: {type: string}
                   new_recipient: {type: string}
         "400":

@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
 	dockdb "github.com/dockmesh/dockmesh/internal/db"
@@ -23,21 +25,23 @@ type kind struct {
 	name    string
 	table   string
 	columns []string
+	where   string
 	reseal  func(value []byte, oldSvc, newSvc *secrets.Service) ([]byte, error)
 }
 
 // kinds lists every column sealed with the secrets key. A new one belongs
-// here too; TestRotateCoversEveryColumn finds those that are missing.
+// here and in newRotateEnv; TestRotateKnowsEveryPackage only notices
+// packages that are new.
 var kinds = []kind{
-	{"backup targets", "backup_targets", []string{"config_json"}, resealConfig},
-	{"backup jobs", "backup_jobs", []string{"target_config"}, resealConfig},
-	{"global variables", "global_env", []string{"value"}, resealValue},
-	{"registry passwords", "registries", []string{"password_encrypted"}, resealValue},
-	{"OIDC client secrets", "oidc_providers", []string{"client_secret"}, resealValue},
-	{"OAuth2 client secrets", "oauth2_providers", []string{"client_secret"}, resealValue},
-	{"LDAP bind passwords", "ldap_providers", []string{"bind_password"}, resealValue},
-	{"SAML encryption keys", "saml_providers", []string{"encryption_key"}, resealValue},
-	{"Git credentials and webhook secrets", "stack_git_sources", []string{"password_encrypted", "ssh_key_encrypted", "webhook_secret"}, resealValue},
+	{"backup targets", "backup_targets", []string{"config_json"}, "", resealConfig},
+	{"backup jobs", "backup_jobs", []string{"target_config"}, "", resealConfig},
+	{"global variables", "global_env", []string{"value"}, "encrypted = 1", resealValue},
+	{"registry passwords", "registries", []string{"password_encrypted"}, "", resealValue},
+	{"OIDC client secrets", "oidc_providers", []string{"client_secret"}, "", resealValue},
+	{"OAuth2 client secrets", "oauth2_providers", []string{"client_secret"}, "", resealValue},
+	{"LDAP bind passwords", "ldap_providers", []string{"bind_password"}, "", resealValue},
+	{"SAML encryption keys", "saml_providers", []string{"encryption_key"}, "", resealValue},
+	{"Git credentials and webhook secrets", "stack_git_sources", []string{"password_encrypted", "ssh_key_encrypted", "webhook_secret"}, "", resealValue},
 }
 
 // Result is what a rotation did.
@@ -48,21 +52,34 @@ type Result struct {
 	Secrets int
 	// Left names values no known key opens. They are as unreadable as
 	// before the rotation.
-	Left         []string
+	Left []string
+	// Late is set when secrets saved while the rotation ran may still need
+	// the previous key.
+	Late         bool
 	OldRecipient string
 }
 
+const (
+	latePasses = 6
+	latePause  = 500 * time.Millisecond
+)
+
 // EnvReencrypter is the part of stacks.Manager a rotation needs.
 type EnvReencrypter interface {
-	ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (int, error)
+	ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (n int, unreadable []string, err error)
 }
 
 // Rotate replaces live's key with a new one and seals every stored secret
 // with it. The key changes only when all kinds succeeded. After an error
 // the old key stays current; what was already sealed again stays readable,
 // because the new key is in the key history, and the next rotation seals it
-// once more. Callers must not run two rotations at once.
+// once more.
 func Rotate(ctx context.Context, live *secrets.Service, env EnvReencrypter, db *sql.DB) (*Result, error) {
+	unlock, err := live.LockRotation()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	newSvc, err := live.RotateInMemory()
 	if err != nil {
 		return nil, fmt.Errorf("generate new key: %w", err)
@@ -71,27 +88,38 @@ func Rotate(ctx context.Context, live *secrets.Service, env EnvReencrypter, db *
 		return nil, err
 	}
 	res := &Result{}
-	pass := func() error {
-		n, envErr := env.ReencryptAllBetween(live, newSvc)
-		res.Stacks += n
+	pass := func() (changed int, err error) {
+		envs, envLeft, envErr := env.ReencryptAllBetween(live, newSvc)
 		if envErr != nil {
 			envErr = fmt.Errorf("stack .env files: %w", envErr)
 		}
-		n, left, dbErr := Reseal(ctx, db, live, newSvc)
-		res.Secrets += n
-		res.Left = left
-		return errors.Join(envErr, dbErr)
+		values, dbLeft, dbErr := resealAll(ctx, db, live, newSvc)
+		res.Stacks += envs
+		res.Secrets += values
+		res.Left = slices.Concat(envLeft, dbLeft)
+		return envs + values, errors.Join(envErr, dbErr)
 	}
-	if err := pass(); err != nil {
+	if _, err := pass(); err != nil {
 		return nil, fmt.Errorf("the previous key stays in use, not everything could be re-encrypted: %w", err)
 	}
 	if res.OldRecipient, err = live.AdoptAndPersist(newSvc); err != nil {
 		return nil, fmt.Errorf("persist new key: %w", err)
 	}
-	// A secret saved during the first pass was still sealed with the old key.
-	if err := pass(); err != nil {
-		slog.Warn("key rotation: secrets saved during the rotation may still need the previous key", "err", err)
-		res.Left = append(res.Left, "secrets saved during the rotation")
+	// Secrets saved meanwhile were still sealed with the old key, the last of
+	// them by requests that waited for the database. So look again until a
+	// pass after a pause finds nothing.
+	for i := range latePasses {
+		if i > 0 {
+			time.Sleep(latePause)
+		}
+		changed, err := pass()
+		if err != nil {
+			slog.Warn("key rotation: secrets saved during the rotation may still need the previous key", "err", err)
+		}
+		res.Late = err != nil || changed > 0
+		if i > 0 && !res.Late {
+			break
+		}
 	}
 	// The values replaced above can survive in freed pages of the file.
 	if err := dockdb.MarkCompactPending(ctx, db); err != nil {
@@ -100,11 +128,11 @@ func Rotate(ctx context.Context, live *secrets.Service, env EnvReencrypter, db *
 	return res, nil
 }
 
-// Reseal seals every stored secret that newSvc can't open with newSvc, one
+// resealAll seals every stored secret that newSvc can't open with newSvc, one
 // transaction per kind. It returns how many values it rewrote and names
 // those oldSvc can't open either; they stay as they are. A failing kind is
 // rolled back and reported, the others are still sealed again.
-func Reseal(ctx context.Context, db *sql.DB, oldSvc, newSvc *secrets.Service) (n int, left []string, err error) {
+func resealAll(ctx context.Context, db *sql.DB, oldSvc, newSvc *secrets.Service) (n int, left []string, err error) {
 	var errs []error
 	for _, k := range kinds {
 		count, unreadable, err := k.run(ctx, db, oldSvc, newSvc)
@@ -128,12 +156,15 @@ func (k kind) run(ctx context.Context, db *sql.DB, oldSvc, newSvc *secrets.Servi
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, column := range k.columns {
-		cells, err := readCells(ctx, tx, k.table, column)
+		cells, err := readCells(ctx, tx, k.table, column, k.where)
 		if err != nil {
 			return 0, nil, err
 		}
 		for _, c := range cells {
 			out, err := k.reseal(c.value, oldSvc, newSvc)
+			if errors.Is(err, errEncrypt) {
+				return 0, nil, err
+			}
 			if err != nil {
 				slog.Warn("key rotation: no known key opens a stored secret", "table", k.table, "column", column, "row", c.rowid, "err", err)
 				left = append(left, fmt.Sprintf("%s (%s, row %d)", k.name, column, c.rowid))
@@ -160,8 +191,11 @@ type cell struct {
 	blob  bool
 }
 
-func readCells(ctx context.Context, tx *sql.Tx, table, column string) ([]cell, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT rowid, CAST(`+column+` AS BLOB), typeof(`+column+`) = 'blob' FROM `+table+` WHERE `+column+` IS NOT NULL ORDER BY rowid`) // #nosec G202 -- fixed table and column names
+func readCells(ctx context.Context, tx *sql.Tx, table, column, where string) ([]cell, error) {
+	if where != "" {
+		where = " AND " + where
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT rowid, CAST(`+column+` AS BLOB), typeof(`+column+`) = 'blob' FROM `+table+` WHERE `+column+` IS NOT NULL`+where+` ORDER BY rowid`) // #nosec G202 -- fixed table and column names
 	if err != nil {
 		return nil, err
 	}
@@ -200,6 +234,10 @@ func resealValue(value []byte, oldSvc, newSvc *secrets.Service) ([]byte, error) 
 	return []byte(text), nil
 }
 
+// errEncrypt fails the whole kind: the value is readable, so leaving it
+// under the previous key would go unnoticed.
+var errEncrypt = errors.New("encrypt with the new key")
+
 func resealCiphertext(ct []byte, oldSvc, newSvc *secrets.Service) ([]byte, error) {
 	if _, err := newSvc.Decrypt(ct); err == nil {
 		return ct, nil
@@ -210,7 +248,7 @@ func resealCiphertext(ct []byte, oldSvc, newSvc *secrets.Service) ([]byte, error
 	}
 	out, err := newSvc.Encrypt(plain)
 	if err != nil {
-		return ct, err
+		return ct, fmt.Errorf("%w: %w", errEncrypt, err)
 	}
 	return out, nil
 }

@@ -4529,6 +4529,7 @@
   "settings_rotate_title": "Rotate encryption key?",
   "settings_rotating": "Rotating…",
   "settings_rotation_complete": "Rotation complete · {n} .env.age and {secrets} stored secrets re-encrypted",
+  "settings_rotation_incomplete": "Secrets saved during the rotation may still need the previous key. Rotate once more.",
   "settings_rotation_unreadable": "No known key opens these, enter them again:",
   "settings_run_on_host": "Run on this host; the service restart takes a few seconds:",
   "settings_running_version": "Running {version}. Updates keep your data and stacks.",

@@ -2,13 +2,14 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
-	"sync"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/secrets"
 	"github.com/dockmesh/dockmesh/internal/secretsdb"
 )
 
@@ -43,8 +44,6 @@ func (h *Handlers) ExportBackupKey(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(body))
 }
 
-var rotateMu sync.Mutex
-
 // RotateSecretsKey replaces the secrets key and seals every stored secret
 // and every stack `.env.age` with the new one, like `dockmesh secrets
 // rotate` but without a restart.
@@ -57,7 +56,7 @@ func (h *Handlers) RotateSecretsKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "secrets service not configured")
 		return
 	}
-	if h.Stacks == nil || h.DB == nil {
+	if h.Stacks == nil {
 		writeError(w, http.StatusServiceUnavailable, "stacks manager not configured")
 		return
 	}
@@ -65,15 +64,12 @@ func (h *Handlers) RotateSecretsKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "secrets encryption is disabled on this server")
 		return
 	}
-	// Two overlapping rotations would each write a history without the
-	// other's new key.
-	if !rotateMu.TryLock() {
+	// A client that hangs up must not stop the rotation halfway.
+	res, err := secretsdb.Rotate(context.WithoutCancel(r.Context()), h.Secrets, h.Stacks, h.DB)
+	if errors.Is(err, secrets.ErrRotationRunning) {
 		writeError(w, http.StatusConflict, "a key rotation is already running")
 		return
 	}
-	defer rotateMu.Unlock()
-	// A client that hangs up must not stop the rotation halfway.
-	res, err := secretsdb.Rotate(context.WithoutCancel(r.Context()), h.Secrets, h.Stacks, h.DB)
 	if err != nil {
 		slog.Error("secrets: rotate key", "err", err)
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -88,11 +84,15 @@ func (h *Handlers) RotateSecretsKey(w http.ResponseWriter, r *http.Request) {
 	if len(res.Left) > 0 {
 		details["unreadable"] = res.Left
 	}
+	if res.Late {
+		details["incomplete"] = true
+	}
 	h.audit(r, "secrets.rotate", "system", details)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"reencrypted":         res.Stacks,
 		"reencrypted_secrets": res.Secrets,
 		"unreadable":          append([]string{}, res.Left...),
+		"incomplete":          res.Late,
 		"old_recipient":       res.OldRecipient,
 		"new_recipient":       h.Secrets.PublicRecipient(),
 	})

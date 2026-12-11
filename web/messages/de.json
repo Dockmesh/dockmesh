@@ -4529,6 +4529,7 @@
   "settings_rotate_title": "Verschlüsselungsschlüssel rotieren?",
   "settings_rotating": "Wird rotiert…",
   "settings_rotation_complete": "Rotation abgeschlossen · {n} .env.age und {secrets} gespeicherte Geheimnisse neu verschlüsselt",
+  "settings_rotation_incomplete": "Während der Rotation gespeicherte Geheimnisse brauchen eventuell noch den alten Schlüssel. Bitte noch einmal rotieren.",
   "settings_rotation_unreadable": "Diese öffnet kein bekannter Schlüssel, bitte neu eingeben:",
   "settings_run_on_host": "Auf diesem Host ausführen; der Neustart des Dienstes dauert einige Sekunden:",
   "settings_running_version": "Läuft mit {version}. Updates behalten Daten und Stacks.",

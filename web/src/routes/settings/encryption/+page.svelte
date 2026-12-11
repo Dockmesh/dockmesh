@@ -86,6 +86,7 @@
         {#if result}
           <div class="enc-res" role="status">
             <span class="enc-ok"><ShieldCheck size={13} /> {m.settings_rotation_complete({ n: result.reencrypted, secrets: result.reencrypted_secrets })}</span>
+            {#if result.incomplete}<div class="dm-sub">{m.settings_rotation_incomplete()}</div>{/if}
             {#if result.unreadable.length}
               <div class="dm-sub">{m.settings_rotation_unreadable()} {result.unreadable.join(', ')}</div>
             {/if}

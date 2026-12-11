@@ -3325,7 +3325,7 @@ export const api = {
   secrets: {
     exportKey: (): Promise<void> => saveDownload('/system/backup-key/export', 'dockmesh-backup-key.txt'),
     rotate: () =>
-      request<{ reencrypted: number; reencrypted_secrets: number; unreadable: string[]; old_recipient: string; new_recipient: string }>(
+      request<{ reencrypted: number; reencrypted_secrets: number; unreadable: string[]; incomplete: boolean; old_recipient: string; new_recipient: string }>(
         '/system/secrets/rotate',
         { method: 'POST' }
       )

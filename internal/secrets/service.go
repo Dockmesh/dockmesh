@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -109,9 +110,31 @@ func (s *Service) RotateInMemory() (*Service, error) {
 	}, nil
 }
 
+// ErrRotationRunning is returned by LockRotation while another process or
+// request rotates the same key.
+var ErrRotationRunning = errors.New("a key rotation is already running")
+
+// LockRotation keeps other rotations of this key out, those of the CLI
+// beside a running server included, until unlock is called.
+func (s *Service) LockRotation() (unlock func(), err error) {
+	f, err := os.OpenFile(s.keyPath+".lock", os.O_CREATE|os.O_RDONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { f.Close() }, nil
+}
+
 // PrepareRotation records the current and the new key in the history file
 // before anything is re-encrypted. Whatever step a rotation is interrupted
 // at, both keys stay available to Decrypt after a restart.
+//
+// Keys another process added to the files since this one read them, such
+// as a CLI rotation, are taken over first: rewriting the history without
+// them would lose them.
 func (s *Service) PrepareRotation(newSvc *Service) error {
 	if newSvc == nil || newSvc.identity == nil {
 		return errors.New("rotate: new service has no identity")
@@ -120,6 +143,23 @@ func (s *Service) PrepareRotation(newSvc *Service) error {
 	defer s.mu.Unlock()
 	if s.identity == nil {
 		return errors.New("rotate: live service has no identity")
+	}
+	b, err := os.ReadFile(s.keyPath)
+	if err != nil {
+		return fmt.Errorf("read current key: %w", err)
+	}
+	onDisk, err := parseIdentities(b)
+	if err != nil {
+		return fmt.Errorf("read current key: %w", err)
+	}
+	for _, id := range onDisk {
+		known := func(p *age.X25519Identity) bool { return p.String() == id.String() }
+		if !known(s.identity) && !slices.ContainsFunc(s.previous, known) {
+			s.previous = append(s.previous, id)
+		}
+	}
+	if err := s.loadHistory(); err != nil {
+		return fmt.Errorf("read key history: %w", err)
 	}
 	keys := append([]*age.X25519Identity{s.identity, newSvc.identity}, s.previous...)
 	if err := writeFileAtomic(s.historyPath(), []byte(formatKeys(keys...)), 0o400); err != nil {

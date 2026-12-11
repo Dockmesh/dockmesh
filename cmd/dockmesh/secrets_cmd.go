@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -57,13 +58,19 @@ func rotateSecrets() error {
 	}
 	defer database.Close()
 	res, err := secretsdb.Rotate(context.Background(), live, stacksMgr, database)
-	if err != nil {
+	if errors.Is(err, secrets.ErrRotationRunning) {
 		return err
+	}
+	if err != nil {
+		return fmt.Errorf("%w\nRestart dockmesh if it is running: some secrets may already use the new key, which it doesn't know yet", err)
 	}
 
 	fmt.Printf("rotation complete: %d .env.age files and %d stored secrets re-encrypted\n", res.Stacks, res.Secrets)
 	for _, l := range res.Left {
 		fmt.Printf("not readable with any known key, enter it again: %s\n", l)
+	}
+	if res.Late {
+		fmt.Println("secrets saved during the rotation may still need the previous key; rotate once more")
 	}
 	fmt.Printf("new recipient: %s\n", live.PublicRecipient())
 	fmt.Printf("previous keys kept in: %s.history\n", cfg.SecretsKeyPath)
