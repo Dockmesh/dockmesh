@@ -781,14 +781,26 @@ paths:
           content:
             application/json:
               schema: {type: object, additionalProperties: true}
+        "400":
+          description: Invalid body, or the directory entry has no email address (code `ldap_no_email`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "401":
           description: Bad credentials.
+        "404":
+          description: No enabled LDAP provider with this slug.
         "429":
           description: Too many failed logins from this IP or for this username (10 per 15 minutes each).
           headers:
             Retry-After:
               schema: {type: integer}
               description: Seconds until the lock expires.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The directory could not be reached or refused the service bind or search (code `ldap_signin_failed`); the details are in the server log.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}

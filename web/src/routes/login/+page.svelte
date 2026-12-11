@@ -4,7 +4,7 @@
   import { ArrowLeft } from 'lucide-svelte';
   import AuthShell from '$lib/components/auth/AuthShell.svelte';
   import { auth, consumeSignOutReason } from '$lib/stores/auth.svelte';
-  import { api, ApiError } from '$lib/api';
+  import { api, ApiError, type LoginResponse, type PublicProvider } from '$lib/api';
   import { toast } from '$lib/stores/toast.svelte';
   import { m } from '$lib/paraglide/messages.js';
 
@@ -36,7 +36,22 @@
   let mfaCode = $state('');
   let useRecovery = $state(false);
 
-  let providers = $state<Array<{ slug: string; display_name: string }>>([]);
+  type RedirectKind = 'oidc' | 'oauth2' | 'saml';
+  interface Provider extends PublicProvider {
+    kind: RedirectKind | 'ldap';
+    // Kinds may share a slug, so kind + slug identifies a provider.
+    key: string;
+    label: string;
+  }
+
+  const KIND_NAMES: Record<Provider['kind'], string> = { oidc: 'OIDC', oauth2: 'OAuth2', saml: 'SAML', ldap: 'LDAP' };
+  const LOCAL = 'local';
+  const METHOD_KEY = 'dockmesh.login.method';
+
+  let redirectProviders = $state<Provider[]>([]);
+  let directories = $state<Provider[]>([]);
+  let method = $state(LOCAL);
+  const directory = $derived(directories.find((d) => d.key === method));
 
   function focusOnMount(node: HTMLElement) {
     node.focus();
@@ -79,12 +94,37 @@
     void loadProviders();
   });
 
+  // A list that fails to load only hides that kind; password sign-in
+  // still works.
   async function loadProviders() {
-    try {
-      providers = await api.oidc.listPublic();
-    } catch {
-      /* no provider buttons; password sign-in still works */
+    const lists = await Promise.allSettled([
+      api.oidc.listPublic(),
+      api.oauth2.listPublic(),
+      api.saml.listPublic(),
+      api.ldap.listPublic()
+    ]);
+    const kinds = ['oidc', 'oauth2', 'saml', 'ldap'] as const;
+    const all: Provider[] = lists.flatMap((res, i) =>
+      res.status === 'fulfilled'
+        ? res.value.map((p) => ({ ...p, kind: kinds[i], key: `${kinds[i]}:${p.slug}`, label: p.display_name || p.slug }))
+        : []
+    );
+    const seen = new Map<string, number>();
+    for (const p of all) seen.set(p.label.toLowerCase(), (seen.get(p.label.toLowerCase()) ?? 0) + 1);
+    for (const p of all) {
+      if ((seen.get(p.label.toLowerCase()) ?? 0) > 1) p.label = `${p.label} (${KIND_NAMES[p.kind]})`;
     }
+    redirectProviders = all.filter((p) => p.kind !== 'ldap');
+    directories = all.filter((p) => p.kind === 'ldap');
+    const last = localStorage.getItem(METHOD_KEY);
+    if (last && directories.some((d) => d.key === last)) method = last;
+  }
+
+  function chooseMethod(key: string) {
+    method = key;
+    setError('');
+    if (key === LOCAL) localStorage.removeItem(METHOD_KEY);
+    else localStorage.setItem(METHOD_KEY, key);
   }
 
   async function exchangeSSOCode(code: string) {
@@ -107,11 +147,15 @@
     return wait ? m.login_try_again_in({ time: wait[1] }) : m.login_try_again_later();
   }
 
+  // Directory errors whose server text is translated and safe to show.
+  const DIRECTORY_CODES = new Set(['ldap_no_email', 'ldap_signin_failed']);
+
   function describe(err: unknown, wrong: string): string {
     if (!(err instanceof ApiError) || err.status === 0) {
       return m.login_unreachable();
     }
     if (err.status === 401) return wrong;
+    if (DIRECTORY_CODES.has((err.body as { code?: string } | undefined)?.code ?? '')) return err.message;
     if (err.status === 423) return `${m.login_locked()} ${waitHint(err.message)}`;
     if (err.status === 429) return `${m.login_too_many()} ${waitHint(err.message)}`;
     return m.login_failed();
@@ -127,7 +171,9 @@
     setError('');
     loading = true;
     try {
-      const res = await api.auth.login(username.trim(), password);
+      const res: LoginResponse = directory
+        ? await api.ldap.login(directory.slug, username.trim(), password)
+        : await api.auth.login(username.trim(), password);
       if (res.mfa_required && res.mfa_token) {
         mfaToken = res.mfa_token;
         mfaStartedAt = Date.now();
@@ -198,8 +244,8 @@
     screen = 'signin';
   }
 
-  function ssoLogin(slug: string) {
-    window.location.href = `/api/v1/auth/oidc/${slug}/login`;
+  function ssoLogin(p: Provider) {
+    window.location.href = `/api/v1/auth/${p.kind}/${encodeURIComponent(p.slug)}/login`;
   }
 
   const resetCmd = $derived(`sudo dockmesh admin reset-password --user ${username.trim() || '<username>'}`);
@@ -232,6 +278,24 @@
         <p class="auth-notice" role="status">{notice}</p>
       {/if}
 
+      {#if directories.length > 0}
+        <div class="dm-field">
+          <label for="login-method">{m.login_method()}</label>
+          <select
+            id="login-method"
+            class="dm-input"
+            value={method}
+            disabled={loading}
+            onchange={(e) => chooseMethod(e.currentTarget.value)}
+          >
+            <option value={LOCAL}>{m.login_method_local()}</option>
+            {#each directories as d (d.key)}
+              <option value={d.key}>{d.label}</option>
+            {/each}
+          </select>
+        </div>
+      {/if}
+
       <div class="dm-field">
         <label for="login-username">{m.login_username()}</label>
         <input
@@ -249,13 +313,15 @@
       <div class="dm-field">
         <div class="auth-label-row">
           <label for="login-password">{m.login_password()}</label>
-          <button
-            type="button"
-            class="auth-link"
-            aria-expanded={forgotOpen}
-            aria-controls="login-forgot"
-            onclick={() => (forgotOpen = !forgotOpen)}
-          >{m.login_forgot()}</button>
+          {#if !directory}
+            <button
+              type="button"
+              class="auth-link"
+              aria-expanded={forgotOpen}
+              aria-controls="login-forgot"
+              onclick={() => (forgotOpen = !forgotOpen)}
+            >{m.login_forgot()}</button>
+          {/if}
         </div>
         <input
           id="login-password"
@@ -265,7 +331,7 @@
           disabled={loading}
           autocomplete="current-password"
         />
-        {#if forgotOpen}
+        {#if forgotOpen && !directory}
           <p id="login-forgot" class="auth-hint">
             {m.login_forgot_hint()}
             <code class="auth-cmd">{resetCmd}</code>
@@ -279,15 +345,16 @@
         {loading ? m.login_signing_in() : m.login_sign_in()}
       </button>
 
-      {#if providers.length > 0}
+      {#if redirectProviders.length > 0}
         <div class="auth-or">{m.login_or()}</div>
-        {#each providers as p (p.slug)}
+        {#each redirectProviders as p (p.key)}
           <button
             type="button"
             class="dm-btn dm-btn-secondary auth-block"
             disabled={loading}
-            onclick={() => ssoLogin(p.slug)}
-          >{m.login_continue_with({ provider: p.display_name })}</button>
+            data-provider={p.key}
+            onclick={() => ssoLogin(p)}
+          >{m.login_continue_with({ provider: p.label })}</button>
         {/each}
       {/if}
     </form>

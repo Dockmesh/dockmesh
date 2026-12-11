@@ -1,0 +1,3 @@
+kind: Changed
+body: LDAP sign-in errors other than wrong credentials no longer return the directory's error text; a directory that can't be reached answers 502 with code `ldap_signin_failed` and the details go to the server log
+time: 2026-12-11T09:39:40.404250709Z

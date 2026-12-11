@@ -35,6 +35,8 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"cluster can't be combined with host, host_tag or stack", "cluster_exclusive"},
 	{"clusters are not available", "clusters_unavailable"},
 	{"cluster is required", "cluster_required"},
+	{"directory account has no email address", "ldap_no_email"},
+	{"directory sign-in failed", "ldap_signin_failed"},
 	{"plan_hash from the preview is required", "swarm_plan_hash_required"},
 	{"invalid stack name", "stack_name_invalid"},
 	{"invalid service name", "swarm_service_name_invalid"},

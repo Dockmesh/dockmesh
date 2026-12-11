@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -70,8 +71,14 @@ func (h *Handlers) LDAPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "provider not found")
 		return
 	}
+	if errors.Is(err, ldapauth.ErrEmailRequired) {
+		writeError(w, http.StatusBadRequest, "directory account has no email address")
+		return
+	}
+	// Directory errors name hosts and DNs; the caller is not signed in.
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		slog.Warn("ldap: sign-in failed", "provider", slug, "err", err)
+		writeError(w, http.StatusBadGateway, "directory sign-in failed")
 		return
 	}
 	if res.User != nil {
