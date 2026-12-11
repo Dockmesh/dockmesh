@@ -1,3 +1,3 @@
 kind: Fixed
-body: The server and `dockmesh` commands refuse to start on a database that a newer version migrated (the server exits with code 78), and a system backup of a newer version fails the restore checks
+body: The server and `dockmesh` commands refuse to start on a database that a newer version migrated (the server exits with code 78), and a system backup made by a newer version fails the restore checks
 time: 2026-12-11T07:56:24.685753678Z
