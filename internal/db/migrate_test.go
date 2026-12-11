@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -417,5 +418,17 @@ func TestSnapshotReusedOnlyForSameState(t *testing.T) {
 	}
 	if got := snapshotFiles(t, dir); len(got) != 2 {
 		t.Errorf("snapshots = %v, want two (one per state)", got)
+	}
+}
+
+func TestNewerSchemaErrorListsAFew(t *testing.T) {
+	var names []string
+	for i := range 12 {
+		names = append(names, fmt.Sprintf("2999123100000%d_x.sql", i))
+	}
+	names = append(names, strings.Repeat("a", 500))
+	msg := (&NewerSchemaError{Unknown: names}).Error()
+	if !strings.Contains(msg, "and 3 more") || strings.Contains(msg, names[10]) || len(msg) > 1000 {
+		t.Errorf("message = %q", msg)
 	}
 }

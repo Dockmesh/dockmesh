@@ -205,9 +205,24 @@ type NewerSchemaError struct {
 	Unknown []string
 }
 
+// maxListed bounds the names Error lists; a crafted backup can hold any
+// number of rows.
+const maxListed = 10
+
 func (e *NewerSchemaError) Error() string {
+	names := make([]string, 0, maxListed+1)
+	for i, n := range e.Unknown {
+		if i == maxListed {
+			names = append(names, fmt.Sprintf("and %d more", len(e.Unknown)-maxListed))
+			break
+		}
+		if len(n) > 80 {
+			n = n[:80] + "..."
+		}
+		names = append(names, n)
+	}
 	return fmt.Sprintf("the database was migrated by a newer Dockmesh version (migrations this version does not know: %s); "+
-		"start the newer version again, or restore a backup made with this version", strings.Join(e.Unknown, ", "))
+		"start the newer version again, or restore a backup made with this version", strings.Join(names, ", "))
 }
 
 func checkNewer(shipped []migration, applied map[string]bool) error {
