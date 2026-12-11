@@ -3,6 +3,7 @@ package rbac
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Scope types of an assignment.
@@ -411,23 +412,25 @@ type GroupRule struct {
 // IdPAssignments returns what a sign-in through provider gets: one
 // assignment per rule whose group the user is in, or defaultRole on
 // everything when no rule matched. match compares a group the IdP sent
-// with a rule's group; nil means exact match.
+// with a rule's group, both without outer whitespace; nil means exact
+// match.
 func IdPAssignments(provider string, groups []string, rules []GroupRule, defaultRole string, match func(have, want string) bool) []Assignment {
 	if match == nil {
 		match = func(have, want string) bool { return have == want }
 	}
 	var out []Assignment
 	for _, r := range rules {
-		if r.Group == "" || r.Role == "" {
+		want := strings.TrimSpace(r.Group)
+		if want == "" || r.Role == "" {
 			continue
 		}
 		for _, g := range groups {
-			if match(g, r.Group) {
+			if match(strings.TrimSpace(g), want) {
 				sc := r.Scope
 				if sc.Type == "" {
 					sc = Global
 				}
-				out = append(out, Assignment{Role: r.Role, Scope: sc, Source: SourceIdP, Via: provider + " group " + r.Group})
+				out = append(out, Assignment{Role: r.Role, Scope: sc, Source: SourceIdP, Via: provider + " group " + want})
 				break
 			}
 		}

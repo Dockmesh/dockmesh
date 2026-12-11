@@ -15,9 +15,9 @@ import (
 // groups were compared as sent.
 const GroupValuesNoticeKey = "saml.group-values"
 
-// groupValues returns the user's groups. Values are neither split nor
-// trimmed unless the provider says its IdP delimits them: whoever may name
-// a group could otherwise write another group's name into it.
+// groupValues returns the user's groups. Values are not split unless the
+// provider says its IdP delimits them: whoever may name a group could
+// otherwise write another group's name into it.
 func groupValues(p *Provider, a *crewjam.Assertion) []string {
 	vals := attributeValues(a, p.GroupsAttribute)
 	if !p.GroupsDelimited {

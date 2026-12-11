@@ -15,7 +15,7 @@
   import { copyWithToast } from '$lib/clipboard';
   import { ChevronLeft } from 'lucide-svelte';
   import {
-    type ProviderKind,
+    type ProviderKind, type GroupMapping,
     type OIDCConfig, type OAuth2Config, type SAMLConfig, type LDAPConfig,
     OIDC_TEMPLATES, OAUTH2_TEMPLATES, SAML_TEMPLATES,
     detectOIDCTemplate,
@@ -372,6 +372,11 @@
     }
   }
 
+  // Sign-in ignores outer whitespace of group names.
+  function filledMappings(list: GroupMapping[]): GroupMapping[] {
+    return list.map((gm) => ({ ...gm, group: gm.group.trim() })).filter((gm) => gm.group && gm.role);
+  }
+
   async function saveOIDC() {
     const payload: OIDCProviderInput = {
       slug: oidc.slug.trim(),
@@ -381,8 +386,7 @@
       client_secret: oidc.client_secret,
       scopes: oidc.scopes.trim() || 'openid profile email',
       group_claim: oidc.group_claim.trim() || undefined,
-      group_mappings: oidc.group_mappings
-        .filter((gm) => gm.group && gm.role)
+      group_mappings: filledMappings(oidc.group_mappings)
         .map((gm) => ({ group_value: gm.group, role_name: gm.role, scope: gm.scope ?? { type: 'global' } })),
       default_role: oidc.default_role,
       allow_email_link: oidc.allow_email_link,
@@ -413,7 +417,7 @@
       groups_field: oauth2.groups_field.trim(),
       default_role: oauth2.default_role,
       allow_email_link: oauth2.allow_email_link,
-      group_mappings: oauth2.group_mappings.filter((gm) => gm.group && gm.role),
+      group_mappings: filledMappings(oauth2.group_mappings),
       enabled: oauth2.enabled,
     };
     if (editing && editing.kind === 'oauth2') {
@@ -452,7 +456,7 @@
       groups_delimited: saml.groups_delimited,
       default_role: saml.default_role,
       allow_email_link: saml.allow_email_link,
-      group_mappings: saml.group_mappings.filter((gm) => gm.group && gm.role),
+      group_mappings: filledMappings(saml.group_mappings),
       enabled: saml.enabled,
     };
     if (editing && editing.kind === 'saml') {
@@ -483,7 +487,7 @@
       group_membership_attribute: ldap.group_membership_attribute.trim() || 'memberOf',
       default_role: ldap.default_role,
       allow_email_link: ldap.allow_email_link,
-      group_mappings: ldap.group_mappings.filter((gm) => gm.group && gm.role),
+      group_mappings: filledMappings(ldap.group_mappings),
       enabled: ldap.enabled,
     };
     if (editing && editing.kind === 'ldap') {
