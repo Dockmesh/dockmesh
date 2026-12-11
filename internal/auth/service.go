@@ -814,7 +814,9 @@ func (s *Service) refreshFamily(ctx context.Context, claims *refreshClaims) (*Lo
 		}
 	}
 	if claims.Seq == currentSeq-1 && rotatedAt.Valid && time.Since(rotatedAt.Time).Abs() <= refreshGrace && (replayed || streak < maxReplayStreak) {
-		slog.Warn("auth: spent refresh token used again, repeating the answer", "session", claims.FamilyID, "user", userID, "in_a_row", streak)
+		if !replayed {
+			slog.Warn("auth: spent refresh token used again, repeating the answer", "session", claims.FamilyID, "user", userID, "in_a_row", streak+1)
+		}
 		if err := db.RetryBusy(ctx, busyRetry, func() error {
 			_, err := s.db.ExecContext(ctx,
 				`UPDATE sessions SET replayed = 1, replay_streak = replay_streak + 1 WHERE family_id = ? AND current_seq = ? AND replayed = 0`,

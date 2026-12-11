@@ -954,8 +954,8 @@ paths:
         tokens are rotated on every use. For 30 seconds after a rotation the
         token it replaced returns a refresh token for the same rotation
         again, so a client whose answer got lost can repeat the request.
-        Using it later, after more than three rotations in a row, or using
-        any older token revokes the whole session family. Invalid
+        Using it later, using any older token, or repeating the request
+        after more than three rotations in a row revokes the whole session family. Invalid
         tokens are rate-limited per client IP.
       security: []
       requestBody:

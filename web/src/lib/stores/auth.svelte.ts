@@ -15,10 +15,9 @@ const REFRESH_TIMEOUT_MS = 10_000;
 // Retries inside one refresh() call; after that the call reports failure
 // and a background retry keeps going without signing the user out.
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
-const BACKGROUND_RETRY_MS = 30_000;
-// The first background retry comes early: the server repeats a lost answer
-// for 30 s only.
-const FIRST_BACKGROUND_RETRY_MS = 7_000;
+// Together with the request timeout well below the 30 s for which the
+// server repeats a lost answer.
+const BACKGROUND_RETRY_MS = 10_000;
 const LEASE_MS = REFRESH_TIMEOUT_MS * 2;
 const LEASE_WAIT_MS = 30_000;
 
@@ -196,7 +195,6 @@ export function createAuthStore(env: AuthEnv | null) {
   let state = $state<AuthState>(readStored() ?? empty());
   let refreshTimer: unknown = null;
   let inflight: Promise<boolean> | null = null;
-  let failedRounds = 0;
 
   function cancelTimer() {
     if (refreshTimer !== null) env?.clearTimeout(refreshTimer);
@@ -276,21 +274,20 @@ export function createAuthStore(env: AuthEnv | null) {
         body: JSON.stringify({ refresh_token: token }),
         signal: ctrl.signal
       });
+      const data = await res.json().catch(() => null);
       // A sign-out or new sign-in in this tab while the request was in flight wins.
       if (state.refreshToken !== token) return state.refreshToken ? 'ok' : 'rejected';
       // So does what another tab stored while this one was suspended.
       syncFromStorage();
       if (state.refreshToken !== token) return state.refreshToken ? 'ok' : 'rejected';
       if (res.status === 400 || res.status === 401) {
-        const body = await res.json().catch(() => null);
-        const reason: SignOutReason = body?.code === 'session_outdated' ? 'session_outdated' : 'expired';
+        const reason: SignOutReason = data?.code === 'session_outdated' ? 'session_outdated' : 'expired';
         signOutLocal(reason);
         persist();
         broadcast(reason);
         return 'rejected';
       }
-      if (!res.ok) return 'transient';
-      const data = await res.json();
+      if (!res.ok || !data) return 'transient';
       apply({
         user: data.user,
         accessToken: data.access_token,
@@ -312,12 +309,9 @@ export function createAuthStore(env: AuthEnv | null) {
     const from = state.refreshToken;
     for (let i = 0; ; i++) {
       const result = await env.lock(() => attemptRefresh(from));
-      if (result !== 'transient') {
-        failedRounds = 0;
-        return result === 'ok';
-      }
+      if (result !== 'transient') return result === 'ok';
       if (i >= RETRY_DELAYS_MS.length) {
-        scheduleIn(failedRounds++ === 0 ? FIRST_BACKGROUND_RETRY_MS : BACKGROUND_RETRY_MS);
+        scheduleIn(BACKGROUND_RETRY_MS);
         return false;
       }
       await sleep(env, RETRY_DELAYS_MS[i]);

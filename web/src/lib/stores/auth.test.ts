@@ -298,6 +298,22 @@ describe('lost refresh answers', () => {
     expect(server.revoked).toBe(false);
   });
 
+  it('stays signed in when the answer is lost late in a long outage', async () => {
+    const server = new FakeServer();
+    const browser = new Browser(server);
+    const tab = browser.tab(1);
+    browser.signIn(tab);
+    server.mode = 'down';
+    void tab.refresh();
+    while (server.calls < 8) await vi.advanceTimersByTimeAsync(100);
+    server.mode = 'lost';
+    while (server.serial < 2) await vi.advanceTimersByTimeAsync(100);
+    server.mode = 'ok';
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(tab.refreshToken).toBe('r2');
+    expect(server.revoked).toBe(false);
+  });
+
   it('keeps the newer session another tab stored while this one waited', async () => {
     const server = new FakeServer();
     const browser = new Browser(server);
