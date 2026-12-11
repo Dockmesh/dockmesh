@@ -87,7 +87,7 @@ func (h *Handlers) RunAuditRetention(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.AuditRetention.Run(r.Context())
 	if errors.Is(err, audit.ErrRetentionRunning) {
-		writeError(w, http.StatusConflict, err.Error())
+		writeError(w, http.StatusConflict, "a retention run is already going on")
 		return
 	}
 	if err != nil {
