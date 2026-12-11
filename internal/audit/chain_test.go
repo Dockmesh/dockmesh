@@ -260,6 +260,13 @@ func TestVerifyFindsTampering(t *testing.T) {
 		{"bridge of v0.5.4 removed", upgradedPruned, func(e *chainEnv) {
 			e.exec(`DELETE FROM audit_log WHERE id = (SELECT MIN(id) FROM audit_log)`)
 		}, 0, "retention kept were changed"},
+		{"same time written with another offset", signed, func(e *chainEnv) {
+			var ts time.Time
+			if err := e.db.QueryRow(`SELECT ts FROM audit_log WHERE id = 4`).Scan(&ts); err != nil {
+				e.t.Fatal(err)
+			}
+			e.exec(`UPDATE audit_log SET ts = ? WHERE id = 4`, ts.In(time.FixedZone("XYZ", -23*3600)).Format(storedTime))
+		}, 4, "timestamp was rewritten"},
 		{"unreadable timestamp", signed, func(e *chainEnv) { e.exec(`UPDATE audit_log SET ts = 'x' WHERE id = 4`) }, 4, "timestamp"},
 		{"bridge changed", pruned, func(e *chainEnv) {
 			e.exec(`UPDATE audit_log SET details = json_set(details, '$.last_pruned_row_id', 13) WHERE action = ?`, ActionChainBridge)
@@ -486,10 +493,29 @@ func TestWriteOutlivesCancelledRequest(t *testing.T) {
 // A retention run can't be used to get rid of evidence: what it finds wrong
 // among the entries it removes stays as a warning, also in later runs.
 func TestRetentionKeepsEvidence(t *testing.T) {
+	backdate := func(e *chainEnv, where string) {
+		e.exec(`UPDATE audit_log SET ts = ? WHERE `+where, time.Now().UTC().AddDate(0, 0, -90))
+	}
+	// decoy plants an entry that draws the reported break away from the
+	// entries retention is about to remove.
+	decoy := func(e *chainEnv, details string) {
+		r := chainRow{id: 1000000, ts: time.Now().UTC(), action: ActionChainBridge, details: details, prev: "x"}
+		e.exec(`INSERT INTO audit_log (id, ts, action, details, prev_hash, row_hash) VALUES (?, ?, ?, ?, ?, ?)`, r.id, r.ts, r.action, r.details, r.prev, r.legacyHash())
+	}
 	tests := []struct {
 		name   string
 		change func(*chainEnv)
 	}{
+		{"broken decoy bridge", func(e *chainEnv) {
+			e.exec(`DELETE FROM audit_log WHERE id <= 4`)
+			backdate(e, "id = 5")
+			decoy(e, "{}")
+		}},
+		{"decoy bridge that allows gaps", func(e *chainEnv) {
+			backdate(e, "id <= 5")
+			e.exec(`DELETE FROM audit_log WHERE id IN (2, 3)`)
+			decoy(e, `{"last_pruned_row_id": 4, "last_pruned_row_hash": "x"}`)
+		}},
 		{"backdated entries", func(e *chainEnv) {
 			e.exec(`UPDATE audit_log SET ts = ? WHERE id <= 5`, time.Now().UTC().AddDate(0, 0, -90))
 		}},
@@ -504,7 +530,10 @@ func TestRetentionKeepsEvidence(t *testing.T) {
 			e.start()
 			e.write(9)
 			tt.change(e)
-			e.retention(30)
+			if res := e.retention(30); res.Pruned == 0 {
+				t.Fatal("nothing pruned, the test shows nothing")
+			}
+			e.exec(`DELETE FROM audit_log WHERE id = 1000000`)
 			for range 2 {
 				if rep := e.verify(); rep.Broken != 0 || len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "although the chain was broken") {
 					t.Fatalf("report = %+v", rep)
@@ -587,5 +616,57 @@ func TestLostWritesAreReported(t *testing.T) {
 	e.write(1)
 	if rep := e.verify(); rep.Broken != 0 || len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "could not be written") {
 		t.Fatalf("report = %+v", rep)
+	}
+}
+
+// Keeping entries longer than v0.5.4 did leaves its bridges alone until a
+// run reaches past them.
+func TestLongerRetentionAfterV054(t *testing.T) {
+	e := newChainEnv(t)
+	e.loadV054("v0.5.4-retention.sql")
+	e.start()
+	var first, last time.Time
+	if err := e.db.QueryRow(`SELECT ts, (SELECT ts FROM audit_log WHERE id < (SELECT MAX(id) FROM audit_log) ORDER BY id DESC LIMIT 1) FROM audit_log ORDER BY id LIMIT 1`).Scan(&first, &last); err != nil {
+		t.Fatal(err)
+	}
+	newest := int(time.Since(last).Hours() / 24)
+	for days := int(time.Since(first).Hours() / 24); days >= newest; days-- {
+		e.retention(days)
+		e.wantIntact()
+	}
+	if n := e.count(); n > 20 {
+		t.Fatalf("%d entries left, retention never got past the bridges", n)
+	}
+}
+
+// A log that stays broken gets one note about it, and a later break
+// doesn't push out an older note.
+func TestRetentionNotesDontPileUp(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	e.exec(`DELETE FROM audit_log`)
+	e.s.lastID, e.s.lastRowHash = 0, e.genesis()
+	e.insertAged(50, 40, 30, 20, 10, 1)
+	e.exec(`UPDATE audit_log SET target = 'x' WHERE id = 6`)
+	for _, days := range []int{45, 35, 25, 15} {
+		e.retention(days)
+	}
+	notes, err := e.s.notesUpTo(context.Background(), e.s.lastID)
+	if err != nil || len(notes) != 1 || !strings.Contains(notes[0], "row 6") {
+		t.Fatalf("notes = %q, %v", notes, err)
+	}
+}
+
+func TestHighestIDIsIgnored(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	e.exec(`INSERT INTO audit_log (id, ts, action, prev_hash, row_hash) VALUES (9223372036854775807, ?, 'x', 'x', 'x')`, time.Now().UTC())
+	e.start()
+	e.write(1)
+	if e.s.lastID != 2 {
+		t.Fatalf("last id = %d", e.s.lastID)
+	}
+	if rep := e.verify(); rep.Broken == 0 {
+		t.Fatal("planted entry not reported")
 	}
 }

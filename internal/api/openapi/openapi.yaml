@@ -870,7 +870,7 @@ paths:
                 properties:
                   verified: {type: integer, description: Entries checked without a break.}
                   broken: {type: integer, description: "0 when the chain is intact, 1 after a break."}
-                  first_break: {type: integer, format: int64, description: Entry the check stopped at; absent when the log is empty.}
+                  first_break: {type: integer, format: int64, description: Entry the check stopped at; absent when the log is empty or the entry has number 0.}
                   break_reason: {type: string}
                   genesis: {type: string, description: "Genesis hash from the genesis file, or the first entry's `prev_hash` when the file is missing."}
                   warnings:

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -214,7 +215,9 @@ func (r *Retention) Preview(ctx context.Context) (*RetentionPreview, error) {
 // start of the log up to the last one that is older than the cutoff and
 // comes before the first that must stay. Removing only such a run leaves
 // no gap in the chain, also when the clock jumped. An entry dated in the
-// future doesn't hold back the older ones after it.
+// future doesn't hold back the older ones after it. While the newest bridge
+// is from a version up to 0.5, a run has to reach its end: those versions
+// left gaps below it that a shorter removal would expose.
 type prunable struct {
 	count    int
 	lastID   int64
@@ -235,38 +238,42 @@ func (r *Retention) prunable(ctx context.Context, cutoff time.Time) (prunable, e
 		return p, err
 	}
 	p.lastID, p.lastHash = id.Int64, rowHash.String
+	b, err := r.audit.newestBridge(ctx)
+	if err != nil {
+		return p, err
+	}
+	if b != nil && !b.signed && p.lastID < b.lastID {
+		return prunable{}, nil
+	}
 	return p, nil
 }
 
 // ErrRetentionRunning is returned by Run while another run is going on.
 var ErrRetentionRunning = errors.New("a retention run is already going on")
 
-// maxBridgeNotes bounds the notes a bridge carries along.
+// maxBridgeNotes bounds the notes a bridge carries along; the oldest stay.
 const maxBridgeNotes = 20
 
-// notes returns what the new bridge has to say about the entries up to
-// lastID, so that removing them doesn't remove the evidence: a break among
-// them and the warnings that came from them, earlier bridges included.
-func (r *Retention) notes(ctx context.Context, lastID int64) ([]string, error) {
-	rep, err := r.audit.Verify(ctx)
+const brokenNote = " although the chain was broken: "
+
+// notes returns what the new bridge has to say, so that removing the
+// entries up to lastID doesn't remove evidence: the notes of the signed
+// entries among them and a break anywhere in the log. Where the break is
+// doesn't matter, as whoever tampers with the log can place one.
+func (r *Retention) notes(ctx context.Context, rep *VerifyReport, lastID int64) ([]string, error) {
+	out, err := r.audit.notesUpTo(ctx, lastID)
 	if err != nil {
 		return nil, err
 	}
-	var out []string
-	for _, n := range rep.lasting {
-		if n.id <= lastID && !slices.Contains(out, n.text) {
-			out = append(out, n.text)
+	if rep.Broken > 0 {
+		slog.Warn("audit retention removes entries from a broken chain", "reason", rep.BreakReason, "up_to", lastID)
+		// A log that stays broken gets one note, not one per run.
+		why := brokenNote + rep.BreakReason + "."
+		if !slices.ContainsFunc(out, func(n string) bool { return strings.HasSuffix(n, why) }) {
+			out = append(out, "Retention removed entries on "+time.Now().UTC().Format(time.DateOnly)+why)
 		}
 	}
-	if rep.Broken > 0 && rep.FirstBreak <= lastID {
-		slog.Warn("audit retention removes entries from a broken chain", "reason", rep.BreakReason, "up_to", lastID)
-		out = append(out, fmt.Sprintf("Retention removed the entries up to #%d on %s although the chain was broken: %s.",
-			lastID, time.Now().UTC().Format(time.DateOnly), rep.BreakReason))
-	}
-	if n := len(out) - maxBridgeNotes; n > 0 {
-		out = out[n:]
-	}
-	return out, nil
+	return out[:min(len(out), maxBridgeNotes)], nil
 }
 
 // finishInterrupted removes the entries the newest bridge already names as
@@ -314,8 +321,15 @@ func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
 	cutoff := time.Now().AddDate(0, 0, -cfg.Days)
 	res.CutoffAt = cutoff
 
-	if err := r.finishInterrupted(ctx); err != nil {
+	rep, err := r.audit.Verify(ctx)
+	if err != nil {
 		return nil, err
+	}
+	// In a broken log those entries may be what broke it.
+	if rep.Broken == 0 {
+		if err := r.finishInterrupted(ctx); err != nil {
+			return nil, err
+		}
 	}
 	old, err := r.prunable(ctx, cutoff)
 	if err != nil {
@@ -326,7 +340,7 @@ func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
 		return res, nil
 	}
 
-	notes, err := r.notes(ctx, old.lastID)
+	notes, err := r.notes(ctx, rep, old.lastID)
 	if err != nil {
 		return nil, err
 	}

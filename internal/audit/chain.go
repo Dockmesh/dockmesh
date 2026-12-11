@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"hash"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,6 +48,9 @@ const signedPrefix = "hmac:"
 // keyInUse is the second line of a key file that has signed an entry. A
 // key without it comes from a first start that was cut short.
 const keyInUse = "in use"
+
+// storedTime is how the driver writes a UTC time.
+const storedTime = "2006-01-02 15:04:05.999999999 -0700 MST"
 
 type chainKey struct {
 	id     string
@@ -167,7 +171,7 @@ func (s *Service) EnsureGenesis(ctx context.Context) error {
 	var id int64
 	var latest string
 	err = s.db.QueryRowContext(ctx,
-		`SELECT id, row_hash FROM audit_log WHERE row_hash IS NOT NULL ORDER BY id DESC LIMIT 1`).Scan(&id, &latest)
+		`SELECT id, row_hash FROM audit_log WHERE row_hash IS NOT NULL AND id < ? ORDER BY id DESC LIMIT 1`, int64(math.MaxInt64)).Scan(&id, &latest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s.startChain(ctx)
 	}
@@ -260,25 +264,19 @@ func (d *keptDigest) entries(bridgeID int64) keptEntries {
 // newestBridge returns nil when there is none or it is damaged, which
 // Verify reports.
 func (s *Service) newestBridge(ctx context.Context) (*bridge, error) {
-	var id sql.NullInt64
-	var r chainRow
-	var ts any
-	var userID, target, details, prev, rowHash sql.NullString
-	err := s.db.QueryRowContext(ctx,
+	r, rowHash, err := scanChainRow(s.db.QueryRowContext(ctx,
 		`SELECT id, ts, user_id, action, target, details, prev_hash, row_hash FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1`,
-		ActionChainBridge).Scan(&id, &ts, &userID, &r.action, &target, &details, &prev, &rowHash)
+		ActionChainBridge))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	r.id, r.userID, r.target, r.details, r.prev = id.Int64, nullStr(userID), nullStr(target), nullStr(details), nullStr(prev)
-	r.ts, _ = ts.(time.Time)
-	if s.key.check(r, nullStr(rowHash)) != "" {
+	if s.key.check(r, rowHash) != "" {
 		return nil, nil
 	}
-	b, err := parseBridge(id, details, rowHash)
+	b, err := parseBridge(r.id, r.details, rowHash)
 	if err != nil {
 		return nil, nil //nolint:nilerr // see above
 	}
@@ -351,7 +349,7 @@ func (s *Service) insert(ctx context.Context, r chainRow) (chainRow, error) {
 		return r, err
 	}
 	if taken {
-		if err := s.db.QueryRowContext(ctx, `SELECT MAX(id) + 1 FROM audit_log`).Scan(&r.id); err != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT MAX(id) + 1 FROM audit_log WHERE id < ?`, int64(math.MaxInt64)).Scan(&r.id); err != nil {
 			return r, err
 		}
 	}
@@ -383,14 +381,6 @@ type VerifyReport struct {
 	BreakReason string   `json:"break_reason,omitempty"`
 	Genesis     string   `json:"genesis"`
 	Warnings    []string `json:"warnings,omitempty"`
-
-	lasting []lastingNote
-}
-
-// lastingNote is a warning that comes from entry id and would go with it.
-type lastingNote struct {
-	id   int64
-	text string
 }
 
 // bridge is what the newest chain bridge says about removed entries:
@@ -403,23 +393,83 @@ type bridge struct {
 	lastHash string
 }
 
-func parseBridge(id sql.NullInt64, details, rowHash sql.NullString) (*bridge, error) {
-	if !id.Valid {
-		return nil, nil
-	}
+func parseBridge(id int64, details, rowHash string) (*bridge, error) {
 	var d struct {
 		ID   int64  `json:"last_pruned_row_id"`
 		Hash string `json:"last_pruned_row_hash"`
 	}
-	if err := json.Unmarshal([]byte(details.String), &d); err != nil || d.Hash == "" || d.ID <= 0 || d.ID >= id.Int64 {
+	if err := json.Unmarshal([]byte(details), &d); err != nil || d.Hash == "" || d.ID <= 0 || d.ID >= id {
 		return nil, errors.New("chain bridge doesn't name the removed entries")
 	}
-	return &bridge{id: id.Int64, signed: isSigned(rowHash.String), lastID: d.ID, lastHash: d.Hash}, nil
+	return &bridge{id: id, signed: isSigned(rowHash), lastID: d.ID, lastHash: d.Hash}, nil
 }
 
 // bridgeNotes are the warnings a bridge carries on from removed entries.
 type bridgeNotes struct {
 	Notes []string `json:"notes"`
+}
+
+func parseSeal(details string) (d sealDetails) {
+	if details != "" {
+		_ = json.Unmarshal([]byte(details), &d)
+	}
+	return d
+}
+
+// signedNotes returns the warnings a signed seal, genesis or bridge entry
+// stands for.
+func signedNotes(r chainRow) []string {
+	switch r.action {
+	case ActionChainSeal, ActionGenesis:
+		if text := sealWarning(r.id, parseSeal(r.details).Reason); text != "" {
+			return []string{text}
+		}
+	case ActionChainBridge:
+		var d bridgeNotes
+		_ = json.Unmarshal([]byte(r.details), &d)
+		return d.Notes
+	}
+	return nil
+}
+
+// notesUpTo collects the notes of the signed entries up to lastID. It goes
+// by their signatures, not by the chain, so a break doesn't hide any.
+func (s *Service) notesUpTo(ctx context.Context, lastID int64) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, ts, user_id, action, target, details, prev_hash, row_hash FROM audit_log
+		  WHERE id <= ? AND action IN (?, ?, ?) ORDER BY id`, lastID, ActionGenesis, ActionChainSeal, ActionChainBridge)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		r, rowHash, err := scanChainRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		if !s.key.owns(rowHash) || s.key.check(r, rowHash) != "" {
+			continue
+		}
+		for _, text := range signedNotes(r) {
+			if !slices.Contains(out, text) {
+				out = append(out, text)
+			}
+		}
+	}
+	return out, rows.Err()
+}
+
+// scanChainRow leaves the timestamp zero when it isn't readable.
+func scanChainRow(row interface{ Scan(dest ...any) error }) (r chainRow, rowHash string, err error) {
+	var ts any
+	var userID, target, details, prev, hash sql.NullString
+	if err := row.Scan(&r.id, &ts, &userID, &r.action, &target, &details, &prev, &hash); err != nil {
+		return r, "", err
+	}
+	r.ts, _ = ts.(time.Time)
+	r.userID, r.target, r.details, r.prev = nullStr(userID), nullStr(target), nullStr(details), nullStr(prev)
+	return r, nullStr(hash), nil
 }
 
 // chainWalk follows the entries in id order.
@@ -467,19 +517,10 @@ func (w *chainWalk) next(r chainRow, prev, rowHash sql.NullString) (reason strin
 		w.unsigned = false
 	}
 	if signed && (r.action == ActionChainSeal || r.action == ActionGenesis) {
-		var d sealDetails
-		if r.details != "" {
-			_ = json.Unmarshal([]byte(r.details), &d)
-		}
-		w.sealed = d.Kept
-		if text := sealWarning(r.id, d.Reason); text != "" {
-			warnings = append(warnings, text)
-		}
+		w.sealed = parseSeal(r.details).Kept
 	}
-	if signed && r.action == ActionChainBridge {
-		var d bridgeNotes
-		_ = json.Unmarshal([]byte(r.details), &d)
-		warnings = append(warnings, d.Notes...)
+	if signed {
+		warnings = signedNotes(r)
 	}
 	w.started, w.expected, w.last = true, rowHash.String, r.id
 	return "", warnings
@@ -566,7 +607,7 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 	head, failed := s.lastRowHash, s.failedWrites
 	rows, err := s.db.QueryContext(ctx,
 		`WITH b AS (SELECT id, details, row_hash FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1)
-		 SELECT a.id, a.ts, a.user_id, a.action, a.target, a.details, a.prev_hash, a.row_hash, b.id, b.details, b.row_hash
+		 SELECT a.id, a.ts, CAST(a.ts AS TEXT), a.user_id, a.action, a.target, a.details, a.prev_hash, a.row_hash, b.id, b.details, b.row_hash
 		   FROM audit_log a LEFT JOIN b ON TRUE
 		  ORDER BY a.id ASC`, ActionChainBridge)
 	if err != nil {
@@ -594,22 +635,30 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 		var (
 			r                         chainRow
 			ts                        any
+			tsText                    string
 			userID, target, details   sql.NullString
 			prevHash, rowHash         sql.NullString
 			bridgeID                  sql.NullInt64
 			bridgeDetails, bridgeHash sql.NullString
 		)
-		if err := rows.Scan(&r.id, &ts, &userID, &r.action, &target, &details, &prevHash, &rowHash, &bridgeID, &bridgeDetails, &bridgeHash); err != nil {
+		if err := rows.Scan(&r.id, &ts, &tsText, &userID, &r.action, &target, &details, &prevHash, &rowHash, &bridgeID, &bridgeDetails, &bridgeHash); err != nil {
 			return nil, err
 		}
 		var ok bool
 		if r.ts, ok = ts.(time.Time); !ok {
 			return fail(r.id, "timestamp isn't readable")
 		}
+		// Retention compares the stored text, so the same instant written
+		// with another offset must not pass.
+		if isSigned(nullStr(rowHash)) && tsText != r.ts.UTC().Format(storedTime) {
+			return fail(r.id, "timestamp was rewritten")
+		}
 		r.userID, r.target, r.details = nullStr(userID), nullStr(target), nullStr(details)
 		if first {
-			if walk.bridge, err = parseBridge(bridgeID, bridgeDetails, bridgeHash); err != nil {
-				return fail(bridgeID.Int64, err.Error())
+			if bridgeID.Valid {
+				if walk.bridge, err = parseBridge(bridgeID.Int64, nullStr(bridgeDetails), nullStr(bridgeHash)); err != nil {
+					return fail(bridgeID.Int64, err.Error())
+				}
 			}
 			if walk.bridge == nil && report.Genesis == "" {
 				report.Genesis = nullStr(prevHash)
@@ -624,7 +673,6 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 			if !slices.Contains(report.Warnings, text) {
 				report.Warnings = append(report.Warnings, text)
 			}
-			report.lasting = append(report.lasting, lastingNote{r.id, text})
 		}
 		report.Verified++
 	}
