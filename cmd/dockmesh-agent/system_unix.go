@@ -57,6 +57,9 @@ type installOptions struct {
 	// SwitchToServiceUser moves an agent that runs as root to the
 	// dockmesh-agent account and hands its files over.
 	SwitchToServiceUser bool
+	// AdoptStacksFrom is the data dir of a Dockmesh server on this host
+	// that an agent of the old layout shared; see adoptStackData.
+	AdoptStacksFrom string
 }
 
 func systemInstall(args []string) error {
@@ -72,6 +75,7 @@ func systemInstall(args []string) error {
 	fs.StringVar(&o.EnrollCAFile, "enroll-ca-file", "", "file with the agents CA certificate")
 	fs.BoolVar(&o.ConvertLegacy, "convert-legacy", false, "move an agent of the legacy layout to this one")
 	fs.BoolVar(&o.SwitchToServiceUser, "switch-to-service-user", false, "move an agent that runs as root to the "+agentAccount+" account")
+	fs.StringVar(&o.AdoptStacksFrom, "adopt-stacks-from", "", "data dir of the Dockmesh server on this host, to copy the stack data an agent of the old layout left there")
 	_ = fs.Parse(args)
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
@@ -117,7 +121,50 @@ func systemInstall(args []string) error {
 	if len(res.changed) == 0 {
 		fmt.Println("the agent's files are up to date")
 	}
+	if o.AdoptStacksFrom != "" {
+		if err := adoptFrom(in.envFile, o.AdoptStacksFrom); err != nil {
+			return err
+		}
+	}
 	return in.activate(res.unitsChanged)
+}
+
+// adoptFrom runs adoptStackData for the agent agent.env describes, as the
+// account that owns its data dir.
+func adoptFrom(envFile, from string) error {
+	from = filepath.Clean(from)
+	if !filepath.IsAbs(from) || !serverDataDir(from) {
+		return fmt.Errorf("%s is not a Dockmesh server's data directory", from)
+	}
+	env, err := layout.ReadEnvFile(envFile)
+	if err != nil {
+		return err
+	}
+	dataDir := env["DOCKMESH_DATA_DIR"]
+	if !filepath.IsAbs(dataDir) || filepath.Clean(dataDir) == from {
+		return nil
+	}
+	fi, err := os.Stat(dataDir)
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("%s: no owner", dataDir)
+	}
+	current := resolveStackDirs(env["DOCKMESH_STACKS_DIR"], "", dataDir).current
+	res, err := adoptStackData(from, dataDir, current, int(st.Uid), int(st.Gid))
+	if err != nil {
+		return fmt.Errorf("copy stack data from %s: %w", from, err)
+	}
+	for _, n := range res.adopted {
+		fmt.Printf("copied the stack data of %s from %s to %s\n", n, filepath.Join(from, "stacks", n), filepath.Join(current, n))
+	}
+	for _, n := range res.kept {
+		fmt.Fprintf(os.Stderr, "warning: stack %s has data in %s and in %s; the agent keeps using %s, the old data stays in %s\n",
+			n, filepath.Join(from, "stacks", n), filepath.Join(current, n), filepath.Join(current, n), filepath.Join(from, "stacks", n))
+	}
+	return nil
 }
 
 // agentInstaller writes the agent's binary, config and units. The paths
