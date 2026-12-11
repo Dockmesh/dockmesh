@@ -189,7 +189,8 @@ func TestIdPAssignmentsIgnoreOuterWhitespace(t *testing.T) {
 		{"Test Admin Gruppe ", RoleOperator},
 		{"Test  Admin Gruppe", RoleViewer},
 		{"TestAdminGruppe", RoleViewer},
-		{"x;TestGruppe", RoleViewer},
+		{"TestGruppe\u00a0", RoleViewer},
+		{"\u3000TestGruppe", RoleViewer},
 		{"", RoleViewer},
 		{" ", RoleViewer},
 	}
@@ -200,7 +201,7 @@ func TestIdPAssignmentsIgnoreOuterWhitespace(t *testing.T) {
 		}
 	}
 	got := IdPAssignments("SAML Corp", []string{"TestGruppe"}, rules, RoleViewer, nil)
-	if got[0].Via != "SAML Corp group TestGruppe" {
+	if len(got) != 1 || got[0].Via != "SAML Corp group TestGruppe" {
 		t.Errorf("via = %q", got[0].Via)
 	}
 }

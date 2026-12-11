@@ -1,0 +1,6 @@
+kind: Upgrade notes
+body: '**OIDC, OAuth2 and LDAP group mappings:** a mapping whose group name was saved with spaces at the start or end never matched before and matches from the next sign-in on, so its members get its role; check the mappings under Settings → Authentication before upgrading'
+time: 2026-12-11T09:37:43.563764697Z
+custom:
+    Audience: admins
+    Id: sso-group-names-trimmed

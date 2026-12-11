@@ -27,7 +27,7 @@ func TestGroupsAreComparedWithoutOuterWhitespace(t *testing.T) {
 		{name: "mapped name after a line break", attrs: attribute("groups", "x\ndockmesh-admins"),
 			wantUnmatched: []string{"x\ndockmesh-admins"}},
 		{name: "mapped name with outer whitespace", attrs: attribute("groups", " dockmesh-admins\t"), wantAdmin: true},
-		{name: "mapping saved with a trailing space", attrs: attribute("groups", "TestGruppe"), wantAdmin: true},
+		{name: "mapping entered with a trailing space", attrs: attribute("groups", "TestGruppe"), wantAdmin: true},
 		{name: "inner spaces as mapped", attrs: attribute("groups", "Test Admin Gruppe "), wantAdmin: true},
 		{name: "inner spaces differ", attrs: attribute("groups", "Test  Admin Gruppe"),
 			wantUnmatched: []string{"Test  Admin Gruppe"}},

@@ -4,7 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
-	"strings"
+
+	"github.com/dockmesh/dockmesh/internal/rbac"
 )
 
 var groupMappingTables = []string{
@@ -19,9 +20,10 @@ type untrimmedMapping struct {
 	value string
 }
 
-// trimGroupMappings stores group mapping names without outer whitespace,
-// which sign-in ignores. A name that becomes a duplicate of an existing
-// mapping is dropped.
+// trimGroupMappings stores group mapping names without the outer
+// whitespace sign-in ignores. The migration's SQL already dropped names
+// that are only whitespace; a name that becomes a duplicate of an existing
+// mapping is dropped too.
 func trimGroupMappings(ctx context.Context, tx *sql.Tx) error {
 	changed := 0
 	for _, table := range groupMappingTables {
@@ -36,7 +38,7 @@ func trimGroupMappings(ctx context.Context, tx *sql.Tx) error {
 				rows.Close()
 				return err
 			}
-			if strings.TrimSpace(m.value) != m.value {
+			if rbac.TrimGroup(m.value) != m.value {
 				todo = append(todo, m)
 			}
 		}
@@ -58,20 +60,14 @@ func trimGroupMappings(ctx context.Context, tx *sql.Tx) error {
 }
 
 func trimGroupMapping(ctx context.Context, tx *sql.Tx, table string, m untrimmedMapping) error {
-	trimmed := strings.TrimSpace(m.value)
-	if trimmed != "" {
-		res, err := tx.ExecContext(ctx, `UPDATE OR IGNORE `+table+` SET group_value = ? WHERE id = ?`, trimmed, m.id)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return nil
-		}
+	res, err := tx.ExecContext(ctx, `UPDATE OR IGNORE `+table+` SET group_value = ? WHERE id = ?`, rbac.TrimGroup(m.value), m.id)
+	if err != nil {
+		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE id = ?`, m.id)
+	n, err := res.RowsAffected()
+	if err != nil || n > 0 {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE id = ?`, m.id)
 	return err
 }

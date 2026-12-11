@@ -413,7 +413,7 @@ func setGroupMappings(ctx context.Context, tx *sql.Tx, providerID int64, mapping
 		return err
 	}
 	for _, m := range mappings {
-		m.GroupValue = strings.TrimSpace(m.GroupValue)
+		m.GroupValue = rbac.TrimGroup(m.GroupValue)
 		if m.GroupValue == "" || m.RoleName == "" {
 			continue
 		}

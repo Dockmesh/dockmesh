@@ -372,9 +372,12 @@
     }
   }
 
-  // Sign-in ignores outer whitespace of group names.
+  // Sign-in ignores spaces, tabs and line breaks around group names, but
+  // not Unicode spaces, so trim() would save a different name.
   function filledMappings(list: GroupMapping[]): GroupMapping[] {
-    return list.map((gm) => ({ ...gm, group: gm.group.trim() })).filter((gm) => gm.group && gm.role);
+    return list
+      .map((gm) => ({ ...gm, group: gm.group.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '') }))
+      .filter((gm) => gm.group && gm.role);
   }
 
   async function saveOIDC() {

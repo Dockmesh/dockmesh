@@ -409,10 +409,17 @@ type GroupRule struct {
 	Scope Scope
 }
 
+// TrimGroup removes the ASCII whitespace around a group name. Unicode
+// spaces stay: an IdP that refuses "admins " may still accept "admins"
+// followed by a no-break space, which would otherwise match "admins".
+func TrimGroup(name string) string {
+	return strings.Trim(name, " \t\r\n")
+}
+
 // IdPAssignments returns what a sign-in through provider gets: one
 // assignment per rule whose group the user is in, or defaultRole on
 // everything when no rule matched. match compares a group the IdP sent
-// with a rule's group, both without outer whitespace; nil means exact
+// with a rule's group, both without outer ASCII whitespace; nil means exact
 // match.
 func IdPAssignments(provider string, groups []string, rules []GroupRule, defaultRole string, match func(have, want string) bool) []Assignment {
 	if match == nil {
@@ -420,12 +427,12 @@ func IdPAssignments(provider string, groups []string, rules []GroupRule, default
 	}
 	var out []Assignment
 	for _, r := range rules {
-		want := strings.TrimSpace(r.Group)
+		want := TrimGroup(r.Group)
 		if want == "" || r.Role == "" {
 			continue
 		}
 		for _, g := range groups {
-			if match(strings.TrimSpace(g), want) {
+			if match(TrimGroup(g), want) {
 				sc := r.Scope
 				if sc.Type == "" {
 					sc = Global

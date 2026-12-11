@@ -12,7 +12,7 @@ import (
 )
 
 // GroupValuesNoticeKey is the admin notice about providers from before
-// groups were compared as sent.
+// group values were no longer split by default.
 const GroupValuesNoticeKey = "saml.group-values"
 
 // groupValues returns the user's groups. Values are not split unless the
