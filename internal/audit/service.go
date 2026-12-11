@@ -259,8 +259,10 @@ func (s *Service) ListFiltered(ctx context.Context, f ListFilter) ([]Entry, erro
 	if f.Limit <= 0 || f.Limit > 1000 {
 		f.Limit = 100
 	}
+	// NOT INDEXED for the same reason as in Verify: the list must show the
+	// entries the check looked at.
 	query := `SELECT a.id, a.ts, a.user_id, COALESCE(u.username, ''), a.action, a.target, a.details, a.prev_hash, a.row_hash
-		FROM audit_log a
+		FROM audit_log a NOT INDEXED
 		LEFT JOIN users u ON a.user_id = u.id
 		WHERE 1=1`
 	args := []any{}

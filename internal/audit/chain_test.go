@@ -783,3 +783,36 @@ func TestVerifyReadsTheTable(t *testing.T) {
 		t.Fatalf("report = %+v", rep)
 	}
 }
+
+// An index of the expected name can leave entries out.
+func TestListReadsTheTable(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	e.write(20)
+	e.exec(`DROP INDEX idx_audit_ts`)
+	e.exec(`CREATE INDEX idx_audit_ts ON audit_log(ts) WHERE id <> 10`)
+	conn, err := e.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`PRAGMA writable_schema = ON`,
+		`UPDATE sqlite_schema SET sql = 'CREATE INDEX idx_audit_ts ON audit_log(ts)' WHERE name = 'idx_audit_ts'`,
+		`PRAGMA writable_schema = RESET`,
+	} {
+		if _, err := conn.ExecContext(context.Background(), q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	conn.Close()
+	e.db.Close()
+	if e.db, err = dbtest.Open(filepath.Join(e.dir, "audit.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.db.Close() })
+	e.start()
+	entries, err := e.s.List(context.Background(), 100)
+	if err != nil || len(entries) != e.count() {
+		t.Fatalf("%d of %d entries listed, %v", len(entries), e.count(), err)
+	}
+}

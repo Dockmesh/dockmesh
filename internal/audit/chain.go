@@ -173,7 +173,7 @@ func (s *Service) EnsureGenesis(ctx context.Context) error {
 	var latest string
 	// An entry planted at the highest id would leave none for the next one.
 	err = s.db.QueryRowContext(ctx,
-		`SELECT id, row_hash FROM audit_log WHERE row_hash IS NOT NULL AND id < ? ORDER BY id DESC LIMIT 1`, int64(math.MaxInt64)).Scan(&id, &latest)
+		`SELECT id, row_hash FROM audit_log NOT INDEXED WHERE row_hash IS NOT NULL AND id < ? ORDER BY id DESC LIMIT 1`, int64(math.MaxInt64)).Scan(&id, &latest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s.startChain(ctx)
 	}
@@ -678,7 +678,7 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 func foreignObjects(ctx context.Context, snap logSnapshot) ([]string, error) {
 	rows, err := snap.QueryContext(ctx,
 		`SELECT type || ' ' || name FROM sqlite_schema
-		  WHERE tbl_name = 'audit_log' AND type <> 'table' AND NOT (name = 'idx_audit_ts' AND sql = 'CREATE INDEX idx_audit_ts ON audit_log(ts)')
+		  WHERE tbl_name = 'audit_log' COLLATE NOCASE AND type <> 'table' AND NOT (name = 'idx_audit_ts' AND sql = 'CREATE INDEX idx_audit_ts ON audit_log(ts)')
 		  ORDER BY name`)
 	if err != nil {
 		return nil, err
