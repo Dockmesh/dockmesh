@@ -1,3 +1,3 @@
 kind: Security
-body: Built with Go 1.27.5 and golang.org/x/net 0.64.0, which fix vulnerabilities in the standard library and the HTTP/2 code
+body: Built with Go 1.27.5, golang.org/x/net 0.64.0 and golang.org/x/crypto 0.60.0, which fix vulnerabilities in the standard library and the HTTP/2 code
 time: 2026-12-11T08:10:52.831657829Z
