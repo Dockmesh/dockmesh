@@ -16,6 +16,7 @@ EnvironmentFile=/data/dockmesh.env
 ExecStart=/opt/dockmesh/bin/dockmesh serve
 Restart=on-failure
 RestartSec=5s
+RestartPreventExitStatus=78
 LimitNOFILE=65536
 
 NoNewPrivileges=true

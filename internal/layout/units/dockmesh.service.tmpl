@@ -18,6 +18,7 @@ EnvironmentFile={{if .EnvOptional}}-{{end}}{{.EnvFile}}
 ExecStart={{.Binary}} serve
 Restart=on-failure
 RestartSec=5s
+RestartPreventExitStatus=78
 LimitNOFILE=65536
 
 NoNewPrivileges=true

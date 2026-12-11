@@ -83,3 +83,49 @@ func TestUpdateSnapshotWithoutDatabase(t *testing.T) {
 		t.Fatalf("database of the new version not kept aside: %v", err)
 	}
 }
+
+// The update rollback restores the snapshot before the old version starts,
+// so the old binary never sees the newer schema.
+func TestUpdateRollbackStartsOlderBinary(t *testing.T) {
+	t.Setenv(SkipSnapshotEnv, "1")
+	path := filepath.Join(t.TempDir(), "dockmesh.db")
+	older := shippedFS(t, nil, nil)
+	newer := shippedFS(t, nil, map[string]string{"29991231000000_from_the_future.sql": `CREATE TABLE future (id INTEGER);`})
+
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(d, older, ""); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	if err := WriteUpdateSnapshot(path); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(d, newer, ""); err != nil {
+		t.Fatal(err)
+	}
+	var newerErr *NewerSchemaError
+	if err := migrate(d, older, ""); !errors.As(err, &newerErr) {
+		t.Fatalf("older binary without the rollback: %v, want NewerSchemaError", err)
+	}
+	d.Close()
+
+	if err := RestoreUpdateSnapshot(path); err != nil {
+		t.Fatal(err)
+	}
+	d, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := migrate(d, older, ""); err != nil {
+		t.Fatalf("older binary after the rollback: %v", err)
+	}
+}

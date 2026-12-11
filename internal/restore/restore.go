@@ -264,7 +264,12 @@ func Sanity(cfg *config.Config) (*SanityResult, error) {
 	if err := db.Migrate(database); err != nil {
 		r.Passed = false
 		r.Checks = append(r.Checks, SanityCheck{Name: "db.migrate", Status: "fail", Message: err.Error()})
-		r.Summary = "migrations failed"
+		var newer *db.NewerSchemaError
+		if errors.As(err, &newer) {
+			r.Summary = "the backup was made by a newer Dockmesh version; update Dockmesh first"
+		} else {
+			r.Summary = "migrations failed"
+		}
 		return r, nil
 	}
 	r.Checks = append(r.Checks, SanityCheck{Name: "db.open", Status: "ok", Message: "opens + migrations current"})

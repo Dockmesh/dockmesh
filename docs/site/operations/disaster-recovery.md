@@ -48,7 +48,7 @@ On the server itself, `sudo cat /var/lib/dockmesh/data/secrets.age-key` shows th
 
 ## Rebuild a server
 
-There are three ways to restore a system backup. All of them unpack the archive next to the live files, run the restore checks, and swap the restored files in before the database is opened. The replaced files are kept in `<data>/.pre-restore/<time>` and `<stacks>.pre-restore-<time>`; the **Backups** page lists them to admins with a **Delete** button.
+There are three ways to restore a system backup. All of them unpack the archive next to the live files, run the restore checks, and swap the restored files in before the database is opened. A backup made by a newer Dockmesh version fails the checks; update Dockmesh first. The replaced files are kept in `<data>/.pre-restore/<time>` and `<stacks>.pre-restore-<time>`; the **Backups** page lists them to admins with a **Delete** button.
 
 - **Setup wizard** of a fresh install: enter the setup code, choose **Restore from backup**, upload the system backup and, for an encrypted backup, the key file you exported. Dockmesh restarts, closes the setup wizard and opens the sign-in page. This is the quickest way to rebuild a server.
 - **Backups** page of a running server (admins): **Restore system…** on a system run, or **Restore system from file…** on the **Runs** tab. See [Restoring the whole system](./backups.md#restoring-the-whole-system).
