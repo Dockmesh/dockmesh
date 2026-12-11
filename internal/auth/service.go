@@ -741,9 +741,14 @@ func (s *Service) parseMFAPending(token string) (*Claims, error) {
 // longer window would only help whoever copied the token.
 const refreshGrace = 30 * time.Second
 
+// maxReplayStreak is how many rotations in a row may be followed by a use of
+// the spent token. Lost answers are sporadic; two holders of one session
+// need a replay after every rotation.
+const maxReplayStreak = 3
+
 // Refresh exchanges a refresh token for a new pair and rotates the session.
-// The token of the rotation before gets the current pair again within
-// refreshGrace; any other spent token ends the session.
+// Within refreshGrace the token spent last gets a pair for the current
+// sequence without another rotation; any other spent token ends the session.
 func (s *Service) Refresh(ctx context.Context, refreshToken string) (*LoginResult, error) {
 	claims, err := s.parseRefresh(refreshToken)
 	if err != nil {
@@ -774,10 +779,12 @@ func (s *Service) refreshFamily(ctx context.Context, claims *refreshClaims) (*Lo
 		expiresAt  time.Time
 		lastSeenAt sql.NullTime
 		rotatedAt  sql.NullTime
+		replayed   bool
+		streak     int
 	)
 	err := s.db.QueryRowContext(ctx,
-		`SELECT user_id, current_seq, revoked_at, expires_at, last_seen_at, rotated_at FROM sessions WHERE family_id = ?`,
-		claims.FamilyID).Scan(&userID, &currentSeq, &revokedAt, &expiresAt, &lastSeenAt, &rotatedAt)
+		`SELECT user_id, current_seq, revoked_at, expires_at, last_seen_at, rotated_at, replayed, replay_streak FROM sessions WHERE family_id = ?`,
+		claims.FamilyID).Scan(&userID, &currentSeq, &revokedAt, &expiresAt, &lastSeenAt, &rotatedAt, &replayed, &streak)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrInvalidToken
 	}
@@ -806,7 +813,16 @@ func (s *Service) refreshFamily(ctx context.Context, claims *refreshClaims) (*Lo
 			return nil, ErrInvalidToken
 		}
 	}
-	if claims.Seq == currentSeq-1 && rotatedAt.Valid && time.Since(rotatedAt.Time).Abs() <= refreshGrace {
+	if claims.Seq == currentSeq-1 && rotatedAt.Valid && time.Since(rotatedAt.Time).Abs() <= refreshGrace && (replayed || streak < maxReplayStreak) {
+		slog.Warn("auth: spent refresh token used again, repeating the answer", "session", claims.FamilyID, "user", userID, "in_a_row", streak)
+		if err := db.RetryBusy(ctx, busyRetry, func() error {
+			_, err := s.db.ExecContext(ctx,
+				`UPDATE sessions SET replayed = 1, replay_streak = replay_streak + 1 WHERE family_id = ? AND current_seq = ? AND replayed = 0`,
+				claims.FamilyID, currentSeq)
+			return err
+		}); err != nil {
+			return nil, err
+		}
 		u, err := s.GetUser(ctx, userID)
 		if err != nil {
 			return nil, err
@@ -815,6 +831,7 @@ func (s *Service) refreshFamily(ctx context.Context, claims *refreshClaims) (*Lo
 	}
 	if claims.Seq != currentSeq {
 		// Reuse of an older refresh token → revoke the whole family.
+		slog.Warn("auth: refresh token reuse, session ended", "session", claims.FamilyID, "user", userID)
 		s.endFamily(ctx, claims.FamilyID)
 		return nil, ErrTokenReused
 	}
@@ -831,7 +848,9 @@ func (s *Service) refreshFamily(ctx context.Context, claims *refreshClaims) (*Lo
 	var upd sql.Result
 	if err := db.RetryBusy(ctx, busyRetry, func() (err error) {
 		upd, err = s.db.ExecContext(ctx,
-			`UPDATE sessions SET current_seq = ?, expires_at = ?, rotated_at = ? WHERE family_id = ? AND current_seq = ? AND revoked_at IS NULL`,
+			`UPDATE sessions SET current_seq = ?, expires_at = ?, rotated_at = ?, replayed = 0,
+			        replay_streak = CASE WHEN replayed THEN replay_streak ELSE 0 END
+			  WHERE family_id = ? AND current_seq = ? AND revoked_at IS NULL`,
 			newSeq, newExpires, time.Now().UTC(), claims.FamilyID, currentSeq)
 		return err
 	}); err != nil {

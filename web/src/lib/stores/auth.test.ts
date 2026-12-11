@@ -282,6 +282,46 @@ describe('lost refresh answers', () => {
     expect(server.revoked).toBe(false);
   });
 
+  it('stays signed in when the network is back after 20 s', async () => {
+    const server = new FakeServer();
+    const browser = new Browser(server);
+    const tab = browser.tab(1);
+    browser.signIn(tab);
+    server.mode = 'lost';
+    void tab.refresh();
+    await vi.advanceTimersByTimeAsync(500);
+    server.mode = 'down';
+    await vi.advanceTimersByTimeAsync(19_500);
+    server.mode = 'ok';
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(tab.refreshToken).toBe('r2');
+    expect(server.revoked).toBe(false);
+  });
+
+  it('keeps the newer session another tab stored while this one waited', async () => {
+    const server = new FakeServer();
+    const browser = new Browser(server);
+    const silent = { post: () => {}, subscribe: () => {} };
+    const slow = createAuthStore({
+      ...browser.env(1),
+      channel: silent,
+      fetch: async (...args) => {
+        const res = await server.fetch(...args);
+        await new Promise((r) => setTimeout(r, 5_000));
+        return res;
+      }
+    });
+    browser.signIn(slow);
+    const done = slow.refresh();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const t = server.issue();
+    browser.storage.setItem('dockmesh_auth', JSON.stringify({ user: t.user, accessToken: t.access_token, refreshToken: t.refresh_token }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await done).toBe(true);
+    expect(slow.refreshToken).toBe('r3');
+    expect(browser.data.get('dockmesh_auth')).toContain('r3');
+  });
+
   // Plain-HTTP installs have no navigator.locks. A suspended tab keeps its
   // lease only for 20 s, so the next tab sends the token it already spent.
   it('shares one session when a second tab takes over an expired lease', async () => {

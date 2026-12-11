@@ -386,6 +386,8 @@ func TestRefreshReplay(t *testing.T) {
 		{name: "clock set back", rotations: 1, replay: 0, age: -time.Hour, wantErr: ErrTokenReused},
 		{name: "rotated before the upgrade", rotations: 1, replay: 0, change: `UPDATE sessions SET rotated_at = NULL`, wantErr: ErrTokenReused},
 		{name: "session ended", rotations: 1, replay: 0, change: `UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP`, wantErr: ErrInvalidToken},
+		{name: "session expired", rotations: 1, replay: 0, change: `UPDATE sessions SET expires_at = '2020-01-01 00:00:00'`, wantErr: ErrInvalidToken},
+		{name: "session idle too long", rotations: 1, replay: 0, change: `UPDATE sessions SET last_seen_at = '2020-01-01 00:00:00'`, wantErr: ErrInvalidToken},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -433,6 +435,44 @@ func TestRefreshReplay(t *testing.T) {
 			}
 			if _, err := s.Refresh(ctx, res.RefreshToken); err != nil {
 				t.Errorf("refresh with the replayed successor: %v", err)
+			}
+		})
+	}
+}
+
+// Two holders of one session can't live off the repeated answers.
+func TestRefreshReplayStreakEndsSession(t *testing.T) {
+	tests := []struct {
+		name    string
+		skip    int // rotation without a replay
+		wantEnd bool
+	}{
+		{"replay after every rotation", -1, true},
+		{"one rotation without", 2, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := newTestService(t)
+			ctx := context.Background()
+			mustUser(ctx, t, s, "dave", "viewer")
+			token := mustLogin(ctx, t, s, "dave").RefreshToken
+			for i := range maxReplayStreak + 1 {
+				res, err := s.Refresh(ctx, token)
+				if err != nil {
+					t.Fatalf("rotation %d: %v", i, err)
+				}
+				if i != tt.skip {
+					for range 2 {
+						_, err = s.Refresh(ctx, token)
+					}
+					if end := tt.wantEnd && i == maxReplayStreak; end != (err != nil) {
+						t.Fatalf("replay after rotation %d: %v", i, err)
+					}
+				}
+				token = res.RefreshToken
+			}
+			if _, err := s.Refresh(ctx, token); (err != nil) != tt.wantEnd {
+				t.Fatalf("session afterwards: %v", err)
 			}
 		})
 	}
