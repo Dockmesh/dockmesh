@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -128,10 +129,36 @@ func TestMigrateRefusesRenamed(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "must not be renamed") {
 		t.Fatalf("error = %v, want rename refusal", err)
 	}
-	// A newer database migrated by a later release still starts on this
-	// binary, as before.
-	if err := migrate(database, fstest.MapFS{}, ""); err != nil {
-		t.Errorf("unknown applied migration: %v", err)
+}
+
+func TestMigrateRefusesNewerDatabase(t *testing.T) {
+	t.Setenv(SkipSnapshotEnv, "1")
+	database, _ := openFileDB(t)
+	older := shippedFS(t, nil, nil)
+	newer := shippedFS(t, nil, map[string]string{
+		"29991231000000_from_the_future.sql": `CREATE TABLE future (id INTEGER);`,
+		"29991231000001_more_future.sql":     `CREATE TABLE future2 (id INTEGER);`,
+	})
+	if err := migrate(database, newer, ""); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		err := migrate(database, older, "")
+		var newerErr *NewerSchemaError
+		if !errors.As(err, &newerErr) {
+			t.Fatalf("error = %v, want NewerSchemaError", err)
+		}
+		want := []string{"29991231000000_from_the_future.sql", "29991231000001_more_future.sql"}
+		if !slices.Equal(newerErr.Unknown, want) {
+			t.Errorf("unknown = %v, want %v", newerErr.Unknown, want)
+		}
+		if !strings.Contains(err.Error(), "newer Dockmesh version") {
+			t.Errorf("message = %q", err.Error())
+		}
+	}
+	// The binary that migrated it still starts.
+	if err := migrate(database, newer, ""); err != nil {
+		t.Errorf("newer binary on its own database: %v", err)
 	}
 }
 

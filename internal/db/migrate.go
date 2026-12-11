@@ -132,6 +132,7 @@ func migrate(db *sql.DB, fsys fs.FS, last string) error {
 	if err != nil {
 		return err
 	}
+	shipped := all
 	if last != "" {
 		i := slices.IndexFunc(all, func(m migration) bool { return m.name == last })
 		if i < 0 {
@@ -147,6 +148,9 @@ func migrate(db *sql.DB, fsys fs.FS, last string) error {
 		return err
 	}
 	if err := checkRenamed(all, applied); err != nil {
+		return err
+	}
+	if err := checkNewer(shipped, applied); err != nil {
 		return err
 	}
 	var pending []migration
@@ -192,6 +196,36 @@ func checkRenamed(all []migration, applied map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// NewerSchemaError reports migrations in the database that this binary
+// does not ship: a newer version migrated it. Starting anyway would run
+// old code against a schema it doesn't know.
+type NewerSchemaError struct {
+	Unknown []string
+}
+
+func (e *NewerSchemaError) Error() string {
+	return fmt.Sprintf("the database was migrated by a newer Dockmesh version (migrations this version does not know: %s); "+
+		"start the newer version again, or restore a backup made with this version", strings.Join(e.Unknown, ", "))
+}
+
+func checkNewer(shipped []migration, applied map[string]bool) error {
+	known := make(map[string]bool, len(shipped))
+	for _, m := range shipped {
+		known[m.name] = true
+	}
+	var unknown []string
+	for name := range applied {
+		if !known[name] {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	slices.Sort(unknown)
+	return &NewerSchemaError{Unknown: unknown}
 }
 
 // dataSteps run right after the SQL of the named migration, in its

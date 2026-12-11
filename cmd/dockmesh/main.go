@@ -287,6 +287,9 @@ var restartRequested atomic.Bool
 
 const exitRestart = 75
 
+// exitNewerSchema: the database belongs to a newer version (EX_CONFIG).
+const exitNewerSchema = 78
+
 func main() {
 	// Registered first so it runs after every other deferred cleanup.
 	defer func() {
@@ -479,6 +482,11 @@ func main() {
 	defer database.Close()
 
 	if err := db.Migrate(database); err != nil {
+		var newer *db.NewerSchemaError
+		if errors.As(err, &newer) {
+			slog.Error("refusing to start: "+err.Error(), "version", version.Version, "db", cfg.DBPath)
+			os.Exit(exitNewerSchema)
+		}
 		slog.Error("db migrate failed", "err", err)
 		os.Exit(1)
 	}
