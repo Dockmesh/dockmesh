@@ -15,3 +15,9 @@ func checkUnitBinary(string) error {
 func systemSnapshotDB() error {
 	return errors.New("the database snapshot is only taken on Linux")
 }
+
+func systemCarryKnownHosts() error { return nil }
+
+func updateGitSSHURLs([]string) error {
+	return errors.New("only on Linux")
+}

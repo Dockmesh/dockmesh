@@ -203,23 +203,31 @@ func checkUnitBinary(path string) error {
 // with the server stopped, before it replaces the binary, and gets the
 // same copy the root updater takes. The copy is made by a child running
 // as the dockmesh account, which owns the database.
-func systemSnapshotDB() error {
-	if os.Geteuid() != 0 {
-		return errors.New("must run as root")
-	}
-	// Without a config the server runs on the default paths.
+// unitDBPath is the database of the server the unit runs; without a
+// config the server runs on the default paths.
+func unitDBPath() (string, error) {
 	env := map[string]string{}
 	envFile, err := unitConfigFile("")
 	switch {
 	case errors.Is(err, errNoConfig):
 	case err != nil:
-		return err
+		return "", err
 	default:
 		if env, err = layout.ReadEnvFile(envFile); err != nil {
-			return err
+			return "", err
 		}
 	}
-	dbPath := config.ResolvePaths(func(k string) string { return env[k] }).DBPath
+	return config.ResolvePaths(func(k string) string { return env[k] }).DBPath, nil
+}
+
+func systemSnapshotDB() error {
+	if os.Geteuid() != 0 {
+		return errors.New("must run as root")
+	}
+	dbPath, err := unitDBPath()
+	if err != nil {
+		return err
+	}
 	if _, err := os.Lstat(dbPath); errors.Is(err, fs.ErrNotExist) {
 		fmt.Println("no database yet")
 		return nil

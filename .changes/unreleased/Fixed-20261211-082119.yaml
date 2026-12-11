@@ -1,0 +1,3 @@
+kind: Fixed
+body: On a host that runs the server and an old-layout agent, the agent installer copies the data of relative bind mounts of the agent's stacks to the agent's new directory instead of leaving them behind; re-running it repairs agents moved by an earlier 0.6 release candidate
+time: 2026-12-11T08:21:19.528070422Z

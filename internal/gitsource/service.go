@@ -1112,7 +1112,14 @@ func (s *Service) buildAuth(ctx context.Context, src *Source) (transportAuth, er
 		}
 		pemKey := []byte(key)
 		return func() (transport.AuthMethod, error) {
-			return sshauth.NewPublicKeys(user, pemKey, "")
+			pk, err := sshauth.NewPublicKeys(user, pemKey, "")
+			if err != nil {
+				return nil, err
+			}
+			if pk.HostKeyCallback, err = knownHostsCallback(); err != nil {
+				return nil, err
+			}
+			return pk, nil
 		}, nil
 	default:
 		return nil, ErrInvalidAuthKind
