@@ -84,4 +84,4 @@ In the UI, containers with the `dockmesh.component` label (the proxy and the hel
 
 In the role editor the **Containers** area gives `containers.view` and `containers.logs` at **View**, adds `containers.update` at **Operate**, and `containers.delete` and `containers.upgrade` at **Manage**. The three extras are granted separately.
 
-Every permission is checked against the container's host and, for stack containers, its stack, so an assignment limited to some hosts, host tags or stacks only reaches those containers, also for inspect, metrics, logs and file downloads. Without the env extra, inspect returns the container's configuration without its environment variables. See [Permissions](../concepts/permissions.md).
+Every permission is checked against the container's host and, for stack containers, its stack, so an assignment limited to some hosts, host tags or stacks only reaches those containers, also for inspect, metrics, logs, file downloads, the dashboard counts and the members listed on a network. Without the env extra, inspect returns the container's configuration without its environment variables. See [Permissions](../concepts/permissions.md).
