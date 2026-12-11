@@ -14,6 +14,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
 	"github.com/dockmesh/dockmesh/internal/cronsched"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/notifications"
@@ -84,6 +85,10 @@ func NewService(db *sql.DB, dc *docker.Client, sm *stacks.Manager, sec *secrets.
 		cancelRun: cancel,
 	}
 }
+
+// SetGlobalEnv gives stack backups the global variables, so volume names
+// resolve as they do on deploy.
+func (s *Service) SetGlobalEnv(g deploy.GlobalVars) { s.exec.globals = g }
 
 // SetNotifier wires in the bell-icon notification center so each
 // finished run emits a success/failure notification. Optional — nil

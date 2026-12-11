@@ -1,0 +1,6 @@
+kind: Upgrade notes
+body: "Stack backups now include volumes that only the stack's environment override declares (the override of the last deploy, else the default one), and resolve volume names with the encrypted .env and the global variables as a deploy does. Existing backup jobs pick them up on their next run, so archives can grow; nothing has to be changed"
+time: 2026-12-11T08:05:05.000000000Z
+custom:
+    Audience: admins
+    Id: stack-backup-override-volumes

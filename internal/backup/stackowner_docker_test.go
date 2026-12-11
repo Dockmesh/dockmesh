@@ -85,7 +85,7 @@ func TestDockerStackBackupRestoreForeignOwned(t *testing.T) {
 		"touch -d '2020-01-02 03:04:05' /stack/pgdata/PG_VERSION /stack/pgdata && "+
 		"echo A=1 > /stack/.env && chown 0:0 /stack/.env")
 	var archive bytes.Buffer
-	if _, err := tarStackWithVolumes(context.Background(), nil, stackhelper.New(cli), src, "db", &archive); err != nil {
+	if _, err := tarStackWithVolumes(context.Background(), nil, stackhelper.New(cli), src, "db", stackEnv{}, &archive); err != nil {
 		t.Fatal(err)
 	}
 	s := &Service{stacks: m, docker: docker.Wrap(cli)}

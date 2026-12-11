@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,22 +25,25 @@ type volumeTarSource interface {
 	VolumeTar(ctx context.Context, name string) (io.ReadCloser, error)
 }
 
+// stackEnv is what a deploy of the stack would use to load its compose
+// files: the .env behind the global variables, and the override.
+type stackEnv struct {
+	Env      string
+	Override string
+}
+
 // tarStackWithVolumes writes a single gzipped tar containing both the
 // stack directory AND every named docker volume referenced by the
-// stack's compose file. Layout:
+// stack's compose file and override. Layout:
 //
 //	dockmesh-backup.json      (manifest: the volumes expected below)
 //	stack/...                 (the stack directory with owners, modes and times)
 //	volumes/<vol>.tar.gz      (each volume as a nested tar.gz stream)
-func tarStackWithVolumes(ctx context.Context, vts volumeTarSource, files *stackhelper.Helper, stackDir, stackName string, w io.Writer) (int64, error) {
+func tarStackWithVolumes(ctx context.Context, vts volumeTarSource, files *stackhelper.Helper, stackDir, stackName string, env stackEnv, w io.Writer) (int64, error) {
 	// Without the compose file there is no way to tell which volumes
 	// belong to the stack, and an archive without them would look like a
 	// complete backup.
-	envContent, err := os.ReadFile(filepath.Join(stackDir, ".env"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return 0, fmt.Errorf("read .env: %w", err)
-	}
-	proj, err := compose.LoadProject(ctx, stackDir, stackName, string(envContent))
+	proj, _, err := compose.MergeEnvironment(ctx, stackDir, stackName, env.Env, env.Override, false)
 	if err != nil {
 		return 0, fmt.Errorf("parse compose to find the stack's volumes: %w", err)
 	}

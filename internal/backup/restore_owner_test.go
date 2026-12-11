@@ -95,7 +95,7 @@ func TestStackArchiveRecordsOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	if _, err := tarStackWithVolumes(context.Background(), nil, nil, dir, "web", &buf); err != nil {
+	if _, err := tarStackWithVolumes(context.Background(), nil, nil, dir, "web", stackEnv{}, &buf); err != nil {
 		t.Fatal(err)
 	}
 	gz, err := gzip.NewReader(&buf)
