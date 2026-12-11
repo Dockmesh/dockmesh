@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"net/http"
 	"strings"
 
@@ -53,7 +52,7 @@ func (h *Handlers) ContainerSummaryEndpoint(w http.ResponseWriter, r *http.Reque
 		targets = h.filterHostsByScope(r, targets)
 		merged := ContainerSummary{ByStack: map[string]StackRollup{}}
 		for _, t := range targets {
-			s, err := h.summaryForHost(r.Context(), t)
+			s, err := h.summaryForHost(r, t)
 			if err != nil {
 				continue
 			}
@@ -83,7 +82,7 @@ func (h *Handlers) ContainerSummaryEndpoint(w http.ResponseWriter, r *http.Reque
 	if !h.requireHostAccess(w, r, target.ID()) {
 		return
 	}
-	s, err := h.summaryForHost(r.Context(), target)
+	s, err := h.summaryForHost(r, target)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -91,17 +90,16 @@ func (h *Handlers) ContainerSummaryEndpoint(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, s)
 }
 
-// summaryForHost lists containers for one host and computes the summary.
-// Docker's List call still has to return every container (that's how
-// Docker's API works), but we aggregate server-side and emit a tiny
-// response instead of shipping the raw list over the wire.
-func (h *Handlers) summaryForHost(ctx context.Context, target host.Host) (ContainerSummary, error) {
-	list, err := target.ListContainers(ctx, true)
+// summaryForHost lists containers for one host and computes the summary
+// over the ones the caller may see, the same set /containers returns.
+func (h *Handlers) summaryForHost(r *http.Request, target host.Host) (ContainerSummary, error) {
+	list, err := target.ListContainers(r.Context(), true)
 	if err != nil {
 		return ContainerSummary{}, err
 	}
-	out := ContainerSummary{ByStack: map[string]StackRollup{}}
 	hostID := target.ID()
+	list = h.filterContainersByRoleScope(r, hostID, list)
+	out := ContainerSummary{ByStack: map[string]StackRollup{}}
 	for _, c := range list {
 		out.Total++
 		switch c.State {
