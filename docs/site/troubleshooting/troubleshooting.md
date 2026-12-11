@@ -98,6 +98,19 @@ sudo -u dockmesh dockmesh admin reset-password --user admin
 
 `--user` takes a username or user ID. `reset-password` signs out every session of that user but doesn't clear a lockout; run `admin unlock` as well if the account is locked. `sudo -u dockmesh dockmesh admin list-users` lists all accounts with role and 2FA state.
 
+### SSO users lost their roles and no admin can sign in
+
+**Cause:** a sign-in through an identity provider replaces the account's roles with the ones its groups give. When no group matches any more, for example a SAML provider that sends all groups in one value after an upgrade to 0.6, everyone gets the provider's default role. If every admin signs in through that provider, no one can fix the mapping in the UI.
+
+**Fix:** create a local admin on the server, restart the service so the running server loads the new account's role, and sign in with it on the sign-in page. Local sign-in with username and password is always available next to the providers.
+
+```bash
+sudo -u dockmesh dockmesh admin create --username <name> --role admin
+sudo systemctl restart dockmesh
+```
+
+Then correct the provider under **Settings → Authentication** (for SAML, turn on **The identity provider sends all groups in one value** if your IdP does that). The SSO users get their mapped roles back at their next sign-in. See [Roles from groups](../features/sso.md#roles-from-groups).
+
 ### "This account is locked. Try again in 15 minutes."
 
 **Cause:** five failed sign-ins in a row lock the account for 15 minutes (the API answers `account temporarily locked — try again in N minutes`). Both values are set on **Settings → Authentication** (**Lockout · max attempts**, **Lockout · duration (min)**); 0 turns the lockout off. A browser autofilling an old password is the usual reason it keeps happening.

@@ -246,7 +246,8 @@ func checkNewer(shipped []migration, applied map[string]bool) error {
 // dataSteps run right after the SQL of the named migration, in its
 // transaction, for data moves SQL can't express.
 var dataSteps = map[string]func(context.Context, *sql.Tx) error{
-	"20261101151453_rbac_assignments.sql": rbac.MigrateLegacy,
+	"20261101151453_rbac_assignments.sql":           rbac.MigrateLegacy,
+	"20261211092742_sso_group_mappings_trimmed.sql": trimGroupMappings,
 }
 
 // applyMigration runs one migration and records it in the same

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/auth"
@@ -180,5 +181,38 @@ func TestExactLegacy(t *testing.T) {
 		if got := exactLegacy(tt.v); got != tt.want {
 			t.Errorf("exactLegacy(%v) = %v, want %v", tt.v, got, tt.want)
 		}
+	}
+}
+
+func TestGroupMappingsSavedTrimmed(t *testing.T) {
+	ctx := context.Background()
+	s, database := newTestService(t)
+	in := ProviderInput{Slug: "gh", DisplayName: "GitHub", AuthorizationURL: "https://github.com/login/oauth/authorize",
+		TokenURL: "https://github.com/login/oauth/access_token", UserinfoURL: "https://api.github.com/user",
+		ClientID: "c", ClientSecret: "s", Enabled: true}
+	in.GroupMappings = []GroupMapping{
+		{GroupValue: " TestGruppe\t", RoleName: "admin"},
+		{GroupValue: "Test Admin Gruppe ", RoleName: "viewer"},
+		{GroupValue: "  ", RoleName: "admin"},
+	}
+	p, err := s.CreateProvider(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := database.Query(`SELECT group_value FROM oauth2_provider_group_mappings WHERE provider_id = ? ORDER BY group_value`, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, v)
+	}
+	if want := []string{"Test Admin Gruppe", "TestGruppe"}; !slices.Equal(got, want) {
+		t.Errorf("stored %q, want %q", got, want)
 	}
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/rbac"
 )
 
-func TestGroupsAreComparedAsSent(t *testing.T) {
+func TestGroupsAreComparedWithoutOuterWhitespace(t *testing.T) {
 	const dn = "cn=admins,ou=groups,dc=example,dc=com"
 	tests := []struct {
 		name          string
@@ -26,8 +26,13 @@ func TestGroupsAreComparedAsSent(t *testing.T) {
 			wantUnmatched: []string{"x,dockmesh-admins"}},
 		{name: "mapped name after a line break", attrs: attribute("groups", "x\ndockmesh-admins"),
 			wantUnmatched: []string{"x\ndockmesh-admins"}},
-		{name: "mapped name with a space", attrs: attribute("groups", "dockmesh-admins "),
-			wantUnmatched: []string{"dockmesh-admins "}},
+		{name: "mapped name with outer whitespace", attrs: attribute("groups", " dockmesh-admins\t"), wantAdmin: true},
+		{name: "mapping entered with a trailing space", attrs: attribute("groups", "TestGruppe"), wantAdmin: true},
+		{name: "inner spaces as mapped", attrs: attribute("groups", "Test Admin Gruppe "), wantAdmin: true},
+		{name: "inner spaces differ", attrs: attribute("groups", "Test  Admin Gruppe"),
+			wantUnmatched: []string{"Test  Admin Gruppe"}},
+		{name: "inner spaces missing", attrs: attribute("groups", "TestAdminGruppe"),
+			wantUnmatched: []string{"TestAdminGruppe"}},
 		{name: "LDAP DN", attrs: attribute("groups", dn), wantAdmin: true},
 		{name: "one attribute per group", attrs: attribute("groups", "dockmesh-admins") + attribute("groups", "staff"), wantAdmin: true},
 		{name: "no groups", wantUnmatched: []string{}},
@@ -47,6 +52,8 @@ func TestGroupsAreComparedAsSent(t *testing.T) {
 				GroupMappings: []GroupMapping{
 					{GroupValue: "dockmesh-admins", RoleName: "admin", Scope: global},
 					{GroupValue: dn, RoleName: "admin", Scope: global},
+					{GroupValue: "TestGruppe ", RoleName: "admin", Scope: global},
+					{GroupValue: "Test Admin Gruppe", RoleName: "admin", Scope: global},
 				},
 			}); err != nil {
 				t.Fatal(err)
@@ -130,5 +137,36 @@ func TestGroupValuesNotice(t *testing.T) {
 	save.GroupsDelimited = nil
 	if p, _, err = e.s.UpdateProvider(ctx, 1, save); err != nil || !p.GroupsDelimited {
 		t.Errorf("a save without the option turned it off, err %v", err)
+	}
+}
+
+func TestGroupMappingsSavedTrimmed(t *testing.T) {
+	e := newACSEnv(t)
+	global := rbac.Scope{Type: "global"}
+	if _, _, err := e.s.UpdateProvider(context.Background(), 1, ProviderInput{
+		Slug: "corp", DisplayName: "Corp", Enabled: true, EmailAttribute: "email", GroupsAttribute: "groups",
+		GroupMappings: []GroupMapping{
+			{GroupValue: " TestGruppe\t", RoleName: "admin", Scope: global},
+			{GroupValue: "Test Admin Gruppe ", RoleName: "viewer", Scope: global},
+			{GroupValue: "  ", RoleName: "admin", Scope: global},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.s.db.Query(`SELECT group_value FROM saml_provider_group_mappings WHERE provider_id = 1 ORDER BY group_value`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, v)
+	}
+	if want := []string{"Test Admin Gruppe", "TestGruppe"}; !slices.Equal(got, want) {
+		t.Errorf("stored %q, want %q", got, want)
 	}
 }
