@@ -3,8 +3,9 @@ package handlers
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/rbac"
@@ -110,6 +111,20 @@ func (h *Handlers) SetStackDependencies(w http.ResponseWriter, r *http.Request) 
 		if res := h.stackRes(r, dep); !middleware.AllowedOn(r.Context(), rbac.PermStacksDeploy, res) {
 			h.writeScopeDenied(w, r, rbac.PermStacksDeploy, res, "dependency stack "+dep)
 			return
+		}
+	}
+	// Edges to stacks the caller can't view are not in what they were
+	// shown, so they are kept rather than replaced.
+	if !h.callerUnscoped(r) {
+		current, err := h.Dependencies.Get(r.Context(), name)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for _, d := range current {
+			if !h.stackVisible(r, d) && !slices.Contains(req.DependsOn, d) {
+				req.DependsOn = append(req.DependsOn, d)
+			}
 		}
 	}
 	if err := h.Dependencies.Set(r.Context(), name, req.DependsOn); err != nil {

@@ -164,11 +164,12 @@ func TestStackDependenciesFollowScope(t *testing.T) {
 	e.router.Group(func(r chi.Router) {
 		r.Use(middleware.NewAuth(e.h.Auth))
 		r.Use(e.h.StackScope)
-		r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/api/v1/stacks/{name}/dependencies", e.h.GetStackDependencies)
+		r.With(middleware.RequirePerm(rbac.PermStacksDeploy)).Get("/api/v1/stacks/{name}/dependencies", e.h.GetStackDependencies)
+		r.With(middleware.RequirePerm(rbac.PermStacksDeploy)).Put("/api/v1/stacks/{name}/dependencies", e.h.SetStackDependencies)
 	})
-	e.role("web-viewer", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeStack, Host: "local", Value: "web"},
+	e.role("web-viewer", []rbac.Perm{rbac.PermStacksView, rbac.PermStacksDeploy}, rbac.Scope{Type: rbac.ScopeStack, Host: "local", Value: "web"},
 		rbac.Scope{Type: rbac.ScopeStack, Host: "local", Value: "shop"})
-	e.user("everything", "viewer")
+	e.user("everything", "admin")
 	e.user("scoped", "web-viewer")
 
 	for _, tt := range []struct{ user, want string }{{"everything", "billing,shop"}, {"scoped", "shop"}} {
@@ -184,6 +185,20 @@ func TestStackDependenciesFollowScope(t *testing.T) {
 		if got := strings.Join(body.Dependents, ","); got != tt.want {
 			t.Errorf("%s: dependents %q, want %q", tt.user, got, tt.want)
 		}
+	}
+
+	// Saving what the scoped user was shown keeps the edge they can't see.
+	if err := e.h.Deployments.Set(ctx, "ledger", "local", "running"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.h.Dependencies.Set(ctx, "web", []string{"ledger"}); err != nil {
+		t.Fatal(err)
+	}
+	if rr := e.do(http.MethodPut, "/api/v1/stacks/web/dependencies", e.login("scoped").AccessToken, map[string]any{"depends_on": []string{}}); rr.Code != http.StatusOK {
+		t.Fatalf("put: %d %s", rr.Code, rr.Body)
+	}
+	if got, _ := e.h.Dependencies.Get(ctx, "web"); !slices.Equal(got, []string{"ledger"}) {
+		t.Errorf("web depends on %v after the scoped save, want [ledger]", got)
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/stop", nil)
