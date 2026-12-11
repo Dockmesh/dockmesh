@@ -1,3 +1,3 @@
 kind: Changed
-body: LDAP sign-in errors other than wrong credentials no longer return the directory's error text; a directory that can't be reached answers 502 with code `ldap_signin_failed` and the details go to the server log
+body: LDAP sign-in errors other than wrong credentials no longer return the directory's error text; a directory without an email address for the user answers 400 (`ldap_no_email`), an account that can't be linked 403 (`sso_email_in_use`, `sso_auto_create_off`), anything else, such as a directory that can't be reached, 502 (`ldap_signin_failed`) with the details in the server log
 time: 2026-12-11T09:39:40.404250709Z

@@ -294,7 +294,7 @@ func New(d Deps) *Handlers {
 
 		mfaDisableLimiter: ratelimit.New(5, 15*time.Minute, 15*time.Minute),
 		mfaLimiter:        ratelimit.New(20, 15*time.Minute, 15*time.Minute),
-		ldapLimits:        newAuthLimits(10, 10, 15*time.Minute),
+		ldapLimits:        newAuthLimits(loginIPMax, 10, loginIPWindow),
 		inviteLimits:      newAuthLimits(10, 5, 15*time.Minute),
 		refreshLimits:     newAuthLimits(300, 0, 5*time.Minute),
 		proxyNotice:       &proxyNotice{notices: d.Notices},

@@ -82,8 +82,9 @@ test('a refused directory shows the translated reason', async ({ page }) => {
   await page.locator('#login-username').fill('ann');
   await page.locator('#login-password').fill('pw');
   await page.locator('form button[type="submit"]').click();
-  await expect(page.locator('.auth-error')).not.toContainText('directory sign-in failed');
   await expect(page.locator('.auth-error')).toBeVisible();
+  await expect(page.locator('.auth-error')).not.toContainText('directory sign-in failed');
+  await expect(page.locator('.auth-error')).toContainText(/server log|Server-Log/);
 });
 
 test('the directory choice is remembered and local sign-in stays available', async ({ page }) => {

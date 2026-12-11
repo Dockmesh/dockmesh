@@ -512,6 +512,8 @@
   "apierr_caddyfile_required": "caddyfile required",
   "apierr_ldap_no_email": "Your directory account has no email address. Ask your admin to add one or to check the provider's email attribute.",
   "apierr_ldap_signin_failed": "The directory could not check your sign-in. Ask your admin to check the server log.",
+  "apierr_sso_auto_create_off": "No Dockmesh account is linked to your directory account, and new accounts are not created automatically. Ask your admin.",
+  "apierr_sso_email_in_use": "An account with this email address already exists. Ask your admin to link it or to allow linking by email for this provider.",
   "apierr_topology_host_and_cluster": "topology takes a host or a cluster, not both",
   "apierr_cannot_delete_yourself": "cannot delete yourself",
   "apierr_clusters_unavailable": "Clusters are not available",

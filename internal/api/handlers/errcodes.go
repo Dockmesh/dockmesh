@@ -37,6 +37,8 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"cluster is required", "cluster_required"},
 	{"directory account has no email address", "ldap_no_email"},
 	{"directory sign-in failed", "ldap_signin_failed"},
+	{"an account with this email already exists", "sso_email_in_use"},
+	{"no account is linked to this identity", "sso_auto_create_off"},
 	{"plan_hash from the preview is required", "swarm_plan_hash_required"},
 	{"invalid stack name", "stack_name_invalid"},
 	{"invalid service name", "swarm_service_name_invalid"},

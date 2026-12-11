@@ -4,7 +4,7 @@
   import { ArrowLeft } from 'lucide-svelte';
   import AuthShell from '$lib/components/auth/AuthShell.svelte';
   import { auth, consumeSignOutReason } from '$lib/stores/auth.svelte';
-  import { api, ApiError, type LoginResponse, type PublicProvider } from '$lib/api';
+  import { api, ApiError, type PublicProvider } from '$lib/api';
   import { toast } from '$lib/stores/toast.svelte';
   import { m } from '$lib/paraglide/messages.js';
 
@@ -36,9 +36,8 @@
   let mfaCode = $state('');
   let useRecovery = $state(false);
 
-  type RedirectKind = 'oidc' | 'oauth2' | 'saml';
   interface Provider extends PublicProvider {
-    kind: RedirectKind | 'ldap';
+    kind: 'oidc' | 'oauth2' | 'saml' | 'ldap';
     // Kinds may share a slug, so kind + slug identifies a provider.
     key: string;
     label: string;
@@ -148,7 +147,7 @@
   }
 
   // Directory errors whose server text is translated and safe to show.
-  const DIRECTORY_CODES = new Set(['ldap_no_email', 'ldap_signin_failed']);
+  const DIRECTORY_CODES = new Set(['ldap_no_email', 'ldap_signin_failed', 'sso_email_in_use', 'sso_auto_create_off']);
 
   function describe(err: unknown, wrong: string): string {
     if (!(err instanceof ApiError) || err.status === 0) {
@@ -171,7 +170,7 @@
     setError('');
     loading = true;
     try {
-      const res: LoginResponse = directory
+      const res = directory
         ? await api.ldap.login(directory.slug, username.trim(), password)
         : await api.auth.login(username.trim(), password);
       if (res.mfa_required && res.mfa_token) {
