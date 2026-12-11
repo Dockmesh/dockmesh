@@ -1,0 +1,6 @@
+kind: Upgrade notes
+body: '**SAML with group mappings:** if your identity provider sends all groups in one value (separated by `;`, `,` or a line break), turn on "The identity provider sends all groups in one value" in the provider under Settings → Authentication. Until then, users get the provider''s default role on everything at their next sign-in instead of their mapped roles (no access if it has no default role). Turn the option on only for such a provider: with it on, whoever can name a group at the identity provider can claim another group. Keep a local admin account at hand; if every admin signs in through SAML, create one on the server with `sudo -u dockmesh dockmesh admin create --username <name> --role admin`, restart the service (`sudo systemctl restart dockmesh`), sign in with it on the sign-in page (local sign-in always stays available) and turn the option on. Providers that send one value per group are not affected, and groups sent as separate attributes now all count. The audit log lists the received groups when none matched. Roles granted before the upgrade stay until the next sign-in, so check who holds roles mapped from SAML groups'
+time: 2026-11-12T00:00:01.000000000Z
+custom:
+    Audience: admins
+    Id: saml-group-values

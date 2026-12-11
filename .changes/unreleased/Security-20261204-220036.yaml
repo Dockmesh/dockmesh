@@ -1,3 +1,3 @@
 kind: Security
-body: Saving an SSO provider checks the stored group mappings when the request leaves them out, and the accounts the provider can sign in to; before, someone who could change settings but not grant admin could point a provider with an admin mapping or linked admin accounts at their own identity provider
+body: 'Saving an SSO provider also checks its stored group mappings when the request leaves them out, and the accounts it can sign in to. Before, a custom role that manages settings but can''t grant admin could point a provider with an admin mapping or linked admin accounts at its own identity provider'
 time: 2026-12-04T22:00:36.336994548Z

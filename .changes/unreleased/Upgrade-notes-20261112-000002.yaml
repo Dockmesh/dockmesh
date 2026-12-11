@@ -1,0 +1,6 @@
+kind: Upgrade notes
+body: '**SSO providers and custom roles:** a custom role with the "Settings & audit: Manage" permission can save an SSO provider (including turning it on or off) only if its holders can grant every role the provider gives and manage every account it can sign in to, and delete one only if they can manage its linked accounts. Otherwise an admin has to make the change'
+time: 2026-11-12T00:00:02.000000000Z
+custom:
+    Audience: admins
+    Id: sso-provider-save-rights
