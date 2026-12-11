@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
 	"github.com/compose-spec/compose-go/v2/loader"
@@ -146,7 +147,8 @@ func (s *stackFiles) read(p string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := s.root.Open(rel)
+	// Non-blocking: the file may have become a FIFO since stat.
+	f, err := s.root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, refused("%s: %v", p, err)
 	}

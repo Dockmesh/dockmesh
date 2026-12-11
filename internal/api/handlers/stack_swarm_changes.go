@@ -298,7 +298,7 @@ func (h *Handlers) SwarmChanges(w http.ResponseWriter, r *http.Request) {
 		v, _, _ := h.swarmChangesFlight.Do(key, func() (any, error) { //nolint:contextcheck // the shared read uses ctx, which outlives the first caller
 
 			var want map[string]swarm.ServiceSpec
-			if snap, err := h.Stacks.Snapshot(name); err == nil {
+			if snap, err := h.swarmSnapshot(ctx, name); err == nil {
 				want = h.fileSpecs(ctx, name, snap)
 			}
 			fresh, err := h.readSwarmChanges(ctx, clusterID, name, want)

@@ -236,10 +236,12 @@ func (s *Service) StartLogin(ctx context.Context, slug, relayState string) (stri
 }
 
 // ACSResult is a completed SAML login. RekeyedUser is set when the login
-// gave a marked account its new subject.
+// gave a marked account its new subject. UnmatchedGroups is non-nil when the
+// provider maps groups and none of the user's matched.
 type ACSResult struct {
-	Login       *auth.LoginResult
-	RekeyedUser string
+	Login           *auth.LoginResult
+	RekeyedUser     string
+	UnmatchedGroups []string
 }
 
 // HandleACS consumes a SAML Response posted to the assertion-consumer
@@ -272,18 +274,13 @@ func (s *Service) HandleACS(ctx context.Context, pending *Pending, r *http.Reque
 		return nil, ErrRequestUsed
 	}
 
-	subject, email, name, attrs, err := identity(p, assertion)
+	subject, email, name, err := identity(p, assertion)
 	if err != nil {
 		return nil, err
 	}
 
-	// Multi-valued group attributes are already coalesced into one
-	// delimited string by extractAssertion.
-	var groups []string
-	if groupsRaw := attrs[p.GroupsAttribute]; groupsRaw != "" {
-		groups = splitGroups(groupsRaw)
-	}
-	assignments := rbac.IdPAssignments("SAML "+p.DisplayName, groups, GroupRules(p.GroupMappings), p.DefaultRole, nil)
+	groups := groupValues(p, assertion)
+	assignments, unmatched := groupAssignments(p, groups)
 
 	rekeyed, err := s.rekey(ctx, p.Slug, subject, email)
 	if err != nil {
@@ -297,23 +294,27 @@ func (s *Service) HandleACS(ctx context.Context, pending *Pending, r *http.Reque
 	if err != nil {
 		return nil, err
 	}
-	return &ACSResult{Login: login, RekeyedUser: rekeyed}, nil
+	res := &ACSResult{Login: login, RekeyedUser: rekeyed}
+	if unmatched {
+		res.UnmatchedGroups = append([]string{}, groups...)
+	}
+	return res, nil
 }
 
 // identity reads who signed in: the subject that keys the account (the
 // NameID, or the configured subject attribute), the email and the name.
-func identity(p *Provider, a *crewjam.Assertion) (subject, email, name string, attrs map[string]string, err error) {
+func identity(p *Provider, a *crewjam.Assertion) (subject, email, name string, err error) {
 	nameID, attrs := extractAssertion(a, p)
 	subject = nameID
 	if p.SubjectAttribute != "" {
 		vals := attributeValues(a, p.SubjectAttribute)
 		if len(vals) != 1 {
-			return "", "", "", nil, fmt.Errorf("assertion needs exactly one %q value to identify the user, got %d", p.SubjectAttribute, len(vals))
+			return "", "", "", fmt.Errorf("assertion needs exactly one %q value to identify the user, got %d", p.SubjectAttribute, len(vals))
 		}
 		subject = vals[0]
 	}
 	if subject == "" {
-		return "", "", "", nil, errors.New("assertion has no NameID subject")
+		return "", "", "", errors.New("assertion has no NameID subject")
 	}
 	email = attrs[p.EmailAttribute]
 	if email == "" && strings.Contains(nameID, "@") {
@@ -322,13 +323,13 @@ func identity(p *Provider, a *crewjam.Assertion) (subject, email, name string, a
 		email = nameID
 	}
 	if email == "" {
-		return "", "", "", nil, ErrEmailRequired
+		return "", "", "", ErrEmailRequired
 	}
 	name = attrs[p.UsernameAttribute]
 	if name == "" {
 		name = strings.Split(email, "@")[0]
 	}
-	return subject, email, name, attrs, nil
+	return subject, email, name, nil
 }
 
 // rekey gives a marked account of this provider (saml_rekey_until) the new
@@ -484,25 +485,6 @@ func extractAssertion(a *crewjam.Assertion, _ *Provider) (subject string, attrs 
 		}
 	}
 	return subject, attrs
-}
-
-func splitGroups(raw string) []string {
-	if raw == "" {
-		return nil
-	}
-	for _, sep := range []string{";", ",", "\n"} {
-		if strings.Contains(raw, sep) {
-			parts := strings.Split(raw, sep)
-			out := make([]string, 0, len(parts))
-			for _, p := range parts {
-				if t := strings.TrimSpace(p); t != "" {
-					out = append(out, t)
-				}
-			}
-			return out
-		}
-	}
-	return []string{strings.TrimSpace(raw)}
 }
 
 // RandomRelayState produces an opaque relay-state value the caller can

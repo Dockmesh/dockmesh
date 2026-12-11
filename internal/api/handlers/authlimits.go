@@ -36,7 +36,14 @@ func newAuthLimits(ipMax, accountMax int, window time.Duration) authLimits {
 type authAttempt struct {
 	ip, account       ratelimit.Ticket
 	hasIP, hasAccount bool
-	accountKey        string
+	ipKey, accountKey string
+	accountName       string
+}
+
+// authBlock is a block that a failed attempt started.
+type authBlock struct {
+	kind, key string
+	until     time.Time
 }
 
 // acquire counts an attempt from ip and for account before it is checked,
@@ -50,11 +57,11 @@ func (l authLimits) acquire(w http.ResponseWriter, ip, account string) (authAtte
 			writeTooMany(w, "too many attempts", retry)
 			return a, false
 		}
-		a.ip, a.hasIP = t, true
+		a.ip, a.hasIP, a.ipKey = t, true, clientip.LimitKey(ip)
 	}
 	if l.byAccount != nil && account != "" {
 		sum := sha256.Sum256([]byte(account))
-		a.accountKey = hex.EncodeToString(sum[:])
+		a.accountKey, a.accountName = hex.EncodeToString(sum[:]), account
 		t, ok, retry := l.byAccount.Acquire(a.accountKey)
 		if !ok {
 			l.finish(a, false)
@@ -66,18 +73,24 @@ func (l authLimits) acquire(w http.ResponseWriter, ip, account string) (authAtte
 	return a, true
 }
 
-// finish settles a failed attempt. Otherwise the IP side is refunded and
-// the account bucket cleared: a success on one account must not reset the
-// IP bucket another account is being guessed from.
-func (l authLimits) finish(a authAttempt, failed bool) {
+// finish settles a failed attempt and returns the blocks it started.
+// Otherwise the IP side is refunded and the account bucket cleared: a
+// success on one account must not reset the IP bucket another account is
+// being guessed from.
+func (l authLimits) finish(a authAttempt, failed bool) []authBlock {
 	if failed {
+		var blocks []authBlock
 		if a.hasIP {
-			l.byIP.Settle(a.ip)
+			if until, started := l.byIP.Settle(a.ip); started {
+				blocks = append(blocks, authBlock{kind: "ip", key: a.ipKey, until: until})
+			}
 		}
 		if a.hasAccount {
-			l.byAccount.Settle(a.account)
+			if until, started := l.byAccount.Settle(a.account); started {
+				blocks = append(blocks, authBlock{kind: "account", key: a.accountName, until: until})
+			}
 		}
-		return
+		return blocks
 	}
 	if a.hasIP {
 		l.byIP.Refund(a.ip)
@@ -85,6 +98,18 @@ func (l authLimits) finish(a authAttempt, failed bool) {
 	if a.hasAccount {
 		l.byAccount.Succeed(a.accountKey)
 	}
+	return nil
+}
+
+// release settles an attempt that neither failed nor succeeded, such as
+// one the directory could not answer: it counts against the address, so
+// an outage can't be used to flood the directory, but leaves the account's
+// failures as they were. It returns the blocks it started.
+func (l authLimits) release(a authAttempt) []authBlock {
+	if a.hasAccount {
+		l.byAccount.Refund(a.account)
+	}
+	return l.finish(authAttempt{ip: a.ip, hasIP: a.hasIP, ipKey: a.ipKey}, true)
 }
 
 // limitBody caps request bodies on the unauthenticated sign-in endpoints;

@@ -174,6 +174,38 @@ func TestIdPAssignments(t *testing.T) {
 	}
 }
 
+func TestIdPAssignmentsIgnoreOuterWhitespace(t *testing.T) {
+	rules := []GroupRule{
+		{Group: "TestGruppe ", Role: RoleAdmin},
+		{Group: "Test Admin Gruppe", Role: RoleOperator},
+		{Group: " \t", Role: RoleAdmin},
+	}
+	tests := []struct {
+		group string
+		want  string
+	}{
+		{"TestGruppe", RoleAdmin},
+		{"\tTestGruppe\n", RoleAdmin},
+		{"Test Admin Gruppe ", RoleOperator},
+		{"Test  Admin Gruppe", RoleViewer},
+		{"TestAdminGruppe", RoleViewer},
+		{"TestGruppe\u00a0", RoleViewer},
+		{"\u3000TestGruppe", RoleViewer},
+		{"", RoleViewer},
+		{" ", RoleViewer},
+	}
+	for _, tt := range tests {
+		got := IdPAssignments("SAML Corp", []string{tt.group}, rules, RoleViewer, nil)
+		if len(got) != 1 || got[0].Role != tt.want {
+			t.Errorf("group %q: got %+v, want only %s", tt.group, got, tt.want)
+		}
+	}
+	got := IdPAssignments("SAML Corp", []string{"TestGruppe"}, rules, RoleViewer, nil)
+	if len(got) != 1 || got[0].Via != "SAML Corp group TestGruppe" {
+		t.Errorf("via = %q", got[0].Via)
+	}
+}
+
 // Migrated custom roles get the highest levels their old permissions
 // fully cover; nothing they didn't have before.
 func TestLevelsCoveringNeverWidens(t *testing.T) {

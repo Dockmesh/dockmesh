@@ -556,6 +556,14 @@ SYS_ARGS=(--data-dir "$DATA_DIR" --enroll-url "$ENROLL_URL" --agent-url "$AGENT_
 [[ $RUN_USER == root ]] && SYS_ARGS+=(--user root)
 [[ $SWITCHING -eq 1 ]] && SYS_ARGS+=(--switch-to-service-user)
 [[ $LEGACY -eq 1 ]] && SYS_ARGS+=(--convert-legacy)
+# Agents up to 0.5.x on the server's host kept the data of relative bind
+# mounts in the server's stacks dir; move it for the stacks deployed here.
+# A re-run does it again for agents moved by an earlier 0.6 installer.
+if [[ -n "$OLD_DATA_DIR" ]]; then
+  SYS_ARGS+=(--adopt-stacks-from "$OLD_DATA_DIR")
+elif [[ $RERUN -eq 1 && "${DATA_DIR%/}" == "$DEFAULT_DATA_DIR" && -d /var/lib/dockmesh/stacks ]] && is_server_data_dir /var/lib/dockmesh; then
+  SYS_ARGS+=(--adopt-stacks-from /var/lib/dockmesh)
+fi
 if ! SYS_OUT="$("$PATH_BIN" system install "${SYS_ARGS[@]}" 2>&1)"; then
   printf '%s\n' "$SYS_OUT" >&2
   die "The agent's services could not be installed. Fix the cause above and run again."
@@ -575,6 +583,7 @@ while IFS= read -r line; do
     "removed the spent enrollment token from "*) note removed "spent enrollment token from ${line#removed the spent enrollment token from }" ;;
     "warning: "*) warn "${line#warning: }" ;;
     "handed "*" files over to "*) n="${line#handed }"; note changed "owner of ${n%% *} files to $RUN_USER" ;;
+    "moved the stack data of "*) note moved "${line#moved the stack data of }" ;;
   esac
 done <<<"$SYS_OUT"
 SERVICES="dockmesh-agent.service, dockmesh-agent-update.path"

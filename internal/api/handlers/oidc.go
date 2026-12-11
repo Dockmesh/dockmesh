@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/auth"
 	"github.com/dockmesh/dockmesh/internal/oidc"
+	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -148,7 +150,10 @@ func (h *Handlers) CreateOIDCProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, oidc.GroupRules(in.GroupMappings)) {
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "oidc", slug: in.Slug, emailLink: in.AllowEmailLink,
+		defaultRole: cmp.Or(in.DefaultRole, rbac.RoleViewer), rules: oidc.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, err := h.OIDC.CreateProvider(r.Context(), in)
@@ -180,7 +185,20 @@ func (h *Handlers) UpdateOIDCProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, oidc.GroupRules(in.GroupMappings)) {
+	cur, err := h.OIDC.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, oidc.ErrProviderNotFound)
+		return
+	}
+	// Sign-ins keep using the stored mappings when the request has none.
+	if in.GroupMappings == nil {
+		in.GroupMappings = cur.GroupMappings
+	}
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "oidc", slug: cur.Slug, emailLink: in.AllowEmailLink,
+		// Stored as sent: an empty one gives no access.
+		defaultRole: in.DefaultRole, rules: oidc.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, unlinked, err := h.OIDC.UpdateProvider(r.Context(), id, in)
@@ -202,6 +220,14 @@ func (h *Handlers) DeleteOIDCProvider(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	cur, err := h.OIDC.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, oidc.ErrProviderNotFound)
+		return
+	}
+	if !h.requireManageSSOUsers(w, r, "oidc", cur.Slug, false) {
 		return
 	}
 	unlinked, err := h.OIDC.DeleteProvider(r.Context(), id)

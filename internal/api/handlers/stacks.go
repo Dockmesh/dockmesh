@@ -112,7 +112,7 @@ func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
 	containerCounts := map[string]int{}
 	if h.Docker != nil {
 		if running, err := h.Docker.Raw().ContainerList(r.Context(), client.ContainerListOptions{All: false}); err == nil {
-			for _, c := range running.Items {
+			for _, c := range h.filterContainersByRoleScope(r, "local", running.Items) {
 				if c.Labels == nil {
 					continue
 				}
@@ -859,14 +859,22 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 	// a dep chain. P.12.7.
 	if h.Dependencies != nil && r.URL.Query().Get("force") != "true" {
 		if deps, err := h.Dependencies.Dependents(r.Context(), name); err == nil && len(deps) > 0 {
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error":        "stack has dependents",
-				"dependents":   deps,
-				"force_needed": true,
-				"message":      "The following stacks depend on this one: " + strings.Join(deps, ", ") + ". Re-send with ?force=true to delete anyway; their depends_on edges will be purged.",
-			})
+			h.dependentsConflict(w, r, "stack has dependents", deps, "Re-send with ?force=true to delete anyway; their depends_on edges will be purged.")
 			return
 		}
+	}
+
+	targetRelease, err := h.StackLocks.TryLock(stacklock.TargetKey(name), stacklock.OpDelete)
+	if err != nil {
+		writeStackBusy(w, err)
+		return
+	}
+	defer targetRelease()
+	if clusterID, ok := h.stackCluster(w, r, name); !ok {
+		return
+	} else if clusterID != "" {
+		h.deleteFromCluster(w, r, name, clusterID)
+		return
 	}
 
 	// Optional cleanup flags. Containers are stopped iff ?stop=true;
@@ -1011,6 +1019,12 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 // cleanup flags. Read-only; does not mutate.
 func (h *Handlers) CleanupPreview(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
+	if clusterID, ok := h.stackCluster(w, r, name); !ok {
+		return
+	} else if clusterID != "" {
+		h.previewClusterDelete(w, r, name, clusterID)
+		return
+	}
 	deployHostID, ok := h.deploymentHost(w, r, name)
 	if !ok {
 		return
@@ -1419,16 +1433,22 @@ func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name strin
 		writeStackError(w, err)
 		return nil, false
 	}
+	return snap, h.checkChanged(w, r, snap)
+}
+
+// checkChanged answers 409 when snap has outside changes the request
+// doesn't confirm.
+func (h *Handlers) checkChanged(w http.ResponseWriter, r *http.Request, snap *stacks.Snapshot) bool {
 	if len(snap.Changed) > 0 && r.URL.Query().Get("confirm_external") != "1" {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": stacks.ErrModifiedOutside.Error(),
 			"code":  "modified_outside",
-			"stack": name,
+			"stack": snap.Name,
 			"files": snap.Changed,
 		})
-		return nil, false
+		return false
 	}
-	return snap, true
+	return true
 }
 
 // confirmation is the outside changes of snap the request confirmed, nil
@@ -1646,12 +1666,7 @@ func (h *Handlers) StopStack(w http.ResponseWriter, r *http.Request) {
 	// stack that living dependents need is a foot-gun; 409 unless forced.
 	if h.Dependencies != nil && r.URL.Query().Get("force") != "true" {
 		if deps, err := h.Dependencies.Dependents(r.Context(), name); err == nil && len(deps) > 0 {
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error":        "stack has live dependents",
-				"dependents":   deps,
-				"force_needed": true,
-				"message":      "The following stacks depend on this one: " + strings.Join(deps, ", ") + ". Stopping it will likely break them. Re-send with ?force=true to stop anyway.",
-			})
+			h.dependentsConflict(w, r, "stack has live dependents", deps, "Stopping it will likely break them. Re-send with ?force=true to stop anyway.")
 			return
 		}
 	}

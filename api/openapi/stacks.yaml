@@ -195,6 +195,11 @@ paths:
 
         A stack deployed on an agent is removed there first and the call
         waits for the agent's answer (up to 30 minutes).
+
+        For a stack deployed to a Swarm cluster the cleanup flags don't apply:
+        the services Dockmesh manages and the networks it created for it are always
+        removed, through a verified manager, and volumes and images always stay. Unless
+        all of them are gone the stack stays and the delete can be repeated.
       parameters:
         - in: query
           name: force
@@ -223,14 +228,16 @@ paths:
           description: Remove images used by this project. Skips images still referenced by other projects.
       responses:
         "200":
-          description: Deleted with cleanup result (only when cleanup flags are set).
+          description: Deleted with cleanup result (only when cleanup flags are set), or deleted from a Swarm cluster.
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  cleanup: {$ref: "#/components/schemas/StackCleanupResult"}
-                  cleanup_error: {type: string}
+                anyOf:
+                  - type: object
+                    properties:
+                      cleanup: {$ref: "#/components/schemas/StackCleanupResult"}
+                      cleanup_error: {type: string}
+                  - $ref: "#/components/schemas/ClusterStackRemoval"
         "202":
           description: |
             The stack runs on an agent that is offline. Its deployment status
@@ -249,12 +256,17 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
-          description: Stack has dependents (re-send with `?force=true` to override), another operation such as a deploy or a migration holds the stack (`code` is `stack_busy`), or the stack has a migration or migration rollback that has not finished (`code` is `migration_active`).
+          description: Stack has dependents (re-send with `?force=true` to override), another operation such as a deploy or a migration holds the stack (`code` is `stack_busy`), or the stack has a migration or migration rollback that has not finished (`code` is `migration_active`), or the cluster's manager refused the removal (`code` is `swarm_write_refused`).
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "502":
-          description: The agent could not delete its copy of the stack; the message carries the agent's error. Nothing was deleted on the server.
+          description: The agent could not delete its copy of the stack, or not everything could be removed from the Swarm cluster; the message carries the error. The stack stays on the server; on a cluster, part of it may already be removed.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The stack's Swarm cluster can't be read or has no verified manager. Nothing was deleted.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -337,6 +349,9 @@ paths:
         cleanup flags. External volumes and shared images are already
         filtered out of the plan. Used by the UI to render an informed
         confirmation dialog before the user commits.
+
+        For a stack on a Swarm cluster it lists what the delete removes
+        there (`ClusterStackRemoval`).
       parameters:
         - $ref: "#/components/parameters/StackNamePath"
       responses:
@@ -344,12 +359,20 @@ paths:
           description: Plan.
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/StackCleanupPlan"}
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/StackCleanupPlan"
+                  - $ref: "#/components/schemas/ClusterStackRemoval"
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "501":
           description: Cleanup is not supported for this stack's host yet (e.g. remote agents).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The stack's Swarm cluster can't be read or has no verified manager.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -370,9 +393,12 @@ paths:
         `logging`, …) and no reachable manager's agent takes them, the
         preview refuses with key `manager agent`, naming the agents to update.
 
-        The specs contain the stack's env values in plaintext, so the caller
-        needs `stacks.deploy` on the stack on that cluster and the right to
-        read the stack's env where it is deployed now.
+        Files named by `env_file` are read from the stack folder. An entry that
+        can't be applied is refused with a `swarm_env_file_*` code. Environment
+        values are masked (`KEY=***`), but a variable interpolated elsewhere in
+        the compose file shows there, so the caller needs `stacks.deploy` on the
+        stack on that cluster and the right to read the stack's env where it is
+        deployed now.
       parameters:
         - $ref: "#/components/parameters/StackNamePath"
         - name: cluster
@@ -2271,7 +2297,7 @@ components:
           items: {$ref: "#/components/schemas/SwarmPreviewFinding"}
         services:
           type: array
-          description: Docker Engine `ServiceSpec` objects, one per service; empty when the file could not be converted.
+          description: Docker Engine `ServiceSpec` objects with masked environment values, one per service; empty when the file could not be converted.
           items: {type: object, additionalProperties: true}
         networks:
           type: array
@@ -2455,6 +2481,9 @@ components:
         hint:
           type: string
           description: The key that does this on a Swarm, when there is one.
+        code:
+          type: string
+          description: Stable code of a finding about an `env_file`, e.g. `swarm_env_file_missing`.
     StackCleanupPlan:
       type: object
       description: |
@@ -2479,6 +2508,25 @@ components:
           type: array
           items: {type: string}
           description: Resources skipped because they are still referenced outside this project (e.g. shared images).
+    ClusterStackRemoval:
+      type: object
+      description: What deleting a stack on a Swarm cluster removes there. Volumes always stay.
+      required: [cluster_id, services, networks, kept]
+      properties:
+        cluster_id: {type: string}
+        services:
+          type: array
+          items: {type: string}
+        networks:
+          type: array
+          items: {type: string}
+        kept:
+          type: array
+          items: {type: string}
+          description: Other services and networks of the stack, such as an adopted stack's networks; they stay.
+        cluster_removed:
+          type: boolean
+          description: The cluster is no longer in Dockmesh. Only the stack's files are removed.
     StackCleanupResult:
       type: object
       description: Actually-removed resources from a cleanup pass.

@@ -287,6 +287,9 @@ var restartRequested atomic.Bool
 
 const exitRestart = 75
 
+// exitNewerSchema: the database belongs to a newer version (EX_CONFIG).
+const exitNewerSchema = 78
+
 func main() {
 	// Registered first so it runs after every other deferred cleanup.
 	defer func() {
@@ -479,6 +482,11 @@ func main() {
 	defer database.Close()
 
 	if err := db.Migrate(database); err != nil {
+		var newer *db.NewerSchemaError
+		if errors.As(err, &newer) {
+			slog.Error("refusing to start", "err", err, "version", version.Version, "db", cfg.DBPath)
+			os.Exit(exitNewerSchema)
+		}
 		slog.Error("db migrate failed", "err", err)
 		os.Exit(1)
 	}
@@ -896,6 +904,7 @@ func main() {
 	})
 	noticesSvc.Register(saml.RekeyNoticeKey, samlSvc.SyncRekeyNotice)
 	noticesSvc.RegisterRefresh(saml.RekeyNoticeKey, samlSvc.SyncRekeyNotice)
+	noticesSvc.Register(saml.GroupValuesNoticeKey, samlSvc.SyncGroupValuesNotice)
 	noticesSvc.Register(auth.SSORekeyNoticeKey, authSvc.SyncSSORekeyNotice)
 	noticesSvc.RegisterRefresh(auth.SSORekeyNoticeKey, authSvc.SyncSSORekeyNotice)
 	noticesSvc.Register("backups.system-job-path", func(ctx context.Context, n *notices.Service) error {
@@ -1110,6 +1119,7 @@ func main() {
 	depStore := stacks.NewDependencyStore(database)
 	migrationSvc := migration.NewService(database, hostRegistry, stacksMgr, deployStore)
 	migrationSvc.SetGlobalEnv(globalEnvStore.List)
+	backupSvc.SetGlobalEnv(globalEnvStore.List)
 	migrationSvc.SetLocks(stackLocks)
 	migrationSvc.SetUsage(metricsCol)
 	migrationSvc.SetVolumeIO(func(id string) (migration.VolumeIO, error) { return backupSvc.VolumeIO(id) })

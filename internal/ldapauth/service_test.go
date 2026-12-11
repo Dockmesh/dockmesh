@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/auth"
@@ -140,4 +141,35 @@ func TestProviderChangeUnlinksAccounts(t *testing.T) {
 			t.Error("account still linked after delete")
 		}
 	})
+}
+
+func TestGroupMappingsSavedTrimmed(t *testing.T) {
+	ctx := context.Background()
+	s, database := newTestService(t)
+	in := ProviderInput{Slug: "corp", DisplayName: "Corp", Host: "dc1.corp.example", UserSearchBase: "dc=corp", Enabled: true}
+	in.GroupMappings = []GroupMapping{
+		{GroupValue: " TestGruppe\t", RoleName: "admin"},
+		{GroupValue: "Test Admin Gruppe ", RoleName: "viewer"},
+		{GroupValue: "  ", RoleName: "admin"},
+	}
+	p, err := s.CreateProvider(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := database.Query(`SELECT group_value FROM ldap_provider_group_mappings WHERE provider_id = ? ORDER BY group_value`, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, v)
+	}
+	if want := []string{"Test Admin Gruppe", "TestGruppe"}; !slices.Equal(got, want) {
+		t.Errorf("stored %q, want %q", got, want)
+	}
 }

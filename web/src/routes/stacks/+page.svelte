@@ -84,7 +84,7 @@
   let showImport = $state(false);
 
   let filter = $state<'all' | StackState>('all');
-  let deleting = $state<{ name: string; host: string; containers: number } | null>(null);
+  let deleting = $state<{ name: string; host: string; containers: number; cluster: string } | null>(null);
   let showDelete = $state(false);
   const canDelete = $derived(allowed('stacks.delete'));
   let search = $state('');
@@ -639,10 +639,10 @@
                       ...(running > 0 ? [{ label: m.common_stop(), disabled: stackOps.isBusy(host, s.name), onclick: () => stopStack(s.name, host) }] : [])
                     ]
                   : []),
-                ...(canDelete && !clusterOf(s)
+                ...(canDelete
                   ? [
                       { separator: true },
-                      { label: m.common_delete_ellipsis(), danger: true, disabled: stackOps.isBusy(host, s.name), onclick: () => { deleting = { name: s.name, host, containers: s.services.length }; showDelete = true; } }
+                      { label: m.common_delete_ellipsis(), danger: true, disabled: stackOps.isBusy(host, s.name), onclick: () => { deleting = { name: s.name, host, containers: s.services.length, cluster: clusterOf(s) ? hostLabel(s) : '' }; showDelete = true; } }
                     ]
                   : [])
               ]}
@@ -657,7 +657,7 @@
 </section>
 
 {#if deleting}
-  <DeleteStackDialog bind:open={showDelete} name={deleting.name} host={deleting.host} containers={deleting.containers} ondeleted={load} />
+  <DeleteStackDialog bind:open={showDelete} name={deleting.name} host={deleting.host} containers={deleting.containers} cluster={deleting.cluster} ondeleted={load} />
 {/if}
 
 <Modal bind:open={showAdoptPicker} title={m.stacks_adopt_picker_title()} maxWidth="max-w-xl">

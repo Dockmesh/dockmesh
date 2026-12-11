@@ -103,3 +103,40 @@ func TestRedirectURLFollowsTheBaseURL(t *testing.T) {
 		t.Fatalf("after a change: %q", got)
 	}
 }
+
+func TestGroupMappingsSavedTrimmed(t *testing.T) {
+	ctx := context.Background()
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	s := NewService(database, auth.NewService(database, []byte("0123456789abcdef0123456789abcdef")), nil, "")
+	in := ProviderInput{Slug: "kc", DisplayName: "Keycloak", IssuerURL: "https://sso.example/realms/main",
+		ClientID: "c", ClientSecret: "s", Enabled: true}
+	in.GroupMappings = []GroupMapping{
+		{GroupValue: " TestGruppe\t", RoleName: "admin"},
+		{GroupValue: "Test Admin Gruppe ", RoleName: "viewer"},
+		{GroupValue: "  ", RoleName: "admin"},
+	}
+	p, err := s.CreateProvider(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := database.Query(`SELECT group_value FROM oidc_provider_group_mappings WHERE provider_id = ? ORDER BY group_value`, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, v)
+	}
+	if want := []string{"Test Admin Gruppe", "TestGruppe"}; !slices.Equal(got, want) {
+		t.Errorf("stored %q, want %q", got, want)
+	}
+}

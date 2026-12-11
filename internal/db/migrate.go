@@ -132,6 +132,7 @@ func migrate(db *sql.DB, fsys fs.FS, last string) error {
 	if err != nil {
 		return err
 	}
+	shipped := all
 	if last != "" {
 		i := slices.IndexFunc(all, func(m migration) bool { return m.name == last })
 		if i < 0 {
@@ -147,6 +148,9 @@ func migrate(db *sql.DB, fsys fs.FS, last string) error {
 		return err
 	}
 	if err := checkRenamed(all, applied); err != nil {
+		return err
+	}
+	if err := checkNewer(shipped, applied); err != nil {
 		return err
 	}
 	var pending []migration
@@ -194,10 +198,56 @@ func checkRenamed(all []migration, applied map[string]bool) error {
 	return nil
 }
 
+// NewerSchemaError reports migrations in the database that this binary
+// does not ship: a newer version migrated it. Starting anyway would run
+// old code against a schema it doesn't know.
+type NewerSchemaError struct {
+	Unknown []string
+}
+
+// maxListed bounds the names Error lists; a crafted backup can hold any
+// number of rows.
+const maxListed = 10
+
+func (e *NewerSchemaError) Error() string {
+	names := make([]string, 0, maxListed+1)
+	for i, n := range e.Unknown {
+		if i == maxListed {
+			names = append(names, fmt.Sprintf("and %d more", len(e.Unknown)-maxListed))
+			break
+		}
+		if len(n) > 80 {
+			n = n[:80] + "..."
+		}
+		names = append(names, n)
+	}
+	return fmt.Sprintf("the database was migrated by a newer Dockmesh version (migrations this version does not know: %s); "+
+		"start the newer version again, or restore a backup made with this version", strings.Join(names, ", "))
+}
+
+func checkNewer(shipped []migration, applied map[string]bool) error {
+	known := make(map[string]bool, len(shipped))
+	for _, m := range shipped {
+		known[m.name] = true
+	}
+	var unknown []string
+	for name := range applied {
+		if !known[name] {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	slices.Sort(unknown)
+	return &NewerSchemaError{Unknown: unknown}
+}
+
 // dataSteps run right after the SQL of the named migration, in its
 // transaction, for data moves SQL can't express.
 var dataSteps = map[string]func(context.Context, *sql.Tx) error{
-	"20261101151453_rbac_assignments.sql": rbac.MigrateLegacy,
+	"20261101151453_rbac_assignments.sql":           rbac.MigrateLegacy,
+	"20261211092742_sso_group_mappings_trimmed.sql": trimGroupMappings,
 }
 
 // applyMigration runs one migration and records it in the same

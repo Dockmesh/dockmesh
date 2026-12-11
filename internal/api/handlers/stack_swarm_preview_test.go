@@ -15,8 +15,8 @@ import (
 )
 
 // The preview needs deploy rights on the stack on the cluster plus the
-// right to read the stack's env where it is now, because its specs carry
-// the env values.
+// right to read the stack's env where it is now, because interpolated
+// values can show in its specs.
 func TestSwarmPreviewAccess(t *testing.T) {
 	e := newScopeEnv(t)
 	e.h.Clusters = clusters.New(e.db, swarmHosts{})
@@ -99,7 +99,7 @@ func TestSwarmPreviewAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !ok.Deployable || len(ok.Services) != 1 || ok.Services[0].Name != "onc1_web" ||
-		len(ok.Services[0].TaskTemplate.ContainerSpec.Env) != 1 || ok.Services[0].TaskTemplate.ContainerSpec.Env[0] != "TOKEN=s3cret" {
+		len(ok.Services[0].TaskTemplate.ContainerSpec.Env) != 1 || ok.Services[0].TaskTemplate.ContainerSpec.Env[0] != "TOKEN=***" {
 		t.Fatalf("preview %s", rr.Body)
 	}
 

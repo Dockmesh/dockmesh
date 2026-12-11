@@ -266,3 +266,17 @@ func (s *HistoryStore) Get(ctx context.Context, stackName string, id int64) (*De
 	}
 	return &e, nil
 }
+
+// LastEnvironment is the environment override of the stack's last
+// successful deploy, "" when there is none, it deployed without one, or
+// the row predates the environment column.
+func (s *HistoryStore) LastEnvironment(ctx context.Context, stackName string) (string, error) {
+	var env string
+	err := s.db.QueryRowContext(ctx, `SELECT environment FROM stack_deploy_history
+		WHERE stack_name = ? AND (success IS NULL OR success = 1)
+		ORDER BY deployed_at DESC, id DESC LIMIT 1`, stackName).Scan(&env)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return env, err
+}

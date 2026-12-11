@@ -90,16 +90,23 @@ func (h *Handlers) requireManageUser(w http.ResponseWriter, r *http.Request, id 
 		writeError(w, http.StatusServiceUnavailable, "roles store unavailable")
 		return false
 	}
+	if err := h.checkManageUser(r, id); err != nil {
+		h.denyPerm(w, r, routePerm(r), "you can't manage this user: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func (h *Handlers) checkManageUser(r *http.Request, id string) error {
 	for _, a := range h.Roles.UserAssignments(id) {
 		if _, known := h.Roles.Role(a.Role); !known {
 			continue
 		}
 		if err := h.checkGrant(r, a.Role, a.Scope); err != nil {
-			h.denyPerm(w, r, routePerm(r), "you can't manage this user: "+err.Error())
-			return false
+			return err
 		}
 	}
-	return true
+	return nil
 }
 
 // countAdmins counts the assignments of an admin role on everything and on
@@ -210,25 +217,65 @@ func (h *Handlers) writeGrantError(w http.ResponseWriter, r *http.Request, err e
 	writeError(w, http.StatusBadRequest, err.Error())
 }
 
+// idpGrants is what a saved identity provider gives to the people it signs
+// in: roles, and the accounts they can enter.
+type idpGrants struct {
+	kind, slug  string
+	emailLink   bool
+	defaultRole string
+	rules       []rbac.GroupRule
+}
+
 // requireIdPGrants checks an identity provider's default role and group
-// mappings like assignments: sign-in hands them out without another check,
-// so whoever configures them must be able to grant them.
-func (h *Handlers) requireIdPGrants(w http.ResponseWriter, r *http.Request, defaultRole string, rules []rbac.GroupRule) bool {
-	if defaultRole != "" {
-		if err := h.checkGrant(r, defaultRole, rbac.Global); err != nil {
+// mappings like assignments, and the accounts it signs in to: whoever
+// configures the provider decides who signs in through it.
+func (h *Handlers) requireIdPGrants(w http.ResponseWriter, r *http.Request, g idpGrants) bool {
+	if g.defaultRole != "" {
+		if err := h.checkGrant(r, g.defaultRole, rbac.Global); err != nil {
 			h.writeGrantError(w, r, fmt.Errorf("default role: %w", err))
 			return false
 		}
 	}
-	for _, rule := range rules {
+	for _, rule := range g.rules {
 		scope := rule.Scope
 		if scope.Type == "" {
 			scope = rbac.Global
+		}
+		if err := scope.Validate(); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("group %s: %v", rule.Group, err))
+			return false
 		}
 		if err := h.checkGrant(r, rule.Role, scope); err != nil {
 			h.writeGrantError(w, r, fmt.Errorf("group %s: %w", rule.Group, err))
 			return false
 		}
 	}
+	return h.requireManageSSOUsers(w, r, g.kind, g.slug, g.emailLink)
+}
+
+// requireManageSSOUsers checks that the caller may manage every account the
+// provider can sign in to.
+func (h *Handlers) requireManageSSOUsers(w http.ResponseWriter, r *http.Request, kind, slug string, emailLink bool) bool {
+	ids, err := h.Auth.SSOReachableUsers(r.Context(), kind, slug, emailLink)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return false
+	}
+	for _, id := range ids {
+		if err := h.checkManageUser(r, id); err != nil {
+			h.denyPerm(w, r, routePerm(r), "this provider can sign in to accounts with more access than you can grant")
+			return false
+		}
+	}
 	return true
+}
+
+// writeProviderLoadError maps an identity provider's load error; notFound is
+// the not-found error of its kind.
+func writeProviderLoadError(w http.ResponseWriter, err, notFound error) {
+	status := http.StatusInternalServerError
+	if errors.Is(err, notFound) {
+		status = http.StatusNotFound
+	}
+	writeError(w, status, err.Error())
 }

@@ -387,7 +387,7 @@ func TestStackArchiveVolumes(t *testing.T) {
 
 	fake := &fakeHost{volumes: map[string][]byte{"web_data": vol, "web_cache": vol}}
 	var buf bytes.Buffer
-	if _, err := tarStackWithVolumes(ctx, fake, nil, dir, "web", &buf); err != nil {
+	if _, err := tarStackWithVolumes(ctx, fake, nil, dir, "web", stackEnv{}, &buf); err != nil {
 		t.Fatal(err)
 	}
 	res := &VerifyResult{Passed: true}
@@ -398,7 +398,7 @@ func TestStackArchiveVolumes(t *testing.T) {
 
 	// A volume that is not on the host fails the backup and says so.
 	delete(fake.volumes, "web_cache")
-	_, err := tarStackWithVolumes(ctx, fake, nil, dir, "web", io.Discard)
+	_, err := tarStackWithVolumes(ctx, fake, nil, dir, "web", stackEnv{}, io.Discard)
 	var missing *docker.VolumeNotFoundError
 	if !errors.As(err, &missing) || missing.Name != "web_cache" || !strings.Contains(err.Error(), "deployed on this host") {
 		t.Fatalf("missing volume: %v", err)
@@ -426,7 +426,7 @@ func TestStackArchiveVolumes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: ["), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tarStackWithVolumes(ctx, fake, nil, dir, "web", io.Discard); err == nil {
+	if _, err := tarStackWithVolumes(ctx, fake, nil, dir, "web", stackEnv{}, io.Discard); err == nil {
 		t.Fatal("unparseable compose must fail the backup")
 	}
 }

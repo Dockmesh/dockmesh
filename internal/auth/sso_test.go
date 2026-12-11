@@ -71,7 +71,7 @@ func TestProvisionSSOUser(t *testing.T) {
 
 	// With linking enabled and a verified email the identity links, and the
 	// manually set access stays.
-	if err := s.SetEmailLinking(ctx, "oidc", 1, true); err != nil {
+	if err := SetEmailLinking(ctx, s.db, "oidc", 1, true); err != nil {
 		t.Fatal(err)
 	}
 	u, err := login("alice-sub", "alice@example.com", true, "viewer")

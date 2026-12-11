@@ -1,13 +1,18 @@
 package handlers
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/dockmesh/dockmesh/internal/audit"
+	"github.com/dockmesh/dockmesh/internal/auth"
 	"github.com/dockmesh/dockmesh/internal/ldapauth"
+	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -59,19 +64,46 @@ func (h *Handlers) LDAPLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.LDAP.Authenticate(r.Context(), slug, in.Username, in.Password, r.UserAgent(), ip)
-	h.ldapLimits.finish(att, errors.Is(err, ldapauth.ErrInvalidCredentials))
-	if errors.Is(err, ldapauth.ErrInvalidCredentials) {
+	switch {
+	case errors.Is(err, ldapauth.ErrInvalidCredentials):
+		for _, b := range h.ldapLimits.finish(att, true) {
+			h.auditBlock(r, b.kind, b.key, "ldap_login", auth.BlockRateLimit, b.until)
+		}
+		if h.Audit != nil {
+			h.Audit.WriteLoginFailed(r.Context(), audit.LoginFailure{IP: limitKey(ip), Account: account, Reason: audit.LoginReasonInvalid},
+				in.Username, map[string]string{"ip": ip, "kind": "ldap", "provider": slug})
+		}
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
-	}
-	if errors.Is(err, ldapauth.ErrProviderNotFound) {
+	case errors.Is(err, ldapauth.ErrProviderNotFound):
+		for _, b := range h.ldapLimits.release(att) {
+			h.auditBlock(r, b.kind, b.key, "ldap_login", auth.BlockRateLimit, b.until)
+		}
 		writeError(w, http.StatusNotFound, "provider not found")
 		return
-	}
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	// The password was right for the rest, so only its owner sees them.
+	case errors.Is(err, ldapauth.ErrEmailRequired):
+		h.ldapLimits.finish(att, false)
+		writeError(w, http.StatusBadRequest, "directory account has no email address")
+		return
+	case errors.Is(err, auth.ErrSSOEmailInUse):
+		h.ldapLimits.finish(att, false)
+		writeError(w, http.StatusForbidden, "an account with this email already exists")
+		return
+	case errors.Is(err, auth.ErrSSOAutoCreateOff):
+		h.ldapLimits.finish(att, false)
+		writeError(w, http.StatusForbidden, "no account is linked to this identity")
+		return
+	// Directory errors name hosts and DNs; the caller is not signed in.
+	case err != nil:
+		for _, b := range h.ldapLimits.release(att) {
+			h.auditBlock(r, b.kind, b.key, "ldap_login", auth.BlockRateLimit, b.until)
+		}
+		slog.Warn("ldap: sign-in failed", "provider", slug, "err", err)
+		writeError(w, http.StatusBadGateway, "directory sign-in failed")
 		return
 	}
+	h.ldapLimits.finish(att, false)
 	if res.User != nil {
 		h.audit(r, "auth.sso_login", res.User.ID, map[string]string{"provider": slug, "kind": "ldap"})
 	}
@@ -124,7 +156,10 @@ func (h *Handlers) CreateLDAPProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, ldapauth.GroupRules(in.GroupMappings)) {
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "ldap", slug: in.Slug,
+		defaultRole: cmp.Or(in.DefaultRole, rbac.RoleViewer), rules: ldapauth.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, err := h.LDAP.CreateProvider(r.Context(), in)
@@ -152,7 +187,19 @@ func (h *Handlers) UpdateLDAPProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, ldapauth.GroupRules(in.GroupMappings)) {
+	cur, err := h.LDAP.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, ldapauth.ErrProviderNotFound)
+		return
+	}
+	// Sign-ins keep using the stored mappings when the request has none.
+	if in.GroupMappings == nil {
+		in.GroupMappings = cur.GroupMappings
+	}
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "ldap", slug: cur.Slug,
+		defaultRole: cmp.Or(in.DefaultRole, rbac.RoleViewer), rules: ldapauth.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, unlinked, err := h.LDAP.UpdateProvider(r.Context(), id, in)
@@ -174,6 +221,14 @@ func (h *Handlers) DeleteLDAPProvider(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	cur, err := h.LDAP.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, ldapauth.ErrProviderNotFound)
+		return
+	}
+	if !h.requireManageSSOUsers(w, r, "ldap", cur.Slug, false) {
 		return
 	}
 	unlinked, err := h.LDAP.DeleteProvider(r.Context(), id)

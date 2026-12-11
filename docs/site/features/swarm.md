@@ -26,7 +26,7 @@ The agents on the Swarm's managers have to run 0.6.0 or newer; update them from 
 
 ## Deploying a stack to a Swarm
 
-The page of a stack on a cluster shows the cluster, its services with their running and wanted tasks, and the actions below. A stack's host actions (stop, migrate, delete) are not offered there.
+The page of a stack on a cluster shows the cluster, its services with their running and wanted tasks, and the actions below. A stack's host actions (stop, migrate) are not offered there.
 
 On a stack's page, **Preview Swarm deploy…** converts its compose file for a cluster and lists what Dockmesh refuses and warns about. When the stack is deployable, **Deploy to …** deploys exactly the plan the preview showed; if the files, the active environment or the global environment changed since, the deploy asks for a new preview.
 
@@ -60,7 +60,15 @@ The preview lists every refusal and warning that comes from the compose file, wi
 
 Warnings don't stop a deploy. They name ignored keys (`container_name`, `expose`, plain `depends_on`), how `restart` is translated, and storage that stays on one node: a `local` volume or a bind mount doesn't follow a task to another node. Use shared storage or pin the service with a placement constraint. Set `deploy.replicas` instead of `scale`, which only takes effect when the service has a `deploy` section.
 
-A deploy reads only `compose.yaml`, the active override and the stack's environment. `env_file`, and `include` or `extends` of other files, don't work: a required file fails the preview, an optional `env_file` is ignored without a warning. Set the variables under `environment` instead.
+A deploy reads `compose.yaml`, the active override, the stack's environment and the files named by `env_file`:
+
+- Paths are relative to the stack folder on the Dockmesh server. Paths outside it are refused, and so is `format: raw`.
+- A missing file is refused unless the entry has `required: false`.
+- Variables under `environment` win over those in a file, and a later file wins over an earlier one.
+- Files are parsed as `docker compose` does: quotes are removed and `${VAR}` is replaced. `docker stack deploy` keeps both as written.
+- The first deploy with an env file asks to confirm it, and so does one after the file changed outside Dockmesh.
+
+The preview names environment variables but hides their values. `include` and `extends` of other files don't work and fail the preview.
 
 ## Changes made outside Dockmesh
 
@@ -92,6 +100,17 @@ On the cluster page's **Stacks** tab, **Check images** on a Dockmesh stack compa
 
 **Scale** on a replicated service of a Dockmesh stack sets its replica count, 0 to 100; Swarm starts or stops tasks until the service runs that many. Tasks that can't be placed stay pending, and the **Tasks** tab shows Swarm's reason (for example no node left under `max_replicas_per_node`). A service that looks like a database with mounted volumes asks before it scales above one, as on hosts. The host-stack checks for `container_name` and published host ports don't apply: Swarm's routing mesh shares a published port between tasks. A stack being migrated can't be scaled, and neither can a service whose update is still running or paused: any change to the service would restart the paused rollout, so resume, roll back or deploy first. When the compose file sets `deploy.replicas`, the next deploy sets the service back to that count; a notification says so after scaling. Scaling is also refused while the stack's files changed outside Dockmesh. Scaling needs Stacks: Deploy on the stack's cluster.
 
+## Deleting a stack
+
+**Delete stack…** on a stack on a cluster lists what goes and asks for the stack's name. Dockmesh then removes the services it deployed or adopted and the networks it created for the stack, through a verified manager, and after that the stack's files. It also works when someone already removed the stack with `docker stack rm`.
+
+- **Volumes stay** on the nodes with their data.
+- Other services and networks of the stack stay too, such as the networks of an adopted stack; the dialog names them.
+- If something can't be removed, for example a network another stack uses, the stack is kept and you can delete it again.
+- When the cluster can't be reached, the stack can't be deleted. When the cluster was deleted in Dockmesh, only the stack's files are removed.
+
+Deleting needs Stacks: Manage (`stacks.delete`) on the stack on the cluster.
+
 ## Adopting a stack deployed with `docker stack deploy`
 
 The cluster page's **Stacks** tab marks stacks deployed with `docker stack deploy` as **External**. **Adopt** reads such a stack through a verified manager and shows the compose file Dockmesh would keep for it before anything is written:
@@ -116,7 +135,6 @@ The auto-scaler for Swarm services comes later.
 
 Dockmesh also can't do these on a cluster:
 
-- Delete a stack that is deployed to it.
 - Stop a stack; scale its services to 0 instead.
 - Show a stack's logs and deploy history on the stack page, or roll back to an earlier deploy.
 - Deploy a stack automatically from git: the files sync, the deploy is refused.
@@ -135,6 +153,7 @@ A role can be assigned on a cluster (scope type `cluster`). It covers the cluste
 - the topology with Networks: View and Stacks: View;
 - service logs with `containers.logs` (Containers: View or Stacks: View);
 - the stack volumes per node with Volumes: View and Hosts: View;
+- deleting a stack on the cluster with `stacks.delete` (Stacks: Manage);
 - adopting an External stack with `stacks.adopt` (Stacks: Manage) and `containers.env`;
 - deploying the stacks already on the cluster with Stacks: Deploy, which also checks images, scales services, resumes a paused update and keeps the running state;
 - changes made outside Dockmesh with Stacks: View; the changed values, apart from replicas, only with Stacks: Deploy or `containers.env`;

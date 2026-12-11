@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/auth"
 	"github.com/dockmesh/dockmesh/internal/clientip"
+	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/saml"
 	"github.com/go-chi/chi/v5"
 )
@@ -113,9 +115,36 @@ func (h *Handlers) SAMLACS(w http.ResponseWriter, r *http.Request) {
 		h.syncSAMLRekeyNotice(r.Context())
 	}
 	if res.Login.User != nil {
-		h.audit(r, "auth.sso_login", res.Login.User.ID, map[string]string{"provider": claims.Pending.Slug, "kind": "saml"})
+		h.audit(r, "auth.sso_login", res.Login.User.ID, samlLoginDetails(claims.Pending.Slug, res.UnmatchedGroups))
 	}
 	h.finishSSOLogin(w, r, res.Login)
+}
+
+// Bounds for the groups one audit entry lists.
+const (
+	maxAuditGroups    = 50
+	maxAuditGroupName = 200
+)
+
+// samlLoginDetails lists the received groups when none matched a mapping, so
+// an admin sees which value to map.
+func samlLoginDetails(slug string, unmatched []string) map[string]any {
+	d := map[string]any{"provider": slug, "kind": "saml"}
+	if unmatched == nil {
+		return d
+	}
+	shown := make([]string, 0, min(len(unmatched), maxAuditGroups))
+	for _, g := range unmatched[:min(len(unmatched), maxAuditGroups)] {
+		if r := []rune(g); len(r) > maxAuditGroupName {
+			g = string(r[:maxAuditGroupName]) + "…"
+		}
+		shown = append(shown, g)
+	}
+	d["unmatched_groups"] = shown
+	if more := len(unmatched) - len(shown); more > 0 {
+		d["more_groups"] = more
+	}
+	return d
 }
 
 func (h *Handlers) auditSAMLFailed(r *http.Request, slug string, err error) {
@@ -189,7 +218,10 @@ func (h *Handlers) CreateSAMLProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, saml.GroupRules(in.GroupMappings)) {
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "saml", slug: in.Slug,
+		defaultRole: cmp.Or(in.DefaultRole, rbac.RoleViewer), rules: saml.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, err := h.SAML.CreateProvider(r.Context(), in)
@@ -217,7 +249,20 @@ func (h *Handlers) UpdateSAMLProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if !h.requireIdPGrants(w, r, in.DefaultRole, saml.GroupRules(in.GroupMappings)) {
+	cur, err := h.SAML.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, saml.ErrProviderNotFound)
+		return
+	}
+	// Sign-ins keep using the stored mappings when the request has none.
+	if in.GroupMappings == nil {
+		in.GroupMappings = cur.GroupMappings
+	}
+	if !h.requireIdPGrants(w, r, idpGrants{
+		kind: "saml", slug: cur.Slug,
+		// Stored as sent: an empty one gives no access.
+		defaultRole: in.DefaultRole, rules: saml.GroupRules(in.GroupMappings),
+	}) {
 		return
 	}
 	p, unlinked, err := h.SAML.UpdateProvider(r.Context(), id, in)
@@ -226,6 +271,7 @@ func (h *Handlers) UpdateSAMLProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.audit(r, "saml.provider_update", idStr, unlinkedDetails(unlinked))
+	h.syncSAMLGroupsNotice(r.Context())
 	h.syncSSORekeyNotices(r.Context())
 	writeJSON(w, http.StatusOK, p)
 }
@@ -241,12 +287,21 @@ func (h *Handlers) DeleteSAMLProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
+	cur, err := h.SAML.GetProvider(r.Context(), id)
+	if err != nil {
+		writeProviderLoadError(w, err, saml.ErrProviderNotFound)
+		return
+	}
+	if !h.requireManageSSOUsers(w, r, "saml", cur.Slug, false) {
+		return
+	}
 	unlinked, err := h.SAML.DeleteProvider(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	h.audit(r, "saml.provider_delete", idStr, unlinkedDetails(unlinked))
+	h.syncSAMLGroupsNotice(r.Context())
 	h.syncSSORekeyNotices(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -294,6 +349,15 @@ func (h *Handlers) syncSAMLRekeyNotice(ctx context.Context) {
 	}
 	if err := h.SAML.SyncRekeyNotice(ctx, h.Notices); err != nil {
 		slog.Warn("saml re-key notice update failed", "err", err)
+	}
+}
+
+func (h *Handlers) syncSAMLGroupsNotice(ctx context.Context) {
+	if h.Notices == nil {
+		return
+	}
+	if err := h.SAML.SyncGroupValuesNotice(ctx, h.Notices); err != nil {
+		slog.Warn("saml groups notice update failed", "err", err)
 	}
 }
 

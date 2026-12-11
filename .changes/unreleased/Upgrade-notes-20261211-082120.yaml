@@ -1,0 +1,6 @@
+kind: Upgrade notes
+body: "SSH git sources also check host keys against /etc/dockmesh/known_hosts. If a source stopped syncing with a host key error after the server moved off root, run the installer once (it copies the matching entries of /root/.ssh/known_hosts) or add the key to /etc/dockmesh/known_hosts. On a host with both the server and an agent upgraded with a 0.6 release candidate, run the agent installer again to move the stacks' bind mount data the move left behind; that data then lives in the agent's directory and is no longer part of the server's system backup"
+time: 2026-12-11T08:21:20.916690475Z
+custom:
+    Audience: admins
+    Id: git-known-hosts-agent-stack-data

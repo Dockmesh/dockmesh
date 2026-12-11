@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/db"
@@ -187,5 +188,36 @@ func TestStageVerifyFailureLeavesNothing(t *testing.T) {
 	}
 	if info, _ := Staged(cfg); info != nil {
 		t.Fatal("restore marked ready although verification failed")
+	}
+}
+
+func TestStageRefusesBackupOfNewerVersion(t *testing.T) {
+	cfg, _ := restoreEnv(t)
+	p := filepath.Join(t.TempDir(), "newer.db")
+	if err := os.WriteFile(p, []byte(systemDB(t, "admin")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	database, err := db.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO schema_migrations (version) VALUES ('29991231000000_from_the_future.sql'); PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	database.Close()
+	body, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, res, err := Stage(context.Background(), archive(t, entry{name: "dockmesh.db", body: string(body)}), cfg, "test", StageOptions{})
+	if err == nil {
+		t.Fatal("backup of a newer version staged")
+	}
+	if res == nil || res.Passed || !strings.Contains(res.Summary, "newer Dockmesh version") {
+		t.Fatalf("sanity result = %+v", res)
+	}
+	if info, _ := Staged(cfg); info != nil {
+		t.Fatal("refused restore left a marker")
 	}
 }

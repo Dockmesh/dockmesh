@@ -14,6 +14,10 @@ Dockmesh supports four kinds of external identity providers for single sign-on (
 
 Every provider has a slug (used in its URLs), a display name, a **Default role** and an enabled flag. For OIDC, **Test discovery** in the dialog checks that the issuer URL answers. The other kinds have test endpoints in the API (`POST /api/v1/<kind>/providers/{id}/test`).
 
+## The sign-in page
+
+`/login` lists every enabled provider. OIDC, OAuth2 and SAML providers get a **Continue with <display name>** button that starts the sign-in at the provider; when two providers share a display name, the kind is added in brackets. When LDAP providers are enabled, **Sign in with** above the username lets users choose between **Dockmesh account** and each directory; the browser remembers the choice. A directory sign-in uses the same username and password fields and has its own limits: 10 failed attempts per username and 100 per address in 15 minutes. Failed attempts are in the audit log as `auth.login_failed` with `"kind": "ldap"`. **Forgot password?** is hidden while a directory is chosen. When the directory can't be reached or refuses the service account, the page says so in general terms and the server log has the details. Sign-in with a local Dockmesh account is always available.
+
 ## Callback URLs
 
 The URLs Dockmesh gives to providers are built from the **Base URL** under **Settings → General**, the address the setup wizard asks for. `DOCKMESH_BASE_URL` in `dockmesh.env` overrides it. With neither, redirects go to `http://localhost:8080`. A changed Base URL applies to the next sign-in without a restart; update the URLs registered at your providers to match.
@@ -74,9 +78,13 @@ Each provider has a **Group → role mappings** list (**SAML attribute → role 
 
 At every sign-in Dockmesh replaces the account's identity provider assignments with the ones its groups give now. Assignments you added by hand stay. To stop sign-ins from changing an account's access, use **Stop updating from groups** on the user's **Overview** tab under **Users & roles**. An account linked to a provider by verified email starts without this: it keeps its assignments and gets none from groups or the default role until you click **Update from groups at sign-in** there.
 
-The groups come from the **Group claim** (OIDC), the **Groups field** (OAuth2), the **Groups attribute** (SAML) or the **Group membership attribute** (LDAP). LDAP mappings match the full DN or only the group's CN, so `Admins` matches `cn=Admins,ou=groups,…`; the other kinds compare exactly.
+The groups come from the **Group claim** (OIDC), the **Groups field** (OAuth2), the **Groups attribute** (SAML) or the **Group membership attribute** (LDAP). Group names are compared exactly, except that spaces, tabs and line breaks at the start and end are ignored on both sides: `TestGroup ` matches a mapping for `TestGroup`, but `Test Admin Group` matches only `Test Admin Group`, not `Test  Admin Group` or `TestAdminGroup`. Mapping names are saved without that outer whitespace. LDAP mappings can also name just the group's CN, compared without regard to case, so `Admins` matches `cn=Admins,ou=groups,…`.
 
-Saving a provider needs that you could grant its default role and every mapping yourself. If a sign-in would remove the last admin assignment on everything, Dockmesh keeps it and tells admins in a notice. See [Permissions](../concepts/permissions.md#identity-providers).
+SAML compares each attribute value as the IdP sent it (apart from outer whitespace), so a group name may contain `,` or `;` (an LDAP DN, for example). If your IdP sends all groups in one value, turn on **The identity provider sends all groups in one value** in the provider; Dockmesh then splits each value at `;`, or at `,` when it has no `;`, or at line breaks. Keep it off otherwise: with it on, anyone who can name a group at the IdP can write a mapped group's name into it and get that group's role.
+
+When a SAML sign-in matches no mapping, its `auth.sso_login` entry in the audit log lists the received values under `unmatched_groups` (at most 50, names over 200 characters are shortened). Copy the value into the mapping.
+
+Saving a provider needs that you could grant its default role and every mapping yourself. You also need to be able to manage every account it can sign in to: the accounts linked to it and, with linking by verified email on, every account with an email address. That applies to every save, including turning the provider on or off; deleting a provider needs it for the linked accounts. If a sign-in would remove the last admin assignment on everything, Dockmesh keeps it and tells admins in a notice. See [Permissions](../concepts/permissions.md#identity-providers).
 
 ## How sign-ins find their account
 
