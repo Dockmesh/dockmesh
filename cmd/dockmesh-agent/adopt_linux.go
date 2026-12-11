@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/x509"
 	"database/sql"
 	"encoding/pem"
@@ -13,8 +14,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/client"
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
 
@@ -29,6 +34,8 @@ type adoptResult struct {
 	kept []string
 	// otherFS are stacks whose two dirs are on different file systems.
 	otherFS []string
+	// failed are stacks that could not be moved, with the reason.
+	failed []string
 }
 
 // adoptFrom runs adoptStackData for the agent agent.env describes.
@@ -54,7 +61,7 @@ func adoptFrom(envFile, from string) error {
 		return fmt.Errorf("%s: no owner", dataDir)
 	}
 	current := resolveStackDirs(env["DOCKMESH_STACKS_DIR"], "", dataDir).current
-	res, err := adoptStackData(from, dataDir, current, int(st.Uid), int(st.Gid))
+	res, err := adoptStackData(context.Background(), from, dataDir, current, int(st.Uid), int(st.Gid), dockerBindSources)
 	if err != nil {
 		return fmt.Errorf("move stack data from %s: %w", from, err)
 	}
@@ -66,6 +73,9 @@ func adoptFrom(envFile, from string) error {
 		fmt.Fprintf(os.Stderr, "warning: stack %s has data in %s and in %s; the agent keeps using %s, the old data stays in %s\n",
 			n, old(n), filepath.Join(current, n), filepath.Join(current, n), old(n))
 	}
+	for _, f := range res.failed {
+		fmt.Fprintf(os.Stderr, "warning: stack data not moved: %s\n", f)
+	}
 	for _, n := range res.otherFS {
 		fmt.Fprintf(os.Stderr, "warning: the stack data of %s in %s is on another file system than %s; move it there by hand with the stack stopped\n",
 			n, old(n), filepath.Join(current, n))
@@ -73,18 +83,48 @@ func adoptFrom(envFile, from string) error {
 	return nil
 }
 
+// bindSources lists the host paths that containers of compose project
+// name bind-mount.
+type bindSources func(ctx context.Context, name string) ([]string, error)
+
+func dockerBindSources(ctx context.Context, name string) ([]string, error) {
+	cli, err := client.New(client.FromEnv)
+	if err != nil {
+		return nil, err
+	}
+	defer cli.Close()
+	list, err := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", "com.docker.compose.project="+name)})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, c := range list.Items {
+		if c.Labels["com.docker.compose.project"] != name {
+			continue
+		}
+		for _, m := range c.Mounts {
+			if m.Type == mount.TypeBind {
+				out = append(out, m.Source)
+			}
+		}
+	}
+	return out, nil
+}
+
 // adoptStackData moves the stack data that an agent of the old layout left
 // in the server's data dir from into stacksDir: up to 0.5.x an agent on
 // the server's host kept its stack copies in from/stacks, which is also the
-// server's own stacks dir. Only the stacks the server deployed to this
-// agent, only what Dockmesh doesn't write itself (the data of relative
-// bind mounts), and only into a stack dir without such data.
+// server's own stacks dir. Moved are, for the stacks the server deployed to
+// this agent, the directories in the stack dir that the stack's containers
+// bind-mount, and only when the agent's stack dir has none of them yet.
+// Files next to compose.yaml stay: the server sends them to the agent.
 //
 // Containers can change that data while this runs, so it is never opened
-// or copied: each entry is renamed between two directory handles opened
-// once, which moves the entry itself, whatever it is by then, and never
-// replaces one in the target.
-func adoptStackData(from, dataDir, stacksDir string, uid, gid int) (adoptResult, error) {
+// or copied: each directory is renamed between two directory handles
+// opened once, which moves it whatever it is by then and never replaces an
+// entry in the target. A link to the new place is left at the old one, so
+// containers restarted before their next deploy still find their data.
+func adoptStackData(ctx context.Context, from, dataDir, stacksDir string, uid, gid int, binds bindSources) (adoptResult, error) {
 	var res adoptResult
 	id, err := agentIDFromCert(dataDir)
 	if err != nil {
@@ -94,98 +134,142 @@ func adoptStackData(from, dataDir, stacksDir string, uid, gid int) (adoptResult,
 	if err != nil {
 		return res, err
 	}
-	srcRoot, err := os.OpenRoot(filepath.Join(from, "stacks"))
-	if errors.Is(err, fs.ErrNotExist) {
+	srcStacks := filepath.Join(from, "stacks")
+	srcRoot, err := unix.Open(srcStacks, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
 		return res, nil
 	}
 	if err != nil {
-		return res, err
+		return res, &os.PathError{Op: "open", Path: srcStacks, Err: err}
 	}
-	defer srcRoot.Close()
+	defer unix.Close(srcRoot)
 	if err := ensureOwnedDir(stacksDir, uid, gid); err != nil {
 		return res, err
 	}
-	dstRoot, err := os.OpenRoot(stacksDir)
+	dstRoot, err := unix.Open(stacksDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return res, err
+		return res, &os.PathError{Op: "open", Path: stacksDir, Err: err}
 	}
-	defer dstRoot.Close()
+	defer unix.Close(dstRoot)
 	for _, name := range names {
 		if stacks.ValidateName(name) != nil {
 			continue
 		}
-		if err := adoptStack(srcRoot, dstRoot, name, uid, gid, &res); err != nil {
-			return res, fmt.Errorf("stack %s: %w", name, err)
+		sources, err := binds(ctx, name)
+		if err != nil {
+			res.failed = append(res.failed, fmt.Sprintf("%s: list its containers: %v", name, err))
+			continue
+		}
+		dirs := bindDirs(filepath.Join(srcStacks, name), sources)
+		if len(dirs) == 0 {
+			continue
+		}
+		moved, err := adoptStack(srcRoot, dstRoot, name, dirs, filepath.Join(stacksDir, name), uid, gid, &res)
+		if err != nil {
+			msg := fmt.Sprintf("%s: %v", name, err)
+			if len(moved) > 0 {
+				msg += fmt.Sprintf(" (already moved: %s)", strings.Join(moved, ", "))
+			}
+			res.failed = append(res.failed, msg)
 		}
 	}
 	return res, nil
 }
 
-func adoptStack(srcRoot, dstRoot *os.Root, name string, uid, gid int, res *adoptResult) error {
-	src, err := openDir(srcRoot, name)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	data, err := dataEntries(src)
-	if err != nil || len(data) == 0 {
-		return err
-	}
-	if err := dstRoot.Mkdir(name, 0o750); err == nil {
-		if err := dstRoot.Lchown(name, uid, gid); err != nil {
-			return err
+// bindDirs are the top-level entries of stackDir that sources lie in.
+func bindDirs(stackDir string, sources []string) []string {
+	var out []string
+	for _, src := range sources {
+		rel, err := filepath.Rel(stackDir, filepath.Clean(src))
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+			continue
 		}
-	} else if !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	dst, err := openDir(dstRoot, name)
-	if err != nil {
-		return err
-	}
-	defer dst.Close()
-	have, err := dataEntries(dst)
-	if err != nil {
-		return err
-	}
-	if len(have) > 0 {
-		res.kept = append(res.kept, name)
-		return nil
-	}
-	for _, e := range data {
-		err := unix.Renameat2(int(src.Fd()), e, int(dst.Fd()), e, unix.RENAME_NOREPLACE)
-		if errors.Is(err, unix.EXDEV) {
-			res.otherFS = append(res.otherFS, name)
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("move %s: %w", e, err)
+		top, _, _ := strings.Cut(rel, "/")
+		if !slices.Contains(out, top) {
+			out = append(out, top)
 		}
 	}
-	res.adopted = append(res.adopted, name)
-	return nil
+	slices.Sort(out)
+	return out
 }
 
-// openDir opens directory name below root without following a link.
-func openDir(root *os.Root, name string) (*os.File, error) {
-	return root.OpenFile(name, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
-}
-
-// dataEntries lists the entries of a stack dir that Dockmesh doesn't write.
-func dataEntries(dir *os.File) ([]string, error) {
-	names, err := dir.Readdirnames(-1)
+// adoptStack moves the directories dirs of stack name and returns those it
+// moved.
+func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string, uid, gid int, res *adoptResult) ([]string, error) {
+	src, err := unix.Openat(srcRoot, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	var out []string
-	for _, n := range names {
-		if !stacks.ManagerFile(n) {
-			out = append(out, n)
+	defer unix.Close(src)
+	var srcSt unix.Stat_t
+	if err := unix.Fstat(src, &srcSt); err != nil {
+		return nil, err
+	}
+	// Only real directories on the stack dir's own file system: a link
+	// (moved already, or planted) or a mount point stays.
+	var move []string
+	for _, d := range dirs {
+		var st unix.Stat_t
+		if err := unix.Fstatat(src, d, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			continue
+		}
+		if st.Mode&unix.S_IFMT == unix.S_IFDIR && st.Dev == srcSt.Dev {
+			move = append(move, d)
 		}
 	}
-	return out, nil
+	if len(move) == 0 {
+		return nil, nil
+	}
+	if err := unix.Mkdirat(dstRoot, name, 0o750); err == nil {
+		if err := unix.Fchownat(dstRoot, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, unix.EEXIST) {
+		return nil, err
+	}
+	dst, err := unix.Openat(dstRoot, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(dst)
+	// An empty directory, as a deploy after the move created it, holds
+	// nothing to keep; anything else in the agent's stack dir stays.
+	for _, d := range move {
+		var st unix.Stat_t
+		if err := unix.Fstatat(dst, d, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			continue
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR || unix.Unlinkat(dst, d, unix.AT_REMOVEDIR) != nil {
+			res.kept = append(res.kept, name)
+			return nil, nil
+		}
+	}
+	var moved []string
+	for _, d := range move {
+		err := unix.Renameat2(src, d, dst, d, unix.RENAME_NOREPLACE)
+		if errors.Is(err, unix.EXDEV) {
+			res.otherFS = append(res.otherFS, name)
+			return moved, nil
+		}
+		if err != nil {
+			return moved, fmt.Errorf("move %s: %w", d, err)
+		}
+		moved = append(moved, d)
+		var st unix.Stat_t
+		if err := unix.Fstatat(dst, d, &st, unix.AT_SYMLINK_NOFOLLOW); err == nil && st.Uid == srcSt.Uid && int(st.Uid) != uid {
+			if err := unix.Fchownat(dst, d, uid, gid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				return moved, err
+			}
+		}
+		if err := unix.Symlinkat(filepath.Join(newDir, d), src, d); err != nil {
+			return moved, fmt.Errorf("link %s to its new place: %w", d, err)
+		}
+	}
+	res.adopted = append(res.adopted, name)
+	return moved, nil
 }
 
 func agentIDFromCert(dataDir string) (string, error) {

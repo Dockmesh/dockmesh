@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -48,8 +49,18 @@ func writeFiles(t *testing.T, root string, files map[string]string) {
 	}
 }
 
-// Only stacks the server deployed to this agent get their bind data
-// moved, never next to data the agent already has.
+func readFile(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Only the directories that the containers of a stack deployed to this
+// agent bind-mount are moved, never next to the agent's own data, and the
+// old place points at the new one.
 func TestAdoptStackData(t *testing.T) {
 	server := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(server, "data"), 0o700); err != nil {
@@ -59,75 +70,128 @@ func TestAdoptStackData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for stack, host := range map[string]string{"web": "agent-1", "kept": "agent-1", "plain": "agent-1", "local-app": "local"} {
+	for stack, host := range map[string]string{"web": "agent-1", "kept": "agent-1", "rc": "agent-1", "local-app": "local"} {
 		if _, err := database.Exec(`INSERT INTO stack_deployments (stack_name, target_kind, target_id, host_id, status) VALUES (?, 'host', ?, ?, 'deployed')`, stack, host, host); err != nil {
 			t.Fatal(err)
 		}
 	}
 	database.Close()
-	writeFiles(t, filepath.Join(server, "stacks"), map[string]string{
+	stacksDir := filepath.Join(server, "stacks")
+	writeFiles(t, stacksDir, map[string]string{
 		"web/compose.yaml":       "services: {}\n",
+		"web/nginx.conf":         "user-authored",
+		"web/conf/site.conf":     "user-authored dir, not mounted",
 		"web/data/db/file":       "old data",
-		"web/config.ini":         "x=1",
+		"web/cache/c":            "cache",
 		"kept/data/old":          "old",
-		"plain/compose.yaml":     "services: {}\n",
+		"rc/data/old":            "old",
 		"local-app/data/private": "server only",
 	})
-	if err := os.Symlink("db/file", filepath.Join(server, "stacks", "web", "data", "link")); err != nil {
+	if err := os.Symlink("db/file", filepath.Join(stacksDir, "web", "data", "link")); err != nil {
 		t.Fatal(err)
+	}
+	binds := func(_ context.Context, name string) ([]string, error) {
+		d := filepath.Join(stacksDir, name)
+		return map[string][]string{
+			"web":       {filepath.Join(d, "data"), filepath.Join(d, "cache", "sub"), filepath.Join(d, "nginx.conf"), "/var/run/docker.sock"},
+			"kept":      {filepath.Join(d, "data")},
+			"rc":        {filepath.Join(d, "data")},
+			"local-app": {filepath.Join(d, "data")},
+		}[name], nil
 	}
 
 	agentData := t.TempDir()
 	writeAgentCert(t, agentData, "agent-1")
 	current := filepath.Join(agentData, "stacks")
-	writeFiles(t, current, map[string]string{
-		"web/compose.yaml": "services: {app: {image: nginx}}\n",
-		"kept/data/new":    "new",
-	})
+	writeFiles(t, current, map[string]string{"web/compose.yaml": "services: {app: {image: nginx}}\n", "kept/data/new": "new"})
+	if err := os.MkdirAll(filepath.Join(current, "rc", "data"), 0o750); err != nil {
+		t.Fatal(err)
+	}
 
-	res, err := adoptStackData(server, agentData, current, os.Getuid(), os.Getgid())
+	ctx := context.Background()
+	res, err := adoptStackData(ctx, server, agentData, current, os.Getuid(), os.Getgid(), binds)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(res.adopted, []string{"web"}) || !slices.Equal(res.kept, []string{"kept"}) {
+	slices.Sort(res.adopted)
+	if !slices.Equal(res.adopted, []string{"rc", "web"}) || !slices.Equal(res.kept, []string{"kept"}) || len(res.failed) != 0 {
 		t.Fatalf("first run: %+v", res)
 	}
-	// A second run finds nothing left to move.
-	res, err = adoptStackData(server, agentData, current, os.Getuid(), os.Getgid())
+	res, err = adoptStackData(ctx, server, agentData, current, os.Getuid(), os.Getgid(), binds)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.adopted) != 0 || !slices.Equal(res.kept, []string{"kept"}) {
+	if len(res.adopted) != 0 || !slices.Equal(res.kept, []string{"kept"}) || len(res.failed) != 0 {
 		t.Fatalf("second run: %+v", res)
 	}
-	if b, err := os.ReadFile(filepath.Join(current, "web", "data", "db", "file")); err != nil || string(b) != "old data" {
-		t.Fatalf("web data: %q %v", b, err)
+
+	if got := readFile(t, filepath.Join(current, "web", "data", "db", "file")); got != "old data" {
+		t.Errorf("web data %q", got)
 	}
-	if b, _ := os.ReadFile(filepath.Join(current, "web", "config.ini")); string(b) != "x=1" {
-		t.Errorf("config.ini: %q", b)
-	}
-	if b, _ := os.ReadFile(filepath.Join(current, "web", "compose.yaml")); string(b) != "services: {app: {image: nginx}}\n" {
-		t.Errorf("compose.yaml replaced: %q", b)
+	if got := readFile(t, filepath.Join(current, "web", "cache", "c")); got != "cache" {
+		t.Errorf("web cache %q", got)
 	}
 	if target, err := os.Readlink(filepath.Join(current, "web", "data", "link")); err != nil || target != "db/file" {
-		t.Errorf("link: %q %v", target, err)
+		t.Errorf("link inside the data: %q %v", target, err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(server, "stacks", "web", "compose.yaml")); string(b) != "services: {}\n" {
-		t.Error("the server's compose.yaml moved")
+	if got := readFile(t, filepath.Join(current, "rc", "data", "old")); got != "old" {
+		t.Errorf("rc data %q", got)
 	}
-	if _, err := os.Stat(filepath.Join(server, "stacks", "web", "data")); err == nil {
-		t.Error("data left in the server's stacks dir")
+	// The old place leads to the new one, for containers restarted before
+	// their next deploy.
+	if target, err := os.Readlink(filepath.Join(stacksDir, "web", "data")); err != nil || target != filepath.Join(current, "web", "data") {
+		t.Errorf("old place: %q %v", target, err)
 	}
-	if _, err := os.Stat(filepath.Join(current, "kept", "data", "old")); err == nil {
-		t.Error("data moved next to the agent's own")
+	if got := readFile(t, filepath.Join(stacksDir, "web", "data", "db", "file")); got != "old data" {
+		t.Errorf("through the old place: %q", got)
 	}
-	if _, err := os.Stat(filepath.Join(server, "stacks", "kept", "data", "old")); err != nil {
-		t.Error("data of a kept stack gone from the server's dir")
+	for _, p := range []string{"web/nginx.conf", "web/conf/site.conf", "web/compose.yaml", "kept/data/old", "local-app/data/private"} {
+		if fi, err := os.Lstat(filepath.Join(stacksDir, p)); err != nil || !fi.Mode().IsRegular() {
+			t.Errorf("%s left the server's stacks dir: %v", p, err)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(current, "local-app")); err == nil {
-		t.Error("a stack of the server's own host was moved")
+	for _, p := range []string{"kept/data/old", "local-app", "web/nginx.conf", "web/conf"} {
+		if _, err := os.Lstat(filepath.Join(current, p)); err == nil {
+			t.Errorf("%s moved to the agent", p)
+		}
 	}
-	if left, _ := filepath.Glob(filepath.Join(server, "data", "dockmesh.db-shm")); len(left) != 0 {
+	if got := readFile(t, filepath.Join(current, "web", "compose.yaml")); got != "services: {app: {image: nginx}}\n" {
+		t.Errorf("agent's compose.yaml %q", got)
+	}
+	if _, err := os.Lstat(filepath.Join(server, "data", "dockmesh.db-shm")); err == nil {
 		t.Error("the server's database was opened in place")
+	}
+}
+
+// A stack dir that is a link is never followed.
+func TestAdoptStackDataSkipsLinkedStackDir(t *testing.T) {
+	server := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(server, "data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	database, err := dbtest.Open(filepath.Join(server, "data", "dockmesh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO stack_deployments (stack_name, target_kind, target_id, host_id, status) VALUES ('web', 'host', 'agent-1', 'agent-1', 'deployed')`); err != nil {
+		t.Fatal(err)
+	}
+	database.Close()
+	stacksDir := filepath.Join(server, "stacks")
+	writeFiles(t, stacksDir, map[string]string{"other/data/secret": "other stack"})
+	if err := os.Symlink("other", filepath.Join(stacksDir, "web")); err != nil {
+		t.Fatal(err)
+	}
+	agentData := t.TempDir()
+	writeAgentCert(t, agentData, "agent-1")
+	binds := func(context.Context, string) ([]string, error) {
+		return []string{filepath.Join(stacksDir, "web", "data")}, nil
+	}
+	res, err := adoptStackData(context.Background(), server, agentData, filepath.Join(agentData, "stacks"), os.Getuid(), os.Getgid(), binds)
+	if err != nil || len(res.adopted) != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got := readFile(t, filepath.Join(stacksDir, "other", "data", "secret")); got != "other stack" {
+		t.Errorf("other stack's data %q", got)
 	}
 }

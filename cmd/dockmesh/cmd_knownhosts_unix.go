@@ -21,7 +21,7 @@ import (
 // systemCarryKnownHosts copies root's known_hosts entries for the servers
 // of SSH git sources to gitsource.KnownHostsFile, for installs that ran
 // as root before: the service account can't read root's file. Hosts that
-// have an entry there already are left alone.
+// have an entry there or in /etc/ssh/ssh_known_hosts are left alone.
 func systemCarryKnownHosts() error {
 	if os.Geteuid() != 0 {
 		return errors.New("must run as root")
@@ -65,7 +65,13 @@ func systemCarryKnownHosts() error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	lines := gitsource.CarryKnownHosts(from, existing, hosts)
+	// A host the system file lists is known already; carrying root's key
+	// could bring back one rotated there.
+	known := existing
+	if sys, err := os.ReadFile("/etc/ssh/ssh_known_hosts"); err == nil {
+		known = append(append(append([]byte{}, existing...), '\n'), sys...)
+	}
+	lines := gitsource.CarryKnownHosts(from, known, hosts)
 	if len(lines) == 0 {
 		return nil
 	}
