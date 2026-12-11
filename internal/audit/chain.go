@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -170,6 +171,7 @@ func (s *Service) EnsureGenesis(ctx context.Context) error {
 
 	var id int64
 	var latest string
+	// An entry planted at the highest id would leave none for the next one.
 	err = s.db.QueryRowContext(ctx,
 		`SELECT id, row_hash FROM audit_log WHERE row_hash IS NOT NULL AND id < ? ORDER BY id DESC LIMIT 1`, int64(math.MaxInt64)).Scan(&id, &latest)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -261,10 +263,53 @@ func (d *keptDigest) entries(bridgeID int64) keptEntries {
 	return keptEntries{BridgeID: bridgeID, Count: d.count, Digest: hex.EncodeToString(d.hash.Sum(nil))}
 }
 
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// logSnapshot is one unchanging state of the log.
+type logSnapshot struct {
+	queryer
+	head         string // hash of the last entry this process had written
+	failedWrites int
+}
+
+// withSnapshot runs fn on a snapshot. Whoever decides something from what
+// Verify found has to read it from the same snapshot: the log can change
+// right after the check.
+func (s *Service) withSnapshot(ctx context.Context, fn func(snap logSnapshot) error) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	// BeginTx would take the write lock, see db.Open.
+	if _, err := conn.ExecContext(ctx, `BEGIN DEFERRED`); err != nil {
+		return err
+	}
+	defer func() {
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`); err != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+	// The first read takes the snapshot. Writes wait for it, so head belongs
+	// to the same state.
+	s.mu.Lock()
+	snap := logSnapshot{conn, s.lastRowHash, s.failedWrites}
+	var n int
+	err = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM audit_log LIMIT 1)`).Scan(&n)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return fn(snap)
+}
+
 // newestBridge returns nil when there is none or it is damaged, which
 // Verify reports.
-func (s *Service) newestBridge(ctx context.Context) (*bridge, error) {
-	r, rowHash, err := scanChainRow(s.db.QueryRowContext(ctx,
+func (s *Service) newestBridge(ctx context.Context, q queryer) (*bridge, error) {
+	r, rowHash, err := scanChainRow(q.QueryRowContext(ctx,
 		`SELECT id, ts, user_id, action, target, details, prev_hash, row_hash FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1`,
 		ActionChainBridge))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -283,9 +328,9 @@ func (s *Service) newestBridge(ctx context.Context) (*bridge, error) {
 	return b, nil
 }
 
-// keptEntries returns nil when the newest bridge isn't one of those versions.
+// keptEntries returns nil unless the newest bridge is from a version up to 0.5.
 func (s *Service) keptEntries(ctx context.Context) (*keptEntries, error) {
-	b, err := s.newestBridge(ctx)
+	b, err := s.newestBridge(ctx, s.db)
 	if err != nil || b == nil || b.signed {
 		return nil, err
 	}
@@ -432,10 +477,33 @@ func signedNotes(r chainRow) []string {
 	return nil
 }
 
+// maxNotes bounds the notes a bridge carries along; the oldest stay.
+const maxNotes = 20
+
+const (
+	brokenNote  = " although the chain was broken: "
+	droppedNote = "Further notes about removed entries were dropped."
+)
+
+// addNote appends text unless notes already say it. A log that stays broken
+// gets a note per run that differs only in its date; the first one stays.
+func addNote(notes []string, text string) []string {
+	key := func(n string) string {
+		if _, why, ok := strings.Cut(n, brokenNote); ok {
+			return why
+		}
+		return n
+	}
+	if slices.ContainsFunc(notes, func(n string) bool { return key(n) == key(text) }) {
+		return notes
+	}
+	return append(notes, text)
+}
+
 // notesUpTo collects the notes of the signed entries up to lastID. It goes
 // by their signatures, not by the chain, so a break doesn't hide any.
-func (s *Service) notesUpTo(ctx context.Context, lastID int64) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx,
+func (s *Service) notesUpTo(ctx context.Context, q queryer, lastID int64) ([]string, error) {
+	rows, err := q.QueryContext(ctx,
 		`SELECT id, ts, user_id, action, target, details, prev_hash, row_hash FROM audit_log
 		  WHERE id <= ? AND action IN (?, ?, ?) ORDER BY id`, lastID, ActionGenesis, ActionChainSeal, ActionChainBridge)
 	if err != nil {
@@ -452,9 +520,7 @@ func (s *Service) notesUpTo(ctx context.Context, lastID int64) ([]string, error)
 			continue
 		}
 		for _, text := range signedNotes(r) {
-			if !slices.Contains(out, text) {
-				out = append(out, text)
-			}
+			out = addNote(out, text)
 		}
 	}
 	return out, rows.Err()
@@ -529,8 +595,8 @@ func (w *chainWalk) next(r chainRow, prev, rowHash sql.NullString) (reason strin
 // link returns why r doesn't follow the entry before it, or "".
 //
 // A gap is allowed only where retention removed entries. It removes them
-// from the start of the log, so one that was cut short leaves a gap before
-// the first entry. Versions up to 0.5 kept single entries among the
+// from the start of the log, so an interrupted run leaves a gap before the
+// first entry. Versions up to 0.5 kept single entries among the
 // removed ones; finish compares those with the seal.
 func (w *chainWalk) link(r chainRow) string {
 	linked := r.prev == w.expected
@@ -596,30 +662,33 @@ func sealWarning(id int64, reason string) string {
 // at the first entry that doesn't fit. It also compares the newest entry
 // with the last one this process wrote.
 func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
+	var rep *VerifyReport
+	err := s.withSnapshot(ctx, func(snap logSnapshot) (err error) {
+		rep, err = s.verify(ctx, snap)
+		return err
+	})
+	return rep, err
+}
+
+func (s *Service) verify(ctx context.Context, snap logSnapshot) (*VerifyReport, error) {
 	report := &VerifyReport{}
 	if b, err := os.ReadFile(s.genesisPath); err == nil && len(b) >= 64 {
 		report.Genesis = string(b[:64])
 	}
-
-	// The statement reads one snapshot, taken by the first Next. Writes wait
-	// for it, so head belongs to the same state of the log.
-	s.mu.Lock()
-	head, failed := s.lastRowHash, s.failedWrites
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := snap.QueryContext(ctx,
 		`WITH b AS (SELECT id, details, row_hash FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1)
-		 SELECT a.id, a.ts, CAST(a.ts AS TEXT), a.user_id, a.action, a.target, a.details, a.prev_hash, a.row_hash, b.id, b.details, b.row_hash
+		 SELECT a.id, a.ts, CAST(a.ts AS TEXT), a.user_id, a.action, a.target, a.details, a.prev_hash, a.row_hash, b.id, b.details, b.row_hash,
+		        typeof(a.ts) = 'text' AND typeof(a.action) = 'text' AND typeof(a.user_id) IN ('text', 'null') AND typeof(a.target) IN ('text', 'null')
+		        AND typeof(a.details) IN ('text', 'null') AND typeof(a.prev_hash) IN ('text', 'null') AND typeof(a.row_hash) IN ('text', 'null')
 		   FROM audit_log a LEFT JOIN b ON TRUE
 		  ORDER BY a.id ASC`, ActionChainBridge)
 	if err != nil {
-		s.mu.Unlock()
 		return nil, err
 	}
 	defer rows.Close()
-	more := rows.Next()
-	s.mu.Unlock()
 
-	if failed > 0 {
-		report.Warnings = append(report.Warnings, fmt.Sprintf("%d entries could not be written since the server started; see the server log.", failed))
+	if snap.failedWrites > 0 {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("%d entries could not be written since the server started; see the server log.", snap.failedWrites))
 	}
 	fail := func(id int64, reason string) (*VerifyReport, error) {
 		report.Broken++
@@ -631,18 +700,24 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 		return report, nil
 	}
 	walk := chainWalk{key: s.key, expected: report.Genesis, kept: newKeptDigest()}
-	for first := true; more; first, more = false, rows.Next() {
+	for first := true; rows.Next(); first = false {
 		var (
 			r                         chainRow
 			ts                        any
 			tsText                    string
+			typesOK                   bool
 			userID, target, details   sql.NullString
 			prevHash, rowHash         sql.NullString
 			bridgeID                  sql.NullInt64
 			bridgeDetails, bridgeHash sql.NullString
 		)
-		if err := rows.Scan(&r.id, &ts, &tsText, &userID, &r.action, &target, &details, &prevHash, &rowHash, &bridgeID, &bridgeDetails, &bridgeHash); err != nil {
+		if err := rows.Scan(&r.id, &ts, &tsText, &userID, &r.action, &target, &details, &prevHash, &rowHash, &bridgeID, &bridgeDetails, &bridgeHash, &typesOK); err != nil {
 			return nil, err
+		}
+		// A BLOB reads like the same text here but doesn't match it in SQL,
+		// which would hide the entry from filters.
+		if !typesOK {
+			return fail(r.id, "stored with another column type")
 		}
 		var ok bool
 		if r.ts, ok = ts.(time.Time); !ok {
@@ -650,7 +725,7 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 		}
 		// Retention compares the stored text, so the same instant written
 		// with another offset must not pass.
-		if isSigned(nullStr(rowHash)) && tsText != r.ts.UTC().Format(storedTime) {
+		if tsText != r.ts.UTC().Format(storedTime) {
 			return fail(r.id, "timestamp was rewritten")
 		}
 		r.userID, r.target, r.details = nullStr(userID), nullStr(target), nullStr(details)
@@ -670,16 +745,14 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 			return fail(r.id, reason)
 		}
 		for _, text := range warnings {
-			if !slices.Contains(report.Warnings, text) {
-				report.Warnings = append(report.Warnings, text)
-			}
+			report.Warnings = addNote(report.Warnings, text)
 		}
 		report.Verified++
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if id, reason := walk.finish(head); reason != "" {
+	if id, reason := walk.finish(snap.head); reason != "" {
 		return fail(id, reason)
 	}
 	return report, nil

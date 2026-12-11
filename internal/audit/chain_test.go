@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -267,6 +268,15 @@ func TestVerifyFindsTampering(t *testing.T) {
 			}
 			e.exec(`UPDATE audit_log SET ts = ? WHERE id = 4`, ts.In(time.FixedZone("XYZ", -23*3600)).Format(storedTime))
 		}, 4, "timestamp was rewritten"},
+		{"action stored as a BLOB", signed, func(e *chainEnv) { e.exec(`UPDATE audit_log SET action = CAST(action AS BLOB) WHERE id = 4`) }, 4, "column type"},
+		{"user stored as a BLOB", signed, func(e *chainEnv) { e.exec(`UPDATE audit_log SET user_id = CAST(user_id AS BLOB) WHERE id = 4`) }, 4, "column type"},
+		{"same time of a v0.5.4 entry written with another offset", upgraded, func(e *chainEnv) {
+			var ts time.Time
+			if err := e.db.QueryRow(`SELECT ts FROM audit_log WHERE id = 4`).Scan(&ts); err != nil {
+				e.t.Fatal(err)
+			}
+			e.exec(`UPDATE audit_log SET ts = ? WHERE id = 4`, ts.In(time.FixedZone("XYZ", -23*3600)).Format(storedTime))
+		}, 4, "timestamp was rewritten"},
 		{"unreadable timestamp", signed, func(e *chainEnv) { e.exec(`UPDATE audit_log SET ts = 'x' WHERE id = 4`) }, 4, "timestamp"},
 		{"bridge changed", pruned, func(e *chainEnv) {
 			e.exec(`UPDATE audit_log SET details = json_set(details, '$.last_pruned_row_id', 13) WHERE action = ?`, ActionChainBridge)
@@ -490,8 +500,8 @@ func TestWriteOutlivesCancelledRequest(t *testing.T) {
 	e.wantIntact()
 }
 
-// A retention run can't be used to get rid of evidence: what it finds wrong
-// among the entries it removes stays as a warning, also in later runs.
+// A retention run can't be used to get rid of evidence: a break it
+// finds stays as a warning, also in later runs.
 func TestRetentionKeepsEvidence(t *testing.T) {
 	backdate := func(e *chainEnv, where string) {
 		e.exec(`UPDATE audit_log SET ts = ? WHERE `+where, time.Now().UTC().AddDate(0, 0, -90))
@@ -517,11 +527,11 @@ func TestRetentionKeepsEvidence(t *testing.T) {
 			decoy(e, `{"last_pruned_row_id": 4, "last_pruned_row_hash": "x"}`)
 		}},
 		{"backdated entries", func(e *chainEnv) {
-			e.exec(`UPDATE audit_log SET ts = ? WHERE id <= 5`, time.Now().UTC().AddDate(0, 0, -90))
+			backdate(e, "id <= 5")
 		}},
 		{"removed entries and one backdated", func(e *chainEnv) {
 			e.exec(`DELETE FROM audit_log WHERE id <= 4`)
-			e.exec(`UPDATE audit_log SET ts = ? WHERE id = 5`, time.Now().UTC().AddDate(0, 0, -90))
+			backdate(e, "id = 5")
 		}},
 	}
 	for _, tt := range tests {
@@ -639,8 +649,7 @@ func TestLongerRetentionAfterV054(t *testing.T) {
 	}
 }
 
-// A log that stays broken gets one note about it, and a later break
-// doesn't push out an older note.
+// A log that stays broken gets one note about it.
 func TestRetentionNotesDontPileUp(t *testing.T) {
 	e := newChainEnv(t)
 	e.start()
@@ -651,7 +660,7 @@ func TestRetentionNotesDontPileUp(t *testing.T) {
 	for _, days := range []int{45, 35, 25, 15} {
 		e.retention(days)
 	}
-	notes, err := e.s.notesUpTo(context.Background(), e.s.lastID)
+	notes, err := e.s.notesUpTo(context.Background(), e.db, e.s.lastID)
 	if err != nil || len(notes) != 1 || !strings.Contains(notes[0], "row 6") {
 		t.Fatalf("notes = %q, %v", notes, err)
 	}
@@ -668,5 +677,63 @@ func TestHighestIDIsIgnored(t *testing.T) {
 	}
 	if rep := e.verify(); rep.Broken == 0 {
 		t.Fatal("planted entry not reported")
+	}
+}
+
+// What a run removes is decided on the state it checked. Changes that
+// arrive while it runs stay visible as a break.
+func TestRetentionIgnoresLaterChanges(t *testing.T) {
+	const backdate = `UPDATE audit_log SET ts = '2000-01-01 00:00:00 +0000 UTC' WHERE id = 8`
+	t.Run("trigger on the removal", func(t *testing.T) {
+		e := newChainEnv(t)
+		e.start()
+		e.exec(`DELETE FROM audit_log`)
+		e.s.lastID, e.s.lastRowHash = 0, e.genesis()
+		e.insertAged(30, 29, 5, 4, 3, 2, 1, 1, 1)
+		// The state an interrupted run leaves behind, with a trigger waiting
+		// for its completion.
+		e.s.Write(context.Background(), "", ActionChainBridge, "audit_log", map[string]any{"last_pruned_row_id": 2, "last_pruned_row_hash": e.hash(2)})
+		e.exec(`DELETE FROM audit_log WHERE id = 1`)
+		e.exec(`CREATE TRIGGER t AFTER DELETE ON audit_log WHEN OLD.id = 2 BEGIN DELETE FROM audit_log WHERE id BETWEEN 4 AND 7; ` + backdate + `; END`)
+		e.retention(15)
+		e.exec(`DROP TRIGGER t`)
+		if rep := e.verify(); rep.Broken == 0 {
+			t.Fatalf("report = %+v", rep)
+		}
+		e.retention(15)
+		if rep := e.verify(); len(rep.Warnings) == 0 && rep.Broken == 0 {
+			t.Fatalf("report after the next run = %+v", rep)
+		}
+	})
+	t.Run("while the plan is made", func(t *testing.T) {
+		e := newChainEnv(t)
+		e.start()
+		e.write(9)
+		var p prunable
+		err := e.s.withSnapshot(context.Background(), func(snap logSnapshot) error {
+			if rep, err := e.s.verify(context.Background(), snap); err != nil || rep.Broken != 0 {
+				t.Fatalf("report = %+v, %v", rep, err)
+			}
+			e.exec(backdate)
+			r := NewRetention(e.db, e.s, mapSettings{}, nil, e.dir)
+			var err error
+			p, err = r.prunable(context.Background(), snap, time.Now().AddDate(0, 0, -30))
+			return err
+		})
+		if err != nil || p.count != 0 {
+			t.Fatalf("prunable = %+v, %v; want nothing", p, err)
+		}
+	})
+}
+
+func TestAddNote(t *testing.T) {
+	day := func(d, why string) string { return "Retention removed entries on " + d + brokenNote + why }
+	var notes []string
+	for _, n := range []string{day("2026-01-01", "row 9: x."), day("2026-01-02", "row 9: x."), "seal", day("2026-01-03", "row 1: y."), "seal"} {
+		notes = addNote(notes, n)
+	}
+	want := []string{day("2026-01-01", "row 9: x."), "seal", day("2026-01-03", "row 1: y.")}
+	if !slices.Equal(notes, want) {
+		t.Fatalf("notes = %q, want %q", notes, want)
 	}
 }

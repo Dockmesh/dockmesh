@@ -766,7 +766,8 @@ paths:
         `archive_target` modes, writes the archive before pruning so a
         failure to write does not lose data. An `audit.chain_bridge`
         entry is written before prune to document the transition; its
-        `notes` keep a break or warning found among the removed entries.
+        `notes` keep the warnings of the removed entries and any break found
+        in the log.
       responses:
         "200":
           description: Run result.
