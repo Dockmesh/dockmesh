@@ -27,7 +27,7 @@ type untrimmedMapping struct {
 func trimGroupMappings(ctx context.Context, tx *sql.Tx) error {
 	changed := 0
 	for _, table := range groupMappingTables {
-		rows, err := tx.QueryContext(ctx, `SELECT id, group_value FROM `+table)
+		rows, err := tx.QueryContext(ctx, `SELECT id, group_value FROM `+table) //nolint:gosec // G202: table is one of groupMappingTables
 		if err != nil {
 			return err
 		}
@@ -60,7 +60,7 @@ func trimGroupMappings(ctx context.Context, tx *sql.Tx) error {
 }
 
 func trimGroupMapping(ctx context.Context, tx *sql.Tx, table string, m untrimmedMapping) error {
-	res, err := tx.ExecContext(ctx, `UPDATE OR IGNORE `+table+` SET group_value = ? WHERE id = ?`, rbac.TrimGroup(m.value), m.id)
+	res, err := tx.ExecContext(ctx, `UPDATE OR IGNORE `+table+` SET group_value = ? WHERE id = ?`, rbac.TrimGroup(m.value), m.id) //nolint:gosec // G202: table is one of groupMappingTables
 	if err != nil {
 		return err
 	}
@@ -68,6 +68,6 @@ func trimGroupMapping(ctx context.Context, tx *sql.Tx, table string, m untrimmed
 	if err != nil || n > 0 {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE id = ?`, m.id)
+	_, err = tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE id = ?`, m.id) //nolint:gosec // G202: table is one of groupMappingTables
 	return err
 }
