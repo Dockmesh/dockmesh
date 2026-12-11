@@ -1111,12 +1111,13 @@ func (s *Service) buildAuth(ctx context.Context, src *Source) (transportAuth, er
 			user = "git"
 		}
 		pemKey := []byte(key)
+		repoURL := src.RepoURL
 		return func() (transport.AuthMethod, error) {
 			pk, err := sshauth.NewPublicKeys(user, pemKey, "")
 			if err != nil {
 				return nil, err
 			}
-			if pk.HostKeyCallback, err = knownHostsCallback(); err != nil {
+			if err := setKnownHosts(pk, repoURL); err != nil {
 				return nil, err
 			}
 			return pk, nil

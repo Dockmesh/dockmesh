@@ -46,12 +46,45 @@ func knownHostsFiles() []string {
 
 var errNoKnownHosts = errors.New("no known_hosts file: add the git server's host key to " + KnownHostsFile + " or /etc/ssh/ssh_known_hosts, or set SSH_KNOWN_HOSTS")
 
-func knownHostsCallback() (ssh.HostKeyCallback, error) {
+// setKnownHosts makes pk check the host key of repoURL's server against
+// knownHostsFiles and offer only the key types listed there for it, as
+// go-git does for its default files: without that the server may pick a
+// type the files don't hold and the key counts as changed.
+func setKnownHosts(pk *sshauth.PublicKeys, repoURL string) error {
 	files := knownHostsFiles()
 	if len(files) == 0 {
-		return nil, errNoKnownHosts
+		return errNoKnownHosts
 	}
-	return sshauth.NewKnownHostsCallback(files...)
+	db, err := sshauth.NewKnownHostsDb(files...)
+	if err != nil {
+		return err
+	}
+	pk.HostKeyCallback = db.HostKeyCallback()
+	if hostPort, ok := sshHostPort(repoURL); ok {
+		pk.HostKeyAlgorithms = db.HostKeyAlgorithms(hostPort)
+	}
+	return nil
+}
+
+// sshHostPort is host:port of the server in an SSH repo URL.
+func sshHostPort(repoURL string) (string, bool) {
+	if strings.Contains(repoURL, "://") {
+		u, err := url.Parse(repoURL)
+		if err != nil || u.Hostname() == "" {
+			return "", false
+		}
+		port := u.Port()
+		if port == "" {
+			port = "22"
+		}
+		return net.JoinHostPort(u.Hostname(), port), true
+	}
+	at := strings.LastIndex(repoURL, "@")
+	host, _, found := strings.Cut(repoURL[at+1:], ":")
+	if !found || host == "" || strings.ContainsAny(host, "/ ") {
+		return "", false
+	}
+	return net.JoinHostPort(host, "22"), true
 }
 
 // SSHHost returns the known_hosts name of the server in an SSH repo URL
@@ -59,23 +92,15 @@ func knownHostsCallback() (ssh.HostKeyCallback, error) {
 // for a port other than 22. ok is false for other URLs.
 func SSHHost(repoURL string) (string, bool) {
 	if strings.Contains(repoURL, "://") {
-		u, err := url.Parse(repoURL)
-		if err != nil || (u.Scheme != "ssh" && u.Scheme != "git+ssh") || u.Hostname() == "" {
+		if u, err := url.Parse(repoURL); err != nil || (u.Scheme != "ssh" && u.Scheme != "git+ssh") {
 			return "", false
 		}
-		port := u.Port()
-		if port == "" {
-			port = "22"
-		}
-		return knownhosts.Normalize(net.JoinHostPort(u.Hostname(), port)), true
 	}
-	at := strings.LastIndex(repoURL, "@")
-	rest := repoURL[at+1:]
-	host, _, found := strings.Cut(rest, ":")
-	if !found || host == "" || strings.ContainsAny(host, "/ ") {
+	hostPort, ok := sshHostPort(repoURL)
+	if !ok {
 		return "", false
 	}
-	return knownhosts.Normalize(host), true
+	return knownhosts.Normalize(hostPort), true
 }
 
 // CarryKnownHosts returns known_hosts lines for the hosts that a line of
