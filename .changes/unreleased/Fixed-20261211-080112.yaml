@@ -1,0 +1,3 @@
+kind: Fixed
+body: A user limited to one stack sees only that stack's containers in the dashboard counts and stack list and as members of a network, no longer the whole host's
+time: 2026-12-11T08:01:12.032420845Z

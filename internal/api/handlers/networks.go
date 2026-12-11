@@ -36,7 +36,7 @@ func (h *Handlers) ListNetworks(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
-			list = enrichNetworkMembers(ctx, hh, h.filterNetworksByScope(r, hh.ID(), list))
+			list = h.enrichNetworkMembers(r.WithContext(ctx), hh, h.filterNetworksByScope(r, hh.ID(), list))
 			rows := make([]networkRow, len(list))
 			for i, n := range list {
 				rows[i] = networkRow{
@@ -66,7 +66,7 @@ func (h *Handlers) ListNetworks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	nets = enrichNetworkMembers(r.Context(), target, h.filterNetworksByScope(r, target.ID(), nets))
+	nets = h.enrichNetworkMembers(r, target, h.filterNetworksByScope(r, target.ID(), nets))
 	writeJSON(w, http.StatusOK, nets)
 }
 
@@ -95,15 +95,17 @@ func (h *Handlers) filterNetworksByScope(r *http.Request, hostID string, in []ne
 //
 // Best-effort: if the container list fails, we return the unenriched
 // network list rather than 500 — the UI can still render everything
-// except the container counts.
-func enrichNetworkMembers(ctx context.Context, h host.Host, nets []network.Inspect) []network.Inspect {
+// except the container counts. Only containers the caller may see are
+// listed as members.
+func (h *Handlers) enrichNetworkMembers(r *http.Request, hh host.Host, nets []network.Inspect) []network.Inspect {
 	if len(nets) == 0 {
 		return nets
 	}
-	containers, err := h.ListContainers(ctx, true) // include stopped — compose stacks that are "down" still hold network refs
+	containers, err := hh.ListContainers(r.Context(), true) // include stopped — compose stacks that are "down" still hold network refs
 	if err != nil || len(containers) == 0 {
 		return nets
 	}
+	containers = h.filterContainersByRoleScope(r, hh.ID(), containers)
 	// Build networkID → map[containerID]EndpointResource. Docker's
 	// container list populates NetworkSettings.Networks keyed by
 	// network *name*, with NetworkID embedded — we key our index by
@@ -176,7 +178,28 @@ func (h *Handlers) InspectNetwork(w http.ResponseWriter, r *http.Request) {
 		h.denyPerm(w, r, rbac.PermNetworksView, "out of scope: your role does not include this network")
 		return
 	}
+	if len(net.Containers) > 0 && !h.callerUnscoped(r) {
+		h.scopeNetworkContainers(r, target, &net)
+	}
 	writeJSON(w, http.StatusOK, net)
+}
+
+// scopeNetworkContainers drops the members of net the caller may not see.
+// Without the container list nothing is known about them, so all go.
+func (h *Handlers) scopeNetworkContainers(r *http.Request, hh host.Host, net *network.Inspect) {
+	list, err := hh.ListContainers(r.Context(), true)
+	if err != nil {
+		list = nil
+	}
+	visible := map[string]bool{}
+	for _, c := range h.filterContainersByRoleScope(r, hh.ID(), list) {
+		visible[c.ID] = true
+	}
+	for id := range net.Containers {
+		if !visible[id] {
+			delete(net.Containers, id)
+		}
+	}
 }
 
 func (h *Handlers) CreateNetwork(w http.ResponseWriter, r *http.Request) {
