@@ -30,7 +30,8 @@ func systemCarryKnownHosts() error {
 	if err != nil {
 		return err
 	}
-	from, err := os.ReadFile(filepath.Join(root.HomeDir, ".ssh", "known_hosts"))
+	rootKnown := filepath.Join(root.HomeDir, ".ssh", "known_hosts")
+	from, err := os.ReadFile(rootKnown)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -87,7 +88,7 @@ func systemCarryKnownHosts() error {
 	if _, err := layout.WriteRootFile(gitsource.KnownHostsFile, data, 0, int(gid), 0o640); err != nil {
 		return err
 	}
-	fmt.Printf("carried %d host keys of git servers from %s to %s\n", len(lines), filepath.Join(root.HomeDir, ".ssh", "known_hosts"), gitsource.KnownHostsFile)
+	fmt.Printf("carried %d host keys of git servers from %s to %s\n", len(lines), rootKnown, gitsource.KnownHostsFile)
 	return nil
 }
 

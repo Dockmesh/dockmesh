@@ -67,7 +67,7 @@ func adoptFrom(envFile, from string) error {
 	}
 	old := func(n string) string { return filepath.Join(from, "stacks", n) }
 	for _, n := range res.adopted {
-		fmt.Printf("moved the stack data of %s from %s to %s\n", n, old(n), filepath.Join(current, n))
+		fmt.Printf("moved the stack data of %s: %s → %s\n", n, old(n), filepath.Join(current, n))
 	}
 	for _, n := range res.kept {
 		fmt.Fprintf(os.Stderr, "warning: stack %s has data in %s and in %s; the agent keeps using %s, the old data stays in %s\n",
@@ -111,14 +111,13 @@ func dockerBindSources(ctx context.Context, name string) ([]string, error) {
 	return out, nil
 }
 
-// adoptStackData moves the stack data that an agent of the old layout left
-// in the server's data dir from into stacksDir: up to 0.5.x an agent on
-// the server's host kept its stack copies in from/stacks, which is also the
-// server's own stacks dir. Moved are, for the stacks the server deployed to
-// this agent, the directories directly in the stack dir that the stack's
-// containers bind-mount, at the old or the new place, and only when the
-// agent's stack dir has none of them yet.
-// Files next to compose.yaml stay: the server sends them to the agent.
+// adoptStackData moves, for each stack the server deployed to this agent,
+// the directories directly in from/stacks/<stack> that the stack's
+// containers bind-mount (found by their old or new path) into stacksDir,
+// unless the agent's stack dir already has one of them. Up to 0.5.x an
+// agent on the server's host kept its stack copies in from/stacks, the
+// server's own stacks dir. Files next to compose.yaml stay: the server
+// sends them on deploy.
 //
 // Containers can change that data while this runs, so it is never opened
 // or copied: each directory is renamed between two directory handles
@@ -161,8 +160,9 @@ func adoptStackData(ctx context.Context, from, dataDir, stacksDir string, uid, g
 			res.failed = append(res.failed, fmt.Sprintf("%s: list its containers: %v", name, err))
 			continue
 		}
-		// Containers a deploy after an earlier move created use the new
-		// place; their old data is found the same way and reported.
+		// Containers created by a deploy after an earlier move bind the new
+		// place; their dirs are checked at the old place too, so data left
+		// there is reported.
 		dirs := bindDirs(filepath.Join(srcStacks, name), sources)
 		for _, d := range bindDirs(filepath.Join(stacksDir, name), sources) {
 			if !slices.Contains(dirs, d) {
@@ -255,9 +255,9 @@ func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string,
 	var moved []string
 	for _, d := range move {
 		err := unix.Renameat2(src, d, dst, d, unix.RENAME_NOREPLACE)
-		if errors.Is(err, unix.EXDEV) {
+		if errors.Is(err, unix.EXDEV) && len(moved) == 0 {
 			res.otherFS = append(res.otherFS, name)
-			return moved, nil
+			return nil, nil
 		}
 		if err != nil {
 			return moved, fmt.Errorf("move %s: %w", d, err)

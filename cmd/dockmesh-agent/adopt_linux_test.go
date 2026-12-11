@@ -58,9 +58,9 @@ func readFile(t *testing.T, p string) string {
 	return string(b)
 }
 
-// Only the directories directly in the stack dir that the containers of a
-// stack deployed to this agent bind-mount are moved, never next to the agent's own data, and the
-// old place points at the new one.
+// Only the directories directly in the stack dir that containers of a
+// stack deployed to this agent bind-mount are moved, and the old place
+// points at the new one.
 func TestAdoptStackData(t *testing.T) {
 	server := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(server, "data"), 0o700); err != nil {

@@ -8,8 +8,8 @@ import (
 // Internal subcommands the root updater runs as the dockmesh account, so
 // root never opens the database itself.
 const (
-	updateSnapshotCmd = "snapshot-db"
-	updateRestoreCmd  = "restore-db"
+	updateSnapshotCmd   = "snapshot-db"
+	updateRestoreCmd    = "restore-db"
 	updateGitSSHURLsCmd = "git-ssh-urls"
 )
 

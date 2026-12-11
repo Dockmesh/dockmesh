@@ -27,6 +27,8 @@ func TestSSHHost(t *testing.T) {
 		{"ssh://git@git.example.com/org/repo.git", "git.example.com", true},
 		{"ssh://git@git.example.com:2222/org/repo.git", "[git.example.com]:2222", true},
 		{"git+ssh://git.example.com:22/repo", "git.example.com", true},
+		{"git@git.example.com:2222:org/repo.git", "[git.example.com]:2222", true},
+		{"ssh://git@[::1]:2222/repo", "[::1]:2222", true},
 		{"https://github.com/org/repo.git", "", false},
 		{"/srv/git/repo", "", false},
 	}

@@ -19,5 +19,5 @@ func systemSnapshotDB() error {
 func systemCarryKnownHosts() error { return nil }
 
 func updateGitSSHURLs([]string) error {
-	return errors.New("only on Linux")
+	return errors.New("only on unix")
 }

@@ -8,11 +8,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
+	"github.com/go-git/go-git/v5/plumbing/transport"
 	sshauth "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -66,36 +67,24 @@ func setKnownHosts(pk *sshauth.PublicKeys, repoURL string) error {
 	return nil
 }
 
-// sshHostPort is host:port of the server in an SSH repo URL.
+// sshHostPort is host:port of the server in an SSH repo URL, parsed the
+// way go-git parses it for the clone.
 func sshHostPort(repoURL string) (string, bool) {
-	if strings.Contains(repoURL, "://") {
-		u, err := url.Parse(repoURL)
-		if err != nil || u.Hostname() == "" {
-			return "", false
-		}
-		port := u.Port()
-		if port == "" {
-			port = "22"
-		}
-		return net.JoinHostPort(u.Hostname(), port), true
-	}
-	at := strings.LastIndex(repoURL, "@")
-	host, _, found := strings.Cut(repoURL[at+1:], ":")
-	if !found || host == "" || strings.ContainsAny(host, "/ ") {
+	ep, err := transport.NewEndpoint(repoURL)
+	if err != nil || (ep.Protocol != "ssh" && ep.Protocol != "git+ssh") || ep.Host == "" {
 		return "", false
 	}
-	return net.JoinHostPort(host, "22"), true
+	port := ep.Port
+	if port == 0 {
+		port = 22
+	}
+	return net.JoinHostPort(strings.Trim(ep.Host, "[]"), strconv.Itoa(port)), true
 }
 
 // SSHHost returns the known_hosts name of the server in an SSH repo URL
-// (ssh://[user@]host[:port]/path or [user@]host:path): host, or [host]:port
-// for a port other than 22. ok is false for other URLs.
+// (ssh://[user@]host[:port]/path or [user@]host:[port:]path): host, or
+// [host]:port for a port other than 22. ok is false for other URLs.
 func SSHHost(repoURL string) (string, bool) {
-	if strings.Contains(repoURL, "://") {
-		if u, err := url.Parse(repoURL); err != nil || (u.Scheme != "ssh" && u.Scheme != "git+ssh") {
-			return "", false
-		}
-	}
 	hostPort, ok := sshHostPort(repoURL)
 	if !ok {
 		return "", false
@@ -107,7 +96,7 @@ func SSHHost(repoURL string) (string, bool) {
 // from names, one per host and key, naming only that host (hashed again
 // when from hashed it), so the other names on a line are not carried.
 // Hosts with an entry in existing already are left out, so a key someone
-// replaced there is never brought back; keys from revokes are skipped.
+// replaced there is never brought back; keys of `@revoked` lines are skipped.
 func CarryKnownHosts(from, existing []byte, hosts []string) []string {
 	var want []string
 	for _, h := range hosts {

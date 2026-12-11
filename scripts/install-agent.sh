@@ -583,7 +583,7 @@ while IFS= read -r line; do
     "removed the spent enrollment token from "*) note removed "spent enrollment token from ${line#removed the spent enrollment token from }" ;;
     "warning: "*) warn "${line#warning: }" ;;
     "handed "*" files over to "*) n="${line#handed }"; note changed "owner of ${n%% *} files to $RUN_USER" ;;
-    "moved the stack data of "*) note moved "${line#moved the }" ;;
+    "moved the stack data of "*) note moved "${line#moved the stack data of }" ;;
   esac
 done <<<"$SYS_OUT"
 SERVICES="dockmesh-agent.service, dockmesh-agent-update.path"
