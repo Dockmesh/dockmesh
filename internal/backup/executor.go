@@ -11,12 +11,16 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
+	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/labtime"
@@ -45,6 +49,7 @@ type Executor struct {
 	notifs  *notifications.Service
 	notices *notices.Service
 	ops     *operations.Service
+	globals deploy.GlobalVars
 
 	// runOps carries the operation of a run from begin to complete.
 	runOps sync.Map
@@ -485,7 +490,11 @@ func (e *Executor) streamSources(ctx context.Context, sources []Source, hostTarg
 		if err != nil {
 			return 0, fmt.Errorf("stack dir: %w", err)
 		}
-		return tarStackWithVolumes(ctx, hostTarget, stackFiles(e.docker), dir, src.Name, w)
+		env, err := e.stackEnv(ctx, dir, src.Name)
+		if err != nil {
+			return 0, err
+		}
+		return tarStackWithVolumes(ctx, hostTarget, stackFiles(e.docker), dir, src.Name, env, w)
 	case "system":
 		// System backup always lives on the central server, not on any
 		// agent. Host routing is irrelevant here.
@@ -493,6 +502,51 @@ func (e *Executor) streamSources(ctx context.Context, sources []Source, hostTarg
 	default:
 		return 0, fmt.Errorf("%w: %s", ErrUnknownSourceType, src.Type)
 	}
+}
+
+// stackEnv resolves the stack's variables the way a deploy does, so
+// volume names with ${VAR} match the volumes on the host: the global
+// variables, overridden by the stack's .env (also an encrypted one). The
+// override is the one the last successful deploy named, else the stack's
+// default override, as long as its file still exists.
+func (e *Executor) stackEnv(ctx context.Context, dir, name string) (stackEnv, error) {
+	var out stackEnv
+	detail, err := e.stacks.Get(name)
+	if err != nil {
+		return out, fmt.Errorf("read stack %s: %w", name, err)
+	}
+	out.Env = detail.Env
+	if e.globals != nil {
+		vars, err := e.globals(ctx)
+		if err != nil {
+			return out, fmt.Errorf("read global environment: %w", err)
+		}
+		if out.Env, err = deploy.MergeGlobalEnv(vars, detail.Env); err != nil {
+			return out, err
+		}
+	}
+	if e.db != nil {
+		last, err := stacks.NewHistoryStore(e.db).LastEnvironment(ctx, name)
+		if err != nil {
+			return out, fmt.Errorf("read deploy history: %w", err)
+		}
+		if overrideExists(dir, last) {
+			out.Override = last
+			return out, nil
+		}
+	}
+	if def := deploy.ActiveOverride(dir); overrideExists(dir, def) {
+		out.Override = def
+	}
+	return out, nil
+}
+
+func overrideExists(dir, name string) bool {
+	if name == "" || compose.ValidateEnvironmentName(name) != nil {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, "compose."+name+".yaml"))
+	return err == nil
 }
 
 // stackFiles returns the helper for stack files of other users, nil

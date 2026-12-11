@@ -1,0 +1,6 @@
+kind: Upgrade notes
+body: "Existing stack backup jobs include the volumes of the stack's environment override from their next run on, so archives can grow. If a stack's default override declares a volume and the stack was not deployed with it yet, its backups fail until it is deployed"
+time: 2026-12-11T08:05:05.519494054Z
+custom:
+    Audience: admins
+    Id: stack-backup-override-volumes

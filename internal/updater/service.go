@@ -78,7 +78,8 @@ type authResolver interface {
 }
 
 type deployRecorder interface {
-	RecordWithStatus(ctx context.Context, stackName, hostID, composeYAML, note, userID string, services []stacks.DeployHistoryService, success bool, durationMS int64, gitCommitSHA, errorMessage string) (int64, error)
+	RecordEnvironment(ctx context.Context, stackName, hostID, composeYAML, environment, note, userID string, services []stacks.DeployHistoryService) (int64, error)
+	LastEnvironment(ctx context.Context, stackName string) (string, error)
 }
 
 type Service struct {
@@ -633,7 +634,12 @@ func (s *Service) recordStack(ctx context.Context, st *stackTarget, userID, note
 		return
 	}
 	services := []stacks.DeployHistoryService{{Service: st.svc.Name, Image: image}}
-	if _, err := s.history.RecordWithStatus(ctx, st.stack, "local", st.composeYAML, note, userID, services, true, 0, "", ""); err != nil {
+	// The containers keep the override they were deployed with.
+	env, err := s.history.LastEnvironment(ctx, st.stack)
+	if err != nil {
+		slog.Warn("updater: read stack history failed", "stack", st.stack, "err", err)
+	}
+	if _, err := s.history.RecordEnvironment(ctx, st.stack, "local", st.composeYAML, env, note, userID, services); err != nil {
 		slog.Warn("updater: record stack history failed", "stack", st.stack, "err", err)
 	}
 }
