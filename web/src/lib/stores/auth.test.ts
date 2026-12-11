@@ -24,14 +24,16 @@ function memStorage() {
   return { data, storage };
 }
 
-// Rotating refresh tokens like the backend: each token is single use and
-// replaying a spent one revokes the session.
+// Rotating refresh tokens like the backend: each token is single use, the
+// one of the last rotation returns its successor again for 30 s, and any
+// other spent token revokes the session.
 class FakeServer {
   serial = 0;
   valid = new Set<string>();
+  last: { spent: string; at: number; pair: ReturnType<FakeServer['issue']> } | null = null;
   revoked = false;
   calls = 0;
-  mode: 'ok' | 'down' | 'error' | 'outdated' = 'ok';
+  mode: 'ok' | 'down' | 'lost' | 'error' | 'outdated' = 'ok';
 
   issue() {
     this.serial++;
@@ -48,12 +50,17 @@ class FakeServer {
       return new Response('{"error":"signed out","code":"session_outdated"}', { status: 401 });
     }
     const token = JSON.parse(String(init?.body)).refresh_token;
+    if (!this.revoked && this.last?.spent === token && Date.now() - this.last.at <= 30_000) {
+      return new Response(JSON.stringify(this.last.pair), { status: 200 });
+    }
     if (this.revoked || !this.valid.has(token)) {
       this.revoked = true;
       return new Response('{"error":"token reuse detected"}', { status: 401 });
     }
     this.valid.delete(token);
-    return new Response(JSON.stringify(this.issue()), { status: 200 });
+    this.last = { spent: token, at: Date.now(), pair: this.issue() };
+    if (this.mode === 'lost') throw new TypeError('Failed to fetch');
+    return new Response(JSON.stringify(this.last.pair), { status: 200 });
   };
 }
 
@@ -249,6 +256,59 @@ describe('auth store', () => {
     const b = browser.tab(2);
     expect(b.refreshToken).toBe('r1');
     expect(b.isAuthenticated).toBe(true);
+  });
+});
+
+describe('lost refresh answers', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-10-29T08:00:00Z') });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('stays signed in when the answer of a rotation is lost', async () => {
+    const server = new FakeServer();
+    const browser = new Browser(server);
+    const tab = browser.tab(1);
+    browser.signIn(tab);
+    server.mode = 'lost';
+    const done = tab.refresh();
+    await vi.advanceTimersByTimeAsync(500);
+    server.mode = 'ok';
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await done).toBe(true);
+    expect(tab.refreshToken).toBe('r2');
+    expect(server.revoked).toBe(false);
+  });
+
+  // Plain-HTTP installs have no navigator.locks. A suspended tab keeps its
+  // lease only for 20 s, so the next tab sends the token it already spent.
+  it('shares one session when a second tab takes over an expired lease', async () => {
+    const server = new FakeServer();
+    const browser = new Browser(server);
+    const tab = (n: number, fetch: AuthEnv['fetch']) => {
+      const env = { ...browser.env(n), fetch };
+      return createAuthStore({ ...env, lock: leaseLock({ ...env, storage: browser.storage }, `tab${n}`) });
+    };
+    const suspended = tab(1, async (...args) => {
+      const res = await server.fetch(...args);
+      await new Promise((r) => setTimeout(r, 25_000));
+      return res;
+    });
+    browser.signIn(suspended);
+    const other = tab(2, server.fetch);
+
+    const first = suspended.refresh();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const second = other.refresh();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(server.calls).toBe(2);
+    expect(server.revoked).toBe(false);
+    expect(suspended.refreshToken).toBe('r2');
+    expect(other.refreshToken).toBe('r2');
   });
 });
 

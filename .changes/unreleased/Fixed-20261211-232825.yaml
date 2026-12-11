@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'A lost answer to a session refresh (timeout, dropped connection, suspended browser tab) no longer signs you out: the server repeats its answer for 30 seconds. A spent refresh token used later still ends the session'
+time: 2026-12-11T23:28:25.504497059Z

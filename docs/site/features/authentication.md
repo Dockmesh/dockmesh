@@ -61,7 +61,7 @@ When a peer that isn't trusted sends `X-Forwarded-For` or `X-Real-IP`, Dockmesh 
 
 Revoked and expired sessions are deleted after 30 days.
 
-The web UI refreshes its access token in the background. Each refresh token is single-use. Using one twice revokes the whole session, which protects against stolen refresh tokens. Browser tabs of the same Dockmesh share one refresh, so several open tabs don't sign you out, and a short network outage during a refresh keeps you signed in and retries. Every request checks that the session still exists and reads the user's current assignments, so revoking a session or changing access takes effect immediately.
+The web UI refreshes its access token in the background. Each refresh token is single-use. For 30 seconds after its use, the token returns the same successor again, in case the answer got lost on the way. Using it after that, or using an older one, revokes the whole session, which protects against stolen refresh tokens. Browser tabs of the same Dockmesh share one refresh, so several open tabs don't sign you out, and a short network outage during a refresh keeps you signed in and retries. Every request checks that the session still exists and reads the user's current assignments, so revoking a session or changing access takes effect immediately.
 
 Under **Sessions** on the **My account** page you see your sessions with browser, IP and last activity, and can revoke any of them. Changing your own password revokes your other sessions. An admin password reset revokes all of the user's sessions. **Sign out everywhere** on the **My account** page ends all of your sessions, this one included, after a confirmation (`POST /api/v1/sessions/revoke-all`).
 

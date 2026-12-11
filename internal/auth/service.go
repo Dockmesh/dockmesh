@@ -735,6 +735,15 @@ func (s *Service) parseMFAPending(token string) (*Claims, error) {
 	return c, nil
 }
 
+// refreshGrace is how long after a rotation the token it replaced still gets
+// the same successor. It covers a client whose answer got lost and a second
+// browser tab that took over the refresh lease (20 s) of a suspended one; a
+// longer window would only help whoever copied the token.
+const refreshGrace = 30 * time.Second
+
+// Refresh exchanges a refresh token for a new pair and rotates the session.
+// The token of the rotation before gets the current pair again within
+// refreshGrace; any other spent token ends the session.
 func (s *Service) Refresh(ctx context.Context, refreshToken string) (*LoginResult, error) {
 	claims, err := s.parseRefresh(refreshToken)
 	if err != nil {
@@ -743,16 +752,32 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*LoginResul
 		}
 		return nil, ErrInvalidToken
 	}
+	res, err := s.refreshFamily(ctx, claims)
+	if errors.Is(err, errRotatedMeanwhile) {
+		res, err = s.refreshFamily(ctx, claims)
+	}
+	if errors.Is(err, errRotatedMeanwhile) {
+		return nil, ErrInvalidToken
+	}
+	return res, err
+}
+
+// errRotatedMeanwhile means a parallel request rotated or ended the session
+// between refreshFamily's read and its write.
+var errRotatedMeanwhile = errors.New("session rotated meanwhile")
+
+func (s *Service) refreshFamily(ctx context.Context, claims *refreshClaims) (*LoginResult, error) {
 	var (
 		userID     string
 		currentSeq int
 		revokedAt  sql.NullTime
 		expiresAt  time.Time
 		lastSeenAt sql.NullTime
+		rotatedAt  sql.NullTime
 	)
-	err = s.db.QueryRowContext(ctx,
-		`SELECT user_id, current_seq, revoked_at, expires_at, last_seen_at FROM sessions WHERE family_id = ?`,
-		claims.FamilyID).Scan(&userID, &currentSeq, &revokedAt, &expiresAt, &lastSeenAt)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT user_id, current_seq, revoked_at, expires_at, last_seen_at, rotated_at FROM sessions WHERE family_id = ?`,
+		claims.FamilyID).Scan(&userID, &currentSeq, &revokedAt, &expiresAt, &lastSeenAt, &rotatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrInvalidToken
 	}
@@ -781,6 +806,13 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*LoginResul
 			return nil, ErrInvalidToken
 		}
 	}
+	if claims.Seq == currentSeq-1 && rotatedAt.Valid && time.Since(rotatedAt.Time).Abs() <= refreshGrace {
+		u, err := s.GetUser(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		return s.mintPair(*u, claims.FamilyID, currentSeq, expiresAt)
+	}
 	if claims.Seq != currentSeq {
 		// Reuse of an older refresh token → revoke the whole family.
 		s.endFamily(ctx, claims.FamilyID)
@@ -799,8 +831,8 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*LoginResul
 	var upd sql.Result
 	if err := db.RetryBusy(ctx, busyRetry, func() (err error) {
 		upd, err = s.db.ExecContext(ctx,
-			`UPDATE sessions SET current_seq = ?, expires_at = ? WHERE family_id = ? AND current_seq = ? AND revoked_at IS NULL`,
-			newSeq, newExpires, claims.FamilyID, currentSeq)
+			`UPDATE sessions SET current_seq = ?, expires_at = ?, rotated_at = ? WHERE family_id = ? AND current_seq = ? AND revoked_at IS NULL`,
+			newSeq, newExpires, time.Now().UTC(), claims.FamilyID, currentSeq)
 		return err
 	}); err != nil {
 		return nil, err
@@ -808,7 +840,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*LoginResul
 	if n, err := upd.RowsAffected(); err != nil {
 		return nil, err
 	} else if n == 0 {
-		return nil, ErrInvalidToken
+		return nil, errRotatedMeanwhile
 	}
 	u, err := s.GetUser(ctx, userID)
 	if err != nil {
