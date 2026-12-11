@@ -26,7 +26,7 @@ type volumeTarSource interface {
 }
 
 // stackEnv is what a deploy of the stack would use to load its compose
-// files: the .env behind the global variables, and the override.
+// files: the merged variables and the override.
 type stackEnv struct {
 	Env      string
 	Override string

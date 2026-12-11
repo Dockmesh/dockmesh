@@ -34,6 +34,7 @@ func TestStackBackupFollowsDeployedOverride(t *testing.T) {
 		{"override of the last deploy", "", "prod", []string{"shop-live-data", "web_cache"}},
 		{"last deploy wins over the default", "staging", "prod", []string{"shop-live-data", "web_cache"}},
 		{"deployed override deleted since", "staging", "gone", []string{"web_cache", "web_scratch"}},
+		{"default override deleted since", "gone", "", []string{"web_cache"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

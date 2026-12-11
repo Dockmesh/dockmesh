@@ -505,9 +505,10 @@ func (e *Executor) streamSources(ctx context.Context, sources []Source, hostTarg
 }
 
 // stackEnv resolves the stack's variables the way a deploy does, so
-// volume names with ${VAR} match the volumes on the host: the .env (also
-// an encrypted one) behind the global variables. The override is the one
-// of the last successful deploy, else the stack's default.
+// volume names with ${VAR} match the volumes on the host: the global
+// variables, overridden by the stack's .env (also an encrypted one). The
+// override is the one the last successful deploy named, else the stack's
+// default override, as long as its file still exists.
 func (e *Executor) stackEnv(ctx context.Context, dir, name string) (stackEnv, error) {
 	var out stackEnv
 	detail, err := e.stacks.Get(name)
@@ -524,25 +525,28 @@ func (e *Executor) stackEnv(ctx context.Context, dir, name string) (stackEnv, er
 			return out, err
 		}
 	}
-	out.Override = deploy.ActiveOverride(dir)
-	if e.db == nil {
-		return out, nil
-	}
-	// Rows written before deploys recorded their override hold "", like
-	// a deploy without one; only a named override is taken from history.
-	var last string
-	err = e.db.QueryRowContext(ctx, `SELECT environment FROM stack_deploy_history
-		WHERE stack_name = ? AND (success IS NULL OR success = 1)
-		ORDER BY deployed_at DESC, id DESC LIMIT 1`, name).Scan(&last)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return out, fmt.Errorf("read deploy history: %w", err)
-	}
-	if last != "" && compose.ValidateEnvironmentName(last) == nil {
-		if _, err := os.Stat(filepath.Join(dir, "compose."+last+".yaml")); err == nil {
+	if e.db != nil {
+		last, err := stacks.NewHistoryStore(e.db).LastEnvironment(ctx, name)
+		if err != nil {
+			return out, fmt.Errorf("read deploy history: %w", err)
+		}
+		if overrideExists(dir, last) {
 			out.Override = last
+			return out, nil
 		}
 	}
+	if def := deploy.ActiveOverride(dir); overrideExists(dir, def) {
+		out.Override = def
+	}
 	return out, nil
+}
+
+func overrideExists(dir, name string) bool {
+	if name == "" || compose.ValidateEnvironmentName(name) != nil {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, "compose."+name+".yaml"))
+	return err == nil
 }
 
 // stackFiles returns the helper for stack files of other users, nil
