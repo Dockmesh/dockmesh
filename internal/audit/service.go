@@ -159,6 +159,8 @@ type Service struct {
 	key         *chainKey
 	lastID      int64
 	lastRowHash string
+	// failedWrites counts the entries lost since the start.
+	failedWrites int
 
 	denials denials
 	logins  logins
@@ -217,6 +219,7 @@ func (s *Service) WriteErr(ctx context.Context, userID, action, target string, d
 
 	row, err := s.insert(ctx, chainRow{userID: userID, action: action, target: target, details: detailStr})
 	if err != nil {
+		s.failedWrites++
 		slog.Warn("audit write failed", "err", err, "action", action)
 		return err
 	}

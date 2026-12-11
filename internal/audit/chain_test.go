@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -146,7 +147,7 @@ func TestUpgradeFromV054(t *testing.T) {
 	}
 }
 
-// rehash recomputes the unsigned hashes of all entries from id on, like
+// rehash recomputes the unsigned hashes of the entries with id >= from, like
 // someone with write access to the database but without the key.
 func (e *chainEnv) rehash(from int64) {
 	e.t.Helper()
@@ -202,7 +203,7 @@ func TestVerifyFindsTampering(t *testing.T) {
 		{"entry without a hash", signed, func(e *chainEnv) { e.exec(`UPDATE audit_log SET prev_hash = NULL, row_hash = NULL WHERE id = 4`) }, 4, "no hash"},
 		{"entry without a hash added", signed, func(e *chainEnv) {
 			e.exec(`INSERT INTO audit_log (id, ts, action) VALUES (-1, ?, 'auth.login')`, time.Now().UTC())
-		}, -1, "no hash"},
+		}, -1, "never writes"},
 		{"entry changed", signed, func(e *chainEnv) { e.exec(`UPDATE audit_log SET target = 'x' WHERE id = 4`) }, 4, "row_hash mismatch"},
 		{"entry moved to another id", signed, func(e *chainEnv) { e.exec(`UPDATE audit_log SET id = 99 WHERE id = 10`) }, 99, "row_hash mismatch"},
 		{"entry removed", signed, func(e *chainEnv) { e.exec(`DELETE FROM audit_log WHERE id = 4`) }, 5, "prev_hash mismatch"},
@@ -248,6 +249,18 @@ func TestVerifyFindsTampering(t *testing.T) {
 			r := chainRow{id: 3, ts: time.Now(), action: ActionLogin, prev: "x"}
 			e.exec(`INSERT INTO audit_log (id, ts, action, prev_hash, row_hash) VALUES (3, ?, ?, 'x', ?)`, r.ts.UTC(), r.action, r.legacyHash())
 		}, 12, "prev_hash mismatch"},
+		{"entry 0 added after a retention run", pruned, func(e *chainEnv) {
+			r := chainRow{id: 0, ts: time.Now().UTC(), action: ActionLogin, prev: "x"}
+			e.exec(`INSERT INTO audit_log (id, ts, action, prev_hash, row_hash) VALUES (0, ?, ?, 'x', ?)`, r.ts, r.action, r.legacyHash())
+		}, 0, "never writes"},
+		{"entry added below the last v0.5.4 retention run", upgradedPruned, func(e *chainEnv) {
+			r := chainRow{id: 2, ts: time.Now().UTC(), action: ActionUserDelete, prev: "x"}
+			e.exec(`INSERT INTO audit_log (id, ts, action, prev_hash, row_hash) VALUES (2, ?, ?, 'x', ?)`, r.ts, r.action, r.legacyHash())
+		}, 0, "retention kept were changed"},
+		{"bridge of v0.5.4 removed", upgradedPruned, func(e *chainEnv) {
+			e.exec(`DELETE FROM audit_log WHERE id = (SELECT MIN(id) FROM audit_log)`)
+		}, 0, "retention kept were changed"},
+		{"unreadable timestamp", signed, func(e *chainEnv) { e.exec(`UPDATE audit_log SET ts = 'x' WHERE id = 4`) }, 4, "timestamp"},
 		{"bridge changed", pruned, func(e *chainEnv) {
 			e.exec(`UPDATE audit_log SET details = json_set(details, '$.last_pruned_row_id', 13) WHERE action = ?`, ActionChainBridge)
 		}, 0, "retention removed up to #13"},
@@ -360,6 +373,8 @@ func TestRetentionKeepsTheChain(t *testing.T) {
 		{"everything old", []int{30, 29, 28}, []int{3, 0}},
 		{"old timestamp between new ones", []int{30, 1, 20000, 1}, []int{1, 0}},
 		{"new timestamp between old ones", []int{30, 1, 29, 28}, []int{1, 0}},
+		{"future timestamp between old ones", []int{30, -900, 29, 2}, []int{3, 0}},
+		{"future timestamp after old ones", []int{30, 29, -900}, []int{2, 0}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -409,14 +424,14 @@ func (e *chainEnv) genesis() string {
 // A run that stopped between writing the bridge and removing the last
 // entry leaves a log that still verifies.
 func TestInterruptedRetention(t *testing.T) {
-	for left := range 11 {
-		t.Run(fmt.Sprintf("%d of 11 removed", left), func(t *testing.T) {
+	for removed := range 11 {
+		t.Run(fmt.Sprintf("%d of 11 removed", removed), func(t *testing.T) {
 			e := newChainEnv(t)
 			e.loadV054("v0.5.4-forever.sql")
 			e.start()
 			e.s.Write(context.Background(), "", ActionChainBridge, "audit_log", map[string]any{
 				"last_pruned_row_id": 11, "last_pruned_row_hash": e.hash(11)})
-			e.exec(`DELETE FROM audit_log WHERE id <= ?`, left)
+			e.exec(`DELETE FROM audit_log WHERE id <= ?`, removed)
 			e.wantIntact()
 		})
 	}
@@ -466,4 +481,111 @@ func TestWriteOutlivesCancelledRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.wantIntact()
+}
+
+// A retention run can't be used to get rid of evidence: what it finds wrong
+// among the entries it removes stays as a warning, also in later runs.
+func TestRetentionKeepsEvidence(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*chainEnv)
+	}{
+		{"backdated entries", func(e *chainEnv) {
+			e.exec(`UPDATE audit_log SET ts = ? WHERE id <= 5`, time.Now().UTC().AddDate(0, 0, -90))
+		}},
+		{"removed entries and one backdated", func(e *chainEnv) {
+			e.exec(`DELETE FROM audit_log WHERE id <= 4`)
+			e.exec(`UPDATE audit_log SET ts = ? WHERE id = 5`, time.Now().UTC().AddDate(0, 0, -90))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newChainEnv(t)
+			e.start()
+			e.write(9)
+			tt.change(e)
+			e.retention(30)
+			for range 2 {
+				if rep := e.verify(); rep.Broken != 0 || len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "although the chain was broken") {
+					t.Fatalf("report = %+v", rep)
+				}
+				e.start()
+			}
+		})
+	}
+}
+
+func TestRetentionCarriesSealWarnings(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	e.exec(`DELETE FROM audit_log`)
+	e.s.lastID, e.s.lastRowHash = 0, e.genesis()
+	e.insertAged(30, 30)
+	r := chainRow{id: 3, ts: time.Now().UTC().AddDate(0, 0, -29), action: ActionChainSeal, prev: e.s.lastRowHash, details: sealDetails{Reason: sealUnsigned}.json()}
+	hash := e.s.key.sign(r)
+	e.exec(`INSERT INTO audit_log (id, ts, action, details, prev_hash, row_hash) VALUES (?, ?, ?, ?, ?, ?)`, r.id, r.ts, r.action, r.details, r.prev, hash)
+	e.s.lastID, e.s.lastRowHash = r.id, hash
+	e.insertAged(10, 1)
+	for _, days := range []int{20, 5} {
+		if res := e.retention(days); res.Pruned == 0 {
+			t.Fatalf("%d days: nothing pruned", days)
+		}
+		if rep := e.verify(); rep.Broken != 0 || len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "unsigned ones") {
+			t.Fatalf("%d days: report = %+v", days, rep)
+		}
+	}
+}
+
+// A start that stopped after creating the key, before the seal, is repeated
+// as the same upgrade.
+func TestInterruptedUpgrade(t *testing.T) {
+	e := newChainEnv(t)
+	e.loadV054("v0.5.4-forever.sql")
+	if _, err := loadOrCreateChainKey(filepath.Join(e.dir, KeyFile)); err != nil {
+		t.Fatal(err)
+	}
+	e.start()
+	e.wantIntact()
+}
+
+// Going back to v0.5.4 with the same database keeps the log usable: its
+// retention leaves signed bridges standing among removed entries.
+func TestDowngradeWithRetention(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	for range 3 {
+		e.write(2)
+		e.s.Write(context.Background(), "", ActionChainBridge, "audit_log", map[string]any{"last_pruned_row_id": 1, "last_pruned_row_hash": e.hash(1)})
+	}
+	e.s.key = nil
+	e.write(2)
+	last := e.s.lastID - 1
+	e.s.Write(context.Background(), "", ActionChainBridge, "audit_log", map[string]any{"last_pruned_row_id": last, "last_pruned_row_hash": e.hash(int(last))})
+	e.exec(`DELETE FROM audit_log WHERE id <= ? AND action != ?`, last, ActionChainBridge)
+	e.start()
+	if rep := e.verify(); rep.Broken != 0 || len(rep.Warnings) != 1 {
+		t.Fatalf("report = %+v", rep)
+	}
+}
+
+func TestOverlappingRetention(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	r := NewRetention(e.db, e.s, mapSettings{RetentionModeKey: "days", RetentionDaysKey: "1"}, nil, e.dir)
+	r.running.Lock()
+	if _, err := r.Run(context.Background()); !errors.Is(err, ErrRetentionRunning) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Entries the database refuses show up in the report.
+func TestLostWritesAreReported(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	e.exec(`CREATE TRIGGER hide BEFORE INSERT ON audit_log WHEN NEW.action = 'user.delete' BEGIN SELECT RAISE(ABORT, 'no'); END`)
+	e.s.Write(context.Background(), "u1", ActionUserDelete, "x", nil)
+	e.write(1)
+	if rep := e.verify(); rep.Broken != 0 || len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "could not be written") {
+		t.Fatalf("report = %+v", rep)
+	}
 }

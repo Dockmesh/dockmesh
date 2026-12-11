@@ -494,6 +494,7 @@
   "apierr_another_restore_is_being_staged": "Eine andere Wiederherstellung wird gerade vorbereitet",
   "apierr_api_tokens_store_unavailable": "API-Token-Speicher nicht verfügbar",
   "apierr_assignment_not_found": "Zuweisung nicht gefunden",
+  "apierr_audit_retention_running": "Ein Aufbewahrungslauf läuft bereits",
   "apierr_audit_retention_service_not_configured": "Audit-Aufbewahrung nicht konfiguriert",
   "apierr_audit_unavailable": "Audit-Log nicht verfügbar",
   "apierr_audit_webhook_not_configured": "Audit-Webhook nicht konfiguriert",

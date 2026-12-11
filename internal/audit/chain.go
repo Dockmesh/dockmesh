@@ -11,9 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,9 +44,14 @@ const (
 // without a key carry a bare SHA-256.
 const signedPrefix = "hmac:"
 
+// keyInUse is the second line of a key file that has signed an entry. A
+// key without it comes from a first start that was cut short.
+const keyInUse = "in use"
+
 type chainKey struct {
 	id     string
 	secret []byte
+	inUse  bool
 }
 
 func newChainKey(secret []byte) *chainKey {
@@ -52,33 +59,50 @@ func newChainKey(secret []byte) *chainKey {
 	return &chainKey{id: hex.EncodeToString(sum[:4]), secret: secret}
 }
 
-// loadOrCreateChainKey also reports whether the key file was there.
-func loadOrCreateChainKey(path string) (key *chainKey, existed bool, err error) {
+func loadOrCreateChainKey(path string) (*chainKey, error) {
 	if path == "" {
-		return nil, false, errors.New("audit key path not configured")
+		return nil, errors.New("audit key path not configured")
 	}
 	b, err := os.ReadFile(path) // #nosec G304 -- operator-configured data directory
 	switch {
 	case err == nil:
-		secret, err := hex.DecodeString(strings.TrimSpace(string(b)))
+		first, rest, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+		secret, err := hex.DecodeString(strings.TrimSpace(first))
 		if err != nil || len(secret) != sha256.Size {
-			return nil, true, fmt.Errorf("%s is damaged; restore it from a backup", path)
+			return nil, fmt.Errorf("%s is damaged; restore it from a backup", path)
 		}
-		return newChainKey(secret), true, nil
+		key := newChainKey(secret)
+		key.inUse = strings.TrimSpace(rest) == keyInUse
+		return key, nil
 	case !errors.Is(err, os.ErrNotExist):
-		return nil, false, err
+		return nil, err
 	}
 	secret := make([]byte, sha256.Size)
 	if _, err := rand.Read(secret); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if err := pki.WriteFileAtomic(path, []byte(hex.EncodeToString(secret)+"\n"), 0o400); err != nil {
-		return nil, false, err
+	key := newChainKey(secret)
+	return key, key.save(path)
+}
+
+func (k *chainKey) save(path string) error {
+	content := hex.EncodeToString(k.secret) + "\n"
+	if k.inUse {
+		content += keyInUse + "\n"
 	}
-	return newChainKey(secret), false, nil
+	return pki.WriteFileAtomic(path, []byte(content), 0o400)
+}
+
+// markInUse records that the key has signed an entry.
+func (k *chainKey) markInUse(path string) error {
+	if k.inUse {
+		return nil
+	}
+	k.inUse = true
+	return k.save(path)
 }
 
 // chainRow is the content of an entry that its hash covers.
@@ -112,7 +136,7 @@ func (k *chainKey) owns(rowHash string) bool {
 
 // check returns why rowHash is not the hash of r, or "".
 func (k *chainKey) check(r chainRow, rowHash string) string {
-	want := ""
+	var want string
 	switch {
 	case !isSigned(rowHash):
 		want = r.legacyHash()
@@ -134,7 +158,7 @@ func (s *Service) EnsureGenesis(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	key, existed, err := loadOrCreateChainKey(s.keyPath)
+	key, err := loadOrCreateChainKey(s.keyPath)
 	if err != nil {
 		return fmt.Errorf("audit key: %w", err)
 	}
@@ -145,21 +169,21 @@ func (s *Service) EnsureGenesis(ctx context.Context) error {
 	err = s.db.QueryRowContext(ctx,
 		`SELECT id, row_hash FROM audit_log WHERE row_hash IS NOT NULL ORDER BY id DESC LIMIT 1`).Scan(&id, &latest)
 	if errors.Is(err, sql.ErrNoRows) {
-		return s.startChain(ctx, existed)
+		return s.startChain(ctx)
 	}
 	if err != nil {
 		return err
 	}
 	s.lastID, s.lastRowHash = id, latest
 	if key.owns(latest) {
-		return nil
+		return key.markInUse(s.keyPath)
 	}
 
 	reason := sealUpgrade
 	switch {
 	case isSigned(latest):
 		reason = sealOtherKey
-	case existed:
+	case key.inUse:
 		reason = sealUnsigned
 	}
 	if reason == sealUpgrade {
@@ -167,18 +191,24 @@ func (s *Service) EnsureGenesis(ctx context.Context) error {
 	} else {
 		slog.Warn("audit log sealed: earlier entries can't be proven unchanged", "reason", reason, "last_entry", id)
 	}
-	_, err = s.insert(ctx, chainRow{action: ActionChainSeal, target: "audit_log", details: sealDetails(reason)})
-	return err
+	d := sealDetails{Reason: reason}
+	if d.Kept, err = s.keptEntries(ctx); err != nil {
+		return err
+	}
+	if _, err := s.insert(ctx, chainRow{action: ActionChainSeal, target: "audit_log", details: d.json()}); err != nil {
+		return err
+	}
+	return key.markInUse(s.keyPath)
 }
 
-func (s *Service) startChain(ctx context.Context, keyExisted bool) error {
+func (s *Service) startChain(ctx context.Context) error {
 	genesis, err := s.loadOrCreateGenesisHash()
 	if err != nil {
 		return err
 	}
 	details := ""
-	if keyExisted {
-		details = sealDetails(sealEmptyLog)
+	if s.key.inUse {
+		details = sealDetails{Reason: sealEmptyLog}.json()
 	}
 	s.lastRowHash = genesis
 	if _, err := s.insert(ctx, chainRow{action: ActionGenesis, details: details}); err != nil {
@@ -187,12 +217,96 @@ func (s *Service) startChain(ctx context.Context, keyExisted bool) error {
 	}
 	slog.Warn("audit genesis established — save this hash externally for tamper verification",
 		"genesis", genesis, "file", s.genesisPath)
-	return nil
+	return s.key.markInUse(s.keyPath)
 }
 
-func sealDetails(reason string) string {
-	b, _ := json.Marshal(map[string]string{"reason": reason})
+// sealDetails are the details of a seal.
+type sealDetails struct {
+	Reason string       `json:"reason"`
+	Kept   *keptEntries `json:"kept,omitempty"`
+}
+
+func (d sealDetails) json() string {
+	b, _ := json.Marshal(d)
 	return string(b)
+}
+
+// keptEntries pins down the entries that retention of versions up to 0.5
+// left below its last bridge: old bridges and entries with a timestamp out
+// of order. The chain has gaps around them, so the seal can't cover them
+// through the hash of the entry before it.
+type keptEntries struct {
+	BridgeID int64  `json:"bridge_id"`
+	Count    int    `json:"count"`
+	Digest   string `json:"digest"`
+}
+
+type keptDigest struct {
+	count int
+	hash  hash.Hash
+}
+
+func newKeptDigest() keptDigest { return keptDigest{hash: sha256.New()} }
+
+func (d *keptDigest) add(id int64, rowHash string) {
+	d.count++
+	fmt.Fprintf(d.hash, "%d:%s\n", id, rowHash)
+}
+
+func (d *keptDigest) entries(bridgeID int64) keptEntries {
+	return keptEntries{BridgeID: bridgeID, Count: d.count, Digest: hex.EncodeToString(d.hash.Sum(nil))}
+}
+
+// newestBridge returns nil when there is none or it is damaged, which
+// Verify reports.
+func (s *Service) newestBridge(ctx context.Context) (*bridge, error) {
+	var id sql.NullInt64
+	var r chainRow
+	var ts any
+	var userID, target, details, prev, rowHash sql.NullString
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, ts, user_id, action, target, details, prev_hash, row_hash FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1`,
+		ActionChainBridge).Scan(&id, &ts, &userID, &r.action, &target, &details, &prev, &rowHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.id, r.userID, r.target, r.details, r.prev = id.Int64, nullStr(userID), nullStr(target), nullStr(details), nullStr(prev)
+	r.ts, _ = ts.(time.Time)
+	if s.key.check(r, nullStr(rowHash)) != "" {
+		return nil, nil
+	}
+	b, err := parseBridge(id, details, rowHash)
+	if err != nil {
+		return nil, nil //nolint:nilerr // see above
+	}
+	return b, nil
+}
+
+// keptEntries returns nil when the newest bridge isn't one of those versions.
+func (s *Service) keptEntries(ctx context.Context) (*keptEntries, error) {
+	b, err := s.newestBridge(ctx)
+	if err != nil || b == nil || b.signed {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, COALESCE(row_hash, '') FROM audit_log WHERE id <= ? ORDER BY id`, b.lastID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	d := newKeptDigest()
+	for rows.Next() {
+		var id int64
+		var rowHash string
+		if err := rows.Scan(&id, &rowHash); err != nil {
+			return nil, err
+		}
+		d.add(id, rowHash)
+	}
+	k := d.entries(b.id)
+	return &k, rows.Err()
 }
 
 func (s *Service) loadOrCreateGenesisHash() (string, error) {
@@ -231,11 +345,16 @@ func (s *Service) loadOrCreateGenesisHash() (string, error) {
 // would leave the next entry chained to the wrong one.
 func (s *Service) insert(ctx context.Context, r chainRow) (chainRow, error) {
 	ctx = context.WithoutCancel(ctx)
-	var newest sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT MAX(id) FROM audit_log`).Scan(&newest); err != nil {
+	r.id = s.lastID + 1
+	var taken bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM audit_log WHERE id = ?)`, r.id).Scan(&taken); err != nil {
 		return r, err
 	}
-	r.id = max(newest.Int64, s.lastID) + 1
+	if taken {
+		if err := s.db.QueryRowContext(ctx, `SELECT MAX(id) + 1 FROM audit_log`).Scan(&r.id); err != nil {
+			return r, err
+		}
+	}
 	r.ts = time.Now().UTC()
 	r.prev = s.lastRowHash
 	if r.prev == "" {
@@ -264,6 +383,14 @@ type VerifyReport struct {
 	BreakReason string   `json:"break_reason,omitempty"`
 	Genesis     string   `json:"genesis"`
 	Warnings    []string `json:"warnings,omitempty"`
+
+	lasting []lastingNote
+}
+
+// lastingNote is a warning that comes from entry id and would go with it.
+type lastingNote struct {
+	id   int64
+	text string
 }
 
 // bridge is what the newest chain bridge says about removed entries:
@@ -290,96 +417,135 @@ func parseBridge(id sql.NullInt64, details, rowHash sql.NullString) (*bridge, er
 	return &bridge{id: id.Int64, signed: isSigned(rowHash.String), lastID: d.ID, lastHash: d.Hash}, nil
 }
 
+// bridgeNotes are the warnings a bridge carries on from removed entries.
+type bridgeNotes struct {
+	Notes []string `json:"notes"`
+}
+
 // chainWalk follows the entries in id order.
 type chainWalk struct {
 	key    *chainKey
 	bridge *bridge
 
 	expected     string // row_hash of the entry before, at first the genesis hash
+	started      bool   // an entry was checked
 	last         int64  // id of the entry before
-	lastLegacyBr bool   // it is an unsigned chain bridge
 	pastBridge   bool   // an entry after the removed ones was seen
-	unsignedFrom int64  // first entry of the current unsigned run, 0 if none
+	unsigned     bool   // the entry before is unsigned
+	unsignedFrom int64  // first entry of its unsigned run
+	kept         keptDigest
+	sealed       *keptEntries // what the newest seal says about the kept ones
 }
 
-// next checks one entry and returns why it breaks the chain, or "", and a
-// warning about the entries before it, if any.
-func (w *chainWalk) next(r chainRow, prev, rowHash sql.NullString) (reason, warning string) {
+// next checks one entry and returns why it breaks the chain, or "", and
+// warnings about the entries before it.
+func (w *chainWalk) next(r chainRow, prev, rowHash sql.NullString) (reason string, warnings []string) {
+	if r.id <= 0 {
+		return "the server never writes this entry number", nil
+	}
 	if !prev.Valid || !rowHash.Valid {
-		return "entry has no hash", ""
+		return "entry has no hash", nil
 	}
 	r.prev = prev.String
 	if why := w.key.check(r, rowHash.String); why != "" {
-		return why, ""
+		return why, nil
 	}
 	if why := w.link(r); why != "" {
-		return why, ""
+		return why, nil
+	}
+	if w.bridge != nil && r.id <= w.bridge.lastID {
+		w.kept.add(r.id, rowHash.String)
 	}
 	signed := isSigned(rowHash.String)
 	switch {
-	case !signed && w.unsignedFrom == 0:
-		w.unsignedFrom = r.id
-	case signed && w.unsignedFrom != 0:
+	case !signed && !w.unsigned:
+		w.unsigned, w.unsignedFrom = true, r.id
+	case signed && w.unsigned:
 		if r.action != ActionChainSeal {
-			return fmt.Sprintf("entries from #%d on aren't signed", w.unsignedFrom), ""
+			return fmt.Sprintf("entries from #%d on aren't signed", w.unsignedFrom), nil
 		}
-		w.unsignedFrom = 0
+		w.unsigned = false
 	}
 	if signed && (r.action == ActionChainSeal || r.action == ActionGenesis) {
-		warning = sealWarning(r)
+		var d sealDetails
+		if r.details != "" {
+			_ = json.Unmarshal([]byte(r.details), &d)
+		}
+		w.sealed = d.Kept
+		if text := sealWarning(r.id, d.Reason); text != "" {
+			warnings = append(warnings, text)
+		}
 	}
-	w.expected, w.last = rowHash.String, r.id
-	w.lastLegacyBr = !signed && r.action == ActionChainBridge
-	return "", warning
+	if signed && r.action == ActionChainBridge {
+		var d bridgeNotes
+		_ = json.Unmarshal([]byte(r.details), &d)
+		warnings = append(warnings, d.Notes...)
+	}
+	w.started, w.expected, w.last = true, rowHash.String, r.id
+	return "", warnings
 }
 
 // link returns why r doesn't follow the entry before it, or "".
 //
-// A gap is allowed only where retention removed entries: before the first
-// entry left, and after a bridge of versions up to 0.5, which removed the
-// entries around older bridges but kept those.
+// A gap is allowed only where retention removed entries. It removes them
+// from the start of the log, so one that was cut short leaves a gap before
+// the first entry. Versions up to 0.5 kept single entries among the
+// removed ones; finish compares those with the seal.
 func (w *chainWalk) link(r chainRow) string {
 	linked := r.prev == w.expected
+	mismatch := "prev_hash mismatch (expected " + short(w.expected) + ")"
 	if w.bridge == nil {
-		if linked || (w.last == 0 && w.expected == "") {
+		switch {
+		case linked, !w.started && w.expected == "":
 			return ""
-		}
-		if w.last == 0 {
+		case !w.started:
 			return "first entry doesn't follow the genesis hash; earlier entries are missing"
 		}
-		return "prev_hash mismatch (expected " + short(w.expected) + ")"
+		return mismatch
 	}
-	gap := w.last == 0 || w.lastLegacyBr
+	gap := !w.started || !w.bridge.signed
 	if r.id > w.bridge.lastID && !w.pastBridge {
 		w.pastBridge = true
 		if r.prev != w.bridge.lastHash {
 			return fmt.Sprintf("doesn't follow the entries retention removed up to #%d", w.bridge.lastID)
 		}
 		if !linked && !gap {
-			return "prev_hash mismatch (expected " + short(w.expected) + ")"
+			return mismatch
 		}
 		return ""
 	}
 	if linked || (gap && r.id <= w.bridge.lastID) {
 		return ""
 	}
-	return "prev_hash mismatch (expected " + short(w.expected) + ")"
+	return mismatch
 }
 
-func sealWarning(r chainRow) string {
-	var d struct {
-		Reason string `json:"reason"`
+// finish checks what needs the whole log; head is the hash of the last
+// entry this process wrote. It returns the entry and why the chain is
+// broken, or "".
+func (w *chainWalk) finish(head string) (id int64, reason string) {
+	if w.key != nil && w.unsigned {
+		return w.unsignedFrom, "entries from here on aren't signed"
 	}
-	if r.details != "" {
-		_ = json.Unmarshal([]byte(r.details), &d)
+	if w.key != nil && w.bridge != nil && !w.bridge.signed {
+		if w.sealed == nil || *w.sealed != w.kept.entries(w.bridge.id) {
+			return w.bridge.lastID, "the entries up to here that retention kept were changed, added or removed"
+		}
 	}
-	switch d.Reason {
+	if head != "" && w.expected != head {
+		return w.last, "the entries after this one are missing"
+	}
+	return 0, ""
+}
+
+func sealWarning(id int64, reason string) string {
+	switch reason {
 	case sealUnsigned:
-		return fmt.Sprintf("Entries before #%d include unsigned ones although this server already had a signing key. That happens after a downgrade or a restored backup; otherwise someone replaced them.", r.id)
+		return fmt.Sprintf("Entries before #%d include unsigned ones although this server already had a signing key. That happens after a downgrade, an update that was rolled back or a restored backup; otherwise someone replaced them.", id)
 	case sealOtherKey:
-		return fmt.Sprintf("Entries before #%d were signed with another key.", r.id)
+		return fmt.Sprintf("Entries before #%d were signed with another key.", id)
 	case sealEmptyLog:
-		return fmt.Sprintf("The log was empty when entry #%d started it, although this server already had a signing key.", r.id)
+		return fmt.Sprintf("The log was empty when entry #%d started it, although this server already had a signing key.", id)
 	}
 	return ""
 }
@@ -397,7 +563,7 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 	// The statement reads one snapshot, taken by the first Next. Writes wait
 	// for it, so head belongs to the same state of the log.
 	s.mu.Lock()
-	head := s.lastRowHash
+	head, failed := s.lastRowHash, s.failedWrites
 	rows, err := s.db.QueryContext(ctx,
 		`WITH b AS (SELECT id, details, row_hash FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1)
 		 SELECT a.id, a.ts, a.user_id, a.action, a.target, a.details, a.prev_hash, a.row_hash, b.id, b.details, b.row_hash
@@ -411,6 +577,9 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 	more := rows.Next()
 	s.mu.Unlock()
 
+	if failed > 0 {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("%d entries could not be written since the server started; see the server log.", failed))
+	}
 	fail := func(id int64, reason string) (*VerifyReport, error) {
 		report.Broken++
 		report.FirstBreak = id
@@ -420,17 +589,22 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 		}
 		return report, nil
 	}
-	walk := chainWalk{key: s.key, expected: report.Genesis}
+	walk := chainWalk{key: s.key, expected: report.Genesis, kept: newKeptDigest()}
 	for first := true; more; first, more = false, rows.Next() {
 		var (
 			r                         chainRow
+			ts                        any
 			userID, target, details   sql.NullString
 			prevHash, rowHash         sql.NullString
 			bridgeID                  sql.NullInt64
 			bridgeDetails, bridgeHash sql.NullString
 		)
-		if err := rows.Scan(&r.id, &r.ts, &userID, &r.action, &target, &details, &prevHash, &rowHash, &bridgeID, &bridgeDetails, &bridgeHash); err != nil {
+		if err := rows.Scan(&r.id, &ts, &userID, &r.action, &target, &details, &prevHash, &rowHash, &bridgeID, &bridgeDetails, &bridgeHash); err != nil {
 			return nil, err
+		}
+		var ok bool
+		if r.ts, ok = ts.(time.Time); !ok {
+			return fail(r.id, "timestamp isn't readable")
 		}
 		r.userID, r.target, r.details = nullStr(userID), nullStr(target), nullStr(details)
 		if first {
@@ -442,23 +616,23 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 				report.Warnings = append(report.Warnings, "The genesis file is missing, so the start of the log can't be checked.")
 			}
 		}
-		reason, warning := walk.next(r, prevHash, rowHash)
+		reason, warnings := walk.next(r, prevHash, rowHash)
 		if reason != "" {
 			return fail(r.id, reason)
 		}
-		if warning != "" {
-			report.Warnings = append(report.Warnings, warning)
+		for _, text := range warnings {
+			if !slices.Contains(report.Warnings, text) {
+				report.Warnings = append(report.Warnings, text)
+			}
+			report.lasting = append(report.lasting, lastingNote{r.id, text})
 		}
 		report.Verified++
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if s.key != nil && walk.unsignedFrom != 0 {
-		return fail(walk.unsignedFrom, "entries from here on aren't signed")
-	}
-	if head != "" && walk.expected != head {
-		return fail(walk.last, "the entries after this one are missing")
+	if id, reason := walk.finish(head); reason != "" {
+		return fail(id, reason)
 	}
 	return report, nil
 }
@@ -468,9 +642,9 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func short(hash string) string {
-	if len(hash) > 24 {
-		return hash[:24]
+func short(rowHash string) string {
+	if len(rowHash) > 24 {
+		return rowHash[:24]
 	}
-	return hash
+	return rowHash
 }

@@ -55,11 +55,11 @@ Click **Verify chain** to recompute the chain (`GET /api/v1/audit/verify`). The 
 - unsigned entries follow signed ones
 - the newest entries the running server wrote are missing
 
-Entries from versions up to 0.5 have a plain SHA-256 hash. On the first start after the upgrade the server writes an `audit.chain_seal` entry, whose signature covers all of them from then on. It can't tell whether they were changed before the upgrade in a way that kept the old hashes valid.
+Entries from versions up to 0.5 have a plain SHA-256 hash. On the first start after the upgrade the server writes an `audit.chain_seal` entry, whose signature covers all of them from then on, the single entries that an earlier retention run left standing included. It can't tell whether they were changed before the upgrade in a way that kept the old hashes valid.
 
-An intact chain can come with notes. After a downgrade, or after restoring a backup of version 0.5, the log contains unsigned entries although the server already had a key; the server seals them again at the next start and the check says so from then on. If you did neither, treat that note as a sign that someone replaced entries.
+An intact chain can come with notes. After a downgrade, an update that was rolled back, or restoring a backup of version 0.5, the log contains unsigned entries although the server already had a key; the server seals them again at the next start and the check says so from then on. If none of that happened, treat that note as a sign that someone replaced entries. A retention run checks the log first: when the entries it removes contain a break, the `audit.chain_bridge` entry says so, and the check shows it as a note from then on. Entries the database refused to store since the server started show as a note too.
 
-Two things the check can't show. Someone who can read the server's data directory can read the key and rebuild the chain. And if the newest entries are removed and the server is then restarted, nothing in the log shows it. To cover both, forward entries to an external system with the webhook below and compare.
+Three things the check can't show. Someone who can read the server's data directory can read the key and rebuild the chain. And if the newest entries are removed and the server is then restarted, nothing in the log shows it. The retention settings are in the same database, so someone who can write to it can shorten the retention; the removal itself is recorded in the `audit.chain_bridge` entry. To cover all of that, forward entries to an external system with the webhook below and compare.
 
 Keep `audit-chain.key` with your backups; system backups contain it. Without it, entries signed with it can't be verified any more.
 

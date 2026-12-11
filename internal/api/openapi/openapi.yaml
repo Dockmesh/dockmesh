@@ -764,8 +764,9 @@ paths:
       description: |
         Runs the configured policy immediately. For `archive_local` /
         `archive_target` modes, writes the archive before pruning so a
-        failure to write does not lose data. A `chain.bridge` audit
-        entry is written before prune to document the transition.
+        failure to write does not lose data. An `audit.chain_bridge`
+        entry is written before prune to document the transition; its
+        `notes` keep a break or warning found among the removed entries.
       responses:
         "200":
           description: Run result.
@@ -774,6 +775,11 @@ paths:
               schema: {$ref: "#/components/schemas/AuditRetentionResult"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: Another retention run is going on.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "502":
           description: Archive step failed (credentials, disk space, …).
           content:
@@ -863,10 +869,10 @@ paths:
                 required: [verified, broken, genesis]
                 properties:
                   verified: {type: integer, description: Entries checked without a break.}
-                  broken: {type: integer, description: 0 when the chain is intact, 1 after a break.: ''}
+                  broken: {type: integer, description: "0 when the chain is intact, 1 after a break."}
                   first_break: {type: integer, format: int64, description: Entry the check stopped at; absent when the log is empty.}
                   break_reason: {type: string}
-                  genesis: {type: string, description: Content of the genesis file.}
+                  genesis: {type: string, description: "Genesis hash from the genesis file, or the first entry's `prev_hash` when the file is missing."}
                   warnings:
                     type: array
                     description: |

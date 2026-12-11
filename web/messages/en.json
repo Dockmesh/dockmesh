@@ -494,6 +494,7 @@
   "apierr_another_restore_is_being_staged": "another restore is being staged",
   "apierr_api_tokens_store_unavailable": "api tokens store unavailable",
   "apierr_assignment_not_found": "assignment not found",
+  "apierr_audit_retention_running": "a retention run is already going on",
   "apierr_audit_retention_service_not_configured": "audit retention service not configured",
   "apierr_audit_unavailable": "audit unavailable",
   "apierr_audit_webhook_not_configured": "audit webhook not configured",

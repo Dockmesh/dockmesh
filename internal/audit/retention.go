@@ -12,7 +12,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/db"
@@ -82,7 +84,8 @@ type Retention struct {
 	targets  TargetWriter // may be nil — then archive_target mode errors out
 	dataDir  string
 
-	stop chan struct{}
+	running sync.Mutex
+	stop    chan struct{}
 }
 
 // NewRetention builds the retention job. dataDir is the server's data
@@ -208,9 +211,10 @@ func (r *Retention) Preview(ctx context.Context) (*RetentionPreview, error) {
 }
 
 // prunable is the run of entries a retention run removes: all from the
-// start of the log up to the last one before the first that must stay.
-// Removing only such a run leaves no gap in the chain, also when the clock
-// jumped and an old timestamp is followed by newer ones and vice versa.
+// start of the log up to the last one that is older than the cutoff and
+// comes before the first that must stay. Removing only such a run leaves
+// no gap in the chain, also when the clock jumped. An entry dated in the
+// future doesn't hold back the older ones after it.
 type prunable struct {
 	count    int
 	lastID   int64
@@ -220,17 +224,66 @@ type prunable struct {
 func (r *Retention) prunable(ctx context.Context, cutoff time.Time) (prunable, error) {
 	var p prunable
 	var id sql.NullInt64
-	var hash sql.NullString
+	var rowHash sql.NullString
 	err := r.db.QueryRowContext(ctx, `
-		WITH old AS (
-			SELECT id, row_hash FROM audit_log
-			 WHERE id < COALESCE((SELECT MIN(id) FROM audit_log WHERE ts >= ?), 9223372036854775807))
-		SELECT (SELECT COUNT(*) FROM old), MAX(id), row_hash FROM old`, cutoff.UTC()).Scan(&p.count, &id, &hash)
+		WITH last AS (
+			SELECT MAX(id) AS id FROM audit_log
+			 WHERE ts < ? AND id < COALESCE((SELECT MIN(id) FROM audit_log WHERE ts >= ? AND ts <= ?), 9223372036854775807))
+		SELECT (SELECT COUNT(*) FROM audit_log WHERE id <= last.id), last.id, (SELECT row_hash FROM audit_log WHERE id = last.id) FROM last`,
+		cutoff.UTC(), cutoff.UTC(), time.Now().UTC()).Scan(&p.count, &id, &rowHash)
 	if err != nil {
 		return p, err
 	}
-	p.lastID, p.lastHash = id.Int64, hash.String
+	p.lastID, p.lastHash = id.Int64, rowHash.String
 	return p, nil
+}
+
+// ErrRetentionRunning is returned by Run while another run is going on.
+var ErrRetentionRunning = errors.New("a retention run is already going on")
+
+// maxBridgeNotes bounds the notes a bridge carries along.
+const maxBridgeNotes = 20
+
+// notes returns what the new bridge has to say about the entries up to
+// lastID, so that removing them doesn't remove the evidence: a break among
+// them and the warnings that came from them, earlier bridges included.
+func (r *Retention) notes(ctx context.Context, lastID int64) ([]string, error) {
+	rep, err := r.audit.Verify(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, n := range rep.lasting {
+		if n.id <= lastID && !slices.Contains(out, n.text) {
+			out = append(out, n.text)
+		}
+	}
+	if rep.Broken > 0 && rep.FirstBreak <= lastID {
+		slog.Warn("audit retention removes entries from a broken chain", "reason", rep.BreakReason, "up_to", lastID)
+		out = append(out, fmt.Sprintf("Retention removed the entries up to #%d on %s although the chain was broken: %s.",
+			lastID, time.Now().UTC().Format(time.DateOnly), rep.BreakReason))
+	}
+	if n := len(out) - maxBridgeNotes; n > 0 {
+		out = out[n:]
+	}
+	return out, nil
+}
+
+// finishInterrupted removes the entries the newest bridge already names as
+// removed.
+func (r *Retention) finishInterrupted(ctx context.Context) error {
+	b, err := r.audit.newestBridge(ctx)
+	if err != nil || b == nil || !b.signed {
+		return err
+	}
+	return r.remove(ctx, b.lastID)
+}
+
+func (r *Retention) remove(ctx context.Context, lastID int64) error {
+	if err := db.DeleteBatched(context.WithoutCancel(ctx), r.db, "audit_log", "id <= ? ORDER BY id", lastID); err != nil {
+		return fmt.Errorf("prune: %w", err)
+	}
+	return nil
 }
 
 // Run executes the retention policy once. Safe to call manually (via
@@ -238,11 +291,17 @@ func (r *Retention) prunable(ctx context.Context, cutoff time.Time) (prunable, e
 //
 // Flow:
 //  1. `forever` — no-op.
-//  2. `days` — prune rows older than cutoff, insert a chain-bridge
-//     audit row documenting the prune count + last-pruned hash.
-//  3. `archive_local` / `archive_target` — stream matching rows as
-//     NDJSON to the target, then prune + bridge as (2).
+//  2. `days` — write a chain-bridge entry that names the last entry to
+//     go, then remove the entries from the start of the log up to the
+//     first one newer than the cutoff.
+//  3. `archive_local` / `archive_target` — write those entries as NDJSON
+//     to the target first, then continue as in (2).
 func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
+	// An older range or bridge written after a newer one would tear the chain.
+	if !r.running.TryLock() {
+		return nil, ErrRetentionRunning
+	}
+	defer r.running.Unlock()
 	cfg := r.Config()
 	start := time.Now()
 	res := &RetentionResult{Mode: cfg.Mode}
@@ -255,6 +314,9 @@ func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
 	cutoff := time.Now().AddDate(0, 0, -cfg.Days)
 	res.CutoffAt = cutoff
 
+	if err := r.finishInterrupted(ctx); err != nil {
+		return nil, err
+	}
 	old, err := r.prunable(ctx, cutoff)
 	if err != nil {
 		return nil, err
@@ -264,10 +326,15 @@ func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
 		return res, nil
 	}
 
+	notes, err := r.notes(ctx, old.lastID)
+	if err != nil {
+		return nil, err
+	}
+
 	// Archive first (if configured). We don't prune if archive fails —
 	// the operator sees the error and can fix credentials / disk space.
 	if cfg.Mode == "archive_local" || cfg.Mode == "archive_target" {
-		path, err := r.archive(ctx, cfg, old.lastID)
+		path, err := r.archive(ctx, cfg, old)
 		if err != nil {
 			return nil, fmt.Errorf("archive: %w", err)
 		}
@@ -275,17 +342,15 @@ func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
 		res.Archived = true
 	}
 
-	// Insert the bridge row using the normal Write path so the hash
-	// chain stays continuous. The bridge's prev_hash chains into the
-	// CURRENT newest row (not the last-pruned row) — that's correct:
-	// the chain is about "what the server has committed", not about
-	// what's on disk after pruning.
 	details := map[string]any{
 		"pruned_count":         old.count,
 		"last_pruned_row_id":   old.lastID,
 		"last_pruned_row_hash": old.lastHash,
 		"cutoff_at":            cutoff.UTC().Format(time.RFC3339),
 		"mode":                 cfg.Mode,
+	}
+	if len(notes) > 0 {
+		details["notes"] = notes
 	}
 	if res.Archived {
 		details["archive_path"] = res.ArchivePath
@@ -300,22 +365,22 @@ func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
 		`SELECT id FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1`,
 		ActionChainBridge).Scan(&res.BridgeRowID)
 
-	if err := db.DeleteBatched(context.WithoutCancel(ctx), r.db, "audit_log", "id <= ? ORDER BY id", old.lastID); err != nil {
-		return nil, fmt.Errorf("prune: %w", err)
+	if err := r.remove(ctx, old.lastID); err != nil {
+		return nil, err
 	}
 	res.Pruned = old.count
 	res.DurationMS = time.Since(start).Milliseconds()
 	return res, nil
 }
 
-// archive streams the rows up to lastID as NDJSON to the configured
+// archive streams the rows of old as NDJSON to the configured
 // destination. Returns the written path (local) or remote object key.
-func (r *Retention) archive(ctx context.Context, cfg RetentionConfig, lastID int64) (string, error) {
+func (r *Retention) archive(ctx context.Context, cfg RetentionConfig, old prunable) (string, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, ts, user_id, action, target, details, prev_hash, row_hash
 		  FROM audit_log
 		 WHERE id <= ?
-		 ORDER BY id ASC`, lastID)
+		 ORDER BY id ASC`, old.lastID)
 	if err != nil {
 		return "", err
 	}
@@ -324,6 +389,7 @@ func (r *Retention) archive(ctx context.Context, cfg RetentionConfig, lastID int
 	var buf bytes.Buffer
 	w := bufio.NewWriter(&buf)
 	enc := json.NewEncoder(w)
+	written := 0
 	for rows.Next() {
 		var (
 			id                                int64
@@ -347,6 +413,7 @@ func (r *Retention) archive(ctx context.Context, cfg RetentionConfig, lastID int
 		if err := enc.Encode(row); err != nil {
 			return "", err
 		}
+		written++
 	}
 	if err := rows.Err(); err != nil {
 		return "", err
@@ -354,8 +421,11 @@ func (r *Retention) archive(ctx context.Context, cfg RetentionConfig, lastID int
 	if err := w.Flush(); err != nil {
 		return "", err
 	}
+	if written != old.count {
+		return "", fmt.Errorf("read %d of %d entries", written, old.count)
+	}
 
-	name := fmt.Sprintf("audit-archive-%s.ndjson", time.Now().UTC().Format("20060102-150405"))
+	name := fmt.Sprintf("audit-archive-%s-%d.ndjson", time.Now().UTC().Format("20060102-150405"), old.lastID)
 	switch cfg.Mode {
 	case "archive_local":
 		dir := cfg.LocalDir

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
@@ -85,6 +86,10 @@ func (h *Handlers) RunAuditRetention(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.AuditRetention.Run(r.Context())
+	if errors.Is(err, audit.ErrRetentionRunning) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
