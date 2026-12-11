@@ -101,16 +101,15 @@ func (l authLimits) finish(a authAttempt, failed bool) []authBlock {
 	return nil
 }
 
-// release takes back an attempt that neither failed nor succeeded, such as
-// one the directory could not answer, keeping the account's earlier
-// failures.
-func (l authLimits) release(a authAttempt) {
-	if a.hasIP {
-		l.byIP.Refund(a.ip)
-	}
+// release settles an attempt that neither failed nor succeeded, such as
+// one the directory could not answer: it counts against the address, so
+// an outage can't be used to flood the directory, but leaves the account's
+// failures as they were. It returns the blocks it started.
+func (l authLimits) release(a authAttempt) []authBlock {
 	if a.hasAccount {
 		l.byAccount.Refund(a.account)
 	}
+	return l.finish(authAttempt{ip: a.ip, hasIP: a.hasIP, ipKey: a.ipKey}, true)
 }
 
 // limitBody caps request bodies on the unauthenticated sign-in endpoints;

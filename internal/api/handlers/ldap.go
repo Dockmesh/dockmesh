@@ -76,7 +76,9 @@ func (h *Handlers) LDAPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	case errors.Is(err, ldapauth.ErrProviderNotFound):
-		h.ldapLimits.release(att)
+		for _, b := range h.ldapLimits.release(att) {
+			h.auditBlock(r, b.kind, b.key, "ldap_login", auth.BlockRateLimit, b.until)
+		}
 		writeError(w, http.StatusNotFound, "provider not found")
 		return
 	// The password was right for the rest, so only its owner sees them.
@@ -94,7 +96,9 @@ func (h *Handlers) LDAPLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	// Directory errors name hosts and DNs; the caller is not signed in.
 	case err != nil:
-		h.ldapLimits.release(att)
+		for _, b := range h.ldapLimits.release(att) {
+			h.auditBlock(r, b.kind, b.key, "ldap_login", auth.BlockRateLimit, b.until)
+		}
 		slog.Warn("ldap: sign-in failed", "provider", slug, "err", err)
 		writeError(w, http.StatusBadGateway, "directory sign-in failed")
 		return
