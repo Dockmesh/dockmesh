@@ -270,7 +270,7 @@
     <h1>{m.audit_title()}</h1>
     <span class="dm-sub">
       {m.audit_entries_count({ count: entries.length, n: fmtNumber(entries.length) })} ·
-      {#if verifyResult === null}{m.audit_chain_checking()}{:else if broken}<span class="bad">{m.audit_chain_broken()}</span>{:else}{m.audit_chain_verified()}{/if}
+      {#if verifyResult === null}{m.audit_chain_checking()}{:else if broken}<span class="bad">{m.audit_chain_broken()}</span>{:else if verifyResult.warnings?.length}<button type="button" class="lnk" onclick={() => (verifyOpen = true)}>{m.audit_chain_verified_notes()}</button>{:else}{m.audit_chain_verified()}{/if}
     </span>
     <span class="dm-sp"></span>
     {#if canWrite}<button type="button" class="dm-btn dm-btn-ghost" onclick={() => (settingsOpen = true)}><Settings2 size={14} /> {m.audit_settings()}</button>{/if}
@@ -280,7 +280,7 @@
 
   {#if broken && verifyResult}
     <div class="fail" role="alert">
-      <b>{m.audit_broken_at({ id: verifyResult.first_break ?? '' })}</b>
+      <b>{verifyResult.first_break ? m.audit_broken_at({ id: verifyResult.first_break }) : m.audit_chain_broken()}</b>
       <span>{m.audit_broken_hint()} {verifyResult.break_reason ?? ''}</span>
     </div>
   {/if}
@@ -377,9 +377,9 @@
     <p>{m.audit_verify_checking()}</p>
   {:else if verifyResult && !broken}
     <p class="res"><StatusChip tone="ok" label={m.audit_intact()} /> {m.audit_verified_ok({ count: verifyResult.verified, n: fmtNumber(verifyResult.verified) })}</p>
-    {#if verifyResult.warnings?.length}<p class="dm-sub">{m.audit_skipped_old({ count: verifyResult.warnings.length })}</p>{/if}
+    {#each verifyResult.warnings ?? [] as warning (warning)}<p class="dm-sub">{warning}</p>{/each}
   {:else if verifyResult}
-    <p class="res"><StatusChip tone="bad" label={m.audit_broken()} /> {m.audit_first_break({ id: verifyResult.first_break ?? '', count: verifyResult.broken })}</p>
+    <p class="res"><StatusChip tone="bad" label={m.audit_broken()} /> {verifyResult.first_break ? m.audit_first_break({ id: verifyResult.first_break, count: verifyResult.broken }) : ''}</p>
     {#if verifyResult.break_reason}<p class="dm-sub">{verifyResult.break_reason}</p>{/if}
   {/if}
   {#snippet footer()}

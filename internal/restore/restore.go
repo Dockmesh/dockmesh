@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/config"
 	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
@@ -303,6 +304,10 @@ func Sanity(cfg *config.Config) (*SanityResult, error) {
 	checkFile("ca.key", filepath.Join(dataDir, "agents-ca.key"), "every agent will need to re-enroll")
 	if cfg.AuditGenesisPath != "" {
 		checkFile("audit.genesis", cfg.AuditGenesisPath, "chain-of-custody claim breaks across the restore boundary")
+	}
+	var signed bool
+	if err := database.QueryRow(`SELECT EXISTS(SELECT 1 FROM audit_log WHERE row_hash LIKE 'hmac:%')`).Scan(&signed); err == nil && signed {
+		checkFile("audit.key", filepath.Join(dataDir, audit.KeyFile), "the signatures of the audit log can't be checked")
 	}
 	if cfg.SecretsPath != "" {
 		checkFile("secrets.env", cfg.SecretsPath, "all existing sessions invalidated — users must log in again")

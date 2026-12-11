@@ -1,0 +1,469 @@
+package audit
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dockmesh/dockmesh/internal/db/dbtest"
+)
+
+type chainEnv struct {
+	t   *testing.T
+	dir string
+	db  *sql.DB
+	s   *Service
+}
+
+func newChainEnv(t *testing.T) *chainEnv {
+	t.Helper()
+	dir := t.TempDir()
+	database, err := dbtest.Open(filepath.Join(dir, "audit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	return &chainEnv{t: t, dir: dir, db: database}
+}
+
+// start is a server start: a new service on the same files.
+func (e *chainEnv) start() {
+	e.t.Helper()
+	e.s = NewService(e.db, filepath.Join(e.dir, "genesis"))
+	if err := e.s.EnsureGenesis(context.Background()); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *chainEnv) exec(q string, args ...any) {
+	e.t.Helper()
+	if _, err := e.db.Exec(q, args...); err != nil {
+		e.t.Fatalf("%s: %v", q, err)
+	}
+}
+
+func (e *chainEnv) count() int {
+	e.t.Helper()
+	var n int
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM audit_log`).Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
+func (e *chainEnv) write(n int) {
+	for i := range n {
+		e.s.Write(context.Background(), "u1", ActionStackDeploy, fmt.Sprintf("app%d", i), map[string]any{"note": "a|b"})
+	}
+}
+
+// loadV054 fills the log with entries the v0.5.4 code wrote.
+func (e *chainEnv) loadV054(name string) {
+	e.t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.exec(string(b))
+	genesis, err := os.ReadFile(filepath.Join("testdata", "v0.5.4-genesis.sha256"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, "genesis"), genesis, 0o400); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *chainEnv) verify() *VerifyReport {
+	e.t.Helper()
+	rep, err := e.s.Verify(context.Background())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return rep
+}
+
+func (e *chainEnv) wantIntact() {
+	e.t.Helper()
+	if rep := e.verify(); rep.Broken != 0 || len(rep.Warnings) != 0 || rep.Verified != e.count() {
+		e.t.Fatalf("report = %+v for %d entries", rep, e.count())
+	}
+}
+
+func (e *chainEnv) retention(days int) *RetentionResult {
+	e.t.Helper()
+	r := NewRetention(e.db, e.s, mapSettings{RetentionModeKey: "days", RetentionDaysKey: fmt.Sprint(days)}, nil, e.dir)
+	res, err := r.Run(context.Background())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return res
+}
+
+func TestUpgradeFromV054(t *testing.T) {
+	tests := []struct {
+		file string
+		rows int
+	}{
+		{"v0.5.4-forever.sql", 11},
+		{"v0.5.4-retention.sql", 43},
+	}
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			e := newChainEnv(t)
+			e.loadV054(tt.file)
+			e.start()
+			if got := e.count(); got != tt.rows+1 {
+				t.Fatalf("entries after the first start = %d, want %d and a seal", got, tt.rows)
+			}
+			e.wantIntact()
+
+			e.start()
+			if got := e.count(); got != tt.rows+1 {
+				t.Fatalf("second start changed the log: %d entries", got)
+			}
+			e.write(3)
+			e.wantIntact()
+
+			var unsigned int
+			if err := e.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE id > ? AND row_hash NOT LIKE 'hmac:%'`, e.s.lastID-4).Scan(&unsigned); err != nil || unsigned != 0 {
+				t.Fatalf("%d unsigned entries after the upgrade, %v", unsigned, err)
+			}
+
+			// The v0.5.4 entries are weeks old; everything up to them goes.
+			if res := e.retention(1); res.Pruned != tt.rows {
+				t.Fatalf("pruned %d entries, want %d", res.Pruned, tt.rows)
+			}
+			e.wantIntact()
+			e.start()
+			e.wantIntact()
+		})
+	}
+}
+
+// rehash recomputes the unsigned hashes of all entries from id on, like
+// someone with write access to the database but without the key.
+func (e *chainEnv) rehash(from int64) {
+	e.t.Helper()
+	rows, err := e.db.Query(`SELECT id, ts, COALESCE(user_id, ''), action, COALESCE(target, ''), COALESCE(details, ''), prev_hash, row_hash FROM audit_log ORDER BY id`)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	type change struct {
+		id        int64
+		prev, row string
+	}
+	var changes []change
+	prev := ""
+	for rows.Next() {
+		var r chainRow
+		var hash string
+		if err := rows.Scan(&r.id, &r.ts, &r.userID, &r.action, &r.target, &r.details, &r.prev, &hash); err != nil {
+			e.t.Fatal(err)
+		}
+		if r.id >= from {
+			if prev != "" {
+				r.prev = prev
+			}
+			hash = r.legacyHash()
+			changes = append(changes, change{r.id, r.prev, hash})
+		}
+		prev = hash
+	}
+	rows.Close()
+	for _, c := range changes {
+		e.exec(`UPDATE audit_log SET prev_hash = ?, row_hash = ? WHERE id = ?`, c.prev, c.row, c.id)
+	}
+}
+
+func TestVerifyFindsTampering(t *testing.T) {
+	signed := func(e *chainEnv) { e.start(); e.write(9) }
+	upgraded := func(e *chainEnv) { e.loadV054("v0.5.4-forever.sql"); e.start(); e.write(5) }
+	upgradedPruned := func(e *chainEnv) { e.loadV054("v0.5.4-retention.sql"); e.start(); e.write(5) }
+	pruned := func(e *chainEnv) {
+		e.loadV054("v0.5.4-forever.sql")
+		e.start()
+		e.write(5)
+		e.retention(1)
+		e.write(5)
+	}
+	tests := []struct {
+		name   string
+		setup  func(*chainEnv)
+		change func(*chainEnv)
+		at     int64
+		reason string
+	}{
+		{"entry without a hash", signed, func(e *chainEnv) { e.exec(`UPDATE audit_log SET prev_hash = NULL, row_hash = NULL WHERE id = 4`) }, 4, "no hash"},
+		{"entry without a hash added", signed, func(e *chainEnv) {
+			e.exec(`INSERT INTO audit_log (id, ts, action) VALUES (-1, ?, 'auth.login')`, time.Now().UTC())
+		}, -1, "no hash"},
+		{"entry changed", signed, func(e *chainEnv) { e.exec(`UPDATE audit_log SET target = 'x' WHERE id = 4`) }, 4, "row_hash mismatch"},
+		{"entry moved to another id", signed, func(e *chainEnv) { e.exec(`UPDATE audit_log SET id = 99 WHERE id = 10`) }, 99, "row_hash mismatch"},
+		{"entry removed", signed, func(e *chainEnv) { e.exec(`DELETE FROM audit_log WHERE id = 4`) }, 5, "prev_hash mismatch"},
+		{"first entries removed", signed, func(e *chainEnv) { e.exec(`DELETE FROM audit_log WHERE id <= 3`) }, 4, "genesis"},
+		{"newest entries removed", signed, func(e *chainEnv) { e.exec(`DELETE FROM audit_log WHERE id > 7`) }, 7, "missing"},
+		{"all entries removed", signed, func(e *chainEnv) { e.exec(`DELETE FROM audit_log`) }, 0, "missing"},
+		{"rewritten without the key", signed, func(e *chainEnv) {
+			e.exec(`UPDATE audit_log SET target = 'x' WHERE id = 4`)
+			e.rehash(4)
+		}, 4, "aren't signed"},
+		{"rewritten from the start without the key", signed, func(e *chainEnv) { e.rehash(1) }, 1, "aren't signed"},
+		{"forged bridge hides removed entries", signed, func(e *chainEnv) {
+			e.exec(`DELETE FROM audit_log WHERE id <= 5`)
+			e.exec(`INSERT INTO audit_log (id, ts, action, target, details, prev_hash, row_hash)
+				SELECT 11, ts, ?, 'audit_log', json_object('last_pruned_row_id', 5, 'last_pruned_row_hash', (SELECT prev_hash FROM audit_log WHERE id = 6)), row_hash, '' FROM audit_log WHERE id = 10`, ActionChainBridge)
+			e.rehash(11)
+		}, 11, "aren't signed"},
+		{"entry of v0.5.4 rewritten", upgraded, func(e *chainEnv) {
+			e.exec(`UPDATE audit_log SET target = 'x' WHERE id = 5`)
+			e.exec(`DELETE FROM audit_log WHERE id > 11`)
+			e.rehash(5)
+		}, 1, "aren't signed"},
+		{"entry of v0.5.4 rewritten below the seal", upgraded, func(e *chainEnv) {
+			var seal, rest [2]string
+			if err := e.db.QueryRow(`SELECT prev_hash, row_hash FROM audit_log WHERE id = 12`).Scan(&seal[0], &seal[1]); err != nil {
+				e.t.Fatal(err)
+			}
+			if err := e.db.QueryRow(`SELECT prev_hash, row_hash FROM audit_log WHERE id = 13`).Scan(&rest[0], &rest[1]); err != nil {
+				e.t.Fatal(err)
+			}
+			e.exec(`UPDATE audit_log SET target = 'x' WHERE id = 5`)
+			e.rehash(5)
+			e.exec(`UPDATE audit_log SET prev_hash = ?, row_hash = ? WHERE id = 12`, seal[0], seal[1])
+			e.exec(`UPDATE audit_log SET prev_hash = ?, row_hash = ? WHERE id = 13`, rest[0], rest[1])
+		}, 12, "prev_hash mismatch"},
+		{"entries after a v0.5.4 retention run removed", upgradedPruned, func(e *chainEnv) {
+			e.exec(`DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE action != ? ORDER BY id LIMIT 2)`, ActionChainBridge)
+		}, 0, "prev_hash mismatch"},
+		{"entries after a retention run removed", pruned, func(e *chainEnv) {
+			e.exec(`DELETE FROM audit_log WHERE id = (SELECT MIN(id) FROM audit_log)`)
+		}, 13, "retention removed"},
+		{"entry added below a retention run", pruned, func(e *chainEnv) {
+			r := chainRow{id: 3, ts: time.Now(), action: ActionLogin, prev: "x"}
+			e.exec(`INSERT INTO audit_log (id, ts, action, prev_hash, row_hash) VALUES (3, ?, ?, 'x', ?)`, r.ts.UTC(), r.action, r.legacyHash())
+		}, 12, "prev_hash mismatch"},
+		{"bridge changed", pruned, func(e *chainEnv) {
+			e.exec(`UPDATE audit_log SET details = json_set(details, '$.last_pruned_row_id', 13) WHERE action = ?`, ActionChainBridge)
+		}, 0, "retention removed up to #13"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newChainEnv(t)
+			tt.setup(e)
+			e.wantIntact()
+			tt.change(e)
+			rep := e.verify()
+			if rep.Broken == 0 || !strings.Contains(rep.BreakReason, tt.reason) || (tt.at != 0 && rep.FirstBreak != tt.at) {
+				t.Fatalf("report = %+v, want a break at #%d with %q", rep, tt.at, tt.reason)
+			}
+		})
+	}
+}
+
+// A restart seals a log that lost its signatures, but says so.
+func TestRestartAfterUnsignedEntries(t *testing.T) {
+	tests := []struct {
+		name    string
+		change  func(*chainEnv)
+		warning string
+	}{
+		{"replaced by unsigned entries", func(e *chainEnv) { e.rehash(4) }, "unsigned ones"},
+		{"downgraded and upgraded again", func(e *chainEnv) {
+			e.s.key = nil
+			e.write(2)
+		}, "unsigned ones"},
+		{"emptied", func(e *chainEnv) { e.exec(`DELETE FROM audit_log`) }, "log was empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newChainEnv(t)
+			e.start()
+			e.write(5)
+			tt.change(e)
+			for range 2 {
+				e.start()
+				if rep := e.verify(); rep.Broken != 0 || len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], tt.warning) {
+					t.Fatalf("report = %+v, want one warning with %q", rep, tt.warning)
+				}
+			}
+		})
+	}
+}
+
+func TestLostKey(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	e.write(2)
+	if err := os.Remove(filepath.Join(e.dir, KeyFile)); err != nil {
+		t.Fatal(err)
+	}
+	e.start()
+	e.write(2)
+	if rep := e.verify(); rep.Broken == 0 || !strings.Contains(rep.BreakReason, "key this server doesn't have") {
+		t.Fatalf("report = %+v", rep)
+	}
+}
+
+func TestDamagedKeyStopsTheStart(t *testing.T) {
+	e := newChainEnv(t)
+	if err := os.WriteFile(filepath.Join(e.dir, KeyFile), []byte("abc\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(e.db, filepath.Join(e.dir, "genesis"))
+	if err := s.EnsureGenesis(context.Background()); err == nil || !strings.Contains(err.Error(), "damaged") {
+		t.Fatalf("err = %v", err)
+	}
+	if n := e.count(); n != 0 {
+		t.Fatalf("%d entries written without a key", n)
+	}
+}
+
+func TestMissingGenesisFileIsAWarning(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	e.write(2)
+	if err := os.Remove(filepath.Join(e.dir, "genesis")); err != nil {
+		t.Fatal(err)
+	}
+	e.start()
+	if rep := e.verify(); rep.Broken != 0 || len(rep.Warnings) != 1 {
+		t.Fatalf("report = %+v", rep)
+	}
+}
+
+// insertAged stores entries with the given ages, as a clock that jumps
+// would leave them.
+func (e *chainEnv) insertAged(days ...int) {
+	e.t.Helper()
+	for _, d := range days {
+		r := chainRow{id: e.s.lastID + 1, ts: time.Now().UTC().AddDate(0, 0, -d), action: ActionLogin, prev: e.s.lastRowHash}
+		hash := e.s.key.sign(r)
+		e.exec(`INSERT INTO audit_log (id, ts, action, prev_hash, row_hash) VALUES (?, ?, ?, ?, ?)`, r.id, r.ts, r.action, r.prev, hash)
+		e.s.lastID, e.s.lastRowHash = r.id, hash
+	}
+}
+
+func TestRetentionKeepsTheChain(t *testing.T) {
+	tests := []struct {
+		name   string
+		ages   []int
+		pruned []int
+	}{
+		{"nothing old", []int{3, 2, 1}, []int{0, 0}},
+		{"two runs", []int{30, 29, 5, 2}, []int{2, 0}},
+		{"everything old", []int{30, 29, 28}, []int{3, 0}},
+		{"old timestamp between new ones", []int{30, 1, 20000, 1}, []int{1, 0}},
+		{"new timestamp between old ones", []int{30, 1, 29, 28}, []int{1, 0}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newChainEnv(t)
+			e.start()
+			// The genesis entry is from today and would hold everything back.
+			e.exec(`DELETE FROM audit_log`)
+			e.s.lastID, e.s.lastRowHash = 0, e.genesis()
+			e.insertAged(tt.ages...)
+			e.wantIntact()
+			for _, want := range tt.pruned {
+				if res := e.retention(7); res.Pruned != want {
+					t.Fatalf("pruned %d, want %d", res.Pruned, want)
+				}
+				e.wantIntact()
+				e.start()
+				e.write(1)
+				e.wantIntact()
+			}
+		})
+	}
+}
+
+func TestShorterRetentionKeepsTheChain(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	e.exec(`DELETE FROM audit_log`)
+	e.s.lastID, e.s.lastRowHash = 0, e.genesis()
+	e.insertAged(30, 29, 20, 19, 10, 9, 2)
+	for _, days := range []int{25, 15, 5} {
+		if res := e.retention(days); res.Pruned != 2 {
+			t.Fatalf("%d days: pruned %d, want 2", days, res.Pruned)
+		}
+		e.wantIntact()
+	}
+}
+
+func (e *chainEnv) genesis() string {
+	e.t.Helper()
+	b, err := os.ReadFile(filepath.Join(e.dir, "genesis"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return string(b[:64])
+}
+
+// A run that stopped between writing the bridge and removing the last
+// entry leaves a log that still verifies.
+func TestInterruptedRetention(t *testing.T) {
+	for left := range 11 {
+		t.Run(fmt.Sprintf("%d of 11 removed", left), func(t *testing.T) {
+			e := newChainEnv(t)
+			e.loadV054("v0.5.4-forever.sql")
+			e.start()
+			e.s.Write(context.Background(), "", ActionChainBridge, "audit_log", map[string]any{
+				"last_pruned_row_id": 11, "last_pruned_row_hash": e.hash(11)})
+			e.exec(`DELETE FROM audit_log WHERE id <= ?`, left)
+			e.wantIntact()
+		})
+	}
+}
+
+func (e *chainEnv) hash(id int) string {
+	e.t.Helper()
+	var h string
+	if err := e.db.QueryRow(`SELECT row_hash FROM audit_log WHERE id = ?`, id).Scan(&h); err != nil {
+		e.t.Fatal(err)
+	}
+	return h
+}
+
+// Verify reads a log that is written and pruned at the same time.
+func TestVerifyDuringWrites(t *testing.T) {
+	e := newChainEnv(t)
+	e.loadV054("v0.5.4-forever.sql")
+	e.start()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 10 {
+			e.write(5)
+			_, _ = NewRetention(e.db, e.s, mapSettings{RetentionModeKey: "days", RetentionDaysKey: "1"}, nil, e.dir).Run(context.Background())
+		}
+	}()
+	for {
+		if rep := e.verify(); rep.Broken != 0 {
+			t.Errorf("report = %+v", rep)
+		}
+		select {
+		case <-done:
+			return
+		default:
+		}
+	}
+}
+
+// A cancelled request doesn't keep its entry out of the log.
+func TestWriteOutlivesCancelledRequest(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := e.s.WriteErr(ctx, "u1", ActionLogin, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	e.wantIntact()
+}

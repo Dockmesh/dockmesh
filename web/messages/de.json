@@ -774,6 +774,7 @@
   "audit_act_assignment_add": "Zugriff gewährt",
   "audit_act_assignment_remove": "Zugriff entzogen",
   "audit_act_audit_chain_bridge": "Alte Audit-Einträge entfernt",
+  "audit_act_audit_chain_seal": "Signierung des Audit-Logs begonnen",
   "audit_act_audit_genesis": "Audit-Log begonnen",
   "audit_act_audit_retention_configure": "Audit-Aufbewahrung festgelegt",
   "audit_act_audit_retention_run": "Audit-Aufbewahrung ausgeführt",
@@ -936,6 +937,7 @@
   "audit_chain_broken": "Hash-Kette unterbrochen",
   "audit_chain_checking": "Hash-Kette wird geprüft…",
   "audit_chain_verified": "Hash-Kette geprüft",
+  "audit_chain_verified_notes": "Hash-Kette geprüft, mit Hinweisen",
   "audit_choose_target": "Ziel wählen",
   "audit_clear_filters": "Filter zurücksetzen",
   "audit_col_action": "Aktion",
@@ -1095,6 +1097,7 @@
   "audit_sen_assignment_add": "{actor} hat {target} Zugriff gewährt",
   "audit_sen_assignment_remove": "{actor} hat {target} den Zugriff entzogen",
   "audit_sen_audit_chain_bridge": "{actor} hat alte Audit-Einträge entfernt",
+  "audit_sen_audit_chain_seal": "{actor} hat die Signierung des Audit-Logs begonnen",
   "audit_sen_audit_genesis": "{actor} hat das Audit-Log begonnen",
   "audit_sen_audit_retention_configure": "{actor} hat die Audit-Aufbewahrung auf {target} festgelegt",
   "audit_sen_audit_retention_run": "{actor} hat die Audit-Aufbewahrung ({target}) ausgeführt",
@@ -1250,21 +1253,6 @@
   "audit_settings": "Audit-Einstellungen",
   "audit_show_only": "Nur {name} anzeigen",
   "audit_showing_latest": "Die neuesten {limit} Einträge werden angezeigt. Mehr über die Auswahl oben laden.",
-  "audit_skipped_old": [
-    {
-      "declarations": [
-        "input count",
-        "local countPlural = count: plural"
-      ],
-      "selectors": [
-        "countPlural"
-      ],
-      "match": {
-        "countPlural=one": "1 Eintrag aus älteren Versionen hat keinen Hash und wurde übersprungen.",
-        "countPlural=*": "{count} Einträge aus älteren Versionen haben keinen Hash und wurden übersprungen."
-      }
-    }
-  ],
   "audit_tab_forwarding": "Weiterleitung",
   "audit_tab_retention": "Aufbewahrung",
   "audit_table_label": "Audit-Einträge",

@@ -198,16 +198,39 @@ func (r *Retention) Preview(ctx context.Context) (*RetentionPreview, error) {
 	if cfg.Mode == "forever" || cfg.Days <= 0 {
 		return out, nil
 	}
-	cutoff := time.Now().AddDate(0, 0, -cfg.Days)
-	out.CutoffAt = cutoff
-	var affected int
-	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM audit_log WHERE ts < ? AND action != ?`,
-		cutoff, ActionChainBridge).Scan(&affected); err != nil {
+	out.CutoffAt = time.Now().AddDate(0, 0, -cfg.Days)
+	p, err := r.prunable(ctx, out.CutoffAt)
+	if err != nil {
 		return nil, err
 	}
-	out.WouldPrune = affected
+	out.WouldPrune = p.count
 	return out, nil
+}
+
+// prunable is the run of entries a retention run removes: all from the
+// start of the log up to the last one before the first that must stay.
+// Removing only such a run leaves no gap in the chain, also when the clock
+// jumped and an old timestamp is followed by newer ones and vice versa.
+type prunable struct {
+	count    int
+	lastID   int64
+	lastHash string
+}
+
+func (r *Retention) prunable(ctx context.Context, cutoff time.Time) (prunable, error) {
+	var p prunable
+	var id sql.NullInt64
+	var hash sql.NullString
+	err := r.db.QueryRowContext(ctx, `
+		WITH old AS (
+			SELECT id, row_hash FROM audit_log
+			 WHERE id < COALESCE((SELECT MIN(id) FROM audit_log WHERE ts >= ?), 9223372036854775807))
+		SELECT (SELECT COUNT(*) FROM old), MAX(id), row_hash FROM old`, cutoff.UTC()).Scan(&p.count, &id, &hash)
+	if err != nil {
+		return p, err
+	}
+	p.lastID, p.lastHash = id.Int64, hash.String
+	return p, nil
 }
 
 // Run executes the retention policy once. Safe to call manually (via
@@ -232,27 +255,19 @@ func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
 	cutoff := time.Now().AddDate(0, 0, -cfg.Days)
 	res.CutoffAt = cutoff
 
-	// Snapshot the last-pruned row hash BEFORE the prune so the
-	// bridge row can reference it.
-	var lastPrunedHash sql.NullString
-	var lastPrunedID int64
-	err := r.db.QueryRowContext(ctx, `
-		SELECT id, row_hash FROM audit_log
-		 WHERE ts < ? AND action != ?
-		 ORDER BY id DESC LIMIT 1`,
-		cutoff, ActionChainBridge).Scan(&lastPrunedID, &lastPrunedHash)
-	if errors.Is(err, sql.ErrNoRows) {
-		res.DurationMS = time.Since(start).Milliseconds()
-		return res, nil
-	}
+	old, err := r.prunable(ctx, cutoff)
 	if err != nil {
 		return nil, err
+	}
+	if old.count == 0 {
+		res.DurationMS = time.Since(start).Milliseconds()
+		return res, nil
 	}
 
 	// Archive first (if configured). We don't prune if archive fails —
 	// the operator sees the error and can fix credentials / disk space.
 	if cfg.Mode == "archive_local" || cfg.Mode == "archive_target" {
-		path, err := r.archive(ctx, cfg, cutoff)
+		path, err := r.archive(ctx, cfg, old.lastID)
 		if err != nil {
 			return nil, fmt.Errorf("archive: %w", err)
 		}
@@ -260,52 +275,47 @@ func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
 		res.Archived = true
 	}
 
-	// Count before the delete for the bridge payload.
-	var pruneCount int
-	_ = r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM audit_log WHERE ts < ? AND action != ?`,
-		cutoff, ActionChainBridge).Scan(&pruneCount)
-
 	// Insert the bridge row using the normal Write path so the hash
 	// chain stays continuous. The bridge's prev_hash chains into the
 	// CURRENT newest row (not the last-pruned row) — that's correct:
 	// the chain is about "what the server has committed", not about
 	// what's on disk after pruning.
 	details := map[string]any{
-		"pruned_count":         pruneCount,
-		"last_pruned_row_id":   lastPrunedID,
-		"last_pruned_row_hash": nullStr(lastPrunedHash),
+		"pruned_count":         old.count,
+		"last_pruned_row_id":   old.lastID,
+		"last_pruned_row_hash": old.lastHash,
 		"cutoff_at":            cutoff.UTC().Format(time.RFC3339),
 		"mode":                 cfg.Mode,
 	}
 	if res.Archived {
 		details["archive_path"] = res.ArchivePath
 	}
-	r.audit.Write(ctx, "", ActionChainBridge, "audit_log", details)
+	// Without the bridge the removed entries would look like tampering.
+	if err := r.audit.WriteErr(ctx, "", ActionChainBridge, "audit_log", details); err != nil {
+		return nil, fmt.Errorf("chain bridge: %w", err)
+	}
 
 	// Capture the bridge row id for the response.
 	_ = r.db.QueryRowContext(ctx,
 		`SELECT id FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1`,
 		ActionChainBridge).Scan(&res.BridgeRowID)
 
-	// The bridge row already counts these rows as pruned.
-	if err := db.DeleteBatched(context.WithoutCancel(ctx), r.db, "audit_log", "ts < ? AND action != ? ORDER BY id",
-		cutoff, ActionChainBridge); err != nil {
+	if err := db.DeleteBatched(context.WithoutCancel(ctx), r.db, "audit_log", "id <= ? ORDER BY id", old.lastID); err != nil {
 		return nil, fmt.Errorf("prune: %w", err)
 	}
-	res.Pruned = pruneCount
+	res.Pruned = old.count
 	res.DurationMS = time.Since(start).Milliseconds()
 	return res, nil
 }
 
-// archive streams rows older than cutoff as NDJSON to the configured
+// archive streams the rows up to lastID as NDJSON to the configured
 // destination. Returns the written path (local) or remote object key.
-func (r *Retention) archive(ctx context.Context, cfg RetentionConfig, cutoff time.Time) (string, error) {
+func (r *Retention) archive(ctx context.Context, cfg RetentionConfig, lastID int64) (string, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, ts, user_id, action, target, details, prev_hash, row_hash
 		  FROM audit_log
-		 WHERE ts < ? AND action != ?
-		 ORDER BY id ASC`, cutoff, ActionChainBridge)
+		 WHERE id <= ?
+		 ORDER BY id ASC`, lastID)
 	if err != nil {
 		return "", err
 	}

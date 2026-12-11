@@ -177,6 +177,7 @@ var categories = map[string]string{
 
 	ActionGenesis:                      CategorySystem,
 	ActionChainBridge:                  CategorySystem,
+	ActionChainSeal:                    CategorySystem,
 	ActionBackupJobRepaired:            CategorySystem,
 	"audit.retention_configure":        CategorySystem,
 	"audit.retention_run":              CategorySystem,
