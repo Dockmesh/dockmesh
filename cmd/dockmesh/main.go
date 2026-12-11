@@ -484,7 +484,7 @@ func main() {
 	if err := db.Migrate(database); err != nil {
 		var newer *db.NewerSchemaError
 		if errors.As(err, &newer) {
-			slog.Error("refusing to start: "+err.Error(), "version", version.Version, "db", cfg.DBPath)
+			slog.Error("refusing to start", "err", err, "version", version.Version, "db", cfg.DBPath)
 			os.Exit(exitNewerSchema)
 		}
 		slog.Error("db migrate failed", "err", err)
