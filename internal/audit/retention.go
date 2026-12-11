@@ -227,9 +227,9 @@ func (r *Retention) prunable(ctx context.Context, snap logSnapshot, cutoff time.
 	// An entry dated in the future doesn't hold back the older ones after it.
 	err := snap.QueryRowContext(ctx, `
 		WITH last AS (
-			SELECT MAX(id) AS id FROM audit_log
-			 WHERE ts < ? AND id < COALESCE((SELECT MIN(id) FROM audit_log WHERE ts >= ? AND ts <= ?), 9223372036854775807))
-		SELECT (SELECT COUNT(*) FROM audit_log WHERE id <= last.id), last.id, (SELECT row_hash FROM audit_log WHERE id = last.id) FROM last`,
+			SELECT MAX(id) AS id FROM audit_log NOT INDEXED
+			 WHERE ts < ? AND id < COALESCE((SELECT MIN(id) FROM audit_log NOT INDEXED WHERE ts >= ? AND ts <= ?), 9223372036854775807))
+		SELECT (SELECT COUNT(*) FROM audit_log NOT INDEXED WHERE id <= last.id), last.id, (SELECT row_hash FROM audit_log NOT INDEXED WHERE id = last.id) FROM last`,
 		cutoff.UTC(), cutoff.UTC(), time.Now().UTC()).Scan(&p.count, &id, &rowHash)
 	if err != nil {
 		return p, err
@@ -242,7 +242,7 @@ func (r *Retention) prunable(ctx context.Context, snap logSnapshot, cutoff time.
 	// Versions up to 0.5 left gaps below their last bridge. They stay covered
 	// by it until a run removes everything up to there.
 	if p.count > 0 && b != nil && !b.signed && p.lastID < b.lastID {
-		slog.Info("audit retention waits until it can remove everything below the last bridge of an earlier version", "up_to", b.lastID)
+		slog.Info("audit retention waits until it can remove everything below the last unsigned bridge", "up_to", b.lastID)
 		return prunable{}, nil
 	}
 	return p, nil
@@ -410,7 +410,7 @@ func (r *Retention) Run(ctx context.Context) (*RetentionResult, error) {
 func readArchive(ctx context.Context, snap logSnapshot, old prunable) ([]byte, error) {
 	rows, err := snap.QueryContext(ctx, `
 		SELECT id, ts, user_id, action, target, details, prev_hash, row_hash
-		  FROM audit_log
+		  FROM audit_log NOT INDEXED
 		 WHERE id <= ?
 		 ORDER BY id ASC`, old.lastID)
 	if err != nil {

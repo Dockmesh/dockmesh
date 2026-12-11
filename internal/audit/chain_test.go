@@ -624,7 +624,7 @@ func TestLostWritesAreReported(t *testing.T) {
 	e.exec(`CREATE TRIGGER hide BEFORE INSERT ON audit_log WHEN NEW.action = 'user.delete' BEGIN SELECT RAISE(ABORT, 'no'); END`)
 	e.s.Write(context.Background(), "u1", ActionUserDelete, "x", nil)
 	e.write(1)
-	if rep := e.verify(); rep.Broken != 0 || len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "could not be written") {
+	if rep := e.verify(); rep.Broken != 0 || len(rep.Warnings) != 2 || !strings.Contains(rep.Warnings[0], "trigger hide") || !strings.Contains(rep.Warnings[1], "could not be written") {
 		t.Fatalf("report = %+v", rep)
 	}
 }
@@ -735,5 +735,51 @@ func TestAddNote(t *testing.T) {
 	want := []string{day("2026-01-01", "row 9: x."), "seal", day("2026-01-03", "row 1: y.")}
 	if !slices.Equal(notes, want) {
 		t.Fatalf("notes = %q, want %q", notes, want)
+	}
+}
+
+// An index can hold other values than the table, and SQLite may answer a
+// query from it.
+func TestVerifyReadsTheTable(t *testing.T) {
+	e := newChainEnv(t)
+	e.start()
+	e.write(300)
+	const columns = "id, ts, user_id, action, target, details, prev_hash, row_hash"
+	var target string
+	if err := e.db.QueryRow(`SELECT target FROM audit_log WHERE id = 200`).Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`UPDATE audit_log SET target = 'TAMPERED' WHERE id = 200`)
+	e.exec(`CREATE INDEX forged ON audit_log(id, ts, user_id, action, CASE WHEN id = 200 THEN '` + target + `' ELSE target END, details, prev_hash, row_hash)`)
+
+	// The schema change has to happen on one connection; a new pool reads it.
+	conn, err := e.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`PRAGMA writable_schema = ON`,
+		`UPDATE sqlite_schema SET sql = 'CREATE INDEX forged ON audit_log(` + columns + `)' WHERE name = 'forged'`,
+		`PRAGMA writable_schema = RESET`,
+	} {
+		if _, err := conn.ExecContext(context.Background(), q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	conn.Close()
+	e.db.Close()
+	if e.db, err = dbtest.Open(filepath.Join(e.dir, "audit.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.db.Close() })
+	var fromIndex string
+	if err := e.db.QueryRow(`SELECT target FROM audit_log INDEXED BY forged WHERE id = 200`).Scan(&fromIndex); err != nil || fromIndex != target {
+		t.Fatalf("the index isn't forged: %q, %v", fromIndex, err)
+	}
+
+	e.start()
+	rep := e.verify()
+	if rep.FirstBreak != 200 || len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "index forged") {
+		t.Fatalf("report = %+v", rep)
 	}
 }

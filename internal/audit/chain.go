@@ -263,6 +263,9 @@ func (d *keptDigest) entries(bridgeID int64) keptEntries {
 	return keptEntries{BridgeID: bridgeID, Count: d.count, Digest: hex.EncodeToString(d.hash.Sum(nil))}
 }
 
+// queryer reads the log. Queries that check it or decide from it say NOT
+// INDEXED: whoever can write to the database can fill an index with other
+// values than the table has.
 type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
@@ -310,7 +313,7 @@ func (s *Service) withSnapshot(ctx context.Context, fn func(snap logSnapshot) er
 // Verify reports.
 func (s *Service) newestBridge(ctx context.Context, q queryer) (*bridge, error) {
 	r, rowHash, err := scanChainRow(q.QueryRowContext(ctx,
-		`SELECT id, ts, user_id, action, target, details, prev_hash, row_hash FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1`,
+		`SELECT id, ts, user_id, action, target, details, prev_hash, row_hash FROM audit_log NOT INDEXED WHERE action = ? ORDER BY id DESC LIMIT 1`,
 		ActionChainBridge))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -334,7 +337,7 @@ func (s *Service) keptEntries(ctx context.Context) (*keptEntries, error) {
 	if err != nil || b == nil || b.signed {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, COALESCE(row_hash, '') FROM audit_log WHERE id <= ? ORDER BY id`, b.lastID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, COALESCE(row_hash, '') FROM audit_log NOT INDEXED WHERE id <= ? ORDER BY id`, b.lastID)
 	if err != nil {
 		return nil, err
 	}
@@ -504,7 +507,7 @@ func addNote(notes []string, text string) []string {
 // by their signatures, not by the chain, so a break doesn't hide any.
 func (s *Service) notesUpTo(ctx context.Context, q queryer, lastID int64) ([]string, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT id, ts, user_id, action, target, details, prev_hash, row_hash FROM audit_log
+		`SELECT id, ts, user_id, action, target, details, prev_hash, row_hash FROM audit_log NOT INDEXED
 		  WHERE id <= ? AND action IN (?, ?, ?) ORDER BY id`, lastID, ActionGenesis, ActionChainSeal, ActionChainBridge)
 	if err != nil {
 		return nil, err
@@ -670,23 +673,52 @@ func (s *Service) Verify(ctx context.Context) (*VerifyReport, error) {
 	return rep, err
 }
 
+// foreignObjects names indexes and triggers on the log's table that the
+// migrations don't create.
+func foreignObjects(ctx context.Context, snap logSnapshot) ([]string, error) {
+	rows, err := snap.QueryContext(ctx,
+		`SELECT type || ' ' || name FROM sqlite_schema
+		  WHERE tbl_name = 'audit_log' AND type <> 'table' AND NOT (name = 'idx_audit_ts' AND sql = 'CREATE INDEX idx_audit_ts ON audit_log(ts)')
+		  ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
 func (s *Service) verify(ctx context.Context, snap logSnapshot) (*VerifyReport, error) {
 	report := &VerifyReport{}
 	if b, err := os.ReadFile(s.genesisPath); err == nil && len(b) >= 64 {
 		report.Genesis = string(b[:64])
 	}
 	rows, err := snap.QueryContext(ctx,
-		`WITH b AS (SELECT id, details, row_hash FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1)
+		`WITH b AS (SELECT id, details, row_hash FROM audit_log NOT INDEXED WHERE action = ? ORDER BY id DESC LIMIT 1)
 		 SELECT a.id, a.ts, CAST(a.ts AS TEXT), a.user_id, a.action, a.target, a.details, a.prev_hash, a.row_hash, b.id, b.details, b.row_hash,
 		        typeof(a.ts) = 'text' AND typeof(a.action) = 'text' AND typeof(a.user_id) IN ('text', 'null') AND typeof(a.target) IN ('text', 'null')
 		        AND typeof(a.details) IN ('text', 'null') AND typeof(a.prev_hash) IN ('text', 'null') AND typeof(a.row_hash) IN ('text', 'null')
-		   FROM audit_log a LEFT JOIN b ON TRUE
+		   FROM audit_log a NOT INDEXED LEFT JOIN b ON TRUE
 		  ORDER BY a.id ASC`, ActionChainBridge)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
+	foreign, err := foreignObjects(ctx, snap)
+	if err != nil {
+		return nil, err
+	}
+	if len(foreign) > 0 {
+		report.Warnings = append(report.Warnings, "The log's table has parts Dockmesh didn't create, which can hide or change entries: "+strings.Join(foreign, ", ")+".")
+	}
 	if snap.failedWrites > 0 {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("%d entries could not be written since the server started; see the server log.", snap.failedWrites))
 	}
