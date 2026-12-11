@@ -90,19 +90,19 @@ func TestAdoptStackData(t *testing.T) {
 	if err := os.Symlink("db/file", filepath.Join(stacksDir, "web", "data", "link")); err != nil {
 		t.Fatal(err)
 	}
+	agentData := t.TempDir()
+	writeAgentCert(t, agentData, "agent-1")
+	current := filepath.Join(agentData, "stacks")
 	binds := func(_ context.Context, name string) ([]string, error) {
 		d := filepath.Join(stacksDir, name)
 		return map[string][]string{
 			"web":       {filepath.Join(d, "data"), filepath.Join(d, "cache", "sub"), filepath.Join(d, "nginx.conf"), "/var/run/docker.sock"},
 			"kept":      {filepath.Join(d, "data")},
-			"rc":        {filepath.Join(d, "data")},
+			"rc":        {filepath.Join(current, "rc", "data")},
 			"local-app": {filepath.Join(d, "data")},
 		}[name], nil
 	}
 
-	agentData := t.TempDir()
-	writeAgentCert(t, agentData, "agent-1")
-	current := filepath.Join(agentData, "stacks")
 	writeFiles(t, current, map[string]string{"web/compose.yaml": "services: {app: {image: nginx}}\n", "kept/data/new": "new"})
 	if err := os.MkdirAll(filepath.Join(current, "rc", "data"), 0o750); err != nil {
 		t.Fatal(err)
@@ -114,14 +114,16 @@ func TestAdoptStackData(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(res.adopted)
-	if !slices.Equal(res.adopted, []string{"rc", "web"}) || !slices.Equal(res.kept, []string{"kept"}) || len(res.failed) != 0 {
+	slices.Sort(res.kept)
+	if !slices.Equal(res.adopted, []string{"web"}) || !slices.Equal(res.kept, []string{"kept", "rc"}) || len(res.failed) != 0 {
 		t.Fatalf("first run: %+v", res)
 	}
 	res, err = adoptStackData(ctx, server, agentData, current, os.Getuid(), os.Getgid(), binds)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.adopted) != 0 || !slices.Equal(res.kept, []string{"kept"}) || len(res.failed) != 0 {
+	slices.Sort(res.kept)
+	if len(res.adopted) != 0 || !slices.Equal(res.kept, []string{"kept", "rc"}) || len(res.failed) != 0 {
 		t.Fatalf("second run: %+v", res)
 	}
 
@@ -134,7 +136,9 @@ func TestAdoptStackData(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(current, "web", "data", "link")); err != nil || target != "db/file" {
 		t.Errorf("link inside the data: %q %v", target, err)
 	}
-	if got := readFile(t, filepath.Join(current, "rc", "data", "old")); got != "old" {
+	// A stack redeployed after an earlier move uses the new place; its old
+	// data is reported and stays.
+	if got := readFile(t, filepath.Join(stacksDir, "rc", "data", "old")); got != "old" {
 		t.Errorf("rc data %q", got)
 	}
 	// The old place leads to the new one, for containers restarted before

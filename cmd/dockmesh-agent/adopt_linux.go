@@ -116,7 +116,8 @@ func dockerBindSources(ctx context.Context, name string) ([]string, error) {
 // the server's host kept its stack copies in from/stacks, which is also the
 // server's own stacks dir. Moved are, for the stacks the server deployed to
 // this agent, the directories in the stack dir that the stack's containers
-// bind-mount, and only when the agent's stack dir has none of them yet.
+// bind-mount, at the old or the new place, and only when the agent's stack
+// dir has none of them yet.
 // Files next to compose.yaml stay: the server sends them to the agent.
 //
 // Containers can change that data while this runs, so it is never opened
@@ -160,7 +161,14 @@ func adoptStackData(ctx context.Context, from, dataDir, stacksDir string, uid, g
 			res.failed = append(res.failed, fmt.Sprintf("%s: list its containers: %v", name, err))
 			continue
 		}
+		// Containers a deploy after an earlier move created use the new
+		// place; their old data is found the same way and reported.
 		dirs := bindDirs(filepath.Join(srcStacks, name), sources)
+		for _, d := range bindDirs(filepath.Join(stacksDir, name), sources) {
+			if !slices.Contains(dirs, d) {
+				dirs = append(dirs, d)
+			}
+		}
 		if len(dirs) == 0 {
 			continue
 		}
@@ -235,14 +243,10 @@ func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string,
 		return nil, err
 	}
 	defer unix.Close(dst)
-	// An empty directory, as a deploy after the move created it, holds
-	// nothing to keep; anything else in the agent's stack dir stays.
+	// Even an empty directory there may be bind-mounted by a container
+	// already; replacing it would hide what the container writes next.
 	for _, d := range move {
-		var st unix.Stat_t
-		if err := unix.Fstatat(dst, d, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			continue
-		}
-		if st.Mode&unix.S_IFMT != unix.S_IFDIR || unix.Unlinkat(dst, d, unix.AT_REMOVEDIR) != nil {
+		if err := unix.Fstatat(dst, d, new(unix.Stat_t), unix.AT_SYMLINK_NOFOLLOW); err == nil {
 			res.kept = append(res.kept, name)
 			return nil, nil
 		}
