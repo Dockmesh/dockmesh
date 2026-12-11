@@ -58,8 +58,8 @@ func readFile(t *testing.T, p string) string {
 	return string(b)
 }
 
-// Only the directories that the containers of a stack deployed to this
-// agent bind-mount are moved, never next to the agent's own data, and the
+// Only the directories directly in the stack dir that the containers of a
+// stack deployed to this agent bind-mount are moved, never next to the agent's own data, and the
 // old place points at the new one.
 func TestAdoptStackData(t *testing.T) {
 	server := t.TempDir()
@@ -130,9 +130,6 @@ func TestAdoptStackData(t *testing.T) {
 	if got := readFile(t, filepath.Join(current, "web", "data", "db", "file")); got != "old data" {
 		t.Errorf("web data %q", got)
 	}
-	if got := readFile(t, filepath.Join(current, "web", "cache", "c")); got != "cache" {
-		t.Errorf("web cache %q", got)
-	}
 	if target, err := os.Readlink(filepath.Join(current, "web", "data", "link")); err != nil || target != "db/file" {
 		t.Errorf("link inside the data: %q %v", target, err)
 	}
@@ -149,12 +146,12 @@ func TestAdoptStackData(t *testing.T) {
 	if got := readFile(t, filepath.Join(stacksDir, "web", "data", "db", "file")); got != "old data" {
 		t.Errorf("through the old place: %q", got)
 	}
-	for _, p := range []string{"web/nginx.conf", "web/conf/site.conf", "web/compose.yaml", "kept/data/old", "local-app/data/private"} {
+	for _, p := range []string{"web/nginx.conf", "web/conf/site.conf", "web/cache/c", "web/compose.yaml", "kept/data/old", "local-app/data/private"} {
 		if fi, err := os.Lstat(filepath.Join(stacksDir, p)); err != nil || !fi.Mode().IsRegular() {
 			t.Errorf("%s left the server's stacks dir: %v", p, err)
 		}
 	}
-	for _, p := range []string{"kept/data/old", "local-app", "web/nginx.conf", "web/conf"} {
+	for _, p := range []string{"kept/data/old", "local-app", "web/nginx.conf", "web/conf", "web/cache"} {
 		if _, err := os.Lstat(filepath.Join(current, p)); err == nil {
 			t.Errorf("%s moved to the agent", p)
 		}

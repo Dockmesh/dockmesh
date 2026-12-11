@@ -115,9 +115,9 @@ func dockerBindSources(ctx context.Context, name string) ([]string, error) {
 // in the server's data dir from into stacksDir: up to 0.5.x an agent on
 // the server's host kept its stack copies in from/stacks, which is also the
 // server's own stacks dir. Moved are, for the stacks the server deployed to
-// this agent, the directories in the stack dir that the stack's containers
-// bind-mount, at the old or the new place, and only when the agent's stack
-// dir has none of them yet.
+// this agent, the directories directly in the stack dir that the stack's
+// containers bind-mount, at the old or the new place, and only when the
+// agent's stack dir has none of them yet.
 // Files next to compose.yaml stay: the server sends them to the agent.
 //
 // Containers can change that data while this runs, so it is never opened
@@ -184,17 +184,18 @@ func adoptStackData(ctx context.Context, from, dataDir, stacksDir string, uid, g
 	return res, nil
 }
 
-// bindDirs are the top-level entries of stackDir that sources lie in.
+// bindDirs are the entries directly in stackDir that are bind sources
+// themselves. A source deeper down is not counted: its top-level parent
+// may hold files the server sends to the agent.
 func bindDirs(stackDir string, sources []string) []string {
 	var out []string
 	for _, src := range sources {
 		rel, err := filepath.Rel(stackDir, filepath.Clean(src))
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		if err != nil || rel == "." || rel == ".." || strings.Contains(rel, "/") {
 			continue
 		}
-		top, _, _ := strings.Cut(rel, "/")
-		if !slices.Contains(out, top) {
-			out = append(out, top)
+		if !slices.Contains(out, rel) {
+			out = append(out, rel)
 		}
 	}
 	slices.Sort(out)
