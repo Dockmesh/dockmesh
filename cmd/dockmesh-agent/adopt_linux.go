@@ -317,7 +317,7 @@ func deployedToAgent(serverDir, id string) ([]string, error) {
 	defer os.RemoveAll(tmp)
 	for _, suffix := range []string{"", "-wal"} {
 		err := copyRegular(path+suffix, filepath.Join(tmp, "dockmesh.db"+suffix))
-		if err != nil && !(suffix != "" && errors.Is(err, fs.ErrNotExist)) {
+		if err != nil && (suffix == "" || !errors.Is(err, fs.ErrNotExist)) {
 			return nil, err
 		}
 	}

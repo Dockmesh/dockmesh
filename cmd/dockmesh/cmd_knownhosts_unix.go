@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -79,6 +80,9 @@ func systemCarryKnownHosts() error {
 	_, gid, err := serviceAccount()
 	if err != nil {
 		return err
+	}
+	if gid > math.MaxInt32 {
+		return fmt.Errorf("the dockmesh group id %d is out of range", gid)
 	}
 	data := existing
 	if len(data) > 0 && data[len(data)-1] != '\n' {
