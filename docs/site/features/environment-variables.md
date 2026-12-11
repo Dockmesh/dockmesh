@@ -86,7 +86,7 @@ The values exist in plaintext in these places as well:
 
 Deploy history of a deploy with an environment override keeps the base `compose.yaml` and the name of the override, not the merged file, so `.env` values don't end up in history. A rollback to such an entry applies the override again. History entries of override deploys made before v0.5.0 lost their compose snapshot during the upgrade, because it held `.env` values, and can no longer be rolled back to.
 
-Back up `secrets.age-key`. Without it, every `.env.age` and every secret global variable is unreadable; see [Backups](../operations/backups.md). `dockmesh secrets rotate` and **Rotate key…** under **Settings → Encryption key** re-encrypt both with a new key.
+Back up `secrets.age-key`. Without it, every `.env.age` and every secret global variable is unreadable; see [Backups](../operations/backups.md). `dockmesh secrets rotate` and **Rotate key…** under **Settings → Encryption key** re-encrypt both, and every other stored secret, with a new key.
 
 ## API
 

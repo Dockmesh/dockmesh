@@ -594,25 +594,22 @@ func (m *Manager) update(name, compose string, env *string) (*Detail, error) {
 	return d, nil
 }
 
-// ReencryptAll re-encrypts every `.env.age` file under the manager root
-// using the current secrets service key. Used by `dockmesh secrets rotate`
-// after the key has been swapped out. The old plaintext is held only in
-// memory for the duration of each stack's rotation.
-func (m *Manager) ReencryptAll(oldSvc *secrets.Service) (int, error) {
-	return m.ReencryptAllBetween(oldSvc, m.secrets)
-}
-
-// ReencryptAllBetween re-encrypts every `.env.age` by decrypting with
-// oldSvc and re-encrypting with newSvc. Neither service needs to be the
-// live one — the live-server rotation path passes a detached snapshot
-// as oldSvc so the in-memory live service can already be rotated to the
-// new key before the disk migration runs.
+// ReencryptAllBetween encrypts every `.env.age` that newSvc can't open with
+// newSvc, decrypting with oldSvc. Neither has to be the manager's own
+// service. All files change or none: they are re-encrypted in memory first,
+// and a failed write puts the earlier ones back.
 func (m *Manager) ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (int, error) {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
 	entries, err := os.ReadDir(m.root)
 	if err != nil {
 		return 0, err
 	}
-	var count int
+	type envFile struct {
+		path     string
+		old, new []byte
+	}
+	var files []envFile
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -623,22 +620,32 @@ func (m *Manager) ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (int, err
 			continue
 		}
 		if err != nil {
-			return count, err
+			return 0, err
+		}
+		if _, err := newSvc.Decrypt(ct); err == nil {
+			continue
 		}
 		pt, err := oldSvc.Decrypt(ct)
 		if err != nil {
-			return count, fmt.Errorf("decrypt %s: %w", agePath, err)
+			return 0, fmt.Errorf("decrypt %s: %w", agePath, err)
 		}
 		newCT, err := newSvc.Encrypt(pt)
 		if err != nil {
-			return count, fmt.Errorf("encrypt %s: %w", agePath, err)
+			return 0, fmt.Errorf("encrypt %s: %w", agePath, err)
 		}
-		if err := m.writeFileSelf(agePath, newCT, 0o600); err != nil {
-			return count, err
-		}
-		count++
+		files = append(files, envFile{agePath, ct, newCT})
 	}
-	return count, nil
+	for i, f := range files {
+		if err := m.writeFileSelf(f.path, f.new, 0o600); err != nil {
+			for _, done := range files[:i+1] {
+				if undoErr := m.writeFileSelf(done.path, done.old, 0o600); undoErr != nil {
+					err = errors.Join(err, undoErr)
+				}
+			}
+			return 0, err
+		}
+	}
+	return len(files), nil
 }
 
 // SetFileHelper lets Delete remove stack data owned by other users, such

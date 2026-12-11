@@ -2,73 +2,369 @@ package secretsdb
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"database/sql"
+	"encoding/base64"
+	"encoding/pem"
+	"fmt"
+	"io/fs"
+	"maps"
+	"math/big"
+	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/dockmesh/dockmesh/internal/auth"
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
+	"github.com/dockmesh/dockmesh/internal/gitsource"
 	"github.com/dockmesh/dockmesh/internal/globalenv"
+	"github.com/dockmesh/dockmesh/internal/ldapauth"
+	"github.com/dockmesh/dockmesh/internal/oauth2auth"
+	"github.com/dockmesh/dockmesh/internal/oidc"
+	"github.com/dockmesh/dockmesh/internal/registries"
+	"github.com/dockmesh/dockmesh/internal/saml"
 	"github.com/dockmesh/dockmesh/internal/secrets"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
-// After a rotation every stored secret opens with the new key alone.
-func TestResealMovesSecretsToNewKey(t *testing.T) {
-	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatal(err)
+// rotateEnv is an install with one secret of every kind, stored through the
+// services that own them.
+type rotateEnv struct {
+	t         *testing.T
+	keyPath   string
+	db        *sql.DB
+	sec       *secrets.Service
+	stacks    *stacks.Manager
+	samlKey   string
+	stacksDir string
+}
+
+func must[T any](v T, err error) func(*testing.T) T {
+	return func(t *testing.T) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
 	}
-	defer database.Close()
-	old, err := secrets.New(filepath.Join(t.TempDir(), "key"), true)
-	if err != nil {
-		t.Fatal(err)
+}
+
+func newRotateEnv(t *testing.T) *rotateEnv {
+	t.Helper()
+	dir := t.TempDir()
+	e := &rotateEnv{t: t, keyPath: filepath.Join(dir, "key"), stacksDir: filepath.Join(dir, "stacks")}
+	e.db = must(dbtest.Open(filepath.Join(dir, "test.db")))(t)
+	t.Cleanup(func() { e.db.Close() })
+	e.sec = must(secrets.New(e.keyPath, true))(t)
+	e.stacks = must(stacks.NewManager(e.stacksDir, e.sec))(t)
+	t.Cleanup(func() { e.stacks.Close() })
+	for _, name := range []string{"app", "web"} {
+		must(e.stacks.Create(name, "services: {}\n", "TOKEN="+name))(t)
 	}
+
 	ctx := context.Background()
-	if _, err := targets.NewTargetStore(database, old).Create(ctx, targets.TargetInput{Name: "s3", Type: "s3",
-		Config: map[string]any{"endpoint": "e", "bucket": "b", "access_key": "a", "secret_key": "s3-secret"}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := targets.NewTargetStore(database, old).Create(ctx, targets.TargetInput{Name: "local", Type: "local", Config: map[string]any{"path": "/srv"}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := globalenv.NewStore(database, old).Create(ctx, globalenv.VarInput{Key: "TOKEN", Value: "tok", Encrypted: true}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := globalenv.NewStore(database, old).Create(ctx, globalenv.VarInput{Key: "PLAIN", Value: "p"}); err != nil {
-		t.Fatal(err)
-	}
+	must(targets.NewTargetStore(e.db, e.sec).Create(ctx, targets.TargetInput{Name: "s3", Type: "s3",
+		Config: map[string]any{"endpoint": "e", "bucket": "b", "access_key": "a", "secret_key": "s3-secret"}}))(t)
+	jobTarget := must(targets.SealConfig(e.sec, map[string]any{"host": "h", "password": "job-secret"}))(t)
+	must(e.db.Exec(`INSERT INTO backup_jobs (name, target_type, target_config, sources) VALUES ('j', 'sftp', ?, '[]')`, jobTarget))(t)
+	must(globalenv.NewStore(e.db, e.sec).Create(ctx, globalenv.VarInput{Key: "TOKEN", Value: "env-secret", Encrypted: true}))(t)
+	must(globalenv.NewStore(e.db, e.sec).Create(ctx, globalenv.VarInput{Key: "PLAIN", Value: "p"}))(t)
+	must(registries.New(e.db, e.sec).Create(ctx, registries.Input{Name: "r", URL: "registry.example.com", Username: "u", Password: "registry-secret"}))(t)
 
-	next, err := old.RotateInMemory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	n, err := Reseal(ctx, database, old, next)
-	if err != nil || n != 2 {
-		t.Fatalf("Reseal = %d, %v; want 2 rows", n, err)
-	}
+	authSvc := auth.NewService(e.db, []byte(strings.Repeat("k", 32)))
+	must(oidc.NewService(e.db, authSvc, e.sec, "").CreateProvider(ctx, oidc.ProviderInput{Slug: "oidc", DisplayName: "o", IssuerURL: "https://idp.example.com", ClientID: "c", ClientSecret: "oidc-secret"}))(t)
+	must(oauth2auth.NewService(e.db, authSvc, e.sec, "").CreateProvider(ctx, oauth2auth.ProviderInput{Slug: "oauth2", DisplayName: "o", AuthorizationURL: "https://idp.example.com/a",
+		TokenURL: "https://idp.example.com/t", UserinfoURL: "https://idp.example.com/u", ClientID: "c", ClientSecret: "oauth2-secret"}))(t)
+	must(ldapauth.NewService(e.db, authSvc, e.sec).CreateProvider(ctx, ldapauth.ProviderInput{Slug: "ldap", DisplayName: "l", Host: "ldap.example.com", Port: 636, TLSMode: "tls",
+		BindDN: "cn=svc", BindPassword: "ldap-secret", UserSearchBase: "dc=example", UserSearchFilter: "(uid=%s)"}))(t)
+	cert, key := certAndKey(t)
+	e.samlKey = key
+	pemBoth := cert + key
+	must(saml.NewService(e.db, authSvc, e.sec, "").CreateProvider(ctx, saml.ProviderInput{Slug: "saml", DisplayName: "s", IdPMetadataXML: idpMetadata(cert), EncryptionCertPEM: &pemBoth}))(t)
 
-	list, err := targets.NewTargetStore(database, next).List(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tg := range list {
-		if tg.Type == "s3" && tg.Config.(map[string]any)["secret_key"] != "s3-secret" {
-			t.Errorf("s3 target after rotation: %+v", tg)
+	git := gitsource.New(e.db, e.sec, e.stacks, filepath.Join(dir, "git"), nil)
+	must(git.Configure(ctx, "app", gitsource.Input{RepoURL: "https://git.example.com/app.git", AuthKind: "http", Username: "u", Password: "git-secret", WebhookSecret: "webhook-secret-1234"}))(t)
+	must(git.Configure(ctx, "web", gitsource.Input{RepoURL: "git@git.example.com:web.git", AuthKind: "ssh", SSHKey: "ssh-secret"}))(t)
+	return e
+}
+
+func certAndKey(t *testing.T) (certPEM, keyPEM string) {
+	t.Helper()
+	key := must(rsa.GenerateKey(rand.Reader, 2048))(t)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "t"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der := must(x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key))(t)
+	pkcs8 := must(x509.MarshalPKCS8PrivateKey(key))(t)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}))
+}
+
+func idpMetadata(certPEM string) string {
+	block, _ := pem.Decode([]byte(certPEM))
+	return fmt.Sprintf(`<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.example.com"><IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><KeyDescriptor use="signing"><KeyInfo xmlns="http://www.w3.org/2000/09/xmldsig#"><X509Data><X509Certificate>%s</X509Certificate></X509Data></KeyInfo></KeyDescriptor><SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://idp.example.com/sso"/></IDPSSODescriptor></EntityDescriptor>`,
+		base64.StdEncoding.EncodeToString(block.Bytes))
+}
+
+// want is every secret newRotateEnv stored.
+func (e *rotateEnv) want() []string {
+	return []string{"env-secret", "git-secret", "webhook-secret-1234", "job-secret", "ldap-secret", "oauth2-secret", "oidc-secret",
+		"registry-secret", "s3-secret", "ssh-secret", e.samlKey, "TOKEN=app", "TOKEN=web"}
+}
+
+var base64Run = regexp.MustCompile(`[A-Za-z0-9+/]{40,}={0,2}`)
+
+// openAll looks for ciphertexts in every column of every table and in the
+// stack directories, knowing nothing about who stored them, and returns the
+// secrets sec opens and the places of those it doesn't.
+func (e *rotateEnv) openAll(sec *secrets.Service) (opened, closed []string) {
+	e.t.Helper()
+	try := func(where string, value []byte) {
+		cts := [][]byte{value}
+		for _, m := range base64Run.FindAll(value, -1) {
+			if ct, err := base64.StdEncoding.DecodeString(string(m)); err == nil {
+				cts = append(cts, ct)
+			}
+		}
+		for _, ct := range cts {
+			if !secrets.IsCiphertext(ct) {
+				continue
+			}
+			plain, err := sec.Decrypt(ct)
+			if err != nil {
+				closed = append(closed, where)
+				continue
+			}
+			opened = append(opened, string(plain))
 		}
 	}
-	vars, err := globalenv.NewStore(database, next).List(ctx)
+	cols := must(e.db.Query(`SELECT m.name, c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table'`))(e.t)
+	type col struct{ table, column string }
+	var all []col
+	for cols.Next() {
+		var c col
+		if err := cols.Scan(&c.table, &c.column); err != nil {
+			e.t.Fatal(err)
+		}
+		all = append(all, c)
+	}
+	cols.Close()
+	for _, c := range all {
+		rows := must(e.db.Query(fmt.Sprintf(`SELECT CAST(%q AS BLOB) FROM %q WHERE %q IS NOT NULL`, c.column, c.table, c.column)))(e.t)
+		for rows.Next() {
+			var v []byte
+			if err := rows.Scan(&v); err != nil {
+				e.t.Fatal(err)
+			}
+			try(c.table+"."+c.column, v)
+		}
+		rows.Close()
+	}
+	for _, name := range []string{"app", "web"} {
+		try(name+"/.env.age", must(os.ReadFile(filepath.Join(e.stacksDir, name, ".env.age")))(e.t))
+	}
+	slices.Sort(opened)
+	return opened, closed
+}
+
+func (e *rotateEnv) wantOpen(sec *secrets.Service) {
+	e.t.Helper()
+	opened, closed := e.openAll(sec)
+	want := slices.Sorted(slices.Values(e.want()))
+	if !slices.Equal(opened, want) || len(closed) != 0 {
+		e.t.Fatalf("opened %q, can't open %q; want %q", opened, closed, want)
+	}
+}
+
+// currentKeyOnly is the key file without the history.
+func (e *rotateEnv) currentKeyOnly() *secrets.Service {
+	e.t.Helper()
+	path := filepath.Join(e.t.TempDir(), "key")
+	if err := os.WriteFile(path, must(os.ReadFile(e.keyPath))(e.t), 0o400); err != nil {
+		e.t.Fatal(err)
+	}
+	return must(secrets.New(path, true))(e.t)
+}
+
+func TestRotateLeavesNothingUnderThePreviousKey(t *testing.T) {
+	e := newRotateEnv(t)
+	before := e.currentKeyOnly()
+	e.wantOpen(before)
+
+	res, err := Rotate(context.Background(), e.sec, e.stacks, e.db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range vars {
-		if v.Key == "TOKEN" && (v.Value != "tok" || v.Unreadable) {
-			t.Errorf("global secret after rotation: %+v", v)
-		}
+	if want := len(e.want()) - 2; res.Stacks != 2 || res.Secrets != want || len(res.Left) != 0 {
+		t.Fatalf("result = %+v, want 2 stacks and %d secrets", res, want)
 	}
-	var raw string
-	if err := database.QueryRow(`SELECT value FROM global_env WHERE key = 'TOKEN'`).Scan(&raw); err != nil {
+	e.wantOpen(e.currentKeyOnly())
+	e.wantOpen(e.sec)
+	if opened, _ := e.openAll(before); len(opened) != 0 {
+		t.Errorf("the previous key still opens %q", opened)
+	}
+
+	// The services read their secrets with the new key alone.
+	ctx := context.Background()
+	now := e.currentKeyOnly()
+	if a, err := registries.New(e.db, now).PlaintextAuth(ctx, 1); err != nil || a.Password != "registry-secret" {
+		t.Errorf("registry login = %+v, %v", a, err)
+	}
+	list := must(targets.NewTargetStore(e.db, now).List(ctx))(t)
+	if cfg := list[0].Config.(map[string]any); cfg["secret_key"] != "s3-secret" || cfg["bucket"] != "b" {
+		t.Errorf("backup target = %+v", cfg)
+	}
+	var plain string
+	if err := e.db.QueryRow(`SELECT value FROM global_env WHERE key = 'PLAIN'`).Scan(&plain); err != nil || plain != "p" {
+		t.Errorf("plain variable = %q, %v", plain, err)
+	}
+}
+
+// Installs that rotated with an earlier version have secrets under keys
+// from the history.
+func TestRotatePicksUpKeysFromTheHistory(t *testing.T) {
+	e := newRotateEnv(t)
+	next := must(e.sec.RotateInMemory())(t)
+	if err := e.sec.PrepareRotation(next); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.OpenString(raw); err == nil {
-		t.Error("the previous key still opens the re-sealed value")
+	must(e.sec.AdoptAndPersist(next))(t)
+	if _, closed := e.openAll(e.currentKeyOnly()); len(closed) != len(e.want()) {
+		t.Fatalf("setup: only %d secrets under the earlier key", len(closed))
+	}
+	restarted := must(secrets.New(e.keyPath, true))(t)
+	must(Rotate(context.Background(), restarted, e.stacks, e.db))(t)
+	e.wantOpen(e.currentKeyOnly())
+}
+
+func TestRotateFailureKeepsThePreviousKey(t *testing.T) {
+	tests := []struct{ name, breakIt, repair, want string }{
+		{"database kind", `CREATE TRIGGER no BEFORE UPDATE ON stack_git_sources WHEN NEW.webhook_secret IS NOT OLD.webhook_secret BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+			`DROP TRIGGER no`, "Git credentials and webhook secrets"},
+		{"stack file", "", "", "stack .env files"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newRotateEnv(t)
+			bad := filepath.Join(e.stacksDir, "zzz", ".env.age")
+			if tt.breakIt != "" {
+				must(e.db.Exec(tt.breakIt))(t)
+			} else {
+				if err := os.MkdirAll(filepath.Dir(bad), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(bad, []byte("age-encryption.org/v1\nbroken"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			recipient := e.sec.PublicRecipient()
+			if _, err := Rotate(context.Background(), e.sec, e.stacks, e.db); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want it to name %q", err, tt.want)
+			}
+			if got := e.sec.PublicRecipient(); got != recipient || e.currentKeyOnly().PublicRecipient() != recipient {
+				t.Fatalf("the key changed although the rotation failed")
+			}
+			e.wantOpen(e.sec)
+			e.wantOpen(must(secrets.New(e.keyPath, true))(t))
+			if tt.breakIt != "" {
+				// The kind is rolled back as a whole.
+				for _, c := range []string{"password_encrypted", "ssh_key_encrypted", "webhook_secret"} {
+					if _, closed := e.openAll(e.currentKeyOnly()); slices.Contains(closed, "stack_git_sources."+c) {
+						t.Errorf("%s was changed by the failed transaction", c)
+					}
+				}
+				must(e.db.Exec(tt.repair))(t)
+			} else if err := os.Remove(bad); err != nil {
+				t.Fatal(err)
+			}
+
+			must(Rotate(context.Background(), e.sec, e.stacks, e.db))(t)
+			e.wantOpen(e.currentKeyOnly())
+		})
+	}
+}
+
+// saveBetween stores a registry with the previous key after the first pass,
+// like a request that arrives during the rotation.
+type saveBetween struct {
+	*rotateEnv
+	old   *secrets.Service
+	calls int
+}
+
+func (s *saveBetween) ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (int, error) {
+	if s.calls++; s.calls == 2 {
+		ct := must(s.old.Encrypt([]byte("late-secret")))(s.t)
+		must(s.db.Exec(`INSERT INTO registries (name, url, password_encrypted) VALUES ('late', 'late.example.com', ?)`, ct))(s.t)
+	}
+	return s.stacks.ReencryptAllBetween(oldSvc, newSvc)
+}
+
+func TestRotateCatchesSecretsSavedMeanwhile(t *testing.T) {
+	e := newRotateEnv(t)
+	must(Rotate(context.Background(), e.sec, &saveBetween{rotateEnv: e, old: e.currentKeyOnly()}, e.db))(t)
+	opened, closed := e.openAll(e.currentKeyOnly())
+	if len(closed) != 0 || !slices.Contains(opened, "late-secret") {
+		t.Fatalf("opened %q, can't open %q", opened, closed)
+	}
+}
+
+func TestRotateReportsUnreadableSecrets(t *testing.T) {
+	e := newRotateEnv(t)
+	foreign := must(secrets.New(filepath.Join(t.TempDir(), "other"), true))(t)
+	ct := must(foreign.Encrypt([]byte("x")))(t)
+	must(e.db.Exec(`UPDATE registries SET password_encrypted = ?`, ct))(t)
+	res := must(Rotate(context.Background(), e.sec, e.stacks, e.db))(t)
+	if want := []string{"registry passwords (password_encrypted, row 1)"}; !slices.Equal(res.Left, want) {
+		t.Fatalf("left = %q, want %q", res.Left, want)
+	}
+	if opened, _ := e.openAll(e.currentKeyOnly()); len(opened) != len(e.want())-1 {
+		t.Errorf("opened %q", opened)
+	}
+}
+
+// Values stored while encryption was off stay as they are.
+func TestResealValueKeepsPlaintext(t *testing.T) {
+	a := must(secrets.New(filepath.Join(t.TempDir(), "a"), true))(t)
+	b := must(a.RotateInMemory())(t)
+	for _, v := range []string{"", "secret", "age:secret", "c2VjcmV0", "age:c2VjcmV0", "-----BEGIN PRIVATE KEY-----\nx"} {
+		if out, err := resealValue([]byte(v), a, b); err != nil || string(out) != v {
+			t.Errorf("resealValue(%q) = %q, %v", v, out, err)
+		}
+	}
+}
+
+// Every package that encrypts with the secrets key has its columns in kinds
+// and a secret in newRotateEnv.
+func TestRotateCoversEveryColumn(t *testing.T) {
+	known := map[string]bool{
+		"backup/targets": true, "gitsource": true, "globalenv": true, "ldapauth": true, "oauth2auth": true,
+		"oidc": true, "registries": true, "saml": true, "stacks": true,
+		"secrets": true, "secretsdb": true,
+		"backup": true, // archives; they keep their key
+	}
+	call := regexp.MustCompile(`\.(Encrypt|SealString)\(`)
+	found := map[string]bool{}
+	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err == nil && call.Match(b) {
+			found[filepath.ToSlash(strings.TrimPrefix(filepath.Dir(path), ".."+string(filepath.Separator)))] = true
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(found, known) {
+		t.Fatalf("packages that encrypt with the secrets key: %v, known: %v; add the new column to kinds", slices.Sorted(maps.Keys(found)), slices.Sorted(maps.Keys(known)))
 	}
 }

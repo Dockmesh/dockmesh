@@ -91,22 +91,6 @@ func (s *Service) ExportKeyFile() (string, error) {
 	return formatKeys(append([]*age.X25519Identity{s.identity}, s.previous...)...), nil
 }
 
-// Snapshot returns a detached, read-only copy of the current Service
-// state. The snapshot keeps the *current* identity in memory so callers
-// can migrate legacy ciphertexts even after the live Service has
-// rotated to a new key. Disk IO is disabled on the snapshot.
-func (s *Service) Snapshot() *Service {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return &Service{
-		enabled:    s.enabled,
-		keyPath:    "",
-		identity:   s.identity,
-		recipients: append([]age.Recipient(nil), s.recipients...),
-		previous:   append([]*age.X25519Identity(nil), s.previous...),
-	}
-}
-
 // RotateInMemory generates a fresh key and returns a second Service
 // that wraps it without touching disk. Callers use this pair to
 // re-encrypt existing ciphertexts (old=existing service, new=returned

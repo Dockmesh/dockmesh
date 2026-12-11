@@ -89,6 +89,38 @@ func OpenConfigLenient(sec *secrets.Service, raw string) (cfg any, unreadable []
 	return m, unreadable
 }
 
+// MapCredentials returns a stored config with fn applied to each stored
+// credential. A credential fn fails on keeps its value; the error names it.
+func MapCredentials(raw string, fn func(stored string) (string, error)) (string, error) {
+	var m map[string]any
+	if !decodes([]byte(raw), &m) || m == nil {
+		return raw, nil
+	}
+	var errs []error
+	changed := false
+	for _, k := range secretFields {
+		v, ok := m[k].(string)
+		if !ok || v == "" {
+			continue
+		}
+		out, err := fn(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", k, err))
+			continue
+		}
+		changed = changed || out != v
+		m[k] = out
+	}
+	if !changed {
+		return raw, errors.Join(errs...)
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return raw, err
+	}
+	return string(out), errors.Join(errs...)
+}
+
 // HasCredentials reports whether a stored config holds any credential.
 func HasCredentials(raw string) bool {
 	var m map[string]any

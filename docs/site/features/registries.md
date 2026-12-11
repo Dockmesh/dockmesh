@@ -59,7 +59,7 @@ A deploy only pulls images that are missing on the host, unless the service sets
 
 ## Storage
 
-Passwords are encrypted with the server's secrets key (`secrets.age-key` in the data directory). If secrets encryption is turned off (`DOCKMESH_SECRETS_ENCRYPT_ENV=false`), they are stored without encryption. `dockmesh secrets rotate` and **Rotate key…** don't re-encrypt registry passwords, but the previous keys stay in `secrets.age-key.history`, so stored passwords remain readable after a rotation.
+Passwords are encrypted with the server's secrets key (`secrets.age-key` in the data directory). If secrets encryption is turned off (`DOCKMESH_SECRETS_ENCRYPT_ENV=false`), they are stored without encryption. `dockmesh secrets rotate` and **Rotate key…** re-encrypt them with the new key.
 
 Deleting a registry makes later pulls from it anonymous again. Images already on a host stay.
 
