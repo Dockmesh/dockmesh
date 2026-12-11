@@ -57,6 +57,9 @@ type installOptions struct {
 	// SwitchToServiceUser moves an agent that runs as root to the
 	// dockmesh-agent account and hands its files over.
 	SwitchToServiceUser bool
+	// AdoptStacksFrom is the data dir of a Dockmesh server on this host
+	// that an agent of the old layout shared; see adoptStackData.
+	AdoptStacksFrom string
 }
 
 func systemInstall(args []string) error {
@@ -72,6 +75,7 @@ func systemInstall(args []string) error {
 	fs.StringVar(&o.EnrollCAFile, "enroll-ca-file", "", "file with the agents CA certificate")
 	fs.BoolVar(&o.ConvertLegacy, "convert-legacy", false, "move an agent of the legacy layout to this one")
 	fs.BoolVar(&o.SwitchToServiceUser, "switch-to-service-user", false, "move an agent that runs as root to the "+agentAccount+" account")
+	fs.StringVar(&o.AdoptStacksFrom, "adopt-stacks-from", "", "data dir of the Dockmesh server on this host, to move the stack data an agent of the old layout left there")
 	_ = fs.Parse(args)
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
@@ -116,6 +120,12 @@ func systemInstall(args []string) error {
 	}
 	if len(res.changed) == 0 {
 		fmt.Println("the agent's files are up to date")
+	}
+	if o.AdoptStacksFrom != "" {
+		// The agent works without the data; the move is retried on the next run.
+		if err := adoptFrom(in.envFile, o.AdoptStacksFrom); err != nil {
+			fmt.Fprintln(os.Stderr, "warning:", err)
+		}
 	}
 	return in.activate(res.unitsChanged)
 }

@@ -25,7 +25,7 @@ import (
 // that need root, run by the installer.
 func runSystemCmd(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: dockmesh system <migrate-layout|write-unit|snapshot-db|unit-groups|data-dir>")
+		fmt.Fprintln(os.Stderr, "usage: dockmesh system <migrate-layout|write-unit|snapshot-db|carry-known-hosts|unit-groups|data-dir>")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -42,6 +42,11 @@ func runSystemCmd(args []string) {
 	case "snapshot-db":
 		if err := systemSnapshotDB(); err != nil {
 			fmt.Fprintln(os.Stderr, "system snapshot-db:", err)
+			os.Exit(1)
+		}
+	case "carry-known-hosts":
+		if err := systemCarryKnownHosts(); err != nil {
+			fmt.Fprintln(os.Stderr, "system carry-known-hosts:", err)
 			os.Exit(1)
 		}
 	case "unit-groups":

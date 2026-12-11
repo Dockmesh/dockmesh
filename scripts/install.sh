@@ -1032,6 +1032,13 @@ if [ "$IS_UPGRADE" = "1" ]; then
   else
     warn "config left at its old place, Dockmesh keeps using it: $(printf '%s' "$MIGRATE_OUT" | tail -n 1)"
   fi
+  # SSH git sources of installs that ran as root checked host keys
+  # against root's known_hosts, which the dockmesh account can't read.
+  if KH_OUT="$($USE_SUDO "$INSTALL_DIR/dockmesh" system carry-known-hosts 2>&1)"; then
+    [ -n "$KH_OUT" ] && say "  $KH_OUT"
+  else
+    warn "host keys of git servers not carried over: $(printf '%s' "$KH_OUT" | tail -n 1)"
+  fi
   # The unit loads the root-owned file, never the symlink left behind.
   ENV_FILE="$KEPT_ENV_FILE"
   if [ -n "$ENV_FILE" ] && $USE_SUDO test -L "$ENV_FILE" && [ "$($USE_SUDO readlink "$ENV_FILE")" = "$ETC_ENV_FILE" ]; then

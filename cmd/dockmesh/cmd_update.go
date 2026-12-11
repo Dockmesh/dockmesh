@@ -8,8 +8,9 @@ import (
 // Internal subcommands the root updater runs as the dockmesh account, so
 // root never opens the database itself.
 const (
-	updateSnapshotCmd = "snapshot-db"
-	updateRestoreCmd  = "restore-db"
+	updateSnapshotCmd   = "snapshot-db"
+	updateRestoreCmd    = "restore-db"
+	updateGitSSHURLsCmd = "git-ssh-urls"
 )
 
 // runUpdateCmd handles `dockmesh update <subcommand>`. `apply` is run as
@@ -25,6 +26,8 @@ func runUpdateCmd(args []string) {
 		err = updateApply(args[1:])
 	case updateSnapshotCmd, updateRestoreCmd:
 		err = updateDB(args[0], args[1:])
+	case updateGitSSHURLsCmd:
+		err = updateGitSSHURLs(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown update subcommand: %s\n", args[0])
 		os.Exit(2)
