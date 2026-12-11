@@ -31,39 +31,50 @@ func TestSSHHost(t *testing.T) {
 	}
 }
 
-func hostKeyLine(t *testing.T, hosts ...string) string {
-	t.Helper()
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := ssh.NewPublicKey(pub)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return knownhosts.Line(hosts, key)
-}
-
 func TestCarryKnownHosts(t *testing.T) {
-	gitea := hostKeyLine(t, "[git.example.com]:2222")
-	github := hostKeyLine(t, knownhosts.HashHostname("github.com"))
-	other := hostKeyLine(t, "intranet.example.com")
-	wildcard := hostKeyLine(t, "*.example.com")
-	revoked := "@revoked " + hostKeyLine(t, "github.com")
-	root := strings.Join([]string{"# root's file", gitea, github, other, wildcard, revoked, "garbage line"}, "\n")
+	pub := func() ssh.PublicKey {
+		k, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := ssh.NewPublicKey(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	k1, k2, k3, k4 := pub(), pub(), pub(), pub()
+	root := strings.Join([]string{
+		"# root's file",
+		knownhosts.Line([]string{"[git.example.com]:2222", "10.0.0.5", "intranet"}, k1),
+		knownhosts.Line([]string{knownhosts.HashHostname("github.com")}, k2),
+		knownhosts.Line([]string{"other.example.com"}, k3),
+		knownhosts.Line([]string{"*.example.com"}, k4),
+		knownhosts.Line([]string{"gitlab.example.com"}, k4),
+		"@revoked * " + strings.TrimPrefix(knownhosts.Line([]string{"x"}, k4), "x "),
+		"garbage line",
+	}, "\n")
+	hosts := []string{"[git.example.com]:2222", "github.com", "gitlab.example.com"}
 
-	got := CarryKnownHosts([]byte(root), nil, []string{"[git.example.com]:2222", "github.com"})
-	if strings.Join(got, "\n") != gitea+"\n"+github {
+	got := CarryKnownHosts([]byte(root), nil, hosts)
+	if len(got) != 2 || got[0] != knownhosts.Line([]string{"[git.example.com]:2222"}, k1) {
 		t.Fatalf("carried %q", got)
+	}
+	// Only the matched name is written, hashed again for a hashed entry.
+	if strings.Contains(got[0], "10.0.0.5") || !strings.HasPrefix(got[1], "|1|") || strings.Contains(got[1], "github.com") {
+		t.Fatalf("carried %q", got)
+	}
+	if name, hashed := matchHost(strings.Split(strings.Fields(got[1])[0], ","), "github.com"); name == "" || !hashed {
+		t.Fatalf("rehashed entry does not match github.com: %q", got[1])
 	}
 
 	// A host that already has an entry keeps it alone, even a new key.
-	replaced := hostKeyLine(t, "github.com")
-	got = CarryKnownHosts([]byte(root), []byte(replaced+"\n"), []string{"[git.example.com]:2222", "github.com"})
-	if strings.Join(got, "\n") != gitea {
+	replaced := knownhosts.Line([]string{"github.com"}, pub())
+	got = CarryKnownHosts([]byte(root), []byte(replaced+"\n"), hosts)
+	if len(got) != 1 || !strings.HasPrefix(got[0], "[git.example.com]:2222 ") {
 		t.Fatalf("carried over an existing entry: %q", got)
 	}
-	if got := CarryKnownHosts([]byte(root), []byte(gitea+"\n"+replaced), []string{"[git.example.com]:2222", "github.com"}); len(got) != 0 {
+	if got := CarryKnownHosts([]byte(root), []byte(got[0]+"\n"+replaced), hosts); len(got) != 0 {
 		t.Fatalf("second run carried %q", got)
 	}
 }

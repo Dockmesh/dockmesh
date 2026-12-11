@@ -10,8 +10,6 @@ import (
 const (
 	updateSnapshotCmd = "snapshot-db"
 	updateRestoreCmd  = "restore-db"
-	// updateGitSSHURLsCmd lists the repo URLs of SSH git sources for
-	// `system carry-known-hosts`.
 	updateGitSSHURLsCmd = "git-ssh-urls"
 )
 

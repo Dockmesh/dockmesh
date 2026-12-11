@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux
 
 package main
 
@@ -49,7 +49,7 @@ func writeFiles(t *testing.T, root string, files map[string]string) {
 }
 
 // Only stacks the server deployed to this agent get their bind data
-// copied, never over data the agent already has, and the originals stay.
+// moved, never next to data the agent already has.
 func TestAdoptStackData(t *testing.T) {
 	server := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(server, "data"), 0o700); err != nil {
@@ -92,7 +92,7 @@ func TestAdoptStackData(t *testing.T) {
 	if !slices.Equal(res.adopted, []string{"web"}) || !slices.Equal(res.kept, []string{"kept"}) {
 		t.Fatalf("first run: %+v", res)
 	}
-	// A second run finds web copied and says nothing about it.
+	// A second run finds nothing left to move.
 	res, err = adoptStackData(server, agentData, current, os.Getuid(), os.Getgid())
 	if err != nil {
 		t.Fatal(err)
@@ -103,22 +103,31 @@ func TestAdoptStackData(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(current, "web", "data", "db", "file")); err != nil || string(b) != "old data" {
 		t.Fatalf("web data: %q %v", b, err)
 	}
+	if b, _ := os.ReadFile(filepath.Join(current, "web", "config.ini")); string(b) != "x=1" {
+		t.Errorf("config.ini: %q", b)
+	}
 	if b, _ := os.ReadFile(filepath.Join(current, "web", "compose.yaml")); string(b) != "services: {app: {image: nginx}}\n" {
 		t.Errorf("compose.yaml replaced: %q", b)
 	}
 	if target, err := os.Readlink(filepath.Join(current, "web", "data", "link")); err != nil || target != "db/file" {
 		t.Errorf("link: %q %v", target, err)
 	}
+	if b, _ := os.ReadFile(filepath.Join(server, "stacks", "web", "compose.yaml")); string(b) != "services: {}\n" {
+		t.Error("the server's compose.yaml moved")
+	}
+	if _, err := os.Stat(filepath.Join(server, "stacks", "web", "data")); err == nil {
+		t.Error("data left in the server's stacks dir")
+	}
 	if _, err := os.Stat(filepath.Join(current, "kept", "data", "old")); err == nil {
-		t.Error("data copied over the agent's own")
+		t.Error("data moved next to the agent's own")
+	}
+	if _, err := os.Stat(filepath.Join(server, "stacks", "kept", "data", "old")); err != nil {
+		t.Error("data of a kept stack gone from the server's dir")
 	}
 	if _, err := os.Stat(filepath.Join(current, "local-app")); err == nil {
-		t.Error("a stack of the server's own host was copied")
+		t.Error("a stack of the server's own host was moved")
 	}
-	if _, err := os.Stat(filepath.Join(server, "stacks", "web", "data", "db", "file")); err != nil {
-		t.Error("original removed")
-	}
-	if left, _ := filepath.Glob(filepath.Join(current, ".adopt-*")); len(left) != 0 {
-		t.Errorf("temporary dirs left: %v", left)
+	if left, _ := filepath.Glob(filepath.Join(server, "data", "dockmesh.db-shm")); len(left) != 0 {
+		t.Error("the server's database was opened in place")
 	}
 }

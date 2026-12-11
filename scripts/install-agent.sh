@@ -557,7 +557,7 @@ SYS_ARGS=(--data-dir "$DATA_DIR" --enroll-url "$ENROLL_URL" --agent-url "$AGENT_
 [[ $SWITCHING -eq 1 ]] && SYS_ARGS+=(--switch-to-service-user)
 [[ $LEGACY -eq 1 ]] && SYS_ARGS+=(--convert-legacy)
 # Agents up to 0.5.x on the server's host kept the data of relative bind
-# mounts in the server's stacks dir; copy it for the stacks deployed here.
+# mounts in the server's stacks dir; move it for the stacks deployed here.
 # A re-run does it again for agents moved by an earlier 0.6 installer.
 if [[ -n "$OLD_DATA_DIR" ]]; then
   SYS_ARGS+=(--adopt-stacks-from "$OLD_DATA_DIR")
@@ -583,7 +583,7 @@ while IFS= read -r line; do
     "removed the spent enrollment token from "*) note removed "spent enrollment token from ${line#removed the spent enrollment token from }" ;;
     "warning: "*) warn "${line#warning: }" ;;
     "handed "*" files over to "*) n="${line#handed }"; note changed "owner of ${n%% *} files to $RUN_USER" ;;
-    "copied the stack data of "*) note moved "${line#copied the }" ;;
+    "moved the stack data of "*) note moved "${line#moved the }" ;;
   esac
 done <<<"$SYS_OUT"
 SERVICES="dockmesh-agent.service, dockmesh-agent-update.path"

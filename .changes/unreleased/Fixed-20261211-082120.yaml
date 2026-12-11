@@ -1,3 +1,3 @@
 kind: Fixed
-body: 'SSH git sources of installs that ran the server as root keep syncing: the installer copies root''s host keys of their git servers to /etc/dockmesh/known_hosts, which the server reads too'
+body: SSH git sources of installs that ran the server as root keep syncing; the installer copies the host keys of their git servers from /root/.ssh/known_hosts to /etc/dockmesh/known_hosts, which the server reads too
 time: 2026-12-11T08:21:20.913416909Z

@@ -78,10 +78,11 @@ func SSHHost(repoURL string) (string, bool) {
 	return knownhosts.Normalize(host), true
 }
 
-// CarryKnownHosts returns the lines of from that name one of hosts and are
-// needed: hosts that have an entry in existing already are left out, so a
-// key someone replaced there is never brought back. Marker lines
-// (@cert-authority, @revoked) are not carried.
+// CarryKnownHosts returns known_hosts lines for the hosts that a line of
+// from names, one per host and key, naming only that host (hashed again
+// when from hashed it), so the other names on a line are not carried.
+// Hosts with an entry in existing already are left out, so a key someone
+// replaced there is never brought back; keys from revokes are skipped.
 func CarryKnownHosts(from, existing []byte, hosts []string) []string {
 	var want []string
 	for _, h := range hosts {
@@ -92,43 +93,69 @@ func CarryKnownHosts(from, existing []byte, hosts []string) []string {
 	if len(want) == 0 {
 		return nil
 	}
+	lines := knownHostsLines(from)
+	revoked := map[string]bool{}
+	for _, line := range lines {
+		if rest, ok := strings.CutPrefix(line, "@revoked "); ok {
+			if f := strings.Fields(rest); len(f) >= 3 {
+				revoked[f[2]] = true
+			}
+		}
+	}
 	var out []string
-	sc := bufio.NewScanner(bytes.NewReader(from))
-	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "@") {
+	seen := map[string]bool{}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "@") {
 			continue
 		}
 		patterns, ok := linePatterns(line)
 		if !ok {
 			continue
 		}
+		f := strings.Fields(line)
+		if revoked[f[2]] {
+			continue
+		}
 		for _, h := range want {
-			if matchesAny(patterns, h) {
-				out = append(out, line)
-				break
+			name, hashed := matchHost(patterns, h)
+			if name == "" || seen[h+" "+f[2]] {
+				continue
 			}
+			seen[h+" "+f[2]] = true
+			if hashed {
+				name = knownhosts.HashHostname(h)
+			}
+			out = append(out, name+" "+f[1]+" "+f[2])
+		}
+	}
+	return out
+}
+
+// knownHostsLines are the lines of a known_hosts file without blanks and
+// comments.
+func knownHostsLines(file []byte) []string {
+	var out []string
+	sc := bufio.NewScanner(bytes.NewReader(file))
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for sc.Scan() {
+		if line := strings.TrimSpace(sc.Text()); line != "" && !strings.HasPrefix(line, "#") {
+			out = append(out, line)
 		}
 	}
 	return out
 }
 
 func hasHost(file []byte, host string) bool {
-	sc := bufio.NewScanner(bytes.NewReader(file))
-	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
+	for _, line := range knownHostsLines(file) {
 		if strings.HasPrefix(line, "@") {
 			if _, rest, ok := strings.Cut(line, " "); ok {
 				line = strings.TrimSpace(rest)
 			}
 		}
-		if patterns, ok := linePatterns(line); ok && matchesAny(patterns, host) {
-			return true
+		if patterns, ok := linePatterns(line); ok {
+			if name, _ := matchHost(patterns, host); name != "" {
+				return true
+			}
 		}
 	}
 	return false
@@ -141,27 +168,23 @@ func linePatterns(line string) ([]string, bool) {
 	if len(fields) < 3 {
 		return nil, false
 	}
-	if _, err := ssh.ParsePublicKey(mustBase64(fields[2])); err != nil {
+	key, err := base64.StdEncoding.DecodeString(fields[2])
+	if err != nil {
+		return nil, false
+	}
+	if _, err := ssh.ParsePublicKey(key); err != nil {
 		return nil, false
 	}
 	return strings.Split(fields[0], ","), true
 }
 
-func mustBase64(s string) []byte {
-	b, err := base64.StdEncoding.DecodeString(s)
-	if err != nil {
-		return nil
-	}
-	return b
-}
-
-// matchesAny reports whether one of patterns names host exactly, plainly
-// or hashed. Wildcards and negations are not carried: they may name more
-// than the git server.
-func matchesAny(patterns []string, host string) bool {
+// matchHost returns the pattern that names host exactly, plainly or
+// hashed, and whether it was hashed. Wildcards and negations are not
+// carried: they may name more than the git server.
+func matchHost(patterns []string, host string) (string, bool) {
 	for _, p := range patterns {
 		if p == host {
-			return true
+			return p, false
 		}
 		if strings.HasPrefix(p, "|1|") {
 			parts := strings.Split(p[3:], "|")
@@ -176,9 +199,9 @@ func matchesAny(patterns []string, host string) bool {
 			mac := hmac.New(sha1.New, salt)
 			mac.Write([]byte(host))
 			if hmac.Equal(mac.Sum(nil), sum) {
-				return true
+				return p, true
 			}
 		}
 	}
-	return false
+	return "", false
 }
