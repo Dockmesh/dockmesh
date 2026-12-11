@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: 'Update the agents on your Swarm managers to this version. Until then, creating a cluster, reading it, deploying stacks to it and actions on its services can be refused, and changes made outside Dockmesh can show as unknown on the stack''s page'
+body: 'Update the agents on your Swarm managers to this version. Until then, creating a cluster, reading it, deploying or deleting stacks on it, checking them for image updates and actions on its services can be refused, and changes made outside Dockmesh can show as unknown on the stack''s page'
 time: 2026-11-20T14:25:56.230800985Z
 custom:
     Audience: admins

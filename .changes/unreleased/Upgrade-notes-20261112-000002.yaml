@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: '**SSO providers and custom roles:** custom roles with Settings & audit: Manage can only save an SSO provider (also turning it on or off) if their holders could grant every role it gives and manage every account it can sign in to. Deleting one needs that they could manage its linked accounts. Otherwise an admin has to make the change'
+body: '**SSO providers and custom roles:** a custom role with Settings & audit: Manage can save an SSO provider (including turning it on or off) only if its holders could grant every role the provider gives and manage every account it can sign in to, and delete one only if they could manage its linked accounts. Otherwise an admin has to make the change'
 time: 2026-11-12T00:00:02.000000000Z
 custom:
     Audience: admins

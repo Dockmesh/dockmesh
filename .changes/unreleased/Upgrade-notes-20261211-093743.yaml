@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: '**OIDC, OAuth2 and LDAP group mappings:** a mapping whose group name was saved with spaces at the start or end never matched before and matches from the next sign-in on, so its members get its role; check the mappings under Settings → Authentication before upgrading'
+body: '**OIDC, OAuth2 and LDAP group mappings:** a mapping whose group name was saved with spaces at the start or end never matched before; the upgrade trims the name, so from the next sign-in its members get its role. Check who holds the roles of your OIDC, OAuth2 and LDAP mappings under Settings → Authentication'
 time: 2026-12-11T09:37:43.563764697Z
 custom:
     Audience: admins
