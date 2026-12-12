@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/types"
+	"gopkg.in/yaml.v3"
 )
 
 // ErrEnvironmentNotFound is returned by MergeEnvironment when the
@@ -106,13 +107,34 @@ func MergeEnvironment(ctx context.Context, stackDir, stackName, envContent, over
 }
 
 // marshalMerged serialises a project whose variables are already filled in.
-// The deploying host interpolates the result again, so every $ is escaped.
+// The deploying host interpolates the values again, but not the mapping
+// keys, so every $ in a value is escaped.
 func marshalMerged(proj *types.Project) (string, error) {
 	out, err := proj.MarshalYAML()
 	if err != nil {
 		return "", fmt.Errorf("marshal merged yaml: %w", err)
 	}
-	return strings.ReplaceAll(strings.TrimRight(string(out), "\n"), "$", "$$") + "\n", nil
+	var doc yaml.Node
+	if err := yaml.Unmarshal(out, &doc); err != nil {
+		return "", fmt.Errorf("marshal merged yaml: %w", err)
+	}
+	escapeDollars(&doc)
+	if out, err = yaml.Marshal(&doc); err != nil {
+		return "", fmt.Errorf("marshal merged yaml: %w", err)
+	}
+	return strings.TrimRight(string(out), "\n") + "\n", nil
+}
+
+func escapeDollars(n *yaml.Node) {
+	if n.Kind == yaml.ScalarNode {
+		n.Value = strings.ReplaceAll(n.Value, "$", "$$")
+	}
+	for i, c := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 {
+			continue
+		}
+		escapeDollars(c)
+	}
 }
 
 // composeFilesWithOverride returns the paths of compose.yaml and, when an
@@ -135,7 +157,7 @@ func composeFilesWithOverride(stackDir, overrideName string) ([]string, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("%w: %s", ErrEnvironmentNotFound, overlay)
 		}
-		return nil, err
+		return nil, refused("%s: %v", filepath.Base(overlay), err)
 	}
 	return files, nil
 }

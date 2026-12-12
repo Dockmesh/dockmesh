@@ -406,7 +406,7 @@ func TestLoadVolumesIgnoresEnvAndLabelFiles(t *testing.T) {
 // The deploying host interpolates the merged file once more.
 func TestMergedValuesKeepDollar(t *testing.T) {
 	env := "PW='a$hunter2'\nOPEN='x${y'\n"
-	base := svcNginx + "    environment:\n      PW: ${PW}\n      OPEN: ${OPEN}\n      LIT: a$$b\n"
+	base := svcNginx + "    environment:\n      PW: ${PW}\n      OPEN: ${OPEN}\n      LIT: a$$b\n      K$EY: v\n"
 	overlay := "services:\n  web:\n    environment:\n      B: c\n"
 	for _, keep := range []bool{true, false} {
 		dir := t.TempDir()
@@ -428,7 +428,7 @@ func TestMergedValuesKeepDollar(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, k := range []string{"PW", "OPEN", "LIT"} {
+			for _, k := range []string{"PW", "OPEN", "LIT", "K$EY"} {
 				if got[k] != plain[k] {
 					t.Errorf("keepRelative=%v: %s = %q, without override %q", keep, k, got[k], plain[k])
 				}
