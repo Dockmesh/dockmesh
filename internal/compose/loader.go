@@ -39,12 +39,12 @@ const (
 	loadRelative
 )
 
-// loadChecked loads the compose files in stackDir after checking every
-// file they make compose-go read: include and extends targets before the
-// load, env and label files before compose-go resolves them. All of them
-// must be regular files inside stackDir. An env_file entry naming the
-// stack's own .env gets envContent instead of the file, which is usually
-// stored encrypted.
+// loadChecked loads the compose files in stackDir. Include and extends
+// targets must be regular files inside stackDir and are checked before the
+// load. The same goes for env and label files, except that loadForMerge
+// refuses them without looking. The stack's own .env is usually stored
+// encrypted, so an env_file entry naming it never opens the file:
+// loadForDeploy uses envContent for it.
 func loadChecked(ctx context.Context, stackDir string, composeFiles []string, stackName, envContent string, mode loadMode) (*types.Project, error) {
 	files, err := openStackFiles(stackDir)
 	if err != nil {
@@ -112,14 +112,13 @@ func resolveSpecs(proj *types.Project, ownEnv, envContent string) (*types.Projec
 			ef.Path = staged
 		}
 	}
-	// The parser's errors quote the line they fail on, which may hold a
-	// secret, and these errors reach users who may not read the values.
 	proj, err := proj.WithServicesEnvironmentResolved(false)
 	if err != nil {
 		return nil, errEnvFileInvalid
 	}
 	proj, err = proj.WithServicesLabelsResolved(false)
 	if err != nil {
+		// Like errEnvFileInvalid, without the parser's error.
 		return nil, refused("a label_file can't be parsed; every line must be KEY=VALUE")
 	}
 	return proj, nil

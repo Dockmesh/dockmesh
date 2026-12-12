@@ -402,3 +402,40 @@ func TestLoadVolumesIgnoresEnvAndLabelFiles(t *testing.T) {
 		t.Errorf("missing override: %v", err)
 	}
 }
+
+// The deploying host interpolates the merged file once more.
+func TestMergedValuesKeepDollar(t *testing.T) {
+	env := "PW='a$hunter2'\nOPEN='x${y'\n"
+	base := svcNginx + "    environment:\n      PW: ${PW}\n      OPEN: ${OPEN}\n      LIT: a$$b\n"
+	overlay := "services:\n  web:\n    environment:\n      B: c\n"
+	for _, keep := range []bool{true, false} {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{"compose.yaml": base, "compose.prod.yaml": overlay})
+		_, onDisk, err := MergeEnvironment(context.Background(), dir, "app", env, "prod", keep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fromBytes, err := MergeEnvironmentContent(context.Background(), dir, "app", env, "prod", []byte(base), []byte(overlay), keep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain, err := deployStaged(context.Background(), t, base, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, merged := range []string{onDisk, fromBytes} {
+			got, err := deployStaged(context.Background(), t, merged, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, k := range []string{"PW", "OPEN", "LIT"} {
+				if got[k] != plain[k] {
+					t.Errorf("keepRelative=%v: %s = %q, without override %q", keep, k, got[k], plain[k])
+				}
+			}
+			if got["LIT"] != "a$b" {
+				t.Errorf("LIT = %q, want a$b", got["LIT"])
+			}
+		}
+	}
+}

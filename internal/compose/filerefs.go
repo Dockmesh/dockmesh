@@ -34,7 +34,8 @@ const (
 // the checks don't see.
 var ErrComposeFileRef = errors.New("compose file reference refused")
 
-// errEnvFileInvalid names no line: the parser's own error quotes it.
+// errEnvFileInvalid replaces the parser's error, which quotes the line it
+// fails on: that may hold a secret the user is not allowed to read.
 var errEnvFileInvalid = refused("an env_file can't be parsed; every line must be KEY=VALUE")
 
 func refused(format string, args ...any) error {
@@ -136,8 +137,8 @@ const (
 func (s *stackFiles) ownEnv() string { return filepath.Join(s.dir, ".env") }
 
 // missing is the error for a file that isn't in the folder. A staging
-// directory never holds more than the stack's own files, so there the
-// message says what to do instead.
+// directory holds only the compose files and .env, so there the file may
+// well exist in the stack folder and the message says what to do instead.
 func (s *stackFiles) missing(key, p, instead string) error {
 	if stagingBase(s.dir) == s.dir {
 		return refused("%s %s not found in the stack folder", key, s.display(p))

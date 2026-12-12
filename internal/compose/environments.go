@@ -77,8 +77,10 @@ func ValidateEnvironmentName(name string) error {
 // flattened compose file and doesn't need to know about overrides.
 // With keepRelative, relative paths stay relative, so the deploying host
 // resolves them against its own stack directory as it does for a plain
-// compose.yaml; without it they are resolved against stackDir, for hosts
-// that would resolve them against their staging copy instead.
+// compose.yaml. Without it they are resolved against stackDir, for hosts
+// that would resolve them against their staging copy instead; only
+// env_file .env stays relative, and other env and label files are refused
+// (optional env files are dropped).
 //
 // When overrideName is empty or no matching file exists, returns an
 // error for the "requested-but-missing" case (caller bug); the "not
@@ -96,11 +98,21 @@ func MergeEnvironment(ctx context.Context, stackDir, stackName, envContent, over
 	if err != nil {
 		return nil, "", err
 	}
+	merged, err := marshalMerged(proj)
+	if err != nil {
+		return nil, "", err
+	}
+	return proj, merged, nil
+}
+
+// marshalMerged serialises a project whose variables are already filled in.
+// The deploying host interpolates the result again, so every $ is escaped.
+func marshalMerged(proj *types.Project) (string, error) {
 	out, err := proj.MarshalYAML()
 	if err != nil {
-		return nil, "", fmt.Errorf("marshal merged yaml: %w", err)
+		return "", fmt.Errorf("marshal merged yaml: %w", err)
 	}
-	return proj, strings.TrimRight(string(out), "\n") + "\n", nil
+	return strings.ReplaceAll(strings.TrimRight(string(out), "\n"), "$", "$$") + "\n", nil
 }
 
 // composeFilesWithOverride returns the paths of compose.yaml and, when an
@@ -113,8 +125,13 @@ func composeFilesWithOverride(stackDir, overrideName string) ([]string, error) {
 	if overrideName == "" {
 		return files, nil
 	}
+	root, err := os.OpenRoot(stackDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	overlay := files[len(files)-1]
-	if _, err := os.Stat(overlay); err != nil {
+	if _, err := root.Stat(filepath.Base(overlay)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("%w: %s", ErrEnvironmentNotFound, overlay)
 		}
@@ -177,9 +194,5 @@ func MergeEnvironmentContent(ctx context.Context, stackDir, stackName, envConten
 		return merged, nil
 	}
 	RebaseStagedPaths(proj, staged, stackDir)
-	out, err := proj.MarshalYAML()
-	if err != nil {
-		return "", fmt.Errorf("marshal merged yaml: %w", err)
-	}
-	return strings.TrimRight(string(out), "\n") + "\n", nil
+	return marshalMerged(proj)
 }
