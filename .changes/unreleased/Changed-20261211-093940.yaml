@@ -1,3 +1,0 @@
-kind: Changed
-body: 'LDAP sign-in errors other than wrong credentials no longer return the directory''s error text. Sign-in answers 400 (`ldap_no_email`) when the directory has no email address for the user, 403 (`sso_email_in_use`, `sso_auto_create_off`) when the account can''t be linked, and 502 (`ldap_signin_failed`) for anything else, such as a directory that can''t be reached; the details are in the server log'
-time: 2026-12-11T09:39:40.404250709Z

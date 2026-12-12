@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'On a host that runs both the server and an agent, the agent installer no longer moves a bind-mounted stack folder (such as ./config) that holds only files from the stack''s git repository or files the server sent, so changes to them still reach the containers'
-time: 2026-12-12T01:03:24.370663995Z

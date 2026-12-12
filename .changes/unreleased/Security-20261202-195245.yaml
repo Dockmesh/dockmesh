@@ -1,3 +1,0 @@
-kind: Security
-body: 'The agent and dmctl use a gorilla/websocket build that masks WebSocket frames with keys from crypto/rand (GO-2026-6278)'
-time: 2026-12-02T19:52:45.292396951Z

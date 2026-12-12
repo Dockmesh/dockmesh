@@ -1,6 +1,0 @@
-kind: Upgrade notes
-body: "SFTP backup targets no longer accept DSA (ssh-dss) private keys; runs to such a target fail with a key parse error. Replace the key with an ed25519, ECDSA or RSA key in the target's settings"
-time: 2026-12-11T08:10:52.831657829Z
-custom:
-    Audience: admins
-    Id: sftp-dsa-keys

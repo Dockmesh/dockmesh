@@ -1,3 +1,0 @@
-kind: Security
-body: 'SAML sign-in uses crewjam/saml 0.6.3, which fixes GO-2026-6909 and newer advisories: a user could rename an attribute in their own signed response (with group mapping, possibly to get a role). Crafted responses that use a lot of CPU and memory without signing in are now refused'
-time: 2026-12-03T14:49:08.628624845Z
