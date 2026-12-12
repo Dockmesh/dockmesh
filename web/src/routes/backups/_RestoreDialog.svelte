@@ -168,8 +168,8 @@
   .opt input { margin-top: 3px; }
   .opt.off { cursor: not-allowed; opacity: 0.6; }
   .warn { margin: 0; padding: 8px 10px; border-radius: var(--r); font-size: var(--fs-sm); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
-  .warn p { margin: 0 0 6px; }
-  .warn p :global(svg) { vertical-align: -2px; }
+  .warn p { margin: 0 0 6px; display: flex; gap: 6px; align-items: flex-start; }
+  .warn p :global(svg) { flex: none; margin-top: 2px; }
   .warn label { display: flex; gap: 8px; align-items: center; color: var(--fg); cursor: pointer; }
   .ok { margin: 0; display: flex; gap: 6px; align-items: center; color: var(--subtle); font-size: var(--fs-sm); }
   .ok :global(svg) { color: var(--ok); flex: none; }
