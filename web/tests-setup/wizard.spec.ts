@@ -12,13 +12,19 @@ const container = process.env.DOCKMESH_SETUP_CONTAINER ?? '';
 let code = process.env.DOCKMESH_SETUP_CODE ?? '';
 let adminPassword = '';
 
-function newCode(): string {
-  const out = execFileSync('docker', ['exec', container, 'dockmesh', 'setup', 'new-code', '--porcelain'], { encoding: 'utf8' });
-  return /^code=(.+)$/m.exec(out)?.[1] ?? '';
-}
-
 function inContainer(script: string): string {
   return execFileSync('docker', ['exec', container, 'sh', '-c', script], { encoding: 'utf8' }).trim();
+}
+
+function newCode(): string {
+  return /^code=(.+)$/m.exec(inContainer('dockmesh setup new-code --porcelain'))?.[1] ?? '';
+}
+
+async function enterWithLink(page: Page) {
+  await page.goto(`/setup#${code}`);
+  await expect(page.locator('#setup-code')).toHaveValue(code);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('heading', { name: 'How do you want to start?' })).toBeVisible();
 }
 
 async function openAddressStep(page: Page) {
@@ -31,13 +37,6 @@ async function openAddressStep(page: Page) {
   await expect(page.getByText(/Free space .* · empty/)).toBeVisible();
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page.getByText('Step 5 of 9 · Address and TLS')).toBeVisible();
-}
-
-async function enterWithLink(page: Page) {
-  await page.goto(`/setup#${code}`);
-  await expect(page.locator('#setup-code')).toHaveValue(code);
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await expect(page.getByRole('heading', { name: 'How do you want to start?' })).toBeVisible();
 }
 
 test('the link fills the code, clears the fragment and waits for Continue', async ({ page }) => {

@@ -141,7 +141,7 @@ func (a *setupApplier) commit(ctx context.Context, v setup.ApplyValues) {
 		return
 	}
 	if webtls.Mode(v.TLSMode) == webtls.File {
-		if err := setup.CheckCertDirs(v.TLSCertFile, v.TLSKeyFile); err != nil {
+		if err := setup.CheckCertDirs(v.TLSCertFile, v.TLSKeyFile, setup.RootOwnedAncestors); err != nil {
 			a.result(applyRefused, "values", err)
 			return
 		}
@@ -286,13 +286,13 @@ func (a *setupApplier) commit(ctx context.Context, v setup.ApplyValues) {
 // the apply doesn't end in a failed start and a rollback.
 func checkListenPorts(ctx context.Context, v setup.ApplyValues) error {
 	running := systemctl(ctx, "is-active", "--quiet", serverUnitName) == nil
-	return listenPortsFree(v, lowestServicePort(ctx), running)
+	return checkPortsFrom(v, lowestServicePort(ctx), running)
 }
 
-// listenPortsFree is checkListenPorts for a service that may open ports
-// from low up. A running setup mode holds its own ports; the wizard, which
-// knows them, has checked the rest.
-func listenPortsFree(v setup.ApplyValues, low int, running bool) error {
+// checkPortsFrom is checkListenPorts for a service that may open ports
+// from low up. It skips the busy check while the service runs, since setup
+// mode then holds some of the ports itself.
+func checkPortsFrom(v setup.ApplyValues, low int, running bool) error {
 	for _, addr := range []string{v.HTTPAddr, v.AgentListen} {
 		_, p, err := net.SplitHostPort(addr)
 		if err != nil {
@@ -303,7 +303,7 @@ func listenPortsFree(v setup.ApplyValues, low int, running bool) error {
 			return err
 		}
 		if port < low {
-			return fmt.Errorf("the dockmesh service may not open port %d; use a port from %d up, and for 443 let Caddy or your own reverse proxy handle TLS", port, low)
+			return fmt.Errorf("the dockmesh service may not open port %d; use a port from %d up", port, low)
 		}
 		if !running && setup.ListenIssue(addr) == setup.IssuePortBusy {
 			return fmt.Errorf("port %d is already in use by another program", port)
@@ -315,6 +315,8 @@ func listenPortsFree(v setup.ApplyValues, low int, running bool) error {
 // lowestServicePort is the first port the service's account may open: the
 // kernel's limit, or 1 when a drop-in gives the unit the capability.
 func lowestServicePort(ctx context.Context) int {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	out, err := exec.CommandContext(ctx, "systemctl", "show", "-p", "AmbientCapabilities", "--value", serverUnitName).Output() // #nosec G204 -- fixed unit name
 	if err == nil && slices.Contains(strings.Fields(string(out)), "cap_net_bind_service") {
 		return 1

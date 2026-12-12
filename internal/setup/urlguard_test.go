@@ -155,8 +155,7 @@ func listenOn(t *testing.T, addr netip.Addr) net.Listener {
 }
 
 func TestCheckURLRedirectToBlockedTarget(t *testing.T) {
-	// The entry server listens on one of this host's own addresses, which
-	// the guard allows; it redirects to a loopback server, which it doesn't.
+	// The entry server redirects to a loopback server, which the guard blocks.
 	own := ownTestAddr(t)
 
 	var internalHits atomic.Int32

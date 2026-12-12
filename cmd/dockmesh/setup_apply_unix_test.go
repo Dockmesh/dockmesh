@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -110,13 +111,13 @@ func TestMaterialize(t *testing.T) {
 	}
 }
 
-func TestListenPortsFree(t *testing.T) {
+func TestCheckPortsFrom(t *testing.T) {
 	l, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	busy := l.Addr().String()[strings.LastIndexByte(l.Addr().String(), ':'):]
+	busy := fmt.Sprintf(":%d", l.Addr().(*net.TCPAddr).Port)
 	tests := []struct {
 		name, web, agent string
 		low              int
@@ -131,9 +132,9 @@ func TestListenPortsFree(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := listenPortsFree(setup.ApplyValues{HTTPAddr: tt.web, AgentListen: tt.agent}, tt.low, tt.running)
+			err := checkPortsFrom(setup.ApplyValues{HTTPAddr: tt.web, AgentListen: tt.agent}, tt.low, tt.running)
 			if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("listenPortsFree = %v, want %q", err, tt.want)
+				t.Errorf("checkPortsFrom = %v, want %q", err, tt.want)
 			}
 		})
 	}

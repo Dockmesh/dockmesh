@@ -42,13 +42,7 @@ func newUpdateInstaller(ctx context.Context, locks *stacklock.Locks, agentsSvc *
 			}
 			return targets, nil
 		},
-		UpdaterInstalled: func() bool {
-			if runtime.GOOS != "linux" {
-				return false
-			}
-			_, err := os.Stat(layout.UpdatePathUnitFile)
-			return err == nil
-		},
+		UpdaterInstalled: func() bool { return runtime.GOOS == "linux" && layout.RootUpdaterInstalled() },
 	})
 	if err != nil {
 		return nil, err

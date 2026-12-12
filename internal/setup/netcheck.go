@@ -51,8 +51,8 @@ func CheckPort(port int, own ...int) PortCheck {
 	return c
 }
 
-// ListenIssue is why the account that runs it can't listen on addr,
-// empty when it can or the reason is neither of the port issues.
+// ListenIssue is IssuePortBusy or IssuePortNotAllowed when the account
+// that runs it can't listen on addr for that reason, else empty.
 func ListenIssue(addr string) string {
 	l, err := net.Listen("tcp", addr)
 	switch {
@@ -71,11 +71,10 @@ type CertCheck struct {
 	Status   string    `json:"status"` // "ok" | "warn" | "fail"
 	Issue    string    `json:"issue,omitempty"`
 	File     string    `json:"file,omitempty"`
+	Dir      string    `json:"dir,omitempty"`
 	NotAfter time.Time `json:"not_after,omitempty"`
 	Days     int       `json:"days,omitempty"`
-	// Dir is the directory an unsafe_dir issue is about.
-	Dir     string `json:"dir,omitempty"`
-	Message string `json:"message"`
+	Message  string    `json:"message"`
 }
 
 // Certificate issues.
@@ -105,9 +104,9 @@ func CheckCertPair(certFile, keyFile, host string, now time.Time, ancestors func
 	if ancestors != nil {
 		// Any other error is a path the account can't look at, which the
 		// check of the file itself words better.
-		var unsafe *UnsafeDirError
-		if err := checkCertDirs(certFile, keyFile, ancestors); errors.As(err, &unsafe) {
-			return CertCheck{Status: "fail", Issue: IssueCertUnsafeDir, Dir: unsafe.Dir, Message: err.Error()}
+		var dirErr *UnsafeDirError
+		if err := CheckCertDirs(certFile, keyFile, ancestors); errors.As(err, &dirErr) {
+			return CertCheck{Status: "fail", Issue: IssueCertUnsafeDir, Dir: dirErr.Dir, Message: err.Error()}
 		}
 	}
 	for _, f := range []string{certFile, keyFile} {
@@ -124,11 +123,7 @@ func CheckCertPair(certFile, keyFile, host string, now time.Time, ancestors func
 
 // CheckCertDirs refuses certificate files whose directories another
 // account could change: root reads them for its health check.
-func CheckCertDirs(certFile, keyFile string) error {
-	return checkCertDirs(certFile, keyFile, RootOwnedAncestors)
-}
-
-func checkCertDirs(certFile, keyFile string, ancestors func(string) error) error {
+func CheckCertDirs(certFile, keyFile string, ancestors func(string) error) error {
 	for _, f := range []string{certFile, keyFile} {
 		if err := ancestors(filepath.Dir(f)); err != nil {
 			return fmt.Errorf("certificate file %s: %w", f, err)

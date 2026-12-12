@@ -72,7 +72,7 @@ func TestCheckCertPairDirs(t *testing.T) {
 	if err := os.Rename(key, movedKey); err != nil {
 		t.Fatal(err)
 	}
-	unsafe := func(bad string) func(string) error {
+	refuse := func(bad string) func(string) error {
 		return func(d string) error {
 			if d == bad {
 				return &UnsafeDirError{Dir: d}
@@ -85,9 +85,9 @@ func TestCheckCertPairDirs(t *testing.T) {
 		ancestors  func(string) error
 		issue, dir string
 	}{
-		{name: "root's directories", cert: cert, ancestors: unsafe("")},
-		{name: "certificate", cert: cert, ancestors: unsafe(dir), issue: IssueCertUnsafeDir, dir: dir},
-		{name: "key", cert: cert, ancestors: unsafe(keyDir), issue: IssueCertUnsafeDir, dir: keyDir},
+		{name: "root's directories", cert: cert, ancestors: refuse("")},
+		{name: "certificate", cert: cert, ancestors: refuse(dir), issue: IssueCertUnsafeDir, dir: dir},
+		{name: "key", cert: cert, ancestors: refuse(keyDir), issue: IssueCertUnsafeDir, dir: keyDir},
 		{name: "directory not readable", cert: filepath.Join(dir, "nope.pem"),
 			ancestors: func(string) error { return fs.ErrPermission }, issue: IssueCertMissing},
 	}

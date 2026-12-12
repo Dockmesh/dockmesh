@@ -195,7 +195,7 @@
     if (wizardStarted) return;
     wizardStarted = true;
     if (!baseURL) baseURL = window.location.origin;
-    if (!resumeTo) webPort = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+    if (!resumeTo) webPort = portOf(window.location);
     if (webPort === '443' || webPort === '80') webPort = '8080';
     if (resumeTo) {
       const to = resumeTo;
@@ -495,6 +495,7 @@
   $effect(() => {
     void webPort;
     void agentPort;
+    void tls;
     portRefused = { web: null, agent: null };
   });
 
@@ -505,7 +506,7 @@
       base: u === 'https_required' ? m.sw_addr_err_https() : u === 'proxy_url' ? m.sw_addr_err_proxy_url() : u ? m.sw_addr_err_url()
         : tls === 'caddy' && isIPHost(hostOf(baseURL.trim())) ? m.sw_addr_err_caddy_name()
         : tls === 'caddy' && dnsCheck && dnsCheck.host === hostOf(baseURL.trim()) && !dnsCheck.resolves ? m.sw_n3_err_caddy_dns({ name: dnsCheck.host }) : null,
-      port: legacy ? null : portError(webPort) ? m.sw_addr_err_port() : webPort === agentPort ? m.sw_addr_err_same_ports() : tls === 'caddy' ? null : portRefused.web,
+      port: legacy ? null : portError(webPort) ? m.sw_addr_err_port() : webPort === agentPort ? m.sw_addr_err_same_ports() : portRefused.web,
       agentPort: legacy ? null : portError(agentPort) ? m.sw_addr_err_port() : webPort === agentPort ? m.sw_addr_err_same_ports() : portRefused.agent,
       agentURL: !legacy && agentURLOpen && agentURLError(agentURLInput.trim()) ? m.sw_addr_err_agent_url() : null,
       cert: tls === 'file' && !absolute(certFile.trim()) ? m.sw_addr_err_file() : certError(),
@@ -533,7 +534,8 @@
 
   async function checkPorts() {
     if (legacy || portError(webPort) || portError(agentPort)) return;
-    const web = webPort, agent = agentPort;
+    // With Caddy the web listener is the server's loopback default.
+    const web = tls === 'caddy' ? '8080' : webPort, agent = agentPort;
     portsChecking = true;
     try {
       const r = await fetch('/api/v1/setup/check-ports', {
@@ -638,13 +640,15 @@
     if (!agentURLInput.trim()) agentURLInput = agentURL(baseURL.trim(), agentPort);
   }
 
+  function portOf(u: { port: string; protocol: string }): string {
+    return u.port || (u.protocol === 'https:' ? '443' : '80');
+  }
+
   /** The base URL names a new web port, which opens only with the install. */
   function testsNewPort(): boolean {
     if (legacy || (tls !== 'internal' && tls !== 'file')) return false;
     const u = new URL(baseURL.trim());
-    const port = u.port || (u.protocol === 'https:' ? '443' : '80');
-    const current = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
-    return port === webPort && port !== current;
+    return portOf(u) === webPort && portOf(window.location) !== webPort;
   }
 
   async function testURL() {

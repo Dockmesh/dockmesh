@@ -137,6 +137,7 @@ const maxTestRedirects = 3
 // listenPort is the port this server answered the request on; together
 // with 80 and 443 it is the only port allowed on this host's own private
 // addresses.
+//
 // leaf is the certificate setup mode serves, signed by this server's own
 // CA and trusted here next to the system's roots; nil for plain HTTP.
 func CheckURL(ctx context.Context, rawURL string, expectHealth bool, listenPort uint16, leaf *x509.Certificate) URLCheck {
@@ -156,14 +157,14 @@ func checkURL(ctx context.Context, rawURL string, expectHealth bool, guard urlGu
 	}
 	start := time.Now()
 	resp, err := getURL(ctx, target, guard, trustLeaf(leaf))
+	certName := false
 	var name x509.HostnameError
 	if leaf != nil && errors.As(err, &name) && leaf.Equal(name.Certificate) {
 		// Asked again under a name the certificate carries, so that the
 		// handshake proves this server answers and not a copy of its
 		// public certificate.
-		if resp, err = getURL(ctx, target, guard, pinLeaf(leaf)); err == nil {
-			c.Issue = IssueURLCertName
-		}
+		resp, err = getURL(ctx, target, guard, pinLeaf(leaf))
+		certName = err == nil
 	}
 	c.LatencyMs = time.Since(start).Milliseconds()
 	if err != nil {
@@ -173,15 +174,15 @@ func checkURL(ctx context.Context, rawURL string, expectHealth bool, guard urlGu
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
-		c.Status, c.Issue = "warn", ""
+		c.Status = "warn"
 		c.Message = fmt.Sprintf("got HTTP %d (server reachable but returned a non-2xx)", resp.StatusCode)
 		return c
 	}
 	c.Reachable = true
 	c.Status = "ok"
 	c.Message = fmt.Sprintf("reached this server in %dms", c.LatencyMs)
-	if c.Issue == IssueURLCertName {
-		c.Status = "warn"
+	if certName {
+		c.Status, c.Issue = "warn", IssueURLCertName
 		c.Message += ", but its certificate doesn't cover the URL's host"
 	}
 	return c
