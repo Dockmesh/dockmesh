@@ -24,6 +24,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/dockmesh/dockmesh/internal/layout"
+	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
@@ -34,6 +35,9 @@ type adoptResult struct {
 	kept []string
 	// otherFS are stacks whose two dirs are on different file systems.
 	otherFS []string
+	// mixed are moved folders (stack/folder) that also hold files of the
+	// stack's git repository, which a sync no longer reaches.
+	mixed []string
 	// failed are stacks that could not be moved, with the reason.
 	failed []string
 }
@@ -72,6 +76,9 @@ func adoptFrom(envFile, from string) error {
 	for _, n := range res.kept {
 		fmt.Fprintf(os.Stderr, "warning: stack %s has data in %s and in %s; the agent keeps using %s, the old data stays in %s\n",
 			n, old(n), filepath.Join(current, n), filepath.Join(current, n), old(n))
+	}
+	for _, f := range res.mixed {
+		fmt.Fprintf(os.Stderr, "warning: %s holds files from the stack's git repository next to other data and was moved with both; git syncs no longer update it, keep the repository's files in a folder of their own\n", f)
 	}
 	for _, f := range res.failed {
 		fmt.Fprintf(os.Stderr, "warning: stack data not moved: %s\n", f)
@@ -116,8 +123,9 @@ func dockerBindSources(ctx context.Context, name string) ([]string, error) {
 // containers bind-mount (found by their old or new path) into stacksDir,
 // unless the agent's stack dir already has one of them. Up to 0.5.x an
 // agent on the server's host kept its stack copies in from/stacks, the
-// server's own stacks dir. Files next to compose.yaml stay: the server
-// sends them on deploy.
+// server's own stacks dir. Files next to compose.yaml stay, and so do
+// folders that hold nothing but files the server writes or has sent: the
+// server sends them on deploy.
 //
 // Containers can change that data while this runs, so it is never opened
 // or copied: each directory is renamed between two directory handles
@@ -130,7 +138,7 @@ func adoptStackData(ctx context.Context, from, dataDir, stacksDir string, uid, g
 	if err != nil {
 		return res, err
 	}
-	names, err := deployedToAgent(from, id)
+	deployed, err := deployedToAgent(from, id)
 	if err != nil {
 		return res, err
 	}
@@ -151,7 +159,8 @@ func adoptStackData(ctx context.Context, from, dataDir, stacksDir string, uid, g
 		return res, &os.PathError{Op: "open", Path: stacksDir, Err: err}
 	}
 	defer unix.Close(dstRoot)
-	for _, name := range names {
+	for _, st := range deployed {
+		name := st.name
 		if stacks.ValidateName(name) != nil {
 			continue
 		}
@@ -172,7 +181,20 @@ func adoptStackData(ctx context.Context, from, dataDir, stacksDir string, uid, g
 		if len(dirs) == 0 {
 			continue
 		}
-		moved, err := adoptStack(srcRoot, dstRoot, name, dirs, filepath.Join(stacksDir, name), uid, gid, &res)
+		sent, err := readStackFilesManifest(filepath.Join(dataDir, stackFilesDir), name)
+		if err != nil {
+			res.failed = append(res.failed, fmt.Sprintf("%s: %v", name, err))
+			continue
+		}
+		own := serverFiles{sent: sent}
+		if st.gitPath != "" {
+			if own.repo, err = openGitFolder(st.gitCache, name, st.gitPath); err != nil {
+				res.failed = append(res.failed, fmt.Sprintf("%s: its git repository can't be read (%v); sync the stack and run the installer again", name, err))
+				continue
+			}
+		}
+		moved, err := adoptStack(srcRoot, dstRoot, name, dirs, filepath.Join(stacksDir, name), own, uid, gid, &res)
+		own.close()
 		if err != nil {
 			msg := fmt.Sprintf("%s: %v", name, err)
 			if len(moved) > 0 {
@@ -202,9 +224,91 @@ func bindDirs(stackDir string, sources []string) []string {
 	return out
 }
 
-// adoptStack moves the directories dirs of stack name and returns those it
-// moved.
-func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string, uid, gid int, res *adoptResult) ([]string, error) {
+// serverFiles knows which files of a stack folder come from the server:
+// those of its git repository and those it has sent to the agent.
+type serverFiles struct {
+	repo *os.Root // folder the stack is synced from, nil without one
+	sent *stackfiles.Manifest
+}
+
+func (f serverFiles) close() {
+	if f.repo != nil {
+		_ = f.repo.Close()
+	}
+}
+
+func (f serverFiles) inRepo(rel string) bool {
+	if f.repo == nil {
+		return false
+	}
+	fi, err := f.repo.Stat(rel)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+func (f serverFiles) wasSent(rel string) bool {
+	return f.sent != nil && f.sent.Files[rel] != ""
+}
+
+// openGitFolder opens the folder a sync copies into stack name, nil when
+// the sync copies only the compose file.
+func openGitFolder(cache, name, pathInRepo string) (*os.Root, error) {
+	clone, err := os.OpenRoot(filepath.Join(cache, name))
+	if err != nil {
+		return nil, err
+	}
+	defer clone.Close()
+	rel := filepath.Clean(filepath.FromSlash(pathInRepo))
+	fi, err := clone.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() {
+		return nil, nil
+	}
+	return clone.OpenRoot(rel)
+}
+
+// checkDir looks through the directory d of the stack dir open as dirfd.
+// own reports that it holds files of the server and nothing else, git that
+// it holds files of the git repository.
+func (f serverFiles) checkDir(dirfd int, d string) (own, git bool, err error) {
+	if f.repo == nil && f.sent == nil {
+		return false, false, nil
+	}
+	root, err := os.OpenRoot(fmt.Sprintf("/proc/self/fd/%d", dirfd))
+	if err != nil {
+		return false, false, err
+	}
+	defer root.Close()
+	others := false
+	err = fs.WalkDir(root.FS(), d, func(p string, e fs.DirEntry, err error) error {
+		// A container may change the directory meanwhile.
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch {
+		case e.IsDir():
+		case e.Type().IsRegular() && f.inRepo(p):
+			own, git = true, true
+		case e.Type().IsRegular() && f.wasSent(p):
+			own = true
+		default:
+			others = true
+		}
+		if others && (git || f.repo == nil) {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return own && !others, git, err
+}
+
+// adoptStack moves the directories dirs of stack name, except those that
+// hold only files of the server, and returns those it moved.
+func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string, own serverFiles, uid, gid int, res *adoptResult) ([]string, error) {
 	src, err := unix.Openat(srcRoot, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
 		return nil, nil
@@ -219,14 +323,25 @@ func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string,
 	}
 	// Only real directories on the stack dir's own file system: a link
 	// (moved already, or planted) or a mount point stays.
-	var move []string
+	var move, mixed []string
 	for _, d := range dirs {
 		var st unix.Stat_t
 		if err := unix.Fstatat(src, d, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			continue
 		}
-		if st.Mode&unix.S_IFMT == unix.S_IFDIR && st.Dev == srcSt.Dev {
-			move = append(move, d)
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Dev != srcSt.Dev {
+			continue
+		}
+		stays, git, err := own.checkDir(src, d)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", d, err)
+		}
+		if stays {
+			continue
+		}
+		move = append(move, d)
+		if git {
+			mixed = append(mixed, d)
 		}
 	}
 	if len(move) == 0 {
@@ -263,6 +378,9 @@ func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string,
 			return moved, fmt.Errorf("move %s: %w", d, err)
 		}
 		moved = append(moved, d)
+		if slices.Contains(mixed, d) {
+			res.mixed = append(res.mixed, name+"/"+d)
+		}
 		var st unix.Stat_t
 		if err := unix.Fstatat(dst, d, &st, unix.AT_SYMLINK_NOFOLLOW); err == nil && st.Uid == srcSt.Uid && int(st.Uid) != uid {
 			if err := unix.Fchownat(dst, d, uid, gid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
@@ -295,9 +413,17 @@ func agentIDFromCert(dataDir string) (string, error) {
 	return "", errors.New("no agent certificate in " + dataDir)
 }
 
+// deployedStack is a stack the server has deployed to this agent.
+type deployedStack struct {
+	name string
+	// gitPath is the path in the repository the stack is synced from,
+	// empty when it never was. gitCache holds the server's clones.
+	gitPath, gitCache string
+}
+
 // deployedToAgent reads the stacks the server in serverDir has deployed to
 // the agent id from its database.
-func deployedToAgent(serverDir, id string) ([]string, error) {
+func deployedToAgent(serverDir, id string) ([]deployedStack, error) {
 	var path string
 	for _, f := range []string{filepath.Join("data", "dockmesh.db"), "dockmesh.db"} {
 		if fi, err := os.Lstat(filepath.Join(serverDir, f)); err == nil && fi.Mode().IsRegular() {
@@ -326,18 +452,24 @@ func deployedToAgent(serverDir, id string) ([]string, error) {
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := db.Query(`SELECT stack_name FROM stack_deployments WHERE host_id = ?`, id)
+	rows, err := db.Query(`
+		SELECT d.stack_name, CASE
+			WHEN COALESCE(g.last_sync_sha, '') = '' THEN ''
+			WHEN g.path_in_repo = '' THEN '.'
+			ELSE g.path_in_repo END
+		FROM stack_deployments d LEFT JOIN stack_git_sources g ON g.stack_name = d.stack_name
+		WHERE d.host_id = ?`, id)
 	if err != nil {
 		return nil, fmt.Errorf("read the server's deployments: %w", err)
 	}
 	defer rows.Close()
-	var out []string
+	var out []deployedStack
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
+		st := deployedStack{gitCache: filepath.Join(filepath.Dir(path), "git-cache")}
+		if err := rows.Scan(&st.name, &st.gitPath); err != nil {
 			return nil, err
 		}
-		out = append(out, n)
+		out = append(out, st)
 	}
 	return out, rows.Err()
 }

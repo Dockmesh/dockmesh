@@ -969,6 +969,16 @@ func skipSibling(rel string) bool {
 	return strings.HasPrefix(rel, ".dockmesh") || compose.IsEnvironmentFile(rel)
 }
 
+// movedToAgent reports whether name in the folder of stack is the link the
+// agent installer leaves in place of bind mount data it moved: an absolute
+// one to <agent's stacks dir>/<stack>/<name>. Writing through it would
+// leave the stack folder.
+func movedToAgent(dir *os.Root, stack, name string) bool {
+	target, err := dir.Readlink(name)
+	return err == nil && filepath.IsAbs(target) &&
+		filepath.Base(target) == name && filepath.Base(filepath.Dir(target)) == stack
+}
+
 // copyTreeSiblings mirrors the entries under srcRel (relative to the
 // clone) into dst, recursively, except what skipSibling excludes. Tops out at 64 MiB per file to keep
 // build-contexts sane. Symlinks are copied as the file they point to and
@@ -1002,6 +1012,13 @@ func copyTreeSiblings(repo *os.Root, srcRel, dst string) error {
 			return nil
 		}
 		dstRel := filepath.FromSlash(rel)
+		if !strings.Contains(rel, "/") && movedToAgent(out, filepath.Base(dst), rel) {
+			slog.Warn("git sync: skipping a folder the agent installer moved to the agent's stacks directory", "stack", filepath.Base(dst), "path", rel)
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
 			return out.MkdirAll(dstRel, 0o755)
 		}

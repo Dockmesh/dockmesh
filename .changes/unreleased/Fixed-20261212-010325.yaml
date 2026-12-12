@@ -1,0 +1,3 @@
+kind: Fixed
+body: Git syncs work again for a stack whose bind mount data the agent installer of a 0.6 release candidate moved; they failed with path escapes from parent
+time: 2026-12-12T01:03:25.963295924Z

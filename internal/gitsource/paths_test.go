@@ -133,6 +133,37 @@ func TestCopyTreeSiblingsDoesNotFollowLinksInStackDir(t *testing.T) {
 	}
 }
 
+// The agent installer leaves a link where it moved bind mount data from a
+// stack folder; a sync updates the rest and leaves the link alone.
+func TestCopyTreeSiblingsSkipsFolderMovedToAgent(t *testing.T) {
+	clone := repo(t)
+	if err := os.WriteFile(filepath.Join(clone, "app", "other.conf"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "web")
+	moved := filepath.Join(t.TempDir(), "stacks", "web", "conf")
+	for _, d := range []string{dst, moved} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(moved, filepath.Join(dst, "conf")); err != nil {
+		t.Skip(err)
+	}
+	if err := copyTreeSiblings(openRepo(t, clone), "app", dst); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "other.conf")); err != nil || string(b) != "new" {
+		t.Errorf("other.conf: %q %v", b, err)
+	}
+	if target, err := os.Readlink(filepath.Join(dst, "conf")); err != nil || target != moved {
+		t.Errorf("link: %q %v", target, err)
+	}
+	if entries, _ := os.ReadDir(moved); len(entries) != 0 {
+		t.Errorf("files written outside the stack dir: %v", entries)
+	}
+}
+
 // The clone cache sits under the data dir, which defaults to a relative
 // path (./data).
 func TestReadComposeWithRelativeCloneDir(t *testing.T) {
