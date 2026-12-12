@@ -214,8 +214,14 @@ func writeServerPair(dir string, certPEM, keyPEM []byte) error {
 // WriteFileAtomic replaces path via a temp file in the same directory and
 // a rename, keeping the owner of the file it replaces.
 func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
+	return WriteFileAtomicVia("."+filepath.Base(path)+".tmp-*", path, data, mode)
+}
+
+// WriteFileAtomicVia is WriteFileAtomic with the os.CreateTemp pattern of
+// the temp file, for directories where others look at the names.
+func WriteFileAtomicVia(pattern, path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return err
 	}
@@ -229,7 +235,7 @@ func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if _, err := os.Stat(path); err != nil {
 		ownerRef = dir
 	}
-	if err := chownLike(tmp, ownerRef); err != nil {
+	if err := ChownLike(tmp, ownerRef); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -270,7 +276,7 @@ func copyFileExcl(src, dst string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if err := chownLike(out, src); err != nil {
+	if err := ChownLike(out, src); err != nil {
 		_ = out.Close()
 		return err
 	}

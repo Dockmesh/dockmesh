@@ -368,7 +368,7 @@ resolve_purge_paths() {
       [ -n "$v" ] && PURGE_FILES+=("$(clean_path "$v")")
     done
     v="$(env_value "$env" DOCKMESH_SECRETS_KEY_PATH)"
-    [ -n "$v" ] && PURGE_FILES+=("$(clean_path "$v").history" "$(clean_path "$v").old")
+    [ -n "$v" ] && PURGE_FILES+=("$(clean_path "$v").history" "$(clean_path "$v").old" "$(clean_path "$v").lock")
   fi
   [ -n "$dir" ] || { [ -n "$db" ] && dir="$(infer_data_dir "$db")"; }
   if [ -n "$dir" ]; then
@@ -503,7 +503,7 @@ finish_dir() {
 # top of a stack dir.
 stack_file() {
   case "$1" in
-    compose.yaml|.env|.env.age|.dockmesh.meta.json) return 0 ;;
+    compose.yaml|.env|.env.age|.dockmesh.meta.json|.dockmesh-tmp-*) return 0 ;;
   esac
   [[ "$1" =~ ^compose\.[a-z0-9][a-z0-9_-]*\.yaml$ ]]
 }

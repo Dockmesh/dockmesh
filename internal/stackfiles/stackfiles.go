@@ -188,6 +188,10 @@ type Manifest struct {
 
 const tempPrefix = ".dockmesh-tmp-"
 
+// EnvTempPattern is the os.CreateTemp pattern for a new .env.age until it
+// is renamed into place.
+const EnvTempPattern = tempPrefix + "env-*"
+
 // TooLargeError refuses a stack directory over the limits of one set.
 type TooLargeError struct {
 	Entries int

@@ -33,6 +33,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/registries"
 	"github.com/dockmesh/dockmesh/internal/saml"
 	"github.com/dockmesh/dockmesh/internal/secrets"
+	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
@@ -468,5 +469,24 @@ func TestRotateNeverShowsHalfWrittenEnv(t *testing.T) {
 			return
 		default:
 		}
+	}
+}
+
+// A rotation that was killed leaves its temp file behind. Backups take it
+// along, so its name must pass the restore's path check, and the next
+// rotation clears it.
+func TestRotateTempFile(t *testing.T) {
+	e := newRotateEnv(t)
+	name := strings.ReplaceAll(stackfiles.EnvTempPattern, "*", "123")
+	if strings.Contains(name, "..") || !stackfiles.Skip(name) {
+		t.Fatalf("temp file %q would break a restore or be sent to agents", name)
+	}
+	stale := filepath.Join(e.stacksDir, "app", name)
+	if err := os.WriteFile(stale, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	must(Rotate(context.Background(), e.sec, e.stacks, e.db))(t)
+	if left := must(filepath.Glob(filepath.Join(e.stacksDir, "*", ".*tmp*")))(t); len(left) != 0 {
+		t.Fatalf("left behind: %q", left)
 	}
 }

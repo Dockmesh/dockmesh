@@ -16,6 +16,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/pki"
 	"github.com/dockmesh/dockmesh/internal/secrets"
+	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/fsnotify/fsnotify"
 )
@@ -617,6 +618,11 @@ func (m *Manager) ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (n int, u
 			continue
 		}
 		agePath := filepath.Join(m.root, e.Name(), ".env.age")
+		// Left by a rotation that was killed.
+		stale, _ := filepath.Glob(filepath.Join(filepath.Dir(agePath), stackfiles.EnvTempPattern))
+		for _, f := range stale {
+			_ = os.Remove(f)
+		}
 		ct, err := os.ReadFile(agePath)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -671,7 +677,7 @@ func (m *Manager) replaceEnv(path string, ct []byte) error {
 		}
 	}
 	m.markSelfWrite(path)
-	if err := pki.WriteFileAtomic(path, ct, 0o600); err != nil {
+	if err := pki.WriteFileAtomicVia(stackfiles.EnvTempPattern, path, ct, 0o600); err != nil {
 		return err
 	}
 	if clean {

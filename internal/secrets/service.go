@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"filippo.io/age"
+
+	"github.com/dockmesh/dockmesh/internal/pki"
 )
 
 type Service struct {
@@ -119,6 +121,10 @@ var ErrRotationRunning = errors.New("a key rotation is already running")
 func (s *Service) LockRotation() (unlock func(), err error) {
 	f, err := os.OpenFile(s.keyPath+".lock", os.O_CREATE|os.O_RDONLY, 0o600)
 	if err != nil {
+		return nil, err
+	}
+	if err := pki.ChownLike(f, s.keyPath); err != nil {
+		f.Close()
 		return nil, err
 	}
 	if err := lockFile(f); err != nil {
@@ -224,6 +230,15 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp)
+	// A rotation as root must leave files the service can read.
+	ownerRef := path
+	if _, err := os.Stat(path); err != nil {
+		ownerRef = dir
+	}
+	if err := pki.ChownLike(f, ownerRef); err != nil {
+		f.Close()
+		return err
+	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err
