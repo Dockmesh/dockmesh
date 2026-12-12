@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: 'Stacks deployed with an environment override: a value containing a $ now reaches the container as written, where part of it was cut off before. If such a value is a password that a database stored on its first start, change it in the database, or set the variable to the shortened value, before the next deploy. Remove a $ you doubled once more to work around this'
+body: 'Stacks deployed with an environment override: a value containing a $ now reaches the container as written, where part of it was cut off before. If such a value is a password that a database stored on its first start, change it in the database, or set the variable to the shortened value, before the next deploy. If you worked around this by writing $$ in a variable or $$$$ in a compose file, change it back to $ or $$'
 time: 2026-12-12T04:07:24.929868713Z
 custom:
     Audience: admins

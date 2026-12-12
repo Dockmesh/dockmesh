@@ -405,37 +405,73 @@ func TestLoadVolumesIgnoresEnvAndLabelFiles(t *testing.T) {
 
 // The deploying host interpolates the merged file once more.
 func TestMergedValuesKeepDollar(t *testing.T) {
-	env := "PW='a$hunter2'\nOPEN='x${y'\n"
+	ctx := context.Background()
+	env := "PW=a$hunter2\nOPEN=x${y\n"
 	base := svcNginx + "    environment:\n      PW: ${PW}\n      OPEN: ${OPEN}\n      LIT: a$$b\n      K$EY: v\n"
 	overlay := "services:\n  web:\n    environment:\n      B: c\n"
+	want := map[string]string{"PW": "a$hunter2", "OPEN": "x${y", "LIT": "a$b", "K$EY": "v"}
 	for _, keep := range []bool{true, false} {
 		dir := t.TempDir()
 		writeFiles(t, dir, map[string]string{"compose.yaml": base, "compose.prod.yaml": overlay})
-		_, onDisk, err := MergeEnvironment(context.Background(), dir, "app", env, "prod", keep)
+		_, onDisk, err := MergeEnvironment(ctx, dir, "app", env, "prod", keep)
 		if err != nil {
 			t.Fatal(err)
 		}
-		fromBytes, err := MergeEnvironmentContent(context.Background(), dir, "app", env, "prod", []byte(base), []byte(overlay), keep)
-		if err != nil {
-			t.Fatal(err)
-		}
-		plain, err := deployStaged(context.Background(), t, base, env)
+		fromBytes, err := MergeEnvironmentContent(ctx, dir, "app", env, "prod", []byte(base), []byte(overlay), keep)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, merged := range []string{onDisk, fromBytes} {
-			got, err := deployStaged(context.Background(), t, merged, env)
+			got, err := deployStaged(ctx, t, merged, env)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, k := range []string{"PW", "OPEN", "LIT", "K$EY"} {
-				if got[k] != plain[k] {
-					t.Errorf("keepRelative=%v: %s = %q, without override %q", keep, k, got[k], plain[k])
+			for k, v := range want {
+				if got[k] != v {
+					t.Errorf("keepRelative=%v: %s = %q, want %q", keep, k, got[k], v)
 				}
 			}
-			if got["LIT"] != "a$b" {
-				t.Errorf("LIT = %q, want a$b", got["LIT"])
-			}
 		}
+	}
+}
+
+func TestMergedMultilineValues(t *testing.T) {
+	ctx := context.Background()
+	for name, script := range map[string]string{
+		"plain":               "set -e\necho hi\n",
+		"blank first line":    "\nset -e\necho $HOME\n",
+		"indented first line": "    indented\nless\n",
+		"comment":             "\n#",
+		"trailing lines":      "echo\n\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			base, err := yaml.Marshal(map[string]any{
+				"services": map[string]any{"web": map[string]any{
+					"image":       "nginx",
+					"command":     []string{"sh", "-c", strings.ReplaceAll(script, "$", "$$")},
+					"healthcheck": map[string]any{"test": []string{"CMD-SHELL", strings.ReplaceAll(script, "$", "$$")}},
+				}},
+				"configs": map[string]any{"c": map[string]any{"content": strings.ReplaceAll(script, "$", "$$")}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{"compose.yaml": string(base), "compose.prod.yaml": "services:\n  web:\n    user: \"1\"\n"})
+			_, merged, err := MergeEnvironment(ctx, dir, "app", "", "prod", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			again := t.TempDir()
+			writeFiles(t, again, map[string]string{"compose.yaml": merged})
+			proj, err := LoadProject(ctx, again, "app", "")
+			if err != nil {
+				t.Fatalf("%v\n%s", err, merged)
+			}
+			web := proj.Services["web"]
+			if web.Command[2] != script || web.HealthCheck.Test[1] != script || proj.Configs["c"].Content != script {
+				t.Errorf("command %q, healthcheck %q, config %q, want %q", web.Command[2], web.HealthCheck.Test[1], proj.Configs["c"].Content, script)
+			}
+		})
 	}
 }

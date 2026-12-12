@@ -118,22 +118,26 @@ func marshalMerged(proj *types.Project) (string, error) {
 	if err := yaml.Unmarshal(out, &doc); err != nil {
 		return "", fmt.Errorf("marshal merged yaml: %w", err)
 	}
-	escapeDollars(&doc)
+	escapeDollars(&doc, false)
 	if out, err = yaml.Marshal(&doc); err != nil {
 		return "", fmt.Errorf("marshal merged yaml: %w", err)
 	}
 	return strings.TrimRight(string(out), "\n") + "\n", nil
 }
 
-func escapeDollars(n *yaml.Node) {
+func escapeDollars(n *yaml.Node, key bool) {
 	if n.Kind == yaml.ScalarNode {
-		n.Value = strings.ReplaceAll(n.Value, "$", "$$")
+		if !key {
+			n.Value = strings.ReplaceAll(n.Value, "$", "$$")
+		}
+		// yaml.v3 writes a block scalar in a list with the wrong indent
+		// when its first line is blank or indented.
+		if strings.Contains(n.Value, "\n") {
+			n.Style = yaml.DoubleQuotedStyle
+		}
 	}
 	for i, c := range n.Content {
-		if n.Kind == yaml.MappingNode && i%2 == 0 {
-			continue
-		}
-		escapeDollars(c)
+		escapeDollars(c, n.Kind == yaml.MappingNode && i%2 == 0)
 	}
 }
 
