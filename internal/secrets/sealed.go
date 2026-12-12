@@ -20,6 +20,9 @@ var ErrSealedButDisabled = errors.New("value is encrypted but secrets encryption
 // begins with the prefix isn't taken for a sealed one.
 const ageHeader = "age-encryption.org/v1\n"
 
+// IsCiphertext reports whether b is the output of Encrypt with a key.
+func IsCiphertext(b []byte) bool { return strings.HasPrefix(string(b), ageHeader) }
+
 // IsSealed reports whether stored was written by SealString.
 func IsSealed(stored string) bool {
 	enc, ok := strings.CutPrefix(stored, SealedPrefix)
@@ -27,7 +30,7 @@ func IsSealed(stored string) bool {
 		return false
 	}
 	ct, err := base64.StdEncoding.DecodeString(enc)
-	return err == nil && strings.HasPrefix(string(ct), ageHeader)
+	return err == nil && IsCiphertext(ct)
 }
 
 // SealString encrypts plain for a TEXT column. Empty values and a nil or

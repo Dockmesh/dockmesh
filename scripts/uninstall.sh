@@ -368,7 +368,7 @@ resolve_purge_paths() {
       [ -n "$v" ] && PURGE_FILES+=("$(clean_path "$v")")
     done
     v="$(env_value "$env" DOCKMESH_SECRETS_KEY_PATH)"
-    [ -n "$v" ] && PURGE_FILES+=("$(clean_path "$v").history" "$(clean_path "$v").old")
+    [ -n "$v" ] && PURGE_FILES+=("$(clean_path "$v").history" "$(clean_path "$v").old" "$(clean_path "$v").lock")
   fi
   [ -n "$dir" ] || { [ -n "$db" ] && dir="$(infer_data_dir "$db")"; }
   if [ -n "$dir" ]; then
@@ -503,7 +503,7 @@ finish_dir() {
 # top of a stack dir.
 stack_file() {
   case "$1" in
-    compose.yaml|.env|.env.age|.dockmesh.meta.json) return 0 ;;
+    compose.yaml|.env|.env.age|.dockmesh.meta.json|.dockmesh-tmp-*) return 0 ;;
   esac
   [[ "$1" =~ ^compose\.[a-z0-9][a-z0-9_-]*\.yaml$ ]]
 }
@@ -615,6 +615,7 @@ purge_class() {
       "$db"|"$db"-*|"$db".*) printf file; return ;;
       secrets.env|secrets.env.tmp-*|secrets.age-key|secrets.age-key.tmp-*|audit-genesis.sha256|audit-chain.key|.audit-chain.key.tmp-*) printf file; return ;;
       secrets.age-key.history|secrets.age-key.history.tmp-*|secrets.age-key.old) printf file; return ;;
+      secrets.age-key.lock) printf file; return ;;
       agents-ca.crt|agents-ca.key|agents-server.crt|agents-server.key|ui-server.crt|ui-server.key) printf file; return ;;
       .agents-*.tmp-*|.ui-server.*.tmp-*) printf file; return ;;
       scan-tmp|grype-db|git-cache|caddy-admin) printf tree; return ;;

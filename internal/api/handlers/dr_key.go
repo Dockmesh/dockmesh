@@ -1,13 +1,15 @@
 package handlers
 
 import (
-	"fmt"
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
-	"sync"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/secrets"
 	"github.com/dockmesh/dockmesh/internal/secretsdb"
 )
 
@@ -42,13 +44,9 @@ func (h *Handlers) ExportBackupKey(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(body))
 }
 
-var rotateMu sync.Mutex
-
-// RotateSecretsKey generates a new age key, records old and new key in
-// the key history, re-encrypts every stack `.env.age` against the new key,
-// then atomically replaces the key file and the in-memory key.
-// Equivalent to the `dockmesh secrets rotate` CLI, but runs in-process so
-// no restart is needed.
+// RotateSecretsKey replaces the secrets key and seals every stored secret
+// and every stack `.env.age` with the new one, like `dockmesh secrets
+// rotate` but without a restart.
 //
 //	POST /api/v1/system/secrets/rotate
 //
@@ -66,52 +64,36 @@ func (h *Handlers) RotateSecretsKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "secrets encryption is disabled on this server")
 		return
 	}
-	// Two overlapping rotations would each write a history without the
-	// other's new key.
-	if !rotateMu.TryLock() {
+	// A client that hangs up must not stop the rotation halfway.
+	res, err := secretsdb.Rotate(context.WithoutCancel(r.Context()), h.Secrets, h.Stacks, h.DB)
+	if errors.Is(err, secrets.ErrRotationRunning) {
 		writeError(w, http.StatusConflict, "a key rotation is already running")
 		return
 	}
-	defer rotateMu.Unlock()
-	// Snapshot the current key before mutating it so the re-encryption
-	// walk below can still decrypt legacy .env.age files.
-	oldSnap := h.Secrets.Snapshot()
-	newSvc, err := h.Secrets.RotateInMemory()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("generate new key: %v", err))
-		return
-	}
-	if err := h.Secrets.PrepareRotation(newSvc); err != nil {
+		slog.Error("secrets: rotate key", "err", err)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	count, err := h.Stacks.ReencryptAllBetween(oldSnap, newSvc)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("reencrypt stacks: %v", err))
-		return
-	}
-	dbCount := 0
-	if h.DB != nil {
-		if dbCount, err = secretsdb.Reseal(r.Context(), h.DB, oldSnap, newSvc); err != nil {
-			writeError(w, http.StatusInternalServerError, fmt.Sprintf("reencrypt stored secrets: %v", err))
-			return
-		}
-	}
-	oldRecipient, err := h.Secrets.AdoptAndPersist(newSvc)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("persist new key: %v", err))
-		return
-	}
-	h.audit(r, "secrets.rotate", "system", map[string]any{
-		"reencrypted":         count,
-		"reencrypted_secrets": dbCount,
-		"old_public":          oldRecipient,
+	details := map[string]any{
+		"reencrypted":         res.Stacks,
+		"reencrypted_secrets": res.Secrets,
+		"old_public":          res.OldRecipient,
 		"new_public":          h.Secrets.PublicRecipient(),
-	})
+	}
+	if len(res.Left) > 0 {
+		details["unreadable"] = res.Left
+	}
+	if res.Late {
+		details["incomplete"] = true
+	}
+	h.audit(r, "secrets.rotate", "system", details)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"reencrypted":         count,
-		"reencrypted_secrets": dbCount,
-		"old_recipient":       oldRecipient,
+		"reencrypted":         res.Stacks,
+		"reencrypted_secrets": res.Secrets,
+		"unreadable":          append([]string{}, res.Left...),
+		"incomplete":          res.Late,
+		"old_recipient":       res.OldRecipient,
 		"new_recipient":       h.Secrets.PublicRecipient(),
 	})
 }

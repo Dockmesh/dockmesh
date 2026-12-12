@@ -115,7 +115,7 @@ Agent enrollment:
   enroll list            List agents
 
 Secrets:
-  secrets rotate         Rotate the .env.age secrets key
+  secrets rotate         Rotate the secrets key
 
 Migration:
   import compose-dir     Import stacks from a directory of compose files

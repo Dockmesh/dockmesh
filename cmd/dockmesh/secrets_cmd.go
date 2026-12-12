@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -41,46 +42,37 @@ func rotateSecrets() error {
 		return fmt.Errorf("secrets encryption is disabled (DOCKMESH_SECRETS_ENCRYPT_ENV=false)")
 	}
 
-	// Load the current (soon-to-be-old) key.
-	oldSvc, err := secrets.New(cfg.SecretsKeyPath, true)
+	live, err := secrets.New(cfg.SecretsKeyPath, true)
 	if err != nil {
 		return fmt.Errorf("load current key: %w", err)
 	}
-
-	newSvc, err := oldSvc.RotateInMemory()
-	if err != nil {
-		return fmt.Errorf("generate new key: %w", err)
-	}
-	if err := oldSvc.PrepareRotation(newSvc); err != nil {
-		return err
-	}
-
-	// Walk every stack and re-encrypt its .env.age.
-	stacksMgr, err := stacks.NewManager(cfg.StacksRoot, newSvc)
+	stacksMgr, err := stacks.NewManager(cfg.StacksRoot, live)
 	if err != nil {
 		return fmt.Errorf("stacks manager: %w", err)
 	}
 	defer stacksMgr.Close()
 	defer attachSumStore(stacksMgr, cfg.DBPath)()
-	count, err := stacksMgr.ReencryptAll(oldSvc)
-	if err != nil {
-		return fmt.Errorf("reencrypt: %w", err)
-	}
 	database, err := db.Open(cfg.DBPath)
 	if err != nil {
 		return fmt.Errorf("open db: %w", err)
 	}
 	defer database.Close()
-	dbCount, err := secretsdb.Reseal(context.Background(), database, oldSvc, newSvc)
-	if err != nil {
-		return fmt.Errorf("reencrypt stored secrets: %w", err)
+	res, err := secretsdb.Rotate(context.Background(), live, stacksMgr, database)
+	if errors.Is(err, secrets.ErrRotationRunning) {
+		return err
 	}
-	if _, err := oldSvc.AdoptAndPersist(newSvc); err != nil {
-		return fmt.Errorf("persist new key: %w", err)
+	if err != nil {
+		return fmt.Errorf("%w\nRestart dockmesh if it is running: some secrets may already use the new key, which it doesn't know yet", err)
 	}
 
-	fmt.Printf("rotation complete: %d .env.age files and %d stored secrets re-encrypted\n", count, dbCount)
-	fmt.Printf("new recipient: %s\n", newSvc.PublicRecipient())
+	fmt.Printf("rotation complete: %d .env.age files and %d stored secrets re-encrypted\n", res.Stacks, res.Secrets)
+	for _, l := range res.Left {
+		fmt.Printf("not readable with any known key, enter it again: %s\n", l)
+	}
+	if res.Late {
+		fmt.Println("secrets saved during the rotation may still need the previous key; rotate once more")
+	}
+	fmt.Printf("new recipient: %s\n", live.PublicRecipient())
 	fmt.Printf("previous keys kept in: %s.history\n", cfg.SecretsKeyPath)
 	fmt.Println()
 	fmt.Println("!! If dockmesh is currently running, restart it now:")
@@ -91,8 +83,7 @@ func rotateSecrets() error {
 	fmt.Println("   For live rotation without restart, use the UI button:")
 	fmt.Println("     Settings → Encryption key → Rotate key…")
 	fmt.Println()
-	fmt.Println("reminder: encrypted backups, SSO secrets, registry passwords and Git")
-	fmt.Println("credentials are not re-encrypted. They stay readable through the")
+	fmt.Println("reminder: encrypted backups are not re-encrypted. They open with the")
 	fmt.Println("previous keys in the .history file, so keep that file.")
 	return nil
 }

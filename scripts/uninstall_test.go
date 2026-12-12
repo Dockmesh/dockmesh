@@ -190,6 +190,7 @@ func TestUninstallPurge(t *testing.T) {
 		"dm-root/data/dockmesh.db.pre-migrate-20261101T101010.000Z.bak": "snap",
 		"dm-root/data/dockmesh.db.pre-update.bak":                       "snap",
 		"dm-root/data/secrets.env":                                      "jwt",
+		"dm-root/data/secrets.age-key.lock":                             "",
 		"dm-root/data/secrets.age-key":                                  "key",
 		"dm-root/data/secrets.age-key.history":                          "old keys",
 		"dm-root/data/secrets.age-key.old":                              "old key",

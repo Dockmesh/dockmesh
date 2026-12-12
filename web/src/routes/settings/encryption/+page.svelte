@@ -9,7 +9,7 @@
   import { m } from '$lib/paraglide/messages.js';
 
   let rotating = $state(false);
-  let result = $state<{ reencrypted: number; old_recipient: string; new_recipient: string } | null>(null);
+  let result = $state<Awaited<ReturnType<typeof api.secrets.rotate>> | null>(null);
 
   onMount(() => {
     if (!allowed('system.update')) goto('/', { replace: true });
@@ -40,7 +40,7 @@
     rotating = true;
     try {
       result = await api.secrets.rotate();
-      toast.success(m.settings_key_rotated(), m.settings_n_reencrypted({ n: result.reencrypted }));
+      toast.success(m.settings_key_rotated(), m.settings_n_reencrypted({ n: result.reencrypted, secrets: result.reencrypted_secrets }));
     } catch (err) {
       toast.error(m.settings_rotate_failed(), err instanceof ApiError ? err.message : String(err));
     } finally {
@@ -85,7 +85,11 @@
         </button>
         {#if result}
           <div class="enc-res" role="status">
-            <span class="enc-ok"><ShieldCheck size={13} /> {m.settings_rotation_complete({ n: result.reencrypted })}</span>
+            <span class="enc-ok"><ShieldCheck size={13} /> {m.settings_rotation_complete({ n: result.reencrypted, secrets: result.reencrypted_secrets })}</span>
+            {#if result.incomplete}<div class="dm-sub">{m.settings_rotation_incomplete()}</div>{/if}
+            {#if result.unreadable.length}
+              <div class="dm-sub">{m.settings_rotation_unreadable()} {result.unreadable.join(', ')}</div>
+            {/if}
             <dl class="dm-kv">
               <dt>{m.settings_old_key()}</dt><dd class="dm-mono">{result.old_recipient}</dd>
               <dt>{m.settings_new_key()}</dt><dd class="dm-mono">{result.new_recipient}</dd>

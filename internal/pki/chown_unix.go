@@ -7,9 +7,9 @@ import (
 	"syscall"
 )
 
-// chownLike gives f the owner of ref when running as root, so files written
+// ChownLike gives f the owner of ref when running as root, so files written
 // by `sudo dockmesh ca ...` stay readable by the non-root service user.
-func chownLike(f *os.File, ref string) error {
+func ChownLike(f *os.File, ref string) error {
 	if os.Geteuid() != 0 {
 		return nil
 	}

@@ -113,7 +113,7 @@ With **Encrypt at rest with age** on, the archive is encrypted to the server's a
 
 Encryption needs secrets encryption on the server (`DOCKMESH_SECRETS_ENCRYPT_ENV`, on by default). With it off, a job set to encrypt can't be saved as enabled or be enabled, and an existing one fails its runs instead of writing an unencrypted archive; admins get a notice listing those jobs.
 
-Keep a copy of the key outside the server: without it nobody can decrypt the archives, Dockmesh included. **Download key backup** under **Settings** → **Encryption key** saves it; see [Disaster recovery](./disaster-recovery.md#export-the-age-key). **Rotate key…** on the same page creates a new key. Earlier keys are kept in `secrets.age-key.history` and included in the downloaded key file, so archives from before a rotation can still be restored. Download the key again after every rotation.
+Keep a copy of the key outside the server: without it nobody can decrypt the archives, Dockmesh included. **Download key backup** under **Settings** → **Encryption key** saves it; see [Disaster recovery](./disaster-recovery.md#export-the-age-key). **Rotate key…** on the same page creates a new key and re-encrypts everything the server stores encrypted, except the archives. Earlier keys are kept in `secrets.age-key.history` and included in the downloaded key file, so archives from before a rotation can still be restored. Download the key again after every rotation.
 
 ## Hooks
 

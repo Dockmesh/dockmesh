@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/notices"
+	"github.com/dockmesh/dockmesh/internal/pki"
 	"github.com/dockmesh/dockmesh/internal/secrets"
+	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/fsnotify/fsnotify"
 )
@@ -594,51 +596,94 @@ func (m *Manager) update(name, compose string, env *string) (*Detail, error) {
 	return d, nil
 }
 
-// ReencryptAll re-encrypts every `.env.age` file under the manager root
-// using the current secrets service key. Used by `dockmesh secrets rotate`
-// after the key has been swapped out. The old plaintext is held only in
-// memory for the duration of each stack's rotation.
-func (m *Manager) ReencryptAll(oldSvc *secrets.Service) (int, error) {
-	return m.ReencryptAllBetween(oldSvc, m.secrets)
-}
-
-// ReencryptAllBetween re-encrypts every `.env.age` by decrypting with
-// oldSvc and re-encrypting with newSvc. Neither service needs to be the
-// live one — the live-server rotation path passes a detached snapshot
-// as oldSvc so the in-memory live service can already be rotated to the
-// new key before the disk migration runs.
-func (m *Manager) ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (int, error) {
+// ReencryptAllBetween encrypts every `.env.age` that newSvc can't open with
+// newSvc, decrypting with oldSvc. Neither has to be the manager's own
+// service. Files oldSvc can't open either are left alone and named. The
+// others change all or not at all: a failed write puts the earlier ones
+// back, and each file is replaced in one step.
+func (m *Manager) ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (n int, unreadable []string, err error) {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
 	entries, err := os.ReadDir(m.root)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	var count int
+	type envFile struct {
+		path     string
+		old, new []byte
+	}
+	var files []envFile
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
 		agePath := filepath.Join(m.root, e.Name(), ".env.age")
+		// Left by a rotation that was killed.
+		stale, _ := filepath.Glob(filepath.Join(filepath.Dir(agePath), stackfiles.EnvTempPattern))
+		for _, f := range stale {
+			_ = os.Remove(f)
+		}
 		ct, err := os.ReadFile(agePath)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return count, err
+			return 0, nil, err
+		}
+		if _, err := newSvc.Decrypt(ct); err == nil {
+			continue
 		}
 		pt, err := oldSvc.Decrypt(ct)
 		if err != nil {
-			return count, fmt.Errorf("decrypt %s: %w", agePath, err)
+			slog.Warn("key rotation: no known key opens a stack's .env.age", "stack", e.Name(), "err", err)
+			unreadable = append(unreadable, "stack "+e.Name()+" (.env.age)")
+			continue
 		}
 		newCT, err := newSvc.Encrypt(pt)
 		if err != nil {
-			return count, fmt.Errorf("encrypt %s: %w", agePath, err)
+			return 0, nil, fmt.Errorf("encrypt %s: %w", agePath, err)
 		}
-		if err := m.writeFileSelf(agePath, newCT, 0o600); err != nil {
-			return count, err
-		}
-		count++
+		files = append(files, envFile{agePath, ct, newCT})
 	}
-	return count, nil
+	for i, f := range files {
+		if err := m.replaceEnv(f.path, f.new); err != nil {
+			for _, done := range files[:i] {
+				if undoErr := m.replaceEnv(done.path, done.old); undoErr != nil {
+					err = errors.Join(err, undoErr)
+				}
+			}
+			return 0, nil, err
+		}
+	}
+	return len(files), unreadable, nil
+}
+
+// replaceEnv swaps a `.env.age` for the same content under another key. A
+// file changed outside Dockmesh keeps its earlier checksum, so it stays
+// marked as changed.
+func (m *Manager) replaceEnv(path string, ct []byte) error {
+	clean := true
+	if m.sums != nil {
+		recorded, err := m.sums.get(filepath.Base(filepath.Dir(path)))
+		if err != nil {
+			return err
+		}
+		if len(recorded) > 0 {
+			before, err := fileSum(path)
+			if err != nil {
+				return err
+			}
+			clean = before == recorded[".env.age"] && before != unreadableSum
+		}
+	}
+	m.markSelfWrite(path)
+	if err := pki.WriteFileAtomicVia(stackfiles.EnvTempPattern, path, ct, 0o600); err != nil {
+		return err
+	}
+	if clean {
+		m.recordSum(path)
+	}
+	return nil
 }
 
 // SetFileHelper lets Delete remove stack data owned by other users, such

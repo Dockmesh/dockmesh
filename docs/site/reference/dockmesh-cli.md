@@ -298,7 +298,11 @@ sudo -u dockmesh dockmesh secrets rotate
 sudo systemctl start dockmesh
 ```
 
-Generates a new `secrets.age-key` and re-encrypts every stack's `.env.age`, the credentials of saved backup targets and backup jobs, and secret global variables. The previous keys are kept in `secrets.age-key.history`, and data still encrypted with one of them stays readable; this covers SSO provider secrets, registry passwords, Git credentials and encrypted backups, which are not re-encrypted. Fails when `DOCKMESH_SECRETS_ENCRYPT_ENV=false`. A running server keeps the old key in memory, so stop it first or restart it right after. **Rotate key…** under **Settings → Encryption key** does the same on the live server without a restart.
+Generates a new `secrets.age-key` and re-encrypts every stack's `.env.age` and every stored secret with it: registry passwords, OIDC, OAuth2 and LDAP secrets, SAML encryption keys, Git credentials and webhook secrets, credentials of backup targets and jobs, and secret global variables. Encrypted backups are not re-encrypted; they open with the previous keys, which are kept in `secrets.age-key.history`.
+
+Each kind changes completely or not at all. If one fails, the command names it and the previous key stays in use; fix the cause, restart a running server and run it again. Secrets that are saved while a live rotation runs are picked up too; if that fails, the result says to rotate once more. Otherwise only backups need the earlier keys after a successful rotation. Copies of the database or the data directory made before the rotation still open with the old key, so if that key leaked, change the secrets themselves too.
+
+Fails when `DOCKMESH_SECRETS_ENCRYPT_ENV=false`. A running server keeps the old key in memory, so stop it first or restart it right after. **Rotate key…** under **Settings → Encryption key** does the same on the live server without a restart.
 
 ## completion
 
