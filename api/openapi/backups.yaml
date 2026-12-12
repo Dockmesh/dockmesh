@@ -264,12 +264,17 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
-          description: Run is a system backup or not restorable (failed, pruned); a volume to replace is in use; another restore writes the same volume or stack, or too many restores run; replace was asked for a run without a recorded checksum; the destination agent is too old; the restore was cancelled before anything was written; (`code` `archive_missing`) the archive was looked for on a reachable target and is not there; the message says where it was looked for, and the run is listed as archive missing until a later read finds it; or (`code` `run_job_deleted`) the run's job was deleted, the run recorded no target and its archive is on none of the saved targets; the message says how to get it back.
+          description: Run is a system backup or not restorable (failed, pruned); a volume to replace is in use; another restore writes the same volume or stack, or too many restores run; replace was asked for a run without a recorded checksum; (`code` `backup_unverified`) the run has no recorded checksum and the request did not set `accept_unverified`; the destination agent is too old; the restore was cancelled before anything was written; (`code` `archive_missing`) the archive was looked for on a reachable target and is not there; the message says where it was looked for, and the run is listed as archive missing until a later read finds it; or (`code` `run_job_deleted`) the run's job was deleted, the run recorded no target and its archive is on none of the saved targets; the message says how to get it back.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "422":
           description: The archive failed verification or no longer matches the recorded checksum; nothing was restored.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "507":
+          description: The server has too little free space for a temporary copy of the archive; nothing was restored.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -317,12 +322,17 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "409":
-          description: Run is a system backup or not restorable (failed, pruned); the volume to replace is in use; another restore writes the same volume, or too many restores run; replace was asked for a run without a recorded checksum; the destination agent is too old; the restore was cancelled before anything was written; (`code` `archive_missing`) the archive was looked for on a reachable target and is not there; the message says where it was looked for, and the run is listed as archive missing until a later read finds it; or (`code` `run_job_deleted`) the run's job was deleted, the run recorded no target and its archive is on none of the saved targets; the message says how to get it back.
+          description: Run is a system backup or not restorable (failed, pruned); the volume to replace is in use; another restore writes the same volume, or too many restores run; replace was asked for a run without a recorded checksum; (`code` `backup_unverified`) the run has no recorded checksum and the request did not set `accept_unverified`; the destination agent is too old; the restore was cancelled before anything was written; (`code` `archive_missing`) the archive was looked for on a reachable target and is not there; the message says where it was looked for, and the run is listed as archive missing until a later read finds it; or (`code` `run_job_deleted`) the run's job was deleted, the run recorded no target and its archive is on none of the saved targets; the message says how to get it back.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "422":
           description: The archive failed verification or no longer matches the recorded checksum; nothing was restored.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "507":
+          description: The server has too little free space for a temporary copy of the archive; nothing was restored.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -409,6 +419,7 @@ paths:
               required: [run_id]
               properties:
                 run_id: {type: integer, format: int64}
+                accept_unverified: {type: boolean, default: false, description: Confirms restoring a run without a recorded checksum.}
           multipart/form-data:
             schema:
               type: object
@@ -432,7 +443,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
-          description: Run not restorable, another restore is being staged, (`code` `archive_missing`) the archive was looked for on a reachable target and is not there; the message says where it was looked for, and the run is listed as archive missing until a later read finds it; or (`code` `run_job_deleted`) the run's job was deleted, the run recorded no target and its archive is on none of the saved targets; the message says how to get it back.
+          description: Run not restorable, another restore is being staged, (`code` `backup_unverified`) the run has no recorded checksum and the request did not set `accept_unverified`, (`code` `archive_missing`) the archive was looked for on a reachable target and is not there; the message says where it was looked for, and the run is listed as archive missing until a later read finds it; or (`code` `run_job_deleted`) the run's job was deleted, the run recorded no target and its archive is on none of the saved targets; the message says how to get it back.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -1063,6 +1074,10 @@ components:
         target_stack: {type: string, description: Stack runs. Destination stack name.}
         host_id: {type: string, description: Docker host to restore onto; default is the host the backup was taken on.}
         mode: {type: string, enum: [merge, replace], default: merge}
+        accept_unverified:
+          type: boolean
+          default: false
+          description: Confirms restoring a run without a recorded checksum (`sha256` empty), whose archive can't be checked for changes. Such a run is refused with 409 `backup_unverified` otherwise, and only `merge` is possible.
     BackupRestoreReport:
       type: object
       properties:

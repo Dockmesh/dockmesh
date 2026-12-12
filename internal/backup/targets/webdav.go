@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path"
 
+	"github.com/dockmesh/dockmesh/internal/spool"
 	"github.com/studio-b12/gowebdav"
 )
 
@@ -106,19 +106,19 @@ func (w *WebDAV) StorageInfo() (total, used int64, err error) {
 	return 0, 0, nil
 }
 
-// webdavWriter spools the archive to a temp file and uploads it on Close:
+// webdavWriter spools the archive to a file and uploads it on Close:
 // gowebdav only writes from a reader, and a large archive must not sit in
 // memory.
 type webdavWriter struct {
 	client  *gowebdav.Client
 	path    string
-	file    *os.File
+	file    *spool.File
 	aborted bool
 }
 
 func (w *webdavWriter) Write(p []byte) (int, error) {
 	if w.file == nil {
-		f, err := os.CreateTemp("", "dockmesh-webdav-")
+		f, err := spool.Create(spool.WebDAVUpload, 0)
 		if err != nil {
 			return 0, err
 		}
@@ -133,10 +133,9 @@ func (w *webdavWriter) Abort() error {
 	if w.file == nil {
 		return nil
 	}
-	name := w.file.Name()
-	_ = w.file.Close()
+	err := w.file.Close()
 	w.file = nil
-	return os.Remove(name)
+	return err
 }
 
 func (w *webdavWriter) Close() error {
@@ -146,10 +145,9 @@ func (w *webdavWriter) Close() error {
 	if w.file == nil {
 		return w.client.WriteStream(w.path, bytes.NewReader(nil), 0o644)
 	}
-	defer os.Remove(w.file.Name())
 	defer w.file.Close()
 	if _, err := w.file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return w.client.WriteStream(w.path, w.file, 0o644)
+	return w.client.WriteStream(w.path, w.file.File, 0o644)
 }

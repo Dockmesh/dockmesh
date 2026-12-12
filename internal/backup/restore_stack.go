@@ -15,6 +15,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/operations"
+	"github.com/dockmesh/dockmesh/internal/spool"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
@@ -57,6 +58,9 @@ type RestoreOptions struct {
 	// Replace empties each volume before extracting. Otherwise the
 	// archive is merged: its files overwrite, other files stay.
 	Replace bool
+	// AcceptUnverified restores a run without a recorded checksum, which
+	// is refused with ErrUnverified otherwise.
+	AcceptUnverified bool
 	// CheckVolume, when set, may refuse a destination volume before
 	// anything is written to it.
 	CheckVolume func(ctx context.Context, hostID, volume string) error
@@ -81,6 +85,9 @@ var (
 	// ErrRestoreBusy refuses a restore while another one writes the same
 	// volume or stack, or too many restores run.
 	ErrRestoreBusy = errors.New("another restore is in progress")
+	// ErrUnverified refuses restoring a run with no recorded checksum
+	// until the caller confirms it.
+	ErrUnverified = errors.New("this backup has no recorded checksum, so Dockmesh can't tell whether its archive was changed or damaged since; confirm to restore it anyway")
 	// ErrUnverifiedReplace refuses emptying volumes for a run with no
 	// recorded checksum: nothing ties its archive to what was backed up.
 	ErrUnverifiedReplace = errors.New("this backup has no recorded checksum, so it can only be merged, not replace the volume's contents")
@@ -126,8 +133,13 @@ func (s *Service) Restore(ctx context.Context, runID int64, opts RestoreOptions)
 	if kind != "volume" && kind != "stack" {
 		return nil, fmt.Errorf("cannot restore a %q backup into a volume or stack", kind)
 	}
-	if opts.Replace && run.SHA256 == "" {
-		return nil, ErrUnverifiedReplace
+	if run.Unverified() {
+		if opts.Replace {
+			return nil, ErrUnverifiedReplace
+		}
+		if !opts.AcceptUnverified {
+			return nil, ErrUnverified
+		}
 	}
 	source := run.Sources[0].Name
 	if opts.Target == "" {
@@ -173,6 +185,9 @@ func (s *Service) Restore(ctx context.Context, runID int64, opts RestoreOptions)
 	report := &RestoreReport{Kind: kind, HostID: opts.HostID, Mode: "merge", FilesRestored: []string{}, VolumesRestored: []string{}}
 	if opts.Replace {
 		report.Mode = "replace"
+	}
+	if run.Unverified() {
+		report.Warnings = append(report.Warnings, "the backup has no recorded checksum; its archive was only checked for being complete and readable")
 	}
 	// Volumes the verified archive holds, mapped onto the target. A volume
 	// with a fixed name belongs to whatever else uses that name, so a
@@ -240,12 +255,17 @@ func (s *Service) Restore(ctx context.Context, runID int64, opts RestoreOptions)
 func (s *Service) fetchVerified(ctx context.Context, run *Run, job *Job, kind string) (io.ReadSeekCloser, *VerifyResult, error) {
 	op := operations.FromContext(ctx)
 	op.StepStart(StepRestoreDownload, "")
-	src, err := s.openRunArchive(ctx, run, job)
+	stored, err := spool.Create(spool.RestoreArchive, run.SizeBytes)
 	if err != nil {
 		return nil, nil, err
 	}
-	stored, err := fetchArchive(ctx, src, run)
+	src, err := s.openRunArchive(ctx, run, job)
 	if err != nil {
+		_ = stored.Close()
+		return nil, nil, err
+	}
+	if err := fetchArchive(ctx, src, run, stored); err != nil {
+		_ = stored.Close()
 		return nil, nil, err
 	}
 	op.StepDone(StepRestoreDownload, "")

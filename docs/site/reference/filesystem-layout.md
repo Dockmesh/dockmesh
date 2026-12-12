@@ -28,6 +28,7 @@ Dockmesh keeps stack definitions as files and runtime state in one SQLite databa
 │   ├── *.old                    previous CA and server cert, after `dockmesh ca rotate`
 │   ├── git-cache/<stack>/       clones of Git-backed stacks
 │   ├── backups/                 default directory of local backup targets
+│   ├── backup-spool/            temporary copies during restores, stack backups and WebDAV uploads (0700)
 │   ├── caddy-admin/             socket of the proxy's admin API (0700)
 │   ├── grype-db/                vulnerability database of the scanner
 │   ├── scan-tmp/                image archives while they are scanned
@@ -40,7 +41,7 @@ Dockmesh keeps stack definitions as files and runtime state in one SQLite databa
 └── stacks.pre-restore-<time>/   stacks replaced by a system restore
 ```
 
-A system backup holds the data directory and the stacks directory. It leaves out `backups/`, `.restore-staged/`, `.pre-restore/`, `caddy-admin/`, `grype-db/`, `scan-tmp/` and the database snapshots; `audit-archive/`, `update/` and `dockmesh.env` sit outside the data directory and are not in it either, so copy the audit archive yourself if you keep one there. Files that `DOCKMESH_SECRETS_PATH`, `DOCKMESH_SECRETS_KEY_PATH` or `DOCKMESH_AUDIT_GENESIS_PATH` move out of the data directory are not in a system backup.
+A system backup holds the data directory and the stacks directory. It leaves out `backups/`, `.restore-staged/`, `.pre-restore/`, `backup-spool/`, `caddy-admin/`, `grype-db/`, `scan-tmp/` and the database snapshots; `audit-archive/`, `update/` and `dockmesh.env` sit outside the data directory and are not in it either, so copy the audit archive yourself if you keep one there. Files that `DOCKMESH_SECRETS_PATH`, `DOCKMESH_SECRETS_KEY_PATH` or `DOCKMESH_AUDIT_GENESIS_PATH` move out of the data directory are not in a system backup.
 
 What each file is for:
 

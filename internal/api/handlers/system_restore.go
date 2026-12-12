@@ -73,7 +73,9 @@ func (h *Handlers) StageSystemRestore(w http.ResponseWriter, r *http.Request) {
 	var (
 		src    io.Reader
 		source string
-		opts   restore.StageOptions
+		// checksum stays "none" for an upload, which has no run to compare.
+		checksum = "none"
+		opts     restore.StageOptions
 	)
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		rc, name, ok := h.openUploadedSystemBackup(w, r)
@@ -84,7 +86,8 @@ func (h *Handlers) StageSystemRestore(w http.ResponseWriter, r *http.Request) {
 		src, source = rc, "upload:"+name
 	} else {
 		var req struct {
-			RunID int64 `json:"run_id"`
+			RunID            int64 `json:"run_id"`
+			AcceptUnverified bool  `json:"accept_unverified"`
 		}
 		if err := decodeJSON(r, &req); err != nil || req.RunID <= 0 {
 			writeError(w, http.StatusBadRequest, "run_id or a multipart upload is required")
@@ -106,6 +109,11 @@ func (h *Handlers) StageSystemRestore(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "run is not a system backup")
 			return
 		}
+		if run.Restorable() && run.Unverified() && !req.AcceptUnverified {
+			writeUnverified(w)
+			return
+		}
+		checksum = checksumState(run)
 		rc, hashCheck, err := h.Backups.OpenRunHashed(r.Context(), req.RunID)
 		if h.writeArchiveMissing(w, r, run, err) {
 			return
@@ -132,7 +140,7 @@ func (h *Handlers) StageSystemRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	info, _ := restore.Staged(h.RestoreConfig)
-	h.audit(r, "system.restore_stage", source, map[string]any{"files": counts.Files, "bytes": counts.Bytes})
+	h.audit(r, "system.restore_stage", source, map[string]any{"files": counts.Files, "bytes": counts.Bytes, "checksum": checksum})
 	writeJSON(w, http.StatusOK, map[string]any{"staged": info, "counts": counts, "sanity": result})
 }
 

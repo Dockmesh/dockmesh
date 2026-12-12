@@ -7,7 +7,7 @@
   import { Button, Modal } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
   import { operations, opRef } from '$lib/stores/operations.svelte';
-  import { Undo2, ShieldCheck } from 'lucide-svelte';
+  import { Undo2, ShieldCheck, ShieldAlert } from 'lucide-svelte';
   import { m } from '$lib/paraglide/messages.js';
 
   interface Props {
@@ -27,6 +27,7 @@
   let hostId = $state('local');
   let mode = $state<'replace' | 'merge'>('replace');
   let confirmText = $state('');
+  let acceptUnverified = $state(false);
   let busy = $state(false);
   let hosts = $state<HostInfo[]>([]);
 
@@ -35,8 +36,9 @@
     untrack(() => {
       target = preset === 'in-place' ? sourceName : `${sourceName}-restored`;
       hostId = originHost || 'local';
-      mode = 'replace';
+      mode = run!.sha256 ? 'replace' : 'merge';
       confirmText = '';
+      acceptUnverified = false;
       api.hosts
         .list()
         .then((list) => (hosts = list.filter((h) => h.kind !== 'all' && h.status === 'online')))
@@ -45,7 +47,8 @@
   });
 
   const inPlace = $derived(target.trim() === sourceName && hostId === (originHost || 'local'));
-  const canSubmit = $derived(!!target.trim() && confirmText === target.trim() && !busy);
+  const unverified = $derived(!!run && !run.sha256);
+  const canSubmit = $derived(!!target.trim() && confirmText === target.trim() && (!unverified || acceptUnverified) && !busy);
 
   function reportLine(report: BackupRestoreReport): string {
     return isStack
@@ -68,8 +71,8 @@
     let report: BackupRestoreReport | undefined;
     let error: unknown;
     const req = (isStack
-      ? api.backups.restoreStack(r.id, { target_stack: target.trim(), host_id: hostId, mode })
-      : api.backups.restore(r.id, { dest_volume: target.trim(), host_id: hostId, mode })
+      ? api.backups.restoreStack(r.id, { target_stack: target.trim(), host_id: hostId, mode, accept_unverified: acceptUnverified })
+      : api.backups.restore(r.id, { dest_volume: target.trim(), host_id: hostId, mode, accept_unverified: acceptUnverified })
     ).then(
       (rep) => (report = rep),
       (e) => (error = e)
@@ -120,9 +123,9 @@
       </div>
       <fieldset class="dm-field">
         <legend>{m.backups_restore_existing_data()}</legend>
-        <label class="opt" class:on={mode === 'replace'}>
-          <input type="radio" bind:group={mode} value="replace" />
-          <span><b>{m.backups_restore_mode_replace()}</b> <span class="dm-dim">{isStack ? m.backups_restore_mode_replace_desc_stack() : m.backups_restore_mode_replace_desc_volume()}</span></span>
+        <label class="opt" class:on={mode === 'replace'} class:off={unverified}>
+          <input type="radio" bind:group={mode} value="replace" disabled={unverified} />
+          <span><b>{m.backups_restore_mode_replace()}</b> <span class="dm-dim">{unverified ? m.backups_restore_replace_unverified() : isStack ? m.backups_restore_mode_replace_desc_stack() : m.backups_restore_mode_replace_desc_volume()}</span></span>
         </label>
         <label class="opt" class:on={mode === 'merge'}>
           <input type="radio" bind:group={mode} value="merge" />
@@ -138,7 +141,14 @@
         <label for="rs-confirm">{m.backups_restore_type_before()} <span class="dm-mono">{target.trim()}</span> {m.backups_restore_type_after()}</label>
         <input id="rs-confirm" type="text" class="dm-filter dm-mono" bind:value={confirmText} placeholder={target.trim()} autocomplete="off" />
       </div>
-      <p class="ok"><ShieldCheck size={14} /> {m.backups_restore_checksum_note()}</p>
+      {#if unverified}
+        <div class="warn" role="note">
+          <p><ShieldAlert size={14} /> {m.backups_restore_unverified()}</p>
+          <label><input type="checkbox" bind:checked={acceptUnverified} /> {m.backups_restore_unverified_accept()}</label>
+        </div>
+      {:else}
+        <p class="ok"><ShieldCheck size={14} /> {m.backups_restore_checksum_note()}</p>
+      {/if}
     </div>
   {/if}
   {#snippet footer()}
@@ -156,7 +166,11 @@
   .opt { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r); cursor: pointer; font-size: var(--fs-sm); }
   .opt.on { border-color: var(--accent); background: var(--accent-soft); }
   .opt input { margin-top: 3px; }
+  .opt.off { cursor: not-allowed; opacity: 0.6; }
   .warn { margin: 0; padding: 8px 10px; border-radius: var(--r); font-size: var(--fs-sm); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+  .warn p { margin: 0 0 6px; }
+  .warn p :global(svg) { vertical-align: -2px; }
+  .warn label { display: flex; gap: 8px; align-items: center; color: var(--fg); cursor: pointer; }
   .ok { margin: 0; display: flex; gap: 6px; align-items: center; color: var(--subtle); font-size: var(--fs-sm); }
   .ok :global(svg) { color: var(--ok); flex: none; }
 </style>

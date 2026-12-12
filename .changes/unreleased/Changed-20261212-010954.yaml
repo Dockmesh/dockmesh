@@ -1,0 +1,3 @@
+kind: Changed
+body: Restoring a backup without a recorded checksum asks for a confirmation first, also for system backups; failed runs still can't be restored
+time: 2026-12-12T01:09:54.230888391Z

@@ -1684,6 +1684,8 @@ export interface BackupRestoreOptions {
   target_stack?: string;
   host_id?: string;
   mode?: 'merge' | 'replace';
+  // Confirms restoring a run without a recorded checksum.
+  accept_unverified?: boolean;
 }
 
 export interface BackupRestoreReport {
@@ -3033,8 +3035,8 @@ export const api = {
     // System restore: stage (from a run or an upload), then apply, which
     // restarts the server. Nothing live changes before apply.
     stagedSystemRestore: () => request<{ staged: StagedRestore | null; leftovers?: RestoreLeftover[] }>('/restore/system'),
-    stageSystemRestoreFromRun: (runId: number) =>
-      request<StageSystemRestoreResult>('/restore/system', { method: 'POST', body: JSON.stringify({ run_id: runId }) }),
+    stageSystemRestoreFromRun: (runId: number, acceptUnverified = false) =>
+      request<StageSystemRestoreResult>('/restore/system', { method: 'POST', body: JSON.stringify({ run_id: runId, accept_unverified: acceptUnverified }) }),
     stageSystemRestoreUpload: (file: File, key?: File | null) =>
       uploadSystemBackup(`${BASE}/restore/system`, file, key, auth.accessToken),
     applySystemRestore: () => request<{ restarting: boolean }>('/restore/system/apply', { method: 'POST' }),

@@ -202,6 +202,7 @@ func TestUninstallPurge(t *testing.T) {
 		"dm-root/data/grype-db/5/vulnerability.db":                      "v",
 		"dm-root/data/git-cache/web/.git/HEAD":                          "ref",
 		"dm-root/data/scan-tmp":                                         "/",
+		"dm-root/data/backup-spool/dm-restore-archive-1":                "a",
 		"dm-root/data/backups":                                          "/",
 		"dm-root/stacks/web/compose.yaml":                               "services: {}",
 		"dm-root/stacks/web/.env.age":                                   "age",

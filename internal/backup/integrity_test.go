@@ -103,10 +103,10 @@ func TestArchiveIntegrity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rc, err := fetchArchive(context.Background(), src, run)
+			rc := tempFile(t)
+			err = fetchArchive(context.Background(), src, run, rc)
 			if tt.wantErr {
 				if err == nil {
-					rc.Close()
 					t.Fatal("fetchArchive accepted an archive that differs from the run")
 				}
 				return
@@ -114,7 +114,6 @@ func TestArchiveIntegrity(t *testing.T) {
 			if err != nil {
 				t.Fatalf("fetchArchive: %v", err)
 			}
-			defer rc.Close()
 			dec, err := age.Decrypt(rc, id)
 			if err != nil {
 				t.Fatal(err)
@@ -133,21 +132,29 @@ func TestArchiveIntegrity(t *testing.T) {
 func TestFetchArchiveWithoutRecordedHash(t *testing.T) {
 	stored := []byte("archive from a run that predates the hash column")
 	tg := &readTarget{stored: stored, reader: func(b []byte) io.Reader { return bytes.NewReader(b) }}
-	rc, err := fetchArchive(context.Background(), readOf(t, tg, "old.tar.gz"), &Run{TargetPath: "old.tar.gz"})
-	if err != nil {
+	rc := tempFile(t)
+	if err := fetchArchive(context.Background(), readOf(t, tg, "old.tar.gz"), &Run{TargetPath: "old.tar.gz"}, rc); err != nil {
 		t.Fatal(err)
 	}
-	defer rc.Close()
 	got, err := io.ReadAll(rc)
 	if err != nil || !bytes.Equal(got, stored) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 
 	tg.reader = failAtEnd
-	if rc, err := fetchArchive(context.Background(), readOf(t, tg, "old.tar.gz"), &Run{TargetPath: "old.tar.gz"}); err == nil {
-		rc.Close()
+	if err := fetchArchive(context.Background(), readOf(t, tg, "old.tar.gz"), &Run{TargetPath: "old.tar.gz"}, tempFile(t)); err == nil {
 		t.Fatal("a read error was ignored when no hash was recorded")
 	}
+}
+
+func tempFile(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.Create(filepath.Join(t.TempDir(), "archive"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
 }
 
 func readOf(t *testing.T, tg targets.Target, p string) io.ReadCloser {

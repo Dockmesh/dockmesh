@@ -16,6 +16,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/proxy"
 	"github.com/dockmesh/dockmesh/internal/restore"
 	"github.com/dockmesh/dockmesh/internal/scanner"
+	"github.com/dockmesh/dockmesh/internal/spool"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 )
 
@@ -153,14 +154,16 @@ func tarSystem(ctx context.Context, db *sql.DB, paths SystemPaths, files *stackh
 	liveDir, liveBase := filepath.Split(liveDB)
 	dataAbs, _ := filepath.Abs(paths.DataDir)
 	// Earlier backups, a staged or replaced restore, image archives being
-	// scanned, the database snapshots and the proxy's admin socket must
-	// not end up inside a system backup.
+	// scanned, spooled archives (this one, for a WebDAV target), the
+	// database snapshots and the proxy's admin socket must not end up
+	// inside a system backup.
 	excluded := map[string]bool{
 		filepath.Join(dataAbs, "backups"):                true,
 		filepath.Join(dataAbs, restore.StagingDir):       true,
 		filepath.Join(dataAbs, restore.PreRestoreDir):    true,
 		filepath.Join(dataAbs, scanner.ArchiveDirName):   true,
 		filepath.Join(dataAbs, scanner.DBDirName):        true,
+		filepath.Join(dataAbs, spool.DirName):            true,
 		filepath.Join(dataAbs, proxy.AdminSocketDirName): true,
 	}
 	skip := func(abs string) bool {

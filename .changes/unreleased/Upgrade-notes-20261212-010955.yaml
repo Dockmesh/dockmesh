@@ -1,0 +1,6 @@
+kind: Upgrade notes
+body: Restores, stack backups and WebDAV uploads now need free space in the server's data directory as large as the archive, plus 256 MB. If your data directory is on a small disk and the system's temp directory is not, make room there before your next WebDAV backup of a large volume
+time: 2026-12-12T01:09:55.704670986Z
+custom:
+    Audience: admins
+    Id: backup-spool-space
