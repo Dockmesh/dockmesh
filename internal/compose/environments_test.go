@@ -2,6 +2,7 @@ package compose
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -445,7 +446,7 @@ func TestMergedMultilineValues(t *testing.T) {
 		"trailing lines":      "echo\n\n\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			base, err := yaml.Marshal(map[string]any{
+			base, err := json.Marshal(map[string]any{
 				"services": map[string]any{"web": map[string]any{
 					"image":       "nginx",
 					"command":     []string{"sh", "-c", strings.ReplaceAll(script, "$", "$$")},
