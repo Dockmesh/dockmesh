@@ -63,7 +63,7 @@ What to know about each type:
 - **S3**: works with AWS S3 and S3-compatible stores. Don't start the prefix with `/`; trailing slashes are removed. **Use TLS** is off by default, so the target talks plain HTTP to the endpoint unless you tick it. Archives stream to the bucket without a temporary file.
 - **SFTP** takes a password, a private key (PEM or OpenSSH) or both. The server's host key is recorded on the first connection. If it changes later, runs to that target fail, admins get a notice, and the job and target menus offer **Accept new host key…**. Accept it only if you know why the key changed. A relative path starts at the login directory.
 - **SMB** connects directly from the server process; nothing is mounted on the host. The path is relative to the share; don't start it with `/`.
-- **WebDAV** writes each archive to `backup-spool/` in the server's data directory and uploads it when the run finishes, so the data directory needs free space as large as the archive. The run fails with a message before less than 256 MB stay free.
+- **WebDAV** writes each archive to `backup-spool/` in the server's data directory and uploads it when the run finishes, so the data directory needs free space as large as the archive plus 256 MB. If the space runs out, the run fails with a message.
 
 A run whose transfer stops moving data, because the target no longer answers or the source host stops sending, fails after 10 minutes without progress with "target stalled", and the job can run again. Slow transfers that keep moving are not cut off.
 

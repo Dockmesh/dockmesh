@@ -163,6 +163,11 @@ func (s *Service) Restore(ctx context.Context, runID int64, opts RestoreOptions)
 	if err != nil {
 		return nil, fmt.Errorf("restore host: %w", err)
 	}
+	freeSlot, err := s.restoreSlot()
+	if err != nil {
+		return nil, err
+	}
+	defer freeSlot()
 	op := operations.FromContext(ctx)
 	// Download and verify only read; a user may stop the restore until
 	// the first byte is written.
@@ -250,22 +255,24 @@ func (s *Service) Restore(ctx context.Context, runID int64, opts RestoreOptions)
 }
 
 // fetchVerified downloads a run's archive into a temp copy and verifies
-// it completely. The copy comes back, seeked to its start, whenever it
-// was downloaded, so the caller always closes it.
-func (s *Service) fetchVerified(ctx context.Context, run *Run, job *Job, kind string) (io.ReadSeekCloser, *VerifyResult, error) {
+// it completely. The copy comes back seeked to its start.
+func (s *Service) fetchVerified(ctx context.Context, run *Run, job *Job, kind string) (_ *spool.File, _ *VerifyResult, err error) {
 	op := operations.FromContext(ctx)
 	op.StepStart(StepRestoreDownload, "")
 	stored, err := spool.Create(spool.RestoreArchive, run.SizeBytes)
 	if err != nil {
 		return nil, nil, err
 	}
+	defer func() {
+		if err != nil {
+			_ = stored.Close()
+		}
+	}()
 	src, err := s.openRunArchive(ctx, run, job)
 	if err != nil {
-		_ = stored.Close()
 		return nil, nil, err
 	}
 	if err := fetchArchive(ctx, src, run, stored); err != nil {
-		_ = stored.Close()
 		return nil, nil, err
 	}
 	op.StepDone(StepRestoreDownload, "")
@@ -274,7 +281,7 @@ func (s *Service) fetchVerified(ctx context.Context, run *Run, job *Job, kind st
 	check := &VerifyResult{RunID: run.ID, Type: kind, Passed: true}
 	plain, err := s.plaintext(ctxReader{ctx: ctx, r: stored}, run)
 	if err != nil {
-		return stored, nil, err
+		return nil, nil, err
 	}
 	if kind == "stack" {
 		verifyStackArchive(check, plain)
@@ -282,14 +289,14 @@ func (s *Service) fetchVerified(ctx context.Context, run *Run, job *Job, kind st
 		verifyVolumeArchive(check, plain)
 	}
 	if err := ctx.Err(); err != nil {
-		return stored, nil, err
+		return nil, nil, err
 	}
 	if !check.Passed {
-		return stored, nil, fmt.Errorf("%w: %s", ErrArchiveInvalid, failedChecks(check))
+		return nil, nil, fmt.Errorf("%w: %s", ErrArchiveInvalid, failedChecks(check))
 	}
 	op.StepDone(StepRestoreVerify, "")
 	if _, err := stored.Seek(0, io.SeekStart); err != nil {
-		return stored, nil, err
+		return nil, nil, err
 	}
 	return stored, check, nil
 }
@@ -328,17 +335,28 @@ func checkVolumeFree(ctx context.Context, host hostBackupTarget, volume string) 
 	return nil
 }
 
-// claimRestore takes the named volumes and stack for one restore, and a
-// slot of the few restores that may run at once; each holds a temp copy
-// of its archive.
+// restoreSlot takes one of the few restores that may run at once; each
+// holds a temp copy of its archive.
+func (s *Service) restoreSlot() (func(), error) {
+	s.restoreMu.Lock()
+	defer s.restoreMu.Unlock()
+	if s.restoreSlots >= maxConcurrentRestores {
+		return nil, fmt.Errorf("%w: %d restores are already running", ErrRestoreBusy, s.restoreSlots)
+	}
+	s.restoreSlots++
+	return func() {
+		s.restoreMu.Lock()
+		defer s.restoreMu.Unlock()
+		s.restoreSlots--
+	}, nil
+}
+
+// claimRestore takes the named volumes and stack for one restore.
 func (s *Service) claimRestore(keys []string) (func(), error) {
 	s.restoreMu.Lock()
 	defer s.restoreMu.Unlock()
 	if s.restoring == nil {
 		s.restoring = map[string]bool{}
-	}
-	if s.restoreSlots >= maxConcurrentRestores {
-		return nil, fmt.Errorf("%w: %d restores are already running", ErrRestoreBusy, s.restoreSlots)
 	}
 	for _, k := range keys {
 		if s.restoring[k] {
@@ -348,14 +366,12 @@ func (s *Service) claimRestore(keys []string) (func(), error) {
 	for _, k := range keys {
 		s.restoring[k] = true
 	}
-	s.restoreSlots++
 	return func() {
 		s.restoreMu.Lock()
 		defer s.restoreMu.Unlock()
 		for _, k := range keys {
 			delete(s.restoring, k)
 		}
-		s.restoreSlots--
 	}, nil
 }
 

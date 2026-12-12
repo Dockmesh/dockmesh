@@ -746,7 +746,7 @@ func main() {
 		StacksRoot: cfg.StacksRoot,
 		DataDir:    filepath.Dir(cfg.DBPath),
 	}
-	if err := spool.Init(filepath.Dir(cfg.DBPath)); err != nil {
+	if err := spool.Init(backupPaths.DataDir); err != nil {
 		slog.Warn("backup spool directory unavailable, using the system's temp directory", "err", err)
 	}
 	backupSvc := backup.NewService(database, dockerCli, stacksMgr, secretsSvc, backupPaths)

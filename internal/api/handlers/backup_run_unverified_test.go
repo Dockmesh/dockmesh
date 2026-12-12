@@ -18,7 +18,7 @@ import (
 
 // A run without a recorded checksum is only restored once the caller
 // confirms it; asking doesn't record an operation, and callers without
-// access to the run are refused as before.
+// access to the run are refused.
 func TestRestoreOfRunWithoutChecksumAPI(t *testing.T) {
 	e := newBackupRunHostEnv(t)
 	e.h.Backups = backup.NewService(e.db, nil, nil, nil, backup.SystemPaths{})
@@ -58,6 +58,8 @@ func TestRestoreOfRunWithoutChecksumAPI(t *testing.T) {
 		{"volume, scoped to another host", "/backups/runs/5/restore", scoped, accept, http.StatusForbidden, false},
 		{"volume, viewer", "/backups/runs/5/restore", viewer, accept, http.StatusForbidden, false},
 		{"stack", "/backups/runs/6/restore-stack", boss, nil, http.StatusConflict, true},
+		{"stack, scoped to another host", "/backups/runs/6/restore-stack", scoped, accept, http.StatusForbidden, false},
+		{"stack, viewer", "/backups/runs/6/restore-stack", viewer, accept, http.StatusForbidden, false},
 		{"system", "/restore/system", boss, map[string]any{"run_id": 7}, http.StatusConflict, true},
 		{"system, scoped", "/restore/system", scoped, map[string]any{"run_id": 7, "accept_unverified": true}, http.StatusForbidden, false},
 		{"failed run, confirmed", "/backups/runs/8/restore", boss, accept, http.StatusConflict, false},
@@ -78,13 +80,15 @@ func TestRestoreOfRunWithoutChecksumAPI(t *testing.T) {
 	if err := e.db.QueryRow(`SELECT COUNT(*) FROM operations WHERE ref IN (?, ?)`, operations.BackupRunRef(5), operations.BackupRunRef(6)).Scan(&ops); err != nil || ops != 0 {
 		t.Errorf("%d operations recorded for refused restores: %v", ops, err)
 	}
-	for _, id := range []string{"5", "7"} {
-		path, body := "/backups/runs/5/restore", accept
-		if id == "7" {
-			path, body = "/restore/system", map[string]any{"run_id": 7, "accept_unverified": true}
-		}
-		if rr := e.do(http.MethodPost, path, boss, body); rr.Code < 400 || strings.Contains(rr.Body.String(), "backup_unverified") {
-			t.Errorf("confirmed restore of run %s: %d %s, want the missing host or archive to stop it", id, rr.Code, rr.Body)
+	for _, tt := range []struct {
+		path string
+		body map[string]any
+	}{
+		{"/backups/runs/5/restore", accept},
+		{"/restore/system", map[string]any{"run_id": 7, "accept_unverified": true}},
+	} {
+		if rr := e.do(http.MethodPost, tt.path, boss, tt.body); rr.Code < 400 || strings.Contains(rr.Body.String(), "backup_unverified") {
+			t.Errorf("confirmed %s: %d %s, want the missing host or archive to stop it", tt.path, rr.Code, rr.Body)
 		}
 	}
 }

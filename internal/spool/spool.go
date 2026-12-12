@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,25 +28,31 @@ const (
 	RestoreArchive = "dm-restore-archive-*"
 	WebDAVUpload   = "dockmesh-webdav-*"
 	VolumeArchive  = "dm-volbak-*"
+	DatabaseCopy   = "dockmesh-backup-*.db"
 )
 
 const (
 	// reserveBytes stays free next to the spooled files: the database
 	// lives on the same disk.
 	reserveBytes int64 = 256 << 20
-	// checkBytes is how much is written between free-space checks.
-	checkBytes int64 = 16 << 20
+	// stepBytes is how much space a file of unknown size claims at a time.
+	stepBytes int64 = 16 << 20
 	// tempLeftoverAge is when a file in the system's temp directory, where
 	// older versions spooled, counts as left behind.
 	tempLeftoverAge = 24 * time.Hour
 )
 
-// ErrNoSpace means the spool directory has too little free space.
+// ErrNoSpace means a temporary copy doesn't fit on the disk.
 var ErrNoSpace = errors.New("not enough free disk space on the Dockmesh server")
 
 var (
 	dir       atomic.Pointer[string]
 	freeBytes = diskfree.Bytes
+
+	mu sync.Mutex
+	// claimed is the space open files may still fill, so files written at
+	// the same time don't count on the same free space.
+	claimed int64
 )
 
 // Init makes dataDir's spool directory the place for new files. It empties
@@ -54,18 +62,32 @@ var (
 func Init(dataDir string) error {
 	removeTempLeftovers(os.TempDir(), time.Now().Add(-tempLeftoverAge))
 	d := filepath.Join(dataDir, DirName)
-	if err := os.RemoveAll(d); err != nil {
+	if err := os.Mkdir(d, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	if err := os.MkdirAll(d, 0o700); err != nil {
+	// The directory itself stays: it may be a mount point.
+	fi, err := os.Lstat(d)
+	if err != nil {
 		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", d)
+	}
+	entries, err := os.ReadDir(d)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(d, e.Name())); err != nil {
+			return err
+		}
 	}
 	dir.Store(&d)
 	return nil
 }
 
 func removeTempLeftovers(tmp string, before time.Time) {
-	for _, pattern := range []string{RestoreArchive, WebDAVUpload, VolumeArchive} {
+	for _, pattern := range []string{RestoreArchive, WebDAVUpload, VolumeArchive, DatabaseCopy} {
 		names, _ := filepath.Glob(filepath.Join(tmp, pattern))
 		for _, n := range names {
 			if fi, err := os.Lstat(n); err == nil && fi.Mode().IsRegular() && fi.ModTime().Before(before) {
@@ -75,50 +97,68 @@ func removeTempLeftovers(tmp string, before time.Time) {
 	}
 }
 
+// Dir is the directory for temporary copies.
+func Dir() string {
+	if d := dir.Load(); d != nil {
+		return *d
+	}
+	return os.TempDir()
+}
+
 // File is a spooled file. Writing to it fails with ErrNoSpace before the
-// disk is full; Close removes it.
+// disk is full; Close removes it. It is not safe for concurrent use.
 type File struct {
 	*os.File
-	sinceCheck int64
+	left int64 // claimed, not written yet
 }
 
 // Create creates a spooled file that will hold size bytes, 0 when unknown.
 func Create(pattern string, size int64) (*File, error) {
-	d := os.TempDir()
-	if p := dir.Load(); p != nil {
-		d = *p
+	d := Dir()
+	f := &File{}
+	if size <= 0 {
+		size = stepBytes
 	}
-	if err := checkFree(d, size); err != nil {
+	if err := f.claim(d, size); err != nil {
 		return nil, err
 	}
-	f, err := os.CreateTemp(d, pattern)
+	osf, err := os.CreateTemp(d, pattern)
 	if err != nil {
+		f.release(size)
 		return nil, fmt.Errorf("temporary file: %w", err)
 	}
-	return &File{File: f}, nil
+	f.File = osf
+	return f, nil
 }
 
-func checkFree(d string, size int64) error {
-	avail, ok := freeBytes(d)
-	if !ok || avail > uint64(max(size, 0))+uint64(reserveBytes) {
-		return nil
+func (f *File) claim(d string, n int64) error {
+	mu.Lock()
+	defer mu.Unlock()
+	if avail, ok := freeBytes(d); ok && avail < uint64(claimed)+uint64(n)+uint64(reserveBytes) { //nolint:gosec // sums of sizes, never negative
+		return fmt.Errorf("%w: a temporary copy needs %s more and %s must stay free, but only %s are free",
+			ErrNoSpace, operations.HumanBytes(n), operations.HumanBytes(reserveBytes), operations.HumanBytes(int64(avail))) //nolint:gosec // disk size
 	}
-	if size > 0 {
-		return fmt.Errorf("%w: its data directory needs %s for a temporary copy of the archive and %s to spare, %s are free",
-			ErrNoSpace, operations.HumanBytes(size), operations.HumanBytes(reserveBytes), operations.HumanBytes(int64(avail))) //nolint:gosec // below size+reserve
-	}
-	return fmt.Errorf("%w: a temporary copy would leave less than %s in its data directory", ErrNoSpace, operations.HumanBytes(reserveBytes))
+	claimed += n
+	f.left += n
+	return nil
+}
+
+func (f *File) release(n int64) {
+	mu.Lock()
+	defer mu.Unlock()
+	n = min(n, f.left)
+	claimed -= n
+	f.left -= n
 }
 
 func (f *File) Write(p []byte) (int, error) {
-	if f.sinceCheck >= checkBytes {
-		if err := checkFree(filepath.Dir(f.Name()), 0); err != nil {
+	if need := int64(len(p)) - f.left; need > 0 {
+		if err := f.claim(filepath.Dir(f.Name()), max(need, stepBytes)); err != nil {
 			return 0, err
 		}
-		f.sinceCheck = 0
 	}
 	n, err := f.File.Write(p)
-	f.sinceCheck += int64(n)
+	f.release(int64(n))
 	return n, err
 }
 
@@ -129,6 +169,7 @@ func (f *File) ReadFrom(r io.Reader) (int64, error) {
 
 // Close closes and removes the file.
 func (f *File) Close() error {
+	f.release(math.MaxInt64)
 	err := f.File.Close()
 	if rerr := os.Remove(f.Name()); err == nil && !errors.Is(rerr, fs.ErrNotExist) {
 		err = rerr

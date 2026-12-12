@@ -143,7 +143,7 @@
       <Button variant="danger" onclick={apply}>{m.backups_restart_and_restore()}</Button>
     {:else if phase !== 'restarting'}
       <Button variant="secondary" onclick={onclose}>{m.common_cancel()}</Button>
-      <Button variant="danger" onclick={stage} disabled={phase === 'staging' || (!run && !file)}>
+      <Button variant="danger" onclick={stage} disabled={phase === 'staging' || (!run && !file) || (unverified && !acceptUnverified)}>
         {phase === 'staging' ? m.backups_checking() : m.backups_check_backup()}
       </Button>
     {/if}

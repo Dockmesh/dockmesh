@@ -3,9 +3,12 @@ package spool
 import (
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -48,10 +51,11 @@ func TestCreateChecksFreeSpace(t *testing.T) {
 		size, free int64
 		ok         bool
 	}{
-		{"fits", 100, reserveBytes + 101, true},
-		{"archive would use the reserve", 100, reserveBytes + 100, false},
-		{"unknown size", 0, reserveBytes + 1, true},
-		{"unknown size, disk almost full", 0, reserveBytes, false},
+		{"fits", 100, reserveBytes + 100, true},
+		{"archive would use the reserve", 100, reserveBytes + 99, false},
+		{"unknown size", 0, reserveBytes + stepBytes, true},
+		{"unknown size, disk almost full", 0, reserveBytes + stepBytes - 1, false},
+		{"absurd size", math.MaxInt64, reserveBytes, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -80,22 +84,75 @@ func TestCreateChecksFreeSpace(t *testing.T) {
 // The disk fills up while the file is written, also through io.Copy.
 func TestWriteStopsBeforeDiskIsFull(t *testing.T) {
 	d := initSpool(t)
-	free := uint64(reserveBytes) + 1
+	free := uint64(reserveBytes + stepBytes)
 	fakeFree(t, func() uint64 { return free })
 	f, err := Create(WebDAVUpload, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	free = 10
-	n, err := io.Copy(f, io.LimitReader(zeros{}, 4*checkBytes))
-	if !errors.Is(err, ErrNoSpace) || n < checkBytes || n > 2*checkBytes {
+	n, err := io.Copy(f, io.LimitReader(zeros{}, 4*stepBytes))
+	if !errors.Is(err, ErrNoSpace) || n != stepBytes {
 		t.Fatalf("copied %d: %v", n, err)
 	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if left := entries(t, d); len(left) != 0 {
-		t.Errorf("left behind: %v", left)
+	if left := entries(t, d); len(left) != 0 || claimed != 0 {
+		t.Errorf("left behind: %v, %d claimed", left, claimed)
+	}
+}
+
+// Files open at the same time never count on the same free space.
+func TestParallelFilesShareFreeSpace(t *testing.T) {
+	initSpool(t)
+	fakeFree(t, func() uint64 { return uint64(reserveBytes + 250) })
+	var wg sync.WaitGroup
+	var ok atomic.Int32
+	files := make(chan *File, 40)
+	for range 40 {
+		wg.Go(func() {
+			f, err := Create(RestoreArchive, 100)
+			if err == nil {
+				ok.Add(1)
+				files <- f
+			} else if !errors.Is(err, ErrNoSpace) {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	close(files)
+	if ok.Load() != 2 {
+		t.Errorf("%d files of 100 bytes accepted with room for 250", ok.Load())
+	}
+	for f := range files {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+	if claimed != 0 {
+		t.Errorf("%d bytes still claimed", claimed)
+	}
+}
+
+// A link in place of the directory is not followed: nothing is deleted
+// where it points.
+func TestInitRefusesLink(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	data, other := t.TempDir(), t.TempDir()
+	keep := filepath.Join(other, "keep")
+	if err := os.WriteFile(keep, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, filepath.Join(data, DirName)); err != nil {
+		t.Skip(err)
+	}
+	if err := Init(data); err == nil {
+		t.Error("accepted a link")
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Error(err)
 	}
 }
 

@@ -5010,7 +5010,7 @@
   "stacks_d_resources": "Resources · rolled up",
   "stacks_d_restore": "Restore",
   "stacks_d_restore_body": "Existing volume data will be replaced with the snapshot. Bind mounts to host paths are not touched. Containers are not started — review and click Deploy after the restore.",
-  "stacks_d_restore_body_unverified": "This backup has no recorded checksum, so Dockmesh can't tell whether its archive was changed or damaged since it was written. The files in the backup overwrite existing ones, other volume data stays. Containers are not started; review and click Deploy afterwards.",
+  "stacks_d_restore_body_unverified": "This backup has no recorded checksum, so Dockmesh can't tell whether its archive was changed or damaged since it was written. The files in the backup overwrite existing ones; other volume data stays. Bind mounts to host paths are not touched. Containers are not started; review and click Deploy afterwards.",
   "stacks_d_restore_failed": "Restore failed",
   "stacks_d_restore_last": "Restore from last backup",
   "stacks_d_restore_message": "Restore the compose file and all named volumes from the backup taken on {date}.",

@@ -142,13 +142,13 @@ func (r *Run) Restorable() bool {
 	return (r.Status == StatusSuccess || r.Status == StatusSuccessWithWarnings) && r.PrunedAt == nil
 }
 
-// ErrArchivePresent refuses to remove a run from the list whose archive
-// was not found missing.
-var ErrArchivePresent = errors.New("only a run whose archive is missing can be removed from the list; a run with an archive goes through the job's retention")
-
 // Unverified reports a run without a recorded hash: whether its archive is
 // still the one the run wrote can't be checked.
 func (r *Run) Unverified() bool { return r.SHA256 == "" }
+
+// ErrArchivePresent refuses to remove a run from the list whose archive
+// was not found missing.
+var ErrArchivePresent = errors.New("only a run whose archive is missing can be removed from the list; a run with an archive goes through the job's retention")
 
 // ErrNotRestorable is returned when a run failed or its archive is gone.
 var ErrNotRestorable = errors.New("run has no restorable archive (failed, still running, or removed by retention)")

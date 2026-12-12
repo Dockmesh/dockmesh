@@ -317,4 +317,41 @@ func TestRestoreGuards(t *testing.T) {
 			t.Fatalf("refused restore wrote %v", host.imported)
 		}
 	})
+
+	t.Run("a failed restore leaves no copy behind", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("TMPDIR", tmp)
+		broken := storeRun(ctx, t, svc, root, []byte("not an archive"))
+		if _, err := svc.Restore(ctx, broken, RestoreOptions{}); !errors.Is(err, ErrArchiveInvalid) {
+			t.Fatalf("broken archive: %v", err)
+		}
+		noKey := storeRun(ctx, t, svc, root, []byte("not encrypted"))
+		if _, err := svc.store.db.Exec(`UPDATE backup_runs SET encrypted = 1 WHERE id = ?`, noKey); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Restore(ctx, noKey, RestoreOptions{}); err == nil {
+			t.Fatal("restored an archive it can't decrypt")
+		}
+		left, err := os.ReadDir(tmp)
+		if err != nil || len(left) != 0 {
+			t.Errorf("left behind: %v %v", left, err)
+		}
+	})
+
+	t.Run("the slots cover the download", func(t *testing.T) {
+		run := storeRun(ctx, t, svc, root, stackArchive(t, compose, map[string][]byte{"shop_pg": vol}))
+		for range maxConcurrentRestores {
+			release, err := svc.restoreSlot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+		}
+		if err := os.RemoveAll(filepath.Join(root, "jobs")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Restore(ctx, run, RestoreOptions{}); !errors.Is(err, ErrRestoreBusy) {
+			t.Fatalf("third restore: %v", err)
+		}
+	})
 }

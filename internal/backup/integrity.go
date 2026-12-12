@@ -48,7 +48,11 @@ func fetchArchive(ctx context.Context, src io.ReadCloser, run *Run, tmp io.ReadW
 	defer closeOnDone(ctx, func() error { return targets.Break(src) })()
 
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), src)
+	var r io.Reader = src
+	if run.SizeBytes > 0 {
+		r = io.LimitReader(src, run.SizeBytes+1)
+	}
+	n, err := io.Copy(io.MultiWriter(tmp, h), r)
 	if err != nil {
 		return fmt.Errorf("read archive %s: %w", run.TargetPath, err)
 	}

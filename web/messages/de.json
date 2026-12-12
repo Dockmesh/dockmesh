@@ -5010,7 +5010,7 @@
   "stacks_d_resources": "Ressourcen · zusammengefasst",
   "stacks_d_restore": "Wiederherstellen",
   "stacks_d_restore_body": "Vorhandene Volume-Daten werden durch den Snapshot ersetzt. Bind-Mounts auf Host-Pfade bleiben unberührt. Container werden nicht gestartet — nach der Wiederherstellung prüfen und auf Deployen klicken.",
-  "stacks_d_restore_body_unverified": "Zu diesem Backup ist keine Prüfsumme gespeichert. Dockmesh kann nicht erkennen, ob das Archiv seit dem Schreiben verändert oder beschädigt wurde. Die Dateien aus dem Backup überschreiben vorhandene, andere Volume-Daten bleiben. Container werden nicht gestartet; danach prüfen und auf Deployen klicken.",
+  "stacks_d_restore_body_unverified": "Zu diesem Backup ist keine Prüfsumme gespeichert. Dockmesh kann nicht erkennen, ob das Archiv seit dem Schreiben verändert oder beschädigt wurde. Die Dateien aus dem Backup überschreiben vorhandene, andere Volume-Daten bleiben. Bind-Mounts auf Host-Pfade bleiben unberührt. Container werden nicht gestartet; danach prüfen und auf Deployen klicken.",
   "stacks_d_restore_failed": "Wiederherstellung fehlgeschlagen",
   "stacks_d_restore_last": "Aus letztem Backup wiederherstellen",
   "stacks_d_restore_message": "Die Compose-Datei und alle benannten Volumes aus dem Backup vom {date} wiederherstellen.",

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -92,6 +93,48 @@ func TestWebDAVUploadRoundTrip(t *testing.T) {
 	}
 	if !bytes.Equal(got, payload) {
 		t.Fatalf("read back %d bytes, want %d identical", len(got), len(payload))
+	}
+}
+
+// Cancelling a run while its archive is uploaded breaks the upload off and
+// leaves no spooled file.
+func TestWebDAVAbortDuringUpload(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	started, resume := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PUT" {
+			close(started)
+			<-resume
+			_, _ = io.Copy(io.Discard, r.Body)
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	wd, err := NewWebDAV(map[string]any{"url": srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := wd.Open(context.Background(), "a.tar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(make([]byte, 64<<20)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- w.Close() }()
+	<-started
+	_ = w.(Aborter).Abort()
+	close(resume)
+	if err := <-done; err == nil {
+		t.Error("the upload completed after the abort")
+	}
+	if _, err := w.Write([]byte("x")); err == nil {
+		t.Error("wrote after the abort")
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
 

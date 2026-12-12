@@ -109,7 +109,8 @@ func (s *Service) OpenRunHashed(ctx context.Context, runID int64) (io.ReadCloser
 // runs), so the hash is taken below the decryption.
 func (s *Service) openRunHashed(ctx context.Context, run *Run) (io.ReadCloser, func() VerifyCheck, error) {
 	h := sha256.New()
-	rc, err := s.openRun(ctx, run, h)
+	raw := &byteCounter{}
+	rc, err := s.openRun(ctx, run, io.MultiWriter(h, raw))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -119,9 +120,19 @@ func (s *Service) openRunHashed(ctx context.Context, run *Run) (io.ReadCloser, f
 		if _, err := io.Copy(io.Discard, rc); err != nil {
 			return VerifyCheck{Name: "sha256", Status: "fail", Message: "read archive: " + err.Error()}
 		}
+		if run.SizeBytes > 0 && raw.n != run.SizeBytes {
+			return VerifyCheck{Name: "sha256", Status: "fail", Message: fmt.Sprintf("archive has %d bytes, the run recorded %d", raw.n, run.SizeBytes)}
+		}
 		return shaCheck(hex.EncodeToString(h.Sum(nil)), run.SHA256)
 	}
 	return rc, finish, nil
+}
+
+type byteCounter struct{ n int64 }
+
+func (c *byteCounter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return len(p), nil
 }
 
 func (r *VerifyResult) add(c VerifyCheck) {

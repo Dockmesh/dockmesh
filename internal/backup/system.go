@@ -50,7 +50,7 @@ func tarSystem(ctx context.Context, db *sql.DB, paths SystemPaths, files *stackh
 
 	// Snapshot the DB first so any failure short-circuits before we
 	// start streaming tar bytes to the caller.
-	snapFile, err := os.CreateTemp("", "dockmesh-backup-*.db")
+	snapFile, err := os.CreateTemp(spool.Dir(), spool.DatabaseCopy)
 	if err != nil {
 		return 0, fmt.Errorf("system backup: temp db: %w", err)
 	}

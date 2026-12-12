@@ -21,6 +21,7 @@
   let { run, preset = 'alongside', originHost = '', onclose }: Props = $props();
 
   const isStack = $derived(!!run?.sources.some((s) => s.type === 'stack'));
+  const unverified = $derived(!!run && !run.sha256);
   const sourceName = $derived(run?.sources[0]?.name ?? '');
 
   let target = $state('');
@@ -36,7 +37,7 @@
     untrack(() => {
       target = preset === 'in-place' ? sourceName : `${sourceName}-restored`;
       hostId = originHost || 'local';
-      mode = run!.sha256 ? 'replace' : 'merge';
+      mode = unverified ? 'merge' : 'replace';
       confirmText = '';
       acceptUnverified = false;
       api.hosts
@@ -47,7 +48,6 @@
   });
 
   const inPlace = $derived(target.trim() === sourceName && hostId === (originHost || 'local'));
-  const unverified = $derived(!!run && !run.sha256);
   const canSubmit = $derived(!!target.trim() && confirmText === target.trim() && (!unverified || acceptUnverified) && !busy);
 
   function reportLine(report: BackupRestoreReport): string {
