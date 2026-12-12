@@ -67,6 +67,7 @@ func tarSystem(ctx context.Context, db *sql.DB, paths SystemPaths, files *stackh
 	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", snapPath); err != nil {
 		return 0, fmt.Errorf("system backup: vacuum into: %w", err)
 	}
+	snapFile.Filled()
 
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)

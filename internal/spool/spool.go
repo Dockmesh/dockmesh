@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -34,7 +35,7 @@ const (
 const (
 	// reserveBytes stays free next to the spooled files: the database
 	// lives on the same disk.
-	reserveBytes int64 = 256 << 20
+	reserveBytes int64 = 250_000_000
 	// stepBytes is how much space a file of unknown size claims at a time.
 	stepBytes int64 = 16 << 20
 	// tempLeftoverAge is when a file in the system's temp directory, where
@@ -73,8 +74,11 @@ func Init(dataDir string) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory", d)
 	}
-	if err := os.Chmod(d, 0o700); err != nil { // #nosec G302 -- a directory
-		return err
+	if fi.Mode().Perm()&0o077 != 0 {
+		// Some mounts refuse this; the files in it are private either way.
+		if err := os.Chmod(d, 0o700); err != nil { // #nosec G302 -- a directory
+			slog.Warn("backup spool directory is open to other users", "path", d, "err", err)
+		}
 	}
 	entries, err := os.ReadDir(d)
 	if err != nil {
@@ -138,7 +142,7 @@ func (f *File) claim(d string, n int64) error {
 	mu.Lock()
 	defer mu.Unlock()
 	if avail, ok := freeBytes(d); ok && avail < uint64(claimed)+uint64(n)+uint64(reserveBytes) { //nolint:gosec // sums of sizes, never negative
-		return fmt.Errorf("%w: a temporary copy needs %s more and %s must stay free, but only %s are free",
+		return fmt.Errorf("%w: a temporary copy needs %s and %s must stay free, but only %s are free",
 			ErrNoSpace, operations.HumanBytes(n), operations.HumanBytes(reserveBytes), operations.HumanBytes(int64(avail))) //nolint:gosec // disk size
 	}
 	claimed += n
@@ -164,6 +168,10 @@ func (f *File) Write(p []byte) (int, error) {
 	f.release(int64(n))
 	return n, err
 }
+
+// Filled gives back the claimed space once something else has written the
+// file through its name.
+func (f *File) Filled() { f.release(math.MaxInt64) }
 
 // ReadFrom keeps io.Copy from bypassing Write through os.File.
 func (f *File) ReadFrom(r io.Reader) (int64, error) {

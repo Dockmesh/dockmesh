@@ -136,6 +136,27 @@ func TestParallelFilesShareFreeSpace(t *testing.T) {
 	}
 }
 
+func TestFilledReleasesTheClaim(t *testing.T) {
+	initSpool(t)
+	fakeFree(t, func() uint64 { return uint64(reserveBytes + 150) })
+	a, err := Create(DatabaseCopy, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err := Create(RestoreArchive, 100); !errors.Is(err, ErrNoSpace) {
+		t.Fatalf("claimed space given out twice: %v", err)
+	}
+	a.Filled()
+	b, err := Create(RestoreArchive, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A link in place of the directory is not followed: nothing is deleted
 // where it points.
 func TestInitRefusesLink(t *testing.T) {
