@@ -5065,6 +5065,8 @@
   "stacks_d_sub_deployed": " · deployt {ago}",
   "stacks_d_sub_running": "{running} / {total} laufen · ",
   "stacks_d_sync_failed": "Synchronisierung fehlgeschlagen",
+  "stacks_d_sync_skipped": "Einige Ordner wurden nicht aktualisiert",
+  "stacks_d_sync_skipped_detail": "{folders}: Der Agent-Installer hat sie zusammen mit anderen Daten zum Agent verschoben. Die Dateien aus dem Repository besser in einem eigenen Ordner halten.",
   "stacks_d_sync_git_now": "Jetzt aus Git synchronisieren",
   "stacks_d_sync_now": "Jetzt synchronisieren",
   "stacks_d_synced_sha": "synchronisiert {sha}",

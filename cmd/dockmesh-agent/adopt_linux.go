@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -78,10 +79,10 @@ func adoptFrom(envFile, from string) error {
 			n, old(n), filepath.Join(current, n), filepath.Join(current, n), old(n))
 	}
 	for _, f := range res.mixed {
-		fmt.Fprintf(os.Stderr, "warning: %s holds files from the stack's git repository next to other data and was moved with both; git syncs no longer update it, keep the repository's files in a folder of their own\n", f)
+		fmt.Fprintf(os.Stderr, "warning: %s holds files from the stack's git repository next to other data and was moved with both; git syncs no longer update it, keep the repository's files in a folder of their own\n", printable(f))
 	}
 	for _, f := range res.failed {
-		fmt.Fprintf(os.Stderr, "warning: stack data not moved: %s\n", f)
+		fmt.Fprintf(os.Stderr, "warning: stack data not moved: %s\n", printable(f))
 	}
 	for _, n := range res.otherFS {
 		fmt.Fprintf(os.Stderr, "warning: the stack data of %s in %s is on another file system than %s; move it there by hand with the stack stopped\n",
@@ -181,14 +182,14 @@ func adoptStackData(ctx context.Context, from, dataDir, stacksDir string, uid, g
 		if len(dirs) == 0 {
 			continue
 		}
-		sent, err := readStackFilesManifest(filepath.Join(dataDir, stackFilesDir), name)
+		sent, err := readManifestAsRoot(filepath.Join(dataDir, stackFilesDir), name)
 		if err != nil {
 			res.failed = append(res.failed, fmt.Sprintf("%s: %v", name, err))
 			continue
 		}
 		own := serverFiles{sent: sent}
 		if st.gitPath != "" {
-			if own.repo, err = openGitFolder(st.gitCache, name, st.gitPath); err != nil {
+			if own.clone, own.dir, err = openClone(st.clone, st.gitPath); err != nil {
 				res.failed = append(res.failed, fmt.Sprintf("%s: its git repository can't be read (%v); sync the stack and run the installer again", name, err))
 				continue
 			}
@@ -227,83 +228,131 @@ func bindDirs(stackDir string, sources []string) []string {
 // serverFiles knows which files of a stack folder come from the server:
 // those of its git repository and those it has sent to the agent.
 type serverFiles struct {
-	repo *os.Root // folder the stack is synced from, nil without one
-	sent *stackfiles.Manifest
+	// clone is the stack's git clone, nil without one; dir is the folder
+	// in it the stack is synced from.
+	clone *os.Root
+	dir   string
+	sent  *stackfiles.Manifest
 }
 
 func (f serverFiles) close() {
-	if f.repo != nil {
-		_ = f.repo.Close()
+	if f.clone != nil {
+		_ = f.clone.Close()
 	}
 }
 
-func (f serverFiles) inRepo(rel string) bool {
-	if f.repo == nil {
+// has reports whether the server has a file rel for the stack folder.
+func (f serverFiles) has(rel string) bool {
+	if f.sent != nil && f.sent.Files[rel] != "" {
+		return true
+	}
+	if f.clone == nil {
 		return false
 	}
-	fi, err := f.repo.Stat(rel)
+	fi, err := f.clone.Stat(filepath.Join(f.dir, rel))
 	return err == nil && fi.Mode().IsRegular()
 }
 
-func (f serverFiles) wasSent(rel string) bool {
-	return f.sent != nil && f.sent.Files[rel] != ""
-}
-
-// openGitFolder opens the folder a sync copies into stack name, nil when
-// the sync copies only the compose file.
-func openGitFolder(cache, name, pathInRepo string) (*os.Root, error) {
-	clone, err := os.OpenRoot(filepath.Join(cache, name))
-	if err != nil {
-		return nil, err
+// repoHasFilesIn reports whether a git sync writes files into folder d.
+func (f serverFiles) repoHasFilesIn(d string) bool {
+	if f.clone == nil {
+		return false
 	}
-	defer clone.Close()
-	rel := filepath.Clean(filepath.FromSlash(pathInRepo))
-	fi, err := clone.Stat(rel)
-	if err != nil {
-		return nil, err
-	}
-	if !fi.IsDir() {
-		return nil, nil
-	}
-	return clone.OpenRoot(rel)
-}
-
-// checkDir looks through the directory d of the stack dir open as dirfd.
-// own reports that it holds files of the server and nothing else, git that
-// it holds files of the git repository.
-func (f serverFiles) checkDir(dirfd int, d string) (own, git bool, err error) {
-	if f.repo == nil && f.sent == nil {
-		return false, false, nil
-	}
-	root, err := os.OpenRoot(fmt.Sprintf("/proc/self/fd/%d", dirfd))
-	if err != nil {
-		return false, false, err
-	}
-	defer root.Close()
-	others := false
-	err = fs.WalkDir(root.FS(), d, func(p string, e fs.DirEntry, err error) error {
-		// A container may change the directory meanwhile.
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		switch {
-		case e.IsDir():
-		case e.Type().IsRegular() && f.inRepo(p):
-			own, git = true, true
-		case e.Type().IsRegular() && f.wasSent(p):
-			own = true
-		default:
-			others = true
-		}
-		if others && (git || f.repo == nil) {
+	found := false
+	_ = fs.WalkDir(f.clone.FS(), path.Join(filepath.ToSlash(f.dir), d), func(_ string, e fs.DirEntry, err error) error {
+		if err == nil && !e.IsDir() {
+			found = true
 			return fs.SkipAll
 		}
 		return nil
 	})
-	return own && !others, git, err
+	return found
+}
+
+// openClone opens the server's clone of a stack, synced from pathInRepo.
+// Without a folder to copy from it returns no clone: the sync copies only
+// the compose file then.
+func openClone(clone, pathInRepo string) (*os.Root, string, error) {
+	fd, err := unix.Open(clone, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, "", err
+	}
+	defer unix.Close(fd)
+	root, err := os.OpenRoot(fmt.Sprintf("/proc/self/fd/%d", fd))
+	if err != nil {
+		return nil, "", err
+	}
+	dir := filepath.Clean(filepath.FromSlash(pathInRepo))
+	fi, err := root.Stat(dir)
+	if err != nil || !fi.IsDir() {
+		_ = root.Close()
+		return nil, "", err
+	}
+	return root, dir, nil
+}
+
+// Limits of the look through a stack folder; a folder beyond them holds
+// more than the server's files.
+const (
+	maxServerEntries = 20000
+	maxServerDepth   = 64
+)
+
+// onlyServerFiles reports whether the folder d of the stack dir open as
+// dirfd holds files of the server and nothing else. Containers may change
+// the folder meanwhile, so it goes from directory handle to directory
+// handle, opens nothing but directories, and takes whatever it can't read
+// for other data.
+func (f serverFiles) onlyServerFiles(dirfd int, d string) bool {
+	if f.clone == nil && f.sent == nil {
+		return false
+	}
+	left, found := maxServerEntries, false
+	var walk func(parent int, name, rel string, depth int) bool
+	walk = func(parent int, name, rel string, depth int) bool {
+		fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err != nil || depth > maxServerDepth {
+			if err == nil {
+				unix.Close(fd)
+			}
+			return false
+		}
+		dir := os.NewFile(uintptr(fd), rel)
+		defer dir.Close()
+		for {
+			names, err := dir.Readdirnames(512)
+			if errors.Is(err, io.EOF) {
+				return true
+			}
+			if err != nil {
+				return false
+			}
+			for _, n := range names {
+				if left--; left < 0 {
+					return false
+				}
+				var st unix.Stat_t
+				if unix.Fstatat(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+					return false
+				}
+				sub := rel + "/" + n
+				switch st.Mode & unix.S_IFMT {
+				case unix.S_IFDIR:
+					if !walk(fd, n, sub, depth+1) {
+						return false
+					}
+				case unix.S_IFREG:
+					if !f.has(sub) {
+						return false
+					}
+					found = true
+				default:
+					return false
+				}
+			}
+		}
+	}
+	return walk(dirfd, d, d, 0) && found
 }
 
 // adoptStack moves the directories dirs of stack name, except those that
@@ -323,7 +372,7 @@ func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string,
 	}
 	// Only real directories on the stack dir's own file system: a link
 	// (moved already, or planted) or a mount point stays.
-	var move, mixed []string
+	var move []string
 	for _, d := range dirs {
 		var st unix.Stat_t
 		if err := unix.Fstatat(src, d, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
@@ -332,16 +381,8 @@ func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string,
 		if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Dev != srcSt.Dev {
 			continue
 		}
-		stays, git, err := own.checkDir(src, d)
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", d, err)
-		}
-		if stays {
-			continue
-		}
-		move = append(move, d)
-		if git {
-			mixed = append(mixed, d)
+		if !own.onlyServerFiles(src, d) {
+			move = append(move, d)
 		}
 	}
 	if len(move) == 0 {
@@ -378,7 +419,7 @@ func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string,
 			return moved, fmt.Errorf("move %s: %w", d, err)
 		}
 		moved = append(moved, d)
-		if slices.Contains(mixed, d) {
+		if own.repoHasFilesIn(d) {
 			res.mixed = append(res.mixed, name+"/"+d)
 		}
 		var st unix.Stat_t
@@ -416,22 +457,22 @@ func agentIDFromCert(dataDir string) (string, error) {
 // deployedStack is a stack the server has deployed to this agent.
 type deployedStack struct {
 	name string
-	// gitPath is the path in the repository the stack is synced from,
-	// empty when it never was. gitCache holds the server's clones.
-	gitPath, gitCache string
+	// clone is the server's clone of its git repository and gitPath the
+	// path in it the stack is synced from, empty when it never was.
+	clone, gitPath string
 }
 
 // deployedToAgent reads the stacks the server in serverDir has deployed to
 // the agent id from its database.
 func deployedToAgent(serverDir, id string) ([]deployedStack, error) {
-	var path string
+	var dbPath string
 	for _, f := range []string{filepath.Join("data", "dockmesh.db"), "dockmesh.db"} {
 		if fi, err := os.Lstat(filepath.Join(serverDir, f)); err == nil && fi.Mode().IsRegular() {
-			path = filepath.Join(serverDir, f)
+			dbPath = filepath.Join(serverDir, f)
 			break
 		}
 	}
-	if path == "" {
+	if dbPath == "" {
 		return nil, nil
 	}
 	// Opened by root in place, SQLite could leave root-owned -wal and -shm
@@ -442,7 +483,7 @@ func deployedToAgent(serverDir, id string) ([]deployedStack, error) {
 	}
 	defer os.RemoveAll(tmp)
 	for _, suffix := range []string{"", "-wal"} {
-		err := copyRegular(path+suffix, filepath.Join(tmp, "dockmesh.db"+suffix))
+		err := copyRegular(dbPath+suffix, filepath.Join(tmp, "dockmesh.db"+suffix))
 		if err != nil && (suffix == "" || !errors.Is(err, fs.ErrNotExist)) {
 			return nil, err
 		}
@@ -465,26 +506,59 @@ func deployedToAgent(serverDir, id string) ([]deployedStack, error) {
 	defer rows.Close()
 	var out []deployedStack
 	for rows.Next() {
-		st := deployedStack{gitCache: filepath.Join(filepath.Dir(path), "git-cache")}
+		var st deployedStack
 		if err := rows.Scan(&st.name, &st.gitPath); err != nil {
 			return nil, err
 		}
+		st.clone = filepath.Join(filepath.Dir(dbPath), "git-cache", st.name)
 		out = append(out, st)
 	}
 	return out, rows.Err()
 }
 
+// openRegular opens a file in a directory of a service account for root:
+// no link is followed and a FIFO or device is refused.
+func openRegular(name string) (*os.File, error) {
+	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- path built from the data dirs
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", name)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// maxManifestBytes is far above a manifest of stackfiles.MaxEntries files.
+const maxManifestBytes = 16 << 20
+
+func readManifestAsRoot(dir, name string) (*stackfiles.Manifest, error) {
+	f, err := openRegular(filepath.Join(dir, name+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxManifestBytes))
+	if err != nil {
+		return nil, err
+	}
+	return parseStackFilesManifest(name, b), nil
+}
+
 func copyRegular(from, to string) error {
-	in, err := os.OpenFile(from, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- the server's database, read by root
+	in, err := openRegular(from)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	if fi, err := in.Stat(); err != nil {
-		return err
-	} else if !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", from)
-	}
 	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- in a fresh temp dir
 	if err != nil {
 		return err

@@ -5065,6 +5065,8 @@
   "stacks_d_sub_deployed": " · deployed {ago}",
   "stacks_d_sub_running": "{running} / {total} running · ",
   "stacks_d_sync_failed": "Sync failed",
+  "stacks_d_sync_skipped": "Some folders were not updated",
+  "stacks_d_sync_skipped_detail": "{folders}: the agent installer moved them to the agent together with other data. Keep the repository's files in a folder of their own.",
   "stacks_d_sync_git_now": "Sync from git now",
   "stacks_d_sync_now": "Sync now",
   "stacks_d_synced_sha": "synced {sha}",

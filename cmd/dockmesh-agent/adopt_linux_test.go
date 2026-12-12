@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -227,7 +228,16 @@ func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
 		"config/conf.d/x.conf": "x",
 		"mixed/init.sql":       "create",
 		"mixed/sub/.gitkeep":   "",
+		"linked/.keep":         "",
 	})
+	// A sync copies a link inside the clone as the file it points to.
+	writeFiles(t, filepath.Join(server, "data", "git-cache", "git", "shared"), map[string]string{"l.conf": "shared"})
+	if err := os.Remove(filepath.Join(server, "data", "git-cache", "git", "app", "linked", ".keep")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../shared/l.conf", filepath.Join(server, "data", "git-cache", "git", "app", "linked", "l.conf")); err != nil {
+		t.Fatal(err)
+	}
 	stacksDir := filepath.Join(server, "stacks")
 	writeFiles(t, stacksDir, map[string]string{
 		"git/config/app.conf":      "v1, edited on the host",
@@ -236,12 +246,20 @@ func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
 		"git/mixed/sub/.gitkeep":   "",
 		"git/mixed/sub/table":      "rows",
 		"git/data/db":              "rows",
+		"git/data/\xff\x1b/x":      "any name",
+		"git/linked/l.conf":        "shared",
 		"noclone/data/db":          "rows",
 		"unsynced/data/db":         "rows",
 		"sent/config/app.conf":     "sent",
 		"sent/grown/app.conf":      "sent",
 		"sent/grown/new":           "not sent",
 	})
+	if err := os.Mkdir(filepath.Join(stacksDir, "git", "fifo"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(stacksDir, "git", "fifo", "p"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	agentData := t.TempDir()
 	writeAgentCert(t, agentData, "agent-1")
 	current := filepath.Join(agentData, "stacks")
@@ -251,7 +269,7 @@ func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
 	}
 	binds := func(_ context.Context, name string) ([]string, error) {
 		var out []string
-		for _, d := range []string{"config", "mixed", "data", "grown"} {
+		for _, d := range []string{"config", "mixed", "data", "grown", "linked", "fifo"} {
 			out = append(out, filepath.Join(stacksDir, name, d))
 		}
 		return out, nil
@@ -275,7 +293,7 @@ func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
 		}
 	}
 
-	for _, p := range []string{"git/config", "sent/config", "noclone/data"} {
+	for _, p := range []string{"git/config", "git/linked", "sent/config", "noclone/data"} {
 		if fi, err := os.Lstat(filepath.Join(stacksDir, p)); err != nil || !fi.IsDir() {
 			t.Errorf("%s left the server's stacks dir: %v", p, err)
 		}
@@ -283,7 +301,7 @@ func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(current, "git", "config")); err == nil {
 		t.Error("the repository's config folder moved to the agent")
 	}
-	for p, want := range map[string]string{"git/mixed/sub/table": "rows", "git/mixed/init.sql": "create", "git/data/db": "rows", "unsynced/data/db": "rows", "sent/grown/new": "not sent"} {
+	for p, want := range map[string]string{"git/mixed/sub/table": "rows", "git/mixed/init.sql": "create", "git/data/db": "rows", "git/data/\xff\x1b/x": "any name", "unsynced/data/db": "rows", "sent/grown/new": "not sent"} {
 		if got := readFile(t, filepath.Join(current, p)); got != want {
 			t.Errorf("%s: %q", p, got)
 		}

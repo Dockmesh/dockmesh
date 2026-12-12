@@ -2720,4 +2720,8 @@ components:
         deploy_result:
           type: object
           description: Deploy result when `deployed` is true; mirrors /stacks/{name}/deploy.
+        skipped_folders:
+          type: array
+          items: {type: string}
+          description: Folders of the repository the sync did not update, because the agent installer moved them to the agent's stacks directory together with other data.
         duration_ms: {type: integer, format: int64}

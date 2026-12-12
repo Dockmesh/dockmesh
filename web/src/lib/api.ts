@@ -1285,6 +1285,8 @@ export interface StackGitSyncResult {
   deployed?: boolean;
   deploy_result?: unknown;
   env_drift?: EnvDrift;
+  // Folders the agent installer moved to the agent; not updated by the sync.
+  skipped_folders?: string[];
   duration_ms: number;
 }
 
