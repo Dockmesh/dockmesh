@@ -326,32 +326,154 @@ func TestLoginUnknownUserDoesArgonWork(t *testing.T) {
 	}
 }
 
-func TestRefreshParallelOnlyOneWins(t *testing.T) {
-	s, _ := newTestService(t)
+// Parallel refreshes with one token rotate the session once, and every
+// caller gets the token of that rotation.
+func TestRefreshParallelRotatesOnce(t *testing.T) {
+	s, database := newTestService(t)
 	ctx := context.Background()
 	mustUser(ctx, t, s, "dave", "viewer")
 	res := mustLogin(ctx, t, s, "dave")
 
 	const n = 8
 	var wg sync.WaitGroup
-	var mu sync.Mutex
-	wins := 0
+	results := make([]*LoginResult, n)
+	errs := make([]error, n)
 	start := make(chan struct{})
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range n {
+		wg.Go(func() {
 			<-start
-			if _, err := s.Refresh(ctx, res.RefreshToken); err == nil {
-				mu.Lock()
-				wins++
-				mu.Unlock()
-			}
-		}()
+			results[i], errs[i] = s.Refresh(ctx, res.RefreshToken)
+		})
 	}
 	close(start)
 	wg.Wait()
-	if wins != 1 {
-		t.Fatalf("%d of %d parallel refreshes with one token succeeded, want exactly 1", wins, n)
+	for i := range n {
+		if errs[i] != nil {
+			t.Fatalf("refresh %d: %v", i, errs[i])
+		}
+		if got := mustSeq(t, s, results[i].RefreshToken); got != 1 {
+			t.Errorf("refresh %d got token %d, want 1", i, got)
+		}
+	}
+	var seq int
+	if err := database.QueryRow(`SELECT current_seq FROM sessions`).Scan(&seq); err != nil || seq != 1 {
+		t.Fatalf("current_seq = %d, %v; want 1", seq, err)
+	}
+}
+
+func mustSeq(t *testing.T, s *Service, token string) int {
+	t.Helper()
+	c, err := s.parseRefresh(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Seq
+}
+
+func TestRefreshReplay(t *testing.T) {
+	tests := []struct {
+		name      string
+		rotations int // refreshes after sign-in
+		replay    int // index of the token used again
+		age       time.Duration
+		change    string
+		wantErr   error
+	}{
+		{name: "previous token right after the rotation", rotations: 1, replay: 0},
+		{name: "previous token late in the window", rotations: 2, replay: 1, age: refreshGrace - 2*time.Second},
+		{name: "previous token after the window", rotations: 2, replay: 1, age: refreshGrace + time.Second, wantErr: ErrTokenReused},
+		{name: "older token inside the window", rotations: 2, replay: 0, wantErr: ErrTokenReused},
+		{name: "clock set back", rotations: 1, replay: 0, age: -time.Hour, wantErr: ErrTokenReused},
+		{name: "rotated before the upgrade", rotations: 1, replay: 0, change: `UPDATE sessions SET rotated_at = NULL`, wantErr: ErrTokenReused},
+		{name: "session ended", rotations: 1, replay: 0, change: `UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP`, wantErr: ErrInvalidToken},
+		{name: "session expired", rotations: 1, replay: 0, change: `UPDATE sessions SET expires_at = '2020-01-01 00:00:00'`, wantErr: ErrInvalidToken},
+		{name: "session idle too long", rotations: 1, replay: 0, change: `UPDATE sessions SET last_seen_at = '2020-01-01 00:00:00'`, wantErr: ErrInvalidToken},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, database := newTestService(t)
+			ctx := context.Background()
+			mustUser(ctx, t, s, "dave", "viewer")
+			tokens := []string{mustLogin(ctx, t, s, "dave").RefreshToken}
+			for range tt.rotations {
+				res, err := s.Refresh(ctx, tokens[len(tokens)-1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				tokens = append(tokens, res.RefreshToken)
+			}
+			current := tokens[len(tokens)-1]
+			rotated := time.Now().UTC().Add(-tt.age)
+			if _, err := database.Exec(`UPDATE sessions SET rotated_at = ?`, rotated); err != nil {
+				t.Fatal(err)
+			}
+			if tt.change != "" {
+				if _, err := database.Exec(tt.change); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			res, err := s.Refresh(ctx, tokens[tt.replay])
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("replay: err = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				if _, err := s.Refresh(ctx, current); err == nil {
+					t.Error("session still usable after a refused replay")
+				}
+				return
+			}
+			if got, want := mustSeq(t, s, res.RefreshToken), mustSeq(t, s, current); got != want {
+				t.Errorf("replay got token %d, want the issued successor %d", got, want)
+			}
+			if _, err := s.Validate(ctx, res.AccessToken); err != nil {
+				t.Errorf("access token of the replay: %v", err)
+			}
+			var at time.Time
+			if err := database.QueryRow(`SELECT rotated_at FROM sessions`).Scan(&at); err != nil || !at.Equal(rotated) {
+				t.Errorf("replay moved the window: rotated_at %v, want %v (%v)", at, rotated, err)
+			}
+			if _, err := s.Refresh(ctx, res.RefreshToken); err != nil {
+				t.Errorf("refresh with the replayed successor: %v", err)
+			}
+		})
+	}
+}
+
+// Two holders of one session can't live off the repeated answers.
+func TestRefreshReplayStreakEndsSession(t *testing.T) {
+	tests := []struct {
+		name    string
+		skip    int // rotation without a replay
+		wantEnd bool
+	}{
+		{"replay after every rotation", -1, true},
+		{"one rotation without", 2, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := newTestService(t)
+			ctx := context.Background()
+			mustUser(ctx, t, s, "dave", "viewer")
+			token := mustLogin(ctx, t, s, "dave").RefreshToken
+			for i := range maxReplayStreak + 1 {
+				res, err := s.Refresh(ctx, token)
+				if err != nil {
+					t.Fatalf("rotation %d: %v", i, err)
+				}
+				if i != tt.skip {
+					for range 2 {
+						_, err = s.Refresh(ctx, token)
+					}
+					if end := tt.wantEnd && i == maxReplayStreak; end != (err != nil) {
+						t.Fatalf("replay after rotation %d: %v", i, err)
+					}
+				}
+				token = res.RefreshToken
+			}
+			if _, err := s.Refresh(ctx, token); (err != nil) != tt.wantEnd {
+				t.Fatalf("session afterwards: %v", err)
+			}
+		})
 	}
 }
