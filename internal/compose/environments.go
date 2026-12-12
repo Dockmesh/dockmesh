@@ -84,22 +84,15 @@ func ValidateEnvironmentName(name string) error {
 // error for the "requested-but-missing" case (caller bug); the "not
 // requested" case just loads the base.
 func MergeEnvironment(ctx context.Context, stackDir, stackName, envContent, overrideName string, keepRelative bool) (*types.Project, string, error) {
-	files := []string{filepath.Join(stackDir, "compose.yaml")}
-	if overrideName != "" {
-		if err := ValidateEnvironmentName(overrideName); err != nil {
-			return nil, "", err
-		}
-		overlay := filepath.Join(stackDir, "compose."+overrideName+".yaml")
-		if _, err := os.Stat(overlay); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil, "", fmt.Errorf("%w: %s", ErrEnvironmentNotFound, overlay)
-			}
-			return nil, "", err
-		}
-		files = append(files, overlay)
+	files, err := composeFilesWithOverride(stackDir, overrideName)
+	if err != nil {
+		return nil, "", err
 	}
-
-	proj, err := loadChecked(ctx, stackDir, files, stackName, envContent, !keepRelative)
+	mode := loadForMerge
+	if keepRelative {
+		mode = loadRelative
+	}
+	proj, err := loadChecked(ctx, stackDir, files, stackName, envContent, mode)
 	if err != nil {
 		return nil, "", err
 	}
@@ -108,6 +101,48 @@ func MergeEnvironment(ctx context.Context, stackDir, stackName, envContent, over
 		return nil, "", fmt.Errorf("marshal merged yaml: %w", err)
 	}
 	return proj, strings.TrimRight(string(out), "\n") + "\n", nil
+}
+
+// composeFilesWithOverride returns the paths of compose.yaml and, when an
+// override is named, its file, which must exist.
+func composeFilesWithOverride(stackDir, overrideName string) ([]string, error) {
+	if overrideName != "" {
+		if err := ValidateEnvironmentName(overrideName); err != nil {
+			return nil, err
+		}
+	}
+	files := composeFiles(stackDir, overrideName)
+	if overrideName != "" {
+		overlay := files[1]
+		if _, err := os.Stat(overlay); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("%w: %s", ErrEnvironmentNotFound, overlay)
+			}
+			return nil, err
+		}
+	}
+	return files, nil
+}
+
+// LoadVolumes returns the top-level volumes of the stack's compose.yaml
+// merged with the override. Env and label files can't declare volumes, so
+// they are neither read nor checked: one that a deploy would refuse must
+// not stop a backup.
+func LoadVolumes(ctx context.Context, stackDir, stackName, envContent, overrideName string) (types.Volumes, error) {
+	composePaths, err := composeFilesWithOverride(stackDir, overrideName)
+	if err != nil {
+		return nil, err
+	}
+	files, err := openStackFiles(stackDir)
+	if err != nil {
+		return nil, err
+	}
+	defer files.Close()
+	proj, err := loadUnresolved(ctx, files, composePaths, stackName, envContent, true)
+	if err != nil {
+		return nil, err
+	}
+	return proj.Volumes, nil
 }
 
 // MergeEnvironmentContent is MergeEnvironment on file contents already

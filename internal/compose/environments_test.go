@@ -2,6 +2,7 @@ package compose
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -228,5 +229,158 @@ func TestMergeEnvironmentKeepsEnvFileRelative(t *testing.T) {
 	}
 	if !strings.Contains(out, "path: web.env") || strings.Contains(out, dir) {
 		t.Fatalf("env_file not kept relative:\n%s", out)
+	}
+}
+
+const ownEnvContent = "FOO=bar\nPW=a$$b\n"
+
+// deployStaged loads a compose file the way a host deploy does: from a
+// staging directory with only compose.yaml and .env.
+func deployStaged(ctx context.Context, t *testing.T, composeYAML, env string) (map[string]string, error) {
+	t.Helper()
+	dir, cleanup, err := NewStagingDir(t.TempDir(), "deploy-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	writeFiles(t, dir, map[string]string{"compose.yaml": composeYAML})
+	if env != "" {
+		writeFiles(t, dir, map[string]string{".env": env})
+	}
+	proj, err := LoadProject(ctx, dir, "app", env)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for k, v := range proj.Services["web"].Environment {
+		if v != nil {
+			out[k] = *v
+		}
+	}
+	return out, nil
+}
+
+func writeFiles(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The stack's own environment is normally only on disk as .env.age, so an
+// env_file entry for .env must work without that file.
+func TestOverrideDeployWithEnvFile(t *testing.T) {
+	ctx := context.Background()
+	overlay := "services:\n  web:\n    environment:\n      B: c\n"
+	own := map[string]string{"FOO": "bar", "PW": "a$b", "B": "c"}
+	tests := []struct {
+		name, envFile string
+		plainOnDisk   bool
+		keepRelative  bool
+		content       bool // merge from checked bytes, as git deploys do
+		want          map[string]string
+		wantErr       string
+	}{
+		{name: "own env encrypted", envFile: ".env", want: own},
+		{name: "own env encrypted, agent", envFile: ".env", keepRelative: true, want: own},
+		{name: "own env in plain text", envFile: ".env", plainOnDisk: true, want: own},
+		{name: "own env in plain text, agent", envFile: ".env", plainOnDisk: true, keepRelative: true, want: own},
+		{name: "own env, git deploy", envFile: ".env", content: true, want: own},
+		{name: "own env, git deploy to an agent", envFile: ".env", content: true, keepRelative: true, want: own},
+		{name: "file in the stack folder", envFile: "app.env", want: map[string]string{"APP": "1", "B": "c"}},
+		{name: "both", envFile: "[.env, app.env]", want: map[string]string{"FOO": "bar", "APP": "1", "B": "c"}},
+		{name: "file in the stack folder, agent", envFile: "app.env", keepRelative: true, wantErr: "env_file app.env can't be used here"},
+		{name: "file in the stack folder, git deploy", envFile: "app.env", content: true, wantErr: "env_file app.env can't be used here"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			base := "services:\n  web:\n    image: nginx\n    env_file: " + tt.envFile + "\n"
+			writeFiles(t, dir, map[string]string{"compose.yaml": base, "compose.prod.yaml": overlay, "app.env": "APP=1\n"})
+			if tt.plainOnDisk {
+				writeFiles(t, dir, map[string]string{".env": ownEnvContent})
+			}
+			var merged string
+			var err error
+			if tt.content {
+				merged, err = MergeEnvironmentContent(ctx, dir, "app", ownEnvContent, "prod", []byte(base), []byte(overlay), tt.keepRelative)
+			} else {
+				_, merged, err = MergeEnvironment(ctx, dir, "app", ownEnvContent, "prod", tt.keepRelative)
+			}
+			var got map[string]string
+			if err == nil {
+				got, err = deployStaged(ctx, t, merged, ownEnvContent)
+			}
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || strings.Contains(err.Error(), os.TempDir()) {
+					t.Fatalf("err = %v, want %q without a temporary path", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range tt.want {
+				if got[k] != v {
+					t.Errorf("%s = %q, want %q (all: %v)", k, got[k], v, got)
+				}
+			}
+		})
+	}
+}
+
+// Migration and image updates load the compose file from the stack folder,
+// where .env is encrypted.
+func TestLoadProjectOwnEnvNotOnDisk(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"compose.yaml": "services:\n  web:\n    image: nginx\n    env_file: .env\n"})
+	proj, err := LoadProject(context.Background(), dir, "app", ownEnvContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := proj.Services["web"].Environment["FOO"]; v == nil || *v != "bar" {
+		t.Errorf("FOO = %v, want bar", v)
+	}
+	if _, err := LoadProject(context.Background(), dir, "app", ""); err == nil || !strings.Contains(err.Error(), "the stack has no environment") {
+		t.Errorf("without an environment: %v", err)
+	}
+}
+
+func TestStagedMissingFileSaysWhatToDo(t *testing.T) {
+	svc := "services:\n  web:\n    image: nginx\n"
+	for name, tt := range map[string]struct{ compose, want string }{
+		"env_file":         {svc + "    env_file: app.env\n", "use env_file: .env"},
+		"label_file":       {svc + "    label_file: l.env\n", "write the labels into compose.yaml"},
+		"include":          {"include: [common.yaml]\n" + svc, "write its content into compose.yaml"},
+		"include folder":   {"include: [sub/common.yaml]\n" + svc, "write the included content into compose.yaml"},
+		"include env_file": {"include: [{path: compose.yaml, env_file: x.env}]\n" + svc, "write the included content into compose.yaml"},
+		"extends":          {"services:\n  web:\n    extends: {file: common.yaml, service: web}\n", "write its content into compose.yaml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := deployStaged(context.Background(), t, tt.compose, ownEnvContent)
+			if !errors.Is(err, ErrComposeFileRef) || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), os.TempDir()) {
+				t.Fatalf("err = %v, want %q without a temporary path", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadVolumesIgnoresEnvAndLabelFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"compose.yaml":      "services:\n  web:\n    image: nginx\n    env_file: [.env, /srv/app.env]\n    label_file: /srv/labels\n    volumes: [\"data:/d\"]\nvolumes:\n  data:\n    name: ${NAME}\n",
+		"compose.prod.yaml": "volumes:\n  cache: {}\n",
+	})
+	vols, err := LoadVolumes(context.Background(), dir, "app", "NAME=shop\n", "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vols) != 2 || vols["data"].Name != "shop" {
+		t.Fatalf("volumes = %+v", vols)
+	}
+	if _, err := LoadVolumes(context.Background(), dir, "app", "", "gone"); !errors.Is(err, ErrEnvironmentNotFound) {
+		t.Errorf("missing override: %v", err)
 	}
 }

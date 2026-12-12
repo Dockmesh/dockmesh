@@ -111,6 +111,9 @@ func (s *stackFiles) checkDir(p string) error {
 		return err
 	}
 	fi, err := s.root.Stat(rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s.missing("include folder", p, "write the included content into compose.yaml")
+	}
 	if err != nil {
 		return refused("%s: %v", p, err)
 	}
@@ -118,6 +121,21 @@ func (s *stackFiles) checkDir(p string) error {
 		return refused("%s is not a directory", p)
 	}
 	return nil
+}
+
+// missing is the error for a file that isn't in the folder. A staging
+// directory never holds more than the stack's own files, so there the
+// message says what to do instead of naming a temporary path.
+func (s *stackFiles) missing(key, p, instead string) error {
+	rel, err := filepath.Rel(s.dir, p)
+	if err != nil {
+		rel = p
+	}
+	rel = filepath.ToSlash(rel)
+	if stagingBase(s.dir) == s.dir {
+		return refused("%s %s not found in the stack folder", key, rel)
+	}
+	return refused("%s %s can't be used here: a deploy reads only compose.yaml, its override and the stack's environment; %s", key, rel, instead)
 }
 
 func (s *stackFiles) count(n int64) error {
@@ -327,7 +345,7 @@ func (w *refWalker) includeEnv(file, projectDir, loaderDir string, envFiles []st
 	for _, f := range files {
 		if err := w.files.check(f); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				return nil, fmt.Errorf("couldn't find env file: %s", f)
+				return nil, w.files.missing("include env_file", f, "write the included content into compose.yaml")
 			}
 			return nil, err
 		}
@@ -401,7 +419,7 @@ func (w *refWalker) model(ctx context.Context, file, workingDir string, env type
 	content, err := w.files.read(file)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%s: %w", file, err)
+			return nil, w.files.missing("compose file", file, "write its content into compose.yaml")
 		}
 		return nil, err
 	}
@@ -516,8 +534,11 @@ func strictStrings(file, field string, v any) ([]string, error) {
 // for every service and pre_start hook, mirroring when compose-go would
 // read them (a missing optional env file is skipped), and the services'
 // develop.watch paths. With unresolved set, the project was loaded without
-// resolving paths, and relative ones start from the stack folder.
-func checkProjectFileRefs(files *stackFiles, proj *types.Project, unresolved bool) error {
+// resolving paths, and relative ones start from the stack folder. hasEnv
+// says whether the stack has an environment of its own, which stands for
+// the folder's .env.
+func checkProjectFileRefs(files *stackFiles, proj *types.Project, unresolved, hasEnv bool) error {
+	ownEnv := filepath.Join(files.dir, ".env")
 	abs := func(p string) string {
 		if unresolved && !filepath.IsAbs(p) {
 			return filepath.Join(files.dir, p)
@@ -526,10 +547,16 @@ func checkProjectFileRefs(files *stackFiles, proj *types.Project, unresolved boo
 	}
 	checkSpec := func(spec *types.ContainerSpec) error {
 		for _, ef := range spec.EnvFiles {
+			if abs(ef.Path) == ownEnv {
+				if !hasEnv && bool(ef.Required) {
+					return refused("env_file .env: the stack has no environment; add its variables to the stack or remove the entry")
+				}
+				continue
+			}
 			if err := files.check(abs(ef.Path)); err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
 					if ef.Required {
-						return fmt.Errorf("env file %s not found", ef.Path)
+						return files.missing("env_file", abs(ef.Path), "move its variables into the stack's environment and use env_file: .env")
 					}
 					continue
 				}
@@ -539,7 +566,7 @@ func checkProjectFileRefs(files *stackFiles, proj *types.Project, unresolved boo
 		for _, lf := range spec.LabelFiles {
 			if err := files.check(abs(lf)); err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
-					return fmt.Errorf("label file %s not found", lf)
+					return files.missing("label_file", abs(lf), "write the labels into compose.yaml")
 				}
 				return err
 			}
