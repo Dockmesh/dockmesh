@@ -15,7 +15,9 @@ const REFRESH_TIMEOUT_MS = 10_000;
 // Retries inside one refresh() call; after that the call reports failure
 // and a background retry keeps going without signing the user out.
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
-const BACKGROUND_RETRY_MS = 30_000;
+// Together with the request timeout well below the 30 s for which the
+// server repeats a lost answer.
+const BACKGROUND_RETRY_MS = 10_000;
 const LEASE_MS = REFRESH_TIMEOUT_MS * 2;
 const LEASE_WAIT_MS = 30_000;
 
@@ -255,8 +257,8 @@ export function createAuthStore(env: AuthEnv | null) {
 
   // `from` is the refresh token the caller wanted to replace. Inside the
   // cross-tab lock: if another tab rotated it meanwhile, adopt that result
-  // instead of replaying a spent token, which the server treats as reuse
-  // and answers by revoking the whole session.
+  // instead of replaying a spent token, for which the server revokes the
+  // whole session once its 30 s of grace are over.
   async function attemptRefresh(from: string | null): Promise<Attempt> {
     syncFromStorage();
     if (state.refreshToken !== from) return state.refreshToken ? 'ok' : 'rejected';
@@ -272,18 +274,20 @@ export function createAuthStore(env: AuthEnv | null) {
         body: JSON.stringify({ refresh_token: token }),
         signal: ctrl.signal
       });
+      const data = await res.json().catch(() => null);
       // A sign-out or new sign-in in this tab while the request was in flight wins.
       if (state.refreshToken !== token) return state.refreshToken ? 'ok' : 'rejected';
+      // So does what another tab stored while this one was suspended.
+      syncFromStorage();
+      if (state.refreshToken !== token) return state.refreshToken ? 'ok' : 'rejected';
       if (res.status === 400 || res.status === 401) {
-        const body = await res.json().catch(() => null);
-        const reason: SignOutReason = body?.code === 'session_outdated' ? 'session_outdated' : 'expired';
+        const reason: SignOutReason = data?.code === 'session_outdated' ? 'session_outdated' : 'expired';
         signOutLocal(reason);
         persist();
         broadcast(reason);
         return 'rejected';
       }
-      if (!res.ok) return 'transient';
-      const data = await res.json();
+      if (!res.ok || !data) return 'transient';
       apply({
         user: data.user,
         accessToken: data.access_token,
