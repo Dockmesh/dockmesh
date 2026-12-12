@@ -165,7 +165,7 @@ func TestInitRemovesLeftovers(t *testing.T) {
 	t.Setenv("TMPDIR", tmp)
 	t.Cleanup(func() { dir.Store(nil) })
 	d := filepath.Join(data, DirName)
-	if err := os.MkdirAll(d, 0o700); err != nil {
+	if err := os.Mkdir(d, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-2 * tempLeftoverAge)
@@ -188,6 +188,9 @@ func TestInitRemovesLeftovers(t *testing.T) {
 	}
 	if got := entries(t, d); len(got) != 0 {
 		t.Errorf("spool: %v", got)
+	}
+	if fi, err := os.Stat(d); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("spool mode: %v %v", fi.Mode(), err)
 	}
 	if got := strings.Join(entries(t, tmp), " "); got != "dockmesh-webdav-4 other" {
 		t.Errorf("temp dir: %s", got)

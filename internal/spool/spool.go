@@ -73,6 +73,9 @@ func Init(dataDir string) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory", d)
 	}
+	if err := os.Chmod(d, 0o700); err != nil { // #nosec G302 -- a directory
+		return err
+	}
 	entries, err := os.ReadDir(d)
 	if err != nil {
 		return err

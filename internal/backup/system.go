@@ -50,16 +50,19 @@ func tarSystem(ctx context.Context, db *sql.DB, paths SystemPaths, files *stackh
 
 	// Snapshot the DB first so any failure short-circuits before we
 	// start streaming tar bytes to the caller.
-	snapFile, err := os.CreateTemp(spool.Dir(), spool.DatabaseCopy)
+	var size int64
+	for _, suffix := range []string{"", "-wal"} {
+		if fi, err := os.Stat(paths.DBPath + suffix); err == nil {
+			size += fi.Size()
+		}
+	}
+	snapFile, err := spool.Create(spool.DatabaseCopy, size)
 	if err != nil {
 		return 0, fmt.Errorf("system backup: temp db: %w", err)
 	}
+	defer snapFile.Close()
+	// VACUUM INTO accepts an empty file, which keeps its mode 0600.
 	snapPath := snapFile.Name()
-	snapFile.Close()
-	// os.CreateTemp leaves an empty file; VACUUM INTO needs the target
-	// to not exist.
-	_ = os.Remove(snapPath)
-	defer os.Remove(snapPath)
 
 	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", snapPath); err != nil {
 		return 0, fmt.Errorf("system backup: vacuum into: %w", err)
