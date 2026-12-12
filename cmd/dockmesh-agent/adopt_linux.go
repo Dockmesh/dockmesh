@@ -80,7 +80,7 @@ func adoptFrom(envFile, from string) error {
 			n, old(n), filepath.Join(current, n), filepath.Join(current, n), old(n))
 	}
 	for _, f := range res.mixed {
-		fmt.Fprintf(os.Stderr, "warning: %s holds files from the stack's git repository next to other data and was moved with both; git syncs no longer update it, keep the repository's files in a folder of their own\n", printable(f))
+		fmt.Fprintf(os.Stderr, "warning: %s was moved to the agent; it holds files from the stack's git repository next to other data. Git syncs no longer update it; keep the repository's files in a folder of their own\n", printable(f))
 	}
 	for _, f := range res.failed {
 		fmt.Fprintf(os.Stderr, "warning: stack data not moved: %s\n", printable(f))
@@ -129,8 +129,8 @@ func dockerBindSources(ctx context.Context, name string) ([]string, error) {
 // folders that hold nothing but files the server writes or has sent: the
 // server sends them on deploy.
 //
-// Containers can change that data while this runs, so it is never opened
-// or copied: each directory is renamed between two directory handles
+// Containers can change that data while this runs, so no file in it is
+// opened or copied: each directory is renamed between two directory handles
 // opened once, which moves it whatever it is by then and never replaces an
 // entry in the target. A link to the new place is left at the old one, so
 // containers restarted before their next deploy still find their data.

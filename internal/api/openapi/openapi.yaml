@@ -14125,7 +14125,7 @@ components:
         moved_folders:
           type: array
           items: {type: string}
-          description: Folders of the repository that syncs don't update, because the agent installer moved them to the agent's stacks directory together with other data. Only in `GET /stacks/{name}/git`.
+          description: Folders of the repository that syncs don't update, because the agent installer moved them to the agent's stacks directory. Only in `GET /stacks/{name}/git`.
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     StackGitSourceInput:

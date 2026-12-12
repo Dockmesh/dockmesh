@@ -230,11 +230,10 @@ func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
 		"config/conf.d/x.conf": "x",
 		"mixed/init.sql":       "create",
 		"mixed/sub/.gitkeep":   "",
-		"linked/.keep":         "",
 	})
 	// A sync copies a link inside the clone as the file it points to.
 	writeFiles(t, filepath.Join(server, "data", "git-cache", "git", "shared"), map[string]string{"l.conf": "shared"})
-	if err := os.Remove(filepath.Join(server, "data", "git-cache", "git", "app", "linked", ".keep")); err != nil {
+	if err := os.MkdirAll(filepath.Join(server, "data", "git-cache", "git", "app", "linked"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("../../shared/l.conf", filepath.Join(server, "data", "git-cache", "git", "app", "linked", "l.conf")); err != nil {

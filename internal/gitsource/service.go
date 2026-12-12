@@ -978,8 +978,8 @@ func skipSibling(rel string) bool {
 
 // movedToAgent reports whether name in the folder of stack is the link the
 // agent installer leaves in place of a folder it moved. A sync never writes
-// through it. Any other link, which only a container can have planted,
-// fails the sync.
+// through it. Only the agent's default stacks directory is recognised: a
+// container could have planted any other link, so that fails the sync.
 func movedToAgent(dir *os.Root, stack, name string) bool {
 	target, err := dir.Readlink(name)
 	return err == nil && target == filepath.Join(stacksdir.AgentDataDir, "stacks", stack, name)
