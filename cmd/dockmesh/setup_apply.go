@@ -408,7 +408,7 @@ func applyFresh(ctx context.Context, dataDir string, v setup.ApplyValues, emit f
 			}
 		}
 	}()
-	if !rootUpdaterInstalled() {
+	if !layout.RootUpdaterInstalled() {
 		return inProcess()
 	}
 	reqDir := layout.UpdateRequestDir(dataDir)
@@ -448,13 +448,6 @@ func applyFresh(ctx context.Context, dataDir string, v setup.ApplyValues, emit f
 	}
 	emit("restart", "setup applied; the server restarts on the new configuration", "ok")
 	return nil
-}
-
-// rootUpdaterInstalled reports a systemd install with the root updater
-// units, which setup-apply needs.
-func rootUpdaterInstalled() bool {
-	_, err := os.Stat(layout.UpdatePathUnitFile)
-	return err == nil
 }
 
 // materializeInProcess sets up the data dir the server was started with

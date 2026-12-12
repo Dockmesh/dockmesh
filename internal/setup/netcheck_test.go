@@ -7,10 +7,12 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"io/fs"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,6 +47,55 @@ func TestCheckPort(t *testing.T) {
 			got := CheckPort(tt.port, tt.own...)
 			if got.Issue != tt.issue || (got.Status == "ok") != (tt.issue == "") {
 				t.Errorf("CheckPort(%d) = %+v, want issue %q", tt.port, got, tt.issue)
+			}
+		})
+	}
+}
+
+func TestCheckPortNotAllowed(t *testing.T) {
+	start, err := os.ReadFile("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+	if err != nil || strings.TrimSpace(string(start)) != "1024" || os.Geteuid() == 0 {
+		t.Skip("this account may open ports below 1024")
+	}
+	for _, port := range []int{443, 1023} {
+		if got := CheckPort(port); got.Status != "fail" || got.Issue != IssuePortNotAllowed {
+			t.Errorf("CheckPort(%d) = %+v, want %s", port, got, IssuePortNotAllowed)
+		}
+	}
+}
+
+func TestCheckCertPairDirs(t *testing.T) {
+	dir, keyDir := t.TempDir(), t.TempDir()
+	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
+	cert, key := writeTestPair(t, dir, "good", now.Add(90*24*time.Hour))
+	movedKey := filepath.Join(keyDir, "good.key")
+	if err := os.Rename(key, movedKey); err != nil {
+		t.Fatal(err)
+	}
+	refuse := func(bad string) func(string) error {
+		return func(d string) error {
+			if d == bad {
+				return &UnsafeDirError{Dir: d}
+			}
+			return nil
+		}
+	}
+	tests := []struct {
+		name, cert string
+		ancestors  func(string) error
+		issue, dir string
+	}{
+		{name: "root's directories", cert: cert, ancestors: refuse("")},
+		{name: "certificate", cert: cert, ancestors: refuse(dir), issue: IssueCertUnsafeDir, dir: dir},
+		{name: "key", cert: cert, ancestors: refuse(keyDir), issue: IssueCertUnsafeDir, dir: keyDir},
+		{name: "directory not readable", cert: filepath.Join(dir, "nope.pem"),
+			ancestors: func(string) error { return fs.ErrPermission }, issue: IssueCertMissing},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := CheckCertPair(tt.cert, movedKey, "", now, tt.ancestors)
+			if got.Issue != tt.issue || got.Dir != tt.dir || (got.Status == "fail") != (tt.issue != "") {
+				t.Errorf("CheckCertPair = %+v, want issue %q for %q", got, tt.issue, tt.dir)
 			}
 		})
 	}
@@ -120,7 +171,7 @@ func TestCheckCertPair(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := CheckCertPair(tt.cert, tt.key, tt.host, now)
+			got := CheckCertPair(tt.cert, tt.key, tt.host, now, nil)
 			if got.Status != tt.status || got.Issue != tt.issue {
 				t.Errorf("CheckCertPair = %+v, want %s/%s", got, tt.status, tt.issue)
 			}

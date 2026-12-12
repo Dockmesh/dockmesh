@@ -5,6 +5,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -412,4 +413,11 @@ func DockerSocketPath(env map[string]string) string {
 		return filepath.Clean(p)
 	}
 	return ""
+}
+
+// RootUpdaterInstalled reports a systemd install with the root updater
+// units, where root commits a setup through setup-apply.
+func RootUpdaterInstalled() bool {
+	_, err := os.Stat(UpdatePathUnitFile)
+	return err == nil
 }

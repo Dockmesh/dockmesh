@@ -22,6 +22,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/i18n"
 	"github.com/dockmesh/dockmesh/internal/layout"
 	"github.com/dockmesh/dockmesh/internal/notify"
+	"github.com/dockmesh/dockmesh/internal/pki"
 	"github.com/dockmesh/dockmesh/internal/proxy"
 	"github.com/dockmesh/dockmesh/internal/setup"
 	"github.com/dockmesh/dockmesh/internal/stacksdir"
@@ -129,7 +130,9 @@ func (h *Handlers) SetupServerInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	si := setup.CollectServerInfo(r.Context(), wizardServerVersion(), h.Docker, host, startedAt)
 	if h.SetupState != nil {
-		si.TLSFingerprint = h.SetupState.TLSFingerprint()
+		if leaf := h.SetupState.TLSLeaf(); leaf != nil {
+			si.TLSFingerprint = pki.Fingerprint(leaf.Raw)
+		}
 		si.Fresh = h.SetupState.Fresh()
 	}
 	writeJSON(w, http.StatusOK, si)
@@ -203,7 +206,7 @@ func (h *Handlers) SetupTestURL(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	writeJSON(w, http.StatusOK, setup.CheckURL(r.Context(), req.URL, req.ExpectHealth, localPort(r)))
+	writeJSON(w, http.StatusOK, setup.CheckURL(r.Context(), req.URL, req.ExpectHealth, localPort(r), h.SetupState.TLSLeaf()))
 }
 
 // SetupCommit kicks off the install. Returns 200 with a run_id; the
@@ -400,7 +403,7 @@ func (h *Handlers) SetupValidateStacksDir(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, stacksdir.Check(req.Path, rules).StacksDirCheck)
 }
 
-// SetupCheckPorts reports whether another program listens on the web or
+// SetupCheckPorts reports whether the service can listen on the web and
 // the agent port. Body: `{ "web_port": 8080, "agent_port": 8443 }`.
 func (h *Handlers) SetupCheckPorts(w http.ResponseWriter, r *http.Request) {
 	if !h.setupWritable(w, r) {
@@ -454,7 +457,11 @@ func (h *Handlers) SetupCheckCert(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "cert_file and key_file must be absolute paths")
 		return
 	}
-	writeJSON(w, http.StatusOK, setup.CheckCertPair(req.CertFile, req.KeyFile, req.Host, time.Now()))
+	var ancestors func(string) error
+	if layout.RootUpdaterInstalled() {
+		ancestors = setup.RootOwnedAncestors
+	}
+	writeJSON(w, http.StatusOK, setup.CheckCertPair(req.CertFile, req.KeyFile, req.Host, time.Now(), ancestors))
 }
 
 // proxyPullTimeout bounds the Caddy image pull of the proxy check.

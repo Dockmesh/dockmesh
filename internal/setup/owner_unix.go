@@ -26,7 +26,7 @@ func RootOwnedAncestors(dir string) error {
 		}
 		owner, ok := FileOwner(fi)
 		if !fi.IsDir() || !ok || owner != 0 || fi.Mode().Perm()&0o022 != 0 {
-			return fmt.Errorf("%s must be a directory owned by root that only root may write", p)
+			return &UnsafeDirError{Dir: p}
 		}
 		if p == "/" {
 			return nil

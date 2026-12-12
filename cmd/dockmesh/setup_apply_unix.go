@@ -11,9 +11,12 @@ import (
 	"io/fs"
 	"log/slog"
 	"math"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -137,7 +140,13 @@ func (a *setupApplier) commit(ctx context.Context, v setup.ApplyValues) {
 		a.result(applyRefused, "decide", fmt.Errorf("this server is %s; setup-apply only runs on a server that was never set up", mode))
 		return
 	}
-	if err := checkCertDirs(v); err != nil {
+	if webtls.Mode(v.TLSMode) == webtls.File {
+		if err := setup.CheckCertDirs(v.TLSCertFile, v.TLSKeyFile, setup.RootOwnedAncestors); err != nil {
+			a.result(applyRefused, "values", err)
+			return
+		}
+	}
+	if err := checkListenPorts(ctx, v); err != nil {
 		a.result(applyRefused, "values", err)
 		return
 	}
@@ -271,6 +280,54 @@ func (a *setupApplier) commit(ctx context.Context, v setup.ApplyValues) {
 	}
 	applied = true
 	a.result(applyApplied, "", nil)
+}
+
+// checkListenPorts refuses a web or agent port the service can't open, so
+// the apply doesn't end in a failed start and a rollback.
+func checkListenPorts(ctx context.Context, v setup.ApplyValues) error {
+	running := systemctl(ctx, "is-active", "--quiet", serverUnitName) == nil
+	return checkPortsFrom(v, lowestServicePort(ctx), running)
+}
+
+// checkPortsFrom is checkListenPorts for a service that may open ports
+// from low up. It skips the busy check while the service runs, since setup
+// mode then holds some of the ports itself.
+func checkPortsFrom(v setup.ApplyValues, low int, running bool) error {
+	for _, addr := range []string{v.HTTPAddr, v.AgentListen} {
+		_, p, err := net.SplitHostPort(addr)
+		if err != nil {
+			return err
+		}
+		port, err := strconv.Atoi(p)
+		if err != nil {
+			return err
+		}
+		if port < low {
+			return fmt.Errorf("the dockmesh service may not open port %d; use a port from %d up", port, low)
+		}
+		if !running && setup.ListenIssue(addr) == setup.IssuePortBusy {
+			return fmt.Errorf("port %d is already in use by another program", port)
+		}
+	}
+	return nil
+}
+
+// lowestServicePort is the first port the service's account may open: the
+// kernel's limit, or 1 when a drop-in gives the unit the capability.
+func lowestServicePort(ctx context.Context) int {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "systemctl", "show", "-p", "AmbientCapabilities", "--value", serverUnitName).Output() // #nosec G204 -- fixed unit name
+	if err == nil && slices.Contains(strings.Fields(string(out)), "cap_net_bind_service") {
+		return 1
+	}
+	data, err := os.ReadFile("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+	if err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+			return n
+		}
+	}
+	return 1024
 }
 
 // checkProxyPorts refuses the reverse proxy while another program listens
@@ -447,19 +504,6 @@ func (a *setupApplier) checkTarget(dir string) (exists bool, err error) {
 		return true, fmt.Errorf("%s exists and does not belong to the dockmesh account; choose a new directory", dir)
 	}
 	return true, a.onlySetupLeftovers(dir)
-}
-
-// checkCertDirs refuses certificate files whose directories another
-// account could change: root reads them for its health check.
-func checkCertDirs(v setup.ApplyValues) error {
-	for _, f := range []string{v.TLSCertFile, v.TLSKeyFile} {
-		if f != "" {
-			if err := setup.RootOwnedAncestors(filepath.Dir(f)); err != nil {
-				return fmt.Errorf("certificate file %s: %w", f, err)
-			}
-		}
-	}
-	return nil
 }
 
 // setupLockFile serializes setup-applies: the wizard's, run by the path

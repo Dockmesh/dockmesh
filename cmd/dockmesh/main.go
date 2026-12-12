@@ -530,7 +530,7 @@ func main() {
 				os.Exit(1)
 			}
 			fp := pki.Fingerprint(cert.Leaf.Raw)
-			setupState.SetTLSFingerprint(fp)
+			setupState.SetTLSLeaf(cert.Leaf)
 			slog.Info("setup mode serves HTTPS only; compare this fingerprint with the one your browser shows", "sha256", fp)
 			webTLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{*cert}}
 			webLeaf = cert.Leaf

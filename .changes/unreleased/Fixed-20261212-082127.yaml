@@ -1,0 +1,3 @@
+kind: Fixed
+body: The setup wizard refuses a port the service may not open (below 1024) and a certificate in a directory others can write to on the **Address and TLS** step, and a setup file with such a port before it changes anything. Before, the install failed and rolled back
+time: 2026-12-12T08:21:27.419556991Z

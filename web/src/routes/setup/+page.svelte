@@ -195,7 +195,7 @@
     if (wizardStarted) return;
     wizardStarted = true;
     if (!baseURL) baseURL = window.location.origin;
-    if (!resumeTo) webPort = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+    if (!resumeTo) webPort = portOf(window.location);
     if (webPort === '443' || webPort === '80') webPort = '8080';
     if (resumeTo) {
       const to = resumeTo;
@@ -483,17 +483,20 @@
   let agentURLInput = $state('');
   // Null follows the listen address until the field is edited.
   let trustedInput = $state<string | null>(null);
-  let urlTest = $state<{ state: 'idle' | 'busy' | 'ok' | 'fail'; ms?: number; reason?: string }>({ state: 'idle' });
+  let urlTest = $state<{ state: 'idle' | 'busy' | 'ok' | 'fail' | 'later'; ms?: number; certName?: boolean; reason?: string }>({ state: 'idle' });
 
   $effect(() => {
     void baseURL;
+    void webPort;
+    void tls;
     urlTest = { state: 'idle' };
   });
 
   $effect(() => {
     void webPort;
     void agentPort;
-    portBusy = { web: null, agent: null };
+    void tls;
+    portRefused = { web: null, agent: null };
   });
 
   function addressErrors() {
@@ -503,8 +506,8 @@
       base: u === 'https_required' ? m.sw_addr_err_https() : u === 'proxy_url' ? m.sw_addr_err_proxy_url() : u ? m.sw_addr_err_url()
         : tls === 'caddy' && isIPHost(hostOf(baseURL.trim())) ? m.sw_addr_err_caddy_name()
         : tls === 'caddy' && dnsCheck && dnsCheck.host === hostOf(baseURL.trim()) && !dnsCheck.resolves ? m.sw_n3_err_caddy_dns({ name: dnsCheck.host }) : null,
-      port: legacy ? null : portError(webPort) ? m.sw_addr_err_port() : webPort === agentPort ? m.sw_addr_err_same_ports() : busyText(portBusy.web),
-      agentPort: legacy ? null : portError(agentPort) ? m.sw_addr_err_port() : webPort === agentPort ? m.sw_addr_err_same_ports() : busyText(portBusy.agent),
+      port: legacy ? null : portError(webPort) ? m.sw_addr_err_port() : webPort === agentPort ? m.sw_addr_err_same_ports() : portRefused.web,
+      agentPort: legacy ? null : portError(agentPort) ? m.sw_addr_err_port() : webPort === agentPort ? m.sw_addr_err_same_ports() : portRefused.agent,
       agentURL: !legacy && agentURLOpen && agentURLError(agentURLInput.trim()) ? m.sw_addr_err_agent_url() : null,
       cert: tls === 'file' && !absolute(certFile.trim()) ? m.sw_addr_err_file() : certError(),
       key: tls === 'file' && !absolute(keyFile.trim()) ? m.sw_addr_err_file() : null,
@@ -520,17 +523,19 @@
     return e.kind === 'all' ? m.sw_addr_err_trusted_all({ net: e.net }) : m.sw_addr_err_trusted();
   }
 
-  // Ports another program listens on, as the server saw them.
-  let portBusy = $state<{ web: string | null; agent: string | null }>({ web: null, agent: null });
+  // Why the service can't listen on a port, as the server saw it.
+  let portRefused = $state<{ web: string | null; agent: string | null }>({ web: null, agent: null });
   let portsChecking = $state(false);
 
-  function busyText(port: string | null): string | null {
-    return port ? m.sw_addr_err_busy({ port }) : null;
+  function portRefusal(issue: string | undefined, port: string, notAllowed: string): string | null {
+    if (issue === 'busy') return m.sw_addr_err_busy({ port });
+    return issue === 'not_allowed' ? notAllowed : null;
   }
 
   async function checkPorts() {
     if (legacy || portError(webPort) || portError(agentPort)) return;
-    const web = webPort, agent = agentPort;
+    // With Caddy the web listener is the server's loopback default.
+    const web = tls === 'caddy' ? '8080' : webPort, agent = agentPort;
     portsChecking = true;
     try {
       const r = await fetch('/api/v1/setup/check-ports', {
@@ -541,9 +546,9 @@
       if (r.status === 401) return sessionLost();
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
-      portBusy = {
-        web: d.web?.issue === 'busy' ? web : null,
-        agent: d.agent?.issue === 'busy' ? agent : null
+      portRefused = {
+        web: portRefusal(d.web?.issue, web, m.sw_addr_err_low_web_port({ port: web })),
+        agent: portRefusal(d.agent?.issue, agent, m.sw_addr_err_low_port({ port: agent }))
       };
     } catch (e) {
       banner = m.sw_error_banner({ message: e instanceof Error ? e.message : String(e) });
@@ -553,7 +558,7 @@
   }
 
   // The own certificate, checked by the server as the dockmesh user.
-  type CertCheck = { status: 'ok' | 'warn' | 'fail'; issue?: string; file?: string; not_after?: string; days?: number; message: string };
+  type CertCheck = { status: 'ok' | 'warn' | 'fail'; issue?: string; file?: string; dir?: string; not_after?: string; days?: number; message: string };
   let certCheck = $state<CertCheck | null>(null);
   let certCheckFor = $state('');
   let certChecking = $state(false);
@@ -609,6 +614,7 @@
       case 'unreadable': return m.sw_cert_err_unreadable({ file });
       case 'missing': return m.sw_cert_err_missing({ file });
       case 'invalid': return m.sw_cert_err_invalid({ file });
+      case 'unsafe_dir': return m.sw_cert_err_unsafe_dir({ dir: c.dir ?? '' });
       case 'mismatch': return m.sw_cert_err_mismatch();
       case 'expired': return m.sw_cert_err_expired({ date: certDate(c) });
       default: return c.message;
@@ -634,7 +640,22 @@
     if (!agentURLInput.trim()) agentURLInput = agentURL(baseURL.trim(), agentPort);
   }
 
+  function portOf(u: { port: string; protocol: string }): string {
+    return u.port || (u.protocol === 'https:' ? '443' : '80');
+  }
+
+  /** The base URL names a new web port, which opens only with the install. */
+  function testsNewPort(): boolean {
+    if (legacy || (tls !== 'internal' && tls !== 'file')) return false;
+    const u = new URL(baseURL.trim());
+    return portOf(u) === webPort && portOf(window.location) !== webPort;
+  }
+
   async function testURL() {
+    if (testsNewPort()) {
+      urlTest = { state: 'later' };
+      return;
+    }
     urlTest = { state: 'busy' };
     try {
       const r = await fetch('/api/v1/setup/test-url', {
@@ -645,8 +666,8 @@
       if (r.status === 401) return sessionLost();
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
-      urlTest = d.status === 'ok'
-        ? { state: 'ok', ms: d.latency_ms ?? 0 }
+      urlTest = d.reachable
+        ? { state: 'ok', ms: d.latency_ms ?? 0, certName: tls === 'internal' && d.issue === 'cert_name' }
         : { state: 'fail', reason: d.message ?? '' };
     } catch (e) {
       urlTest = { state: 'fail', reason: e instanceof Error ? e.message : String(e) };
@@ -1266,7 +1287,7 @@
                 <div class="fpbox">
                   <span class="lbl">{m.sw_fingerprint_label()}</span>
                   {@render fingerprint(serverInfo.tls_fingerprint)}
-                  <span class="hint">{m.sw_fingerprint_matches()}</span>
+                  <span class="hint">{m.sw_fingerprint_compare()}</span>
                 </div>
               {/if}
               <div class="foot">
@@ -1415,6 +1436,8 @@
                 </div>
                 {#if (touched.base || se) && addrErr.base}<span class="err">{addrErr.base}</span>
                 {:else if urlTest.state === 'ok'}<span class="result"><span class="ok">✓</span> {m.sw_n3_test_ok({ ms: urlTest.ms ?? 0 })}</span>
+                  {#if urlTest.certName}<span class="wrn">{m.sw_n3_test_cert_name({ host: hostOf(baseURL.trim()) })}</span>{/if}
+                {:else if urlTest.state === 'later'}<span class="hint">{m.sw_n3_test_later({ port: webPort })}</span>
                 {:else if urlTest.state === 'fail'}<span class="err">{m.sw_n3_test_fail({ url: baseURL.trim(), reason: urlTest.reason ?? '' })}</span>{/if}
               </div>
               {#if legacy}
@@ -1425,16 +1448,16 @@
                   <label class="lbl" for="web-port">{m.sw_n3_web_port()}</label>
                   <div class="inp-wrap">
                     <input id="web-port" class="inp dm-mono" bind:value={webPort} inputmode="numeric"
-                      aria-invalid={(touched.port || se || !!portBusy.web) && !!addrErr.port} onblur={() => { touched = { ...touched, port: true }; void checkPorts(); }} />
+                      aria-invalid={(touched.port || se || !!portRefused.web) && !!addrErr.port} onblur={() => { touched = { ...touched, port: true }; void checkPorts(); }} />
                     {#if portsChecking}<span class="spin in" aria-label={m.sw_checking()}></span>{/if}
                   </div>
-                  {#if (touched.port || se || portBusy.web) && addrErr.port}<span class="err">{addrErr.port}</span>{/if}
+                  {#if (touched.port || se || portRefused.web) && addrErr.port}<span class="err">{addrErr.port}</span>{/if}
                 </div>
                 <div class="field">
                   <label class="lbl" for="agent-port">{m.sw_n3_agent_port()}</label>
                   <input id="agent-port" class="inp dm-mono" bind:value={agentPort} inputmode="numeric"
-                    aria-invalid={(touched.agentPort || se || !!portBusy.agent) && !!addrErr.agentPort} onblur={() => { touched = { ...touched, agentPort: true }; void checkPorts(); }} />
-                  {#if (touched.agentPort || se || portBusy.agent) && addrErr.agentPort}<span class="err">{addrErr.agentPort}</span>{/if}
+                    aria-invalid={(touched.agentPort || se || !!portRefused.agent) && !!addrErr.agentPort} onblur={() => { touched = { ...touched, agentPort: true }; void checkPorts(); }} />
+                  {#if (touched.agentPort || se || portRefused.agent) && addrErr.agentPort}<span class="err">{addrErr.agentPort}</span>{/if}
                 </div>
               </div>
               <div class="field">
@@ -1450,7 +1473,7 @@
                           <div>
                             <span class="lbl">{m.sw_fingerprint_label()}</span>
                             {@render fingerprint(serverInfo.tls_fingerprint)}
-                            <span class="hint">{m.sw_fingerprint_matches()}</span>
+                            <span class="hint">{m.sw_fingerprint_compare()}</span>
                           </div>
                         </div>
                       {/if}

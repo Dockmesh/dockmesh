@@ -92,11 +92,11 @@ sudo install -d -o dockmesh -g dockmesh -m 0750 /srv/apps/stacks
 | Field | Default | Meaning |
 |---|---|---|
 | **Base URL** | The address in your browser | Where people open Dockmesh. Invite links and single sign-on use it. If you change the web port, change it here too |
-| **Web port** | 8080 | Port of the web UI and the API, 1024 or higher: the service may not open lower ports. For 443 let Caddy or your own proxy handle TLS |
-| **Agent port** | 8443 | Port remote hosts connect to; it must differ from the web port |
+| **Web port** | 8080 | Port of the web UI and the API, 1024 or higher: the service may not open lower ports, and the step refuses them. For 443 let Caddy or your own proxy handle TLS |
+| **Agent port** | 8443 | Port remote hosts connect to, 1024 or higher; it must differ from the web port |
 | **Agent URL** | `wss://<host of the base URL>:<agent port>/connect` | Where agents connect. **Change** sets another address, for example when agents reach the server by a different name |
 
-**Test connection** checks that the server can reach the base URL. It only connects to public addresses and to this server's own addresses on port 80, port 443 and the port the wizard runs on. With the Dockmesh certificate the test reports a TLS error, because the test doesn't trust that certificate; it also fails for a web port you have just changed. Neither stops you. A port that another program uses does.
+**Test connection** checks that the server can reach the base URL. It only connects to public addresses and to this server's own addresses on port 80, port 443 and the port the wizard runs on. The Dockmesh certificate counts as trusted. If it doesn't cover the name in the base URL, the test says so, because browsers keep warning about that name. A web port you have just changed can't be tested before the install. A failed test doesn't stop you; a port that another program uses or the service may not open does.
 
 ## TLS
 
@@ -135,7 +135,7 @@ The certificate is valid for five years. When Dockmesh starts in its last 30 day
 
 ### My own certificate
 
-Enter the absolute paths of the certificate with its chain and of the key, both PEM. The `dockmesh` account must be able to read them; the wizard names the file it can't read. Every directory above them must belong to root and be writable only by root. This is checked only when you select **Install**, which then fails. A key that doesn't belong to the certificate or an expired certificate stops the step. A certificate that doesn't cover the base URL's host, or ends within 30 days, gets a warning.
+Enter the absolute paths of the certificate with its chain and of the key, both PEM. The `dockmesh` account must be able to read them; the wizard names the file it can't read. Every directory above them must belong to root, be writable only by root and not be a symbolic link, for example `/etc/ssl/dockmesh`; the step names the directory that isn't. A key that doesn't belong to the certificate or an expired certificate stops the step. A certificate that doesn't cover the base URL's host, or ends within 30 days, gets a warning.
 
 Dockmesh reloads the files when they change, so a renewal needs no restart. If a new pair doesn't load, the old one stays in use.
 

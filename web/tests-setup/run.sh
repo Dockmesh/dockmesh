@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the setup wizard flows against a never set up Dockmesh: the built
 # ./dockmesh in a throwaway container, as root, because the setup code
-# lives in /etc/dockmesh. Needs Docker and `npx playwright install chromium`.
+# lives in /etc/dockmesh, but like the systemd service without the right to
+# open ports below 1024. Needs Docker and `npx playwright install chromium`.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -13,6 +14,7 @@ trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 
 docker run -d --name "$name" --restart unless-stopped \
   -e DOCKMESH_TLS_MODE=internal \
+  --cap-drop NET_BIND_SERVICE --sysctl net.ipv4.ip_unprivileged_port_start=1024 \
   -p "127.0.0.1:$port:8080" \
   -v "$bin:/usr/local/bin/dockmesh:ro" \
   "$image" dockmesh serve >/dev/null

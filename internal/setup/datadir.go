@@ -71,6 +71,13 @@ func CheckDataDir(path string) DataDirCheck {
 	})
 }
 
+// UnsafeDirError is a directory an account other than root could change.
+type UnsafeDirError struct{ Dir string }
+
+func (e *UnsafeDirError) Error() string {
+	return e.Dir + " must be a directory owned by root that only root may write"
+}
+
 // dataDirRules are the host lookups of checkDataDir.
 type dataDirRules struct {
 	fsType    func(string) string

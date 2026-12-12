@@ -2,6 +2,8 @@ package setup
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -117,8 +119,13 @@ type URLCheck struct {
 	Reachable bool   `json:"reachable"`
 	LatencyMs int64  `json:"latency_ms"`
 	Status    string `json:"status"` // "ok" | "warn" | "fail"
+	Issue     string `json:"issue,omitempty"`
 	Message   string `json:"message"`
 }
+
+// IssueURLCertName: the URL leads to this server, but its certificate
+// doesn't cover the URL's host.
+const IssueURLCertName = "cert_name"
 
 // maxTestRedirects bounds the redirect chain; every hop is dialled through
 // the same guard.
@@ -130,11 +137,14 @@ const maxTestRedirects = 3
 // listenPort is the port this server answered the request on; together
 // with 80 and 443 it is the only port allowed on this host's own private
 // addresses.
-func CheckURL(ctx context.Context, rawURL string, expectHealth bool, listenPort uint16) URLCheck {
-	return checkURL(ctx, rawURL, expectHealth, defaultURLGuard(listenPort))
+//
+// leaf is the certificate setup mode serves, signed by this server's own
+// CA and trusted here next to the system's roots; nil for plain HTTP.
+func CheckURL(ctx context.Context, rawURL string, expectHealth bool, listenPort uint16, leaf *x509.Certificate) URLCheck {
+	return checkURL(ctx, rawURL, expectHealth, defaultURLGuard(listenPort), leaf)
 }
 
-func checkURL(ctx context.Context, rawURL string, expectHealth bool, guard urlGuard) URLCheck {
+func checkURL(ctx context.Context, rawURL string, expectHealth bool, guard urlGuard, leaf *x509.Certificate) URLCheck {
 	c := URLCheck{URL: rawURL}
 	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
 		c.Status = "fail"
@@ -145,6 +155,68 @@ func checkURL(ctx context.Context, rawURL string, expectHealth bool, guard urlGu
 	if expectHealth {
 		target += "/api/v1/health"
 	}
+	start := time.Now()
+	resp, err := getURL(ctx, target, guard, trustLeaf(leaf))
+	certName := false
+	var name x509.HostnameError
+	if leaf != nil && errors.As(err, &name) && leaf.Equal(name.Certificate) {
+		// Asked again under a name the certificate carries, so that the
+		// handshake proves this server answers and not a copy of its
+		// public certificate.
+		resp, err = getURL(ctx, target, guard, pinLeaf(leaf))
+		certName = err == nil
+	}
+	c.LatencyMs = time.Since(start).Milliseconds()
+	if err != nil {
+		c.Status = "fail"
+		c.Message = humanizeNetErr(err)
+		return c
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
+		c.Status = "warn"
+		c.Message = fmt.Sprintf("got HTTP %d (server reachable but returned a non-2xx)", resp.StatusCode)
+		return c
+	}
+	c.Reachable = true
+	c.Status = "ok"
+	c.Message = fmt.Sprintf("reached this server in %dms", c.LatencyMs)
+	if certName {
+		c.Status, c.Issue = "warn", IssueURLCertName
+		c.Message += ", but its certificate doesn't cover the URL's host"
+	}
+	return c
+}
+
+// trustLeaf trusts the system's roots and leaf; nil keeps the defaults.
+func trustLeaf(leaf *x509.Certificate) *tls.Config {
+	if leaf == nil {
+		return nil
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		roots = x509.NewCertPool()
+	}
+	roots.AddCert(leaf)
+	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+}
+
+// pinLeaf trusts leaf alone, whatever name the server is reached by.
+func pinLeaf(leaf *x509.Certificate) *tls.Config {
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+	switch {
+	case len(leaf.DNSNames) > 0:
+		cfg.ServerName = leaf.DNSNames[0]
+	case len(leaf.IPAddresses) > 0:
+		cfg.ServerName = leaf.IPAddresses[0].String()
+	}
+	return cfg
+}
+
+// getURL requests target through the guard.
+func getURL(ctx context.Context, target string, guard urlGuard, tlsConf *tls.Config) (*http.Response, error) {
 	httpCli := &http.Client{
 		Timeout: 5 * time.Second,
 		// Proxy stays nil: through a proxy the guard would only see the
@@ -154,7 +226,9 @@ func checkURL(ctx context.Context, rawURL string, expectHealth bool, guard urlGu
 				Timeout: 3 * time.Second,
 				Control: guard.control,
 			}).DialContext,
+			TLSClientConfig:     tlsConf,
 			TLSHandshakeTimeout: 3 * time.Second,
+			DisableKeepAlives:   true,
 		},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxTestRedirects {
@@ -166,30 +240,11 @@ func checkURL(ctx context.Context, rawURL string, expectHealth bool, guard urlGu
 			return nil
 		},
 	}
-	start := time.Now()
-	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		c.Status = "fail"
-		c.Message = "request build failed: " + err.Error()
-		return c
+		return nil, err
 	}
-	resp, err := httpCli.Do(req)
-	c.LatencyMs = time.Since(start).Milliseconds()
-	if err != nil {
-		c.Status = "fail"
-		c.Message = humanizeNetErr(err)
-		return c
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
-		c.Reachable = true
-		c.Status = "ok"
-		c.Message = fmt.Sprintf("reached this server in %dms", c.LatencyMs)
-		return c
-	}
-	c.Status = "warn"
-	c.Message = fmt.Sprintf("got HTTP %d (server reachable but returned a non-2xx)", resp.StatusCode)
-	return c
+	return httpCli.Do(req)
 }
 
 func humanizeNetErr(err error) string {

@@ -4,8 +4,11 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/auth"
@@ -105,6 +108,35 @@ func TestMaterialize(t *testing.T) {
 	}
 	if err := materialize(context.Background(), v, pkiDir); err == nil {
 		t.Error("a second materialize ran over the existing database")
+	}
+}
+
+func TestCheckPortsFrom(t *testing.T) {
+	l, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	busy := fmt.Sprintf(":%d", l.Addr().(*net.TCPAddr).Port)
+	tests := []struct {
+		name, web, agent string
+		low              int
+		running          bool
+		want             string
+	}{
+		{name: "low web port", web: ":443", agent: ":8443", low: 1024, running: true, want: "may not open port 443"},
+		{name: "low agent port", web: ":8080", agent: ":1023", low: 1024, running: true, want: "may not open port 1023"},
+		{name: "low port with the capability", web: ":443", agent: ":8443", low: 1, running: true},
+		{name: "busy", web: busy, agent: ":8443", low: 1024, want: "already in use"},
+		{name: "held by setup mode", web: busy, agent: ":8443", low: 1024, running: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkPortsFrom(setup.ApplyValues{HTTPAddr: tt.web, AgentListen: tt.agent}, tt.low, tt.running)
+			if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("checkPortsFrom = %v, want %q", err, tt.want)
+			}
+		})
 	}
 }
 

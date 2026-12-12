@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -23,15 +24,16 @@ type PortCheck struct {
 
 // Port issues.
 const (
-	IssuePortInvalid = "invalid"
-	IssuePortBusy    = "busy"
+	IssuePortInvalid    = "invalid"
+	IssuePortBusy       = "busy"
+	IssuePortNotAllowed = "not_allowed"
 )
 
-// CheckPort reports whether another program listens on port. A port in
-// own is one this setup mode listens on itself, which the new config
-// takes over at the restart. A port the service may not bind (below 1024
-// without the capability) is not reported busy; the start after the
-// apply checks it again.
+// CheckPort reports whether the account that runs it can listen on port:
+// not while another program does, and not on a port below 1024 without
+// the capability. Setup mode runs under the unit the new config keeps,
+// so its answer holds after the restart. A port in own is one this setup
+// mode listens on itself, which the new config takes over.
 func CheckPort(port int, own ...int) PortCheck {
 	c := PortCheck{Port: port, Status: "ok"}
 	if port < 1 || port > 65535 {
@@ -43,15 +45,25 @@ func CheckPort(port int, own ...int) PortCheck {
 			return c
 		}
 	}
-	l, err := net.Listen("tcp", ":"+strconv.Itoa(port))
-	if err == nil {
-		_ = l.Close()
-		return c
-	}
-	if errors.Is(err, syscall.EADDRINUSE) {
-		c.Status, c.Issue = "fail", IssuePortBusy
+	if issue := ListenIssue(":" + strconv.Itoa(port)); issue != "" {
+		c.Status, c.Issue = "fail", issue
 	}
 	return c
+}
+
+// ListenIssue is IssuePortBusy or IssuePortNotAllowed when the account
+// that runs it can't listen on addr for that reason, else empty.
+func ListenIssue(addr string) string {
+	l, err := net.Listen("tcp", addr)
+	switch {
+	case err == nil:
+		_ = l.Close()
+	case errors.Is(err, syscall.EADDRINUSE):
+		return IssuePortBusy
+	case errors.Is(err, fs.ErrPermission):
+		return IssuePortNotAllowed
+	}
+	return ""
 }
 
 // CertCheck is the live check of an own certificate and key.
@@ -59,6 +71,7 @@ type CertCheck struct {
 	Status   string    `json:"status"` // "ok" | "warn" | "fail"
 	Issue    string    `json:"issue,omitempty"`
 	File     string    `json:"file,omitempty"`
+	Dir      string    `json:"dir,omitempty"`
 	NotAfter time.Time `json:"not_after,omitempty"`
 	Days     int       `json:"days,omitempty"`
 	Message  string    `json:"message"`
@@ -68,6 +81,7 @@ type CertCheck struct {
 const (
 	IssueCertUnreadable = "unreadable"
 	IssueCertMissing    = "missing"
+	IssueCertUnsafeDir  = "unsafe_dir"
 	IssueCertInvalid    = "invalid"
 	IssueCertMismatch   = "mismatch"
 	IssueCertExpired    = "expired"
@@ -83,7 +97,18 @@ const certWarnDays = 30
 // a matching pair, not expired. A certificate that does not cover host or
 // ends within 30 days is a warning. It reads nothing but the two files
 // and reports only facts of the certificate.
-func CheckCertPair(certFile, keyFile, host string, now time.Time) CertCheck {
+//
+// ancestors is RootOwnedAncestors where root's setup-apply commits the
+// values, which refuses files below any other directory; nil skips that.
+func CheckCertPair(certFile, keyFile, host string, now time.Time, ancestors func(string) error) CertCheck {
+	if ancestors != nil {
+		// Any other error is a path the account can't look at, which the
+		// check of the file itself words better.
+		var dirErr *UnsafeDirError
+		if err := CheckCertDirs(certFile, keyFile, ancestors); errors.As(err, &dirErr) {
+			return CertCheck{Status: "fail", Issue: IssueCertUnsafeDir, Dir: dirErr.Dir, Message: err.Error()}
+		}
+	}
 	for _, f := range []string{certFile, keyFile} {
 		if c, ok := checkPEMFile(f); !ok {
 			return c
@@ -94,6 +119,17 @@ func CheckCertPair(certFile, keyFile, host string, now time.Time) CertCheck {
 		return CertCheck{Status: "fail", Issue: IssueCertMismatch, Message: "The key does not belong to this certificate."}
 	}
 	return checkLeaf(pair, host, now)
+}
+
+// CheckCertDirs refuses certificate files whose directories another
+// account could change: root reads them for its health check.
+func CheckCertDirs(certFile, keyFile string, ancestors func(string) error) error {
+	for _, f := range []string{certFile, keyFile} {
+		if err := ancestors(filepath.Dir(f)); err != nil {
+			return fmt.Errorf("certificate file %s: %w", f, err)
+		}
+	}
+	return nil
 }
 
 func checkPEMFile(path string) (CertCheck, bool) {
