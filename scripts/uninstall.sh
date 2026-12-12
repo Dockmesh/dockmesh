@@ -618,7 +618,7 @@ purge_class() {
       secrets.age-key.lock) printf file; return ;;
       agents-ca.crt|agents-ca.key|agents-server.crt|agents-server.key|ui-server.crt|ui-server.key) printf file; return ;;
       .agents-*.tmp-*|.ui-server.*.tmp-*) printf file; return ;;
-      scan-tmp|grype-db|git-cache|caddy-admin) printf tree; return ;;
+      scan-tmp|backup-spool|grype-db|git-cache|caddy-admin) printf tree; return ;;
       backups|audit-archive) printf archive; return ;;
     esac
   fi

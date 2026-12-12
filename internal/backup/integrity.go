@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
 )
@@ -40,45 +39,33 @@ func readBack(ctx context.Context, t targets.Target, path string, size int64, su
 	return nil
 }
 
-// fetchArchive copies a run's archive, opened as src, into a temp file
-// and checks it against the size and hash recorded at backup time, so a
-// restore never starts extracting bytes that differ from what was
-// written. Closing the returned reader removes the temp file.
-func fetchArchive(ctx context.Context, src io.ReadCloser, run *Run) (io.ReadSeekCloser, error) {
+// fetchArchive copies a run's archive, opened as src, into tmp and checks
+// it against the size and hash recorded at backup time, so a restore never
+// starts extracting bytes that differ from what was written. A run without
+// a hash is only checked for its size.
+func fetchArchive(ctx context.Context, src io.ReadCloser, run *Run, tmp io.ReadWriteSeeker) error {
 	defer src.Close()
 	defer closeOnDone(ctx, func() error { return targets.Break(src) })()
 
-	tmp, err := os.CreateTemp("", "dm-restore-archive-*")
-	if err != nil {
-		return nil, fmt.Errorf("restore temp file: %w", err)
-	}
-	f := &tempArchive{File: tmp}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), src)
+	var r io.Reader = src
+	if run.SizeBytes > 0 {
+		// One byte more tells that the archive is too large.
+		r = io.LimitReader(src, run.SizeBytes+1)
+	}
+	n, err := io.Copy(io.MultiWriter(tmp, h), r)
 	if err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("read archive %s: %w", run.TargetPath, err)
+		return fmt.Errorf("read archive %s: %w", run.TargetPath, err)
 	}
-	if run.SHA256 != "" {
-		if got := hex.EncodeToString(h.Sum(nil)); got != run.SHA256 || n != run.SizeBytes {
-			_ = f.Close()
-			return nil, fmt.Errorf("%w: %s has %d bytes sha256 %s, run recorded %d bytes sha256 %s",
-				ErrArchiveMismatch, run.TargetPath, n, got, run.SizeBytes, run.SHA256)
-		}
+	got := hex.EncodeToString(h.Sum(nil))
+	switch {
+	case run.SHA256 != "" && (got != run.SHA256 || n != run.SizeBytes):
+		return fmt.Errorf("%w: %s has %d bytes sha256 %s, run recorded %d bytes sha256 %s",
+			ErrArchiveMismatch, run.TargetPath, n, got, run.SizeBytes, run.SHA256)
+	case run.SHA256 == "" && run.SizeBytes > 0 && n != run.SizeBytes:
+		return fmt.Errorf("%w: %s has %d bytes, run recorded %d bytes",
+			ErrArchiveMismatch, run.TargetPath, n, run.SizeBytes)
 	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return f, nil
-}
-
-type tempArchive struct{ *os.File }
-
-func (t *tempArchive) Close() error {
-	err := t.File.Close()
-	if rerr := os.Remove(t.Name()); err == nil {
-		err = rerr
-	}
+	_, err = tmp.Seek(0, io.SeekStart)
 	return err
 }

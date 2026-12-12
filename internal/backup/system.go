@@ -16,6 +16,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/proxy"
 	"github.com/dockmesh/dockmesh/internal/restore"
 	"github.com/dockmesh/dockmesh/internal/scanner"
+	"github.com/dockmesh/dockmesh/internal/spool"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 )
 
@@ -49,20 +50,24 @@ func tarSystem(ctx context.Context, db *sql.DB, paths SystemPaths, files *stackh
 
 	// Snapshot the DB first so any failure short-circuits before we
 	// start streaming tar bytes to the caller.
-	snapFile, err := os.CreateTemp("", "dockmesh-backup-*.db")
+	var size int64
+	for _, suffix := range []string{"", "-wal"} {
+		if fi, err := os.Stat(paths.DBPath + suffix); err == nil {
+			size += fi.Size()
+		}
+	}
+	snapFile, err := spool.Create(spool.DatabaseCopy, size)
 	if err != nil {
 		return 0, fmt.Errorf("system backup: temp db: %w", err)
 	}
+	defer snapFile.Close()
+	// VACUUM INTO accepts an empty file, which keeps its mode 0600.
 	snapPath := snapFile.Name()
-	snapFile.Close()
-	// os.CreateTemp leaves an empty file; VACUUM INTO needs the target
-	// to not exist.
-	_ = os.Remove(snapPath)
-	defer os.Remove(snapPath)
 
 	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", snapPath); err != nil {
 		return 0, fmt.Errorf("system backup: vacuum into: %w", err)
 	}
+	snapFile.Filled()
 
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
@@ -153,14 +158,16 @@ func tarSystem(ctx context.Context, db *sql.DB, paths SystemPaths, files *stackh
 	liveDir, liveBase := filepath.Split(liveDB)
 	dataAbs, _ := filepath.Abs(paths.DataDir)
 	// Earlier backups, a staged or replaced restore, image archives being
-	// scanned, the database snapshots and the proxy's admin socket must
-	// not end up inside a system backup.
+	// scanned, spooled archives (this one, for a WebDAV target), the
+	// database snapshots and the proxy's admin socket must not end up
+	// inside a system backup.
 	excluded := map[string]bool{
 		filepath.Join(dataAbs, "backups"):                true,
 		filepath.Join(dataAbs, restore.StagingDir):       true,
 		filepath.Join(dataAbs, restore.PreRestoreDir):    true,
 		filepath.Join(dataAbs, scanner.ArchiveDirName):   true,
 		filepath.Join(dataAbs, scanner.DBDirName):        true,
+		filepath.Join(dataAbs, spool.DirName):            true,
 		filepath.Join(dataAbs, proxy.AdminSocketDirName): true,
 	}
 	skip := func(abs string) bool {

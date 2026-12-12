@@ -34,7 +34,7 @@ func TestTarSystemSkipsSnapshotsAndBackups(t *testing.T) {
 		}
 	}
 
-	for _, rel := range []string{"backups/jobs/dockmesh-system/20261028-030000-r1.tar.gz", "backups-old/keep.txt"} {
+	for _, rel := range []string{"backups/jobs/dockmesh-system/20261028-030000-r1.tar.gz", "backups-old/keep.txt", "backup-spool/dm-restore-archive-1"} {
 		p := filepath.Join(dataDir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -74,7 +74,8 @@ func TestTarSystemSkipsSnapshotsAndBackups(t *testing.T) {
 		"data/dockmesh.db":                                          false,
 		"data/dockmesh.db.pre-migrate-20261029T101500.000Z.bak":     false,
 		"data/dockmesh.db.pre-migrate-20261029T101500.000Z.bak.tmp": false,
-		"data/backups": false,
+		"data/backups":                           false,
+		"data/backup-spool/dm-restore-archive-1": false,
 		"data/backups/jobs/dockmesh-system/20261028-030000-r1.tar.gz": false,
 		"data/backups-old/keep.txt":                                   true,
 	} {

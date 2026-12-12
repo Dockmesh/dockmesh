@@ -99,7 +99,7 @@ func TestRunWithoutJobRow(t *testing.T) {
 				t.Fatalf("run host: %v", err)
 			}
 			res, verr := svc.VerifyRun(ctx, run.ID)
-			_, rerr := svc.Restore(ctx, run.ID, RestoreOptions{Target: "copy"})
+			_, rerr := svc.Restore(ctx, run.ID, RestoreOptions{Target: "copy", AcceptUnverified: true})
 			derr := readAll(svc, run.ID)
 			if tc.wantErr == nil {
 				if verr != nil || !res.Passed {

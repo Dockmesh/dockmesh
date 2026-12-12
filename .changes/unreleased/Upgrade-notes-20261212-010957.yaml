@@ -1,0 +1,6 @@
+kind: Upgrade notes
+body: 'Scripts that restore backups through the API: for a run without a recorded checksum the answer is now 409 backup_unverified unless the request sets accept_unverified'
+time: 2026-12-12T01:09:57.178538852Z
+custom:
+    Audience: admins
+    Id: restore-accept-unverified

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/dockmesh/dockmesh/internal/diskfree"
 )
 
 // GrypeCLI runs the grype binary as a subprocess. Pragmatic choice for
@@ -193,7 +195,7 @@ func (g *GrypeCLI) ScanArchive(ctx context.Context, archive io.Reader, image str
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	dst := &reservingWriter{dst: f, dir: filepath.Dir(f.Name()), free: freeBytes}
+	dst := &reservingWriter{dst: f, dir: filepath.Dir(f.Name()), free: diskfree.Bytes}
 	if err := dst.check(); err != nil {
 		return nil, err
 	}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/docker"
+	"github.com/dockmesh/dockmesh/internal/spool"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 )
 
@@ -139,15 +140,12 @@ func appendVolume(ctx context.Context, vts volumeTarSource, tw *tar.Writer, name
 	if err != nil {
 		return 0, err
 	}
-	tmp, err := os.CreateTemp("", "dm-volbak-*")
+	tmp, err := spool.Create(spool.VolumeArchive, 0)
 	if err != nil {
 		_ = rc.Close()
 		return 0, err
 	}
-	defer func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-	}()
+	defer func() { _ = tmp.Close() }()
 	n, copyErr := io.Copy(tmp, rc)
 	closeErr := rc.Close()
 	if copyErr != nil {

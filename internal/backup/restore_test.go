@@ -9,8 +9,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/dockmesh/dockmesh/internal/spool"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
@@ -260,16 +262,96 @@ func TestRestoreGuards(t *testing.T) {
 		}
 	})
 
-	t.Run("replace needs a recorded checksum", func(t *testing.T) {
+	t.Run("a run without a checksum needs a confirmation", func(t *testing.T) {
 		run := storeRun(ctx, t, svc, root, stackArchive(t, compose, map[string][]byte{"shop_pg": vol}))
 		if _, err := svc.store.db.Exec(`UPDATE backup_runs SET sha256 = '' WHERE id = ?`, run); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.Restore(ctx, run, RestoreOptions{Replace: true}); !errors.Is(err, ErrUnverifiedReplace) {
+		host.imported = map[string][]byte{}
+		if _, err := svc.Restore(ctx, run, RestoreOptions{Replace: true, AcceptUnverified: true}); !errors.Is(err, ErrUnverifiedReplace) {
 			t.Fatalf("replace from an unhashed run: %v", err)
 		}
-		if _, err := svc.Restore(ctx, run, RestoreOptions{}); err != nil {
-			t.Fatalf("merge from an unhashed run: %v", err)
+		if _, err := svc.Restore(ctx, run, RestoreOptions{}); !errors.Is(err, ErrUnverified) {
+			t.Fatalf("unconfirmed merge from an unhashed run: %v", err)
+		}
+		if len(host.imported) != 0 {
+			t.Fatalf("refused restores wrote %v", host.imported)
+		}
+		rep, err := svc.Restore(ctx, run, RestoreOptions{AcceptUnverified: true})
+		if err != nil {
+			t.Fatalf("confirmed merge from an unhashed run: %v", err)
+		}
+		if len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "no recorded checksum") {
+			t.Errorf("warnings: %q", rep.Warnings)
+		}
+		if _, err := svc.store.db.Exec(`UPDATE backup_runs SET size_bytes = size_bytes + 1 WHERE id = ?`, run); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Restore(ctx, run, RestoreOptions{AcceptUnverified: true}); !errors.Is(err, ErrArchiveMismatch) {
+			t.Fatalf("archive of another size: %v", err)
+		}
+	})
+
+	t.Run("failed and running runs are never restored", func(t *testing.T) {
+		run := storeRun(ctx, t, svc, root, stackArchive(t, compose, map[string][]byte{"shop_pg": vol}))
+		for _, status := range []string{StatusFailed, StatusRunning} {
+			if _, err := svc.store.db.Exec(`UPDATE backup_runs SET status = ? WHERE id = ?`, status, run); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.Restore(ctx, run, RestoreOptions{AcceptUnverified: true}); !errors.Is(err, ErrNotRestorable) {
+				t.Errorf("%s run: %v", status, err)
+			}
+		}
+	})
+
+	t.Run("too little free space", func(t *testing.T) {
+		run := storeRun(ctx, t, svc, root, stackArchive(t, compose, map[string][]byte{"shop_pg": vol}))
+		if _, err := svc.store.db.Exec(`UPDATE backup_runs SET size_bytes = ? WHERE id = ?`, int64(1)<<60, run); err != nil {
+			t.Fatal(err)
+		}
+		host.imported = map[string][]byte{}
+		if _, err := svc.Restore(ctx, run, RestoreOptions{}); !errors.Is(err, spool.ErrNoSpace) {
+			t.Fatalf("archive larger than the disk: %v", err)
+		}
+		if len(host.imported) != 0 {
+			t.Fatalf("refused restore wrote %v", host.imported)
+		}
+	})
+
+	t.Run("a failed restore leaves no copy behind", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("TMPDIR", tmp)
+		broken := storeRun(ctx, t, svc, root, []byte("not an archive"))
+		if _, err := svc.Restore(ctx, broken, RestoreOptions{}); !errors.Is(err, ErrArchiveInvalid) {
+			t.Fatalf("broken archive: %v", err)
+		}
+		noKey := storeRun(ctx, t, svc, root, []byte("not encrypted"))
+		if _, err := svc.store.db.Exec(`UPDATE backup_runs SET encrypted = 1 WHERE id = ?`, noKey); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Restore(ctx, noKey, RestoreOptions{}); err == nil {
+			t.Fatal("restored an archive it can't decrypt")
+		}
+		left, err := os.ReadDir(tmp)
+		if err != nil || len(left) != 0 {
+			t.Errorf("left behind: %v %v", left, err)
+		}
+	})
+
+	t.Run("the slots cover the download", func(t *testing.T) {
+		run := storeRun(ctx, t, svc, root, stackArchive(t, compose, map[string][]byte{"shop_pg": vol}))
+		for range maxConcurrentRestores {
+			release, err := svc.restoreSlot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+		}
+		if err := os.RemoveAll(filepath.Join(root, "jobs")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Restore(ctx, run, RestoreOptions{}); !errors.Is(err, ErrRestoreBusy) {
+			t.Fatalf("third restore: %v", err)
 		}
 	})
 }

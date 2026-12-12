@@ -3,12 +3,14 @@ package targets
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path"
+	"sync"
 
+	"github.com/dockmesh/dockmesh/internal/spool"
 	"github.com/studio-b12/gowebdav"
 )
 
@@ -106,19 +108,26 @@ func (w *WebDAV) StorageInfo() (total, used int64, err error) {
 	return 0, 0, nil
 }
 
-// webdavWriter spools the archive to a temp file and uploads it on Close:
+// webdavWriter spools the archive to a file and uploads it on Close:
 // gowebdav only writes from a reader, and a large archive must not sit in
 // memory.
 type webdavWriter struct {
 	client  *gowebdav.Client
 	path    string
-	file    *os.File
+	file    *spool.File
 	aborted bool
+	// mu lets a stalled run abort while the stream still writes.
+	mu sync.Mutex
 }
 
 func (w *webdavWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.aborted {
+		return 0, errors.New("webdav: upload aborted")
+	}
 	if w.file == nil {
-		f, err := os.CreateTemp("", "dockmesh-webdav-")
+		f, err := spool.Create(spool.WebDAVUpload, 0)
 		if err != nil {
 			return 0, err
 		}
@@ -127,29 +136,36 @@ func (w *webdavWriter) Write(p []byte) (int, error) {
 	return w.file.Write(p)
 }
 
-// Abort drops the buffered upload; nothing reached the server yet.
+// Abort drops the buffered upload. One that Close is sending already breaks
+// off, as its file is gone.
 func (w *webdavWriter) Abort() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.aborted = true
 	if w.file == nil {
 		return nil
 	}
-	name := w.file.Name()
-	_ = w.file.Close()
+	err := w.file.Close()
 	w.file = nil
-	return os.Remove(name)
+	return err
 }
 
 func (w *webdavWriter) Close() error {
+	w.mu.Lock()
 	if w.aborted {
+		w.mu.Unlock()
 		return nil
 	}
-	if w.file == nil {
+	file := w.file
+	w.mu.Unlock()
+	if file == nil {
 		return w.client.WriteStream(w.path, bytes.NewReader(nil), 0o644)
 	}
-	defer os.Remove(w.file.Name())
-	defer w.file.Close()
-	if _, err := w.file.Seek(0, io.SeekStart); err != nil {
+	defer file.Close()
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return w.client.WriteStream(w.path, w.file, 0o644)
+	// The HTTP client closes the body it is given, which would remove the
+	// spooled file before a retry.
+	return w.client.WriteStream(w.path, struct{ io.ReadSeeker }{file}, 0o644)
 }

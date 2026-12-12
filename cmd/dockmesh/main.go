@@ -67,6 +67,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/selfupdate"
 	"github.com/dockmesh/dockmesh/internal/settings"
 	"github.com/dockmesh/dockmesh/internal/setup"
+	"github.com/dockmesh/dockmesh/internal/spool"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
@@ -744,6 +745,9 @@ func main() {
 		DBPath:     cfg.DBPath,
 		StacksRoot: cfg.StacksRoot,
 		DataDir:    filepath.Dir(cfg.DBPath),
+	}
+	if err := spool.Init(backupPaths.DataDir); err != nil {
+		slog.Warn("backup spool directory unavailable, using the system's temp directory", "err", err)
 	}
 	backupSvc := backup.NewService(database, dockerCli, stacksMgr, secretsSvc, backupPaths)
 	backupSvc.SetOperations(opsSvc)

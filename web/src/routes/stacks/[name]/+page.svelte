@@ -1390,7 +1390,7 @@
   // Latest successful stack-typed backup run for this stack, looked up
   // when the recovery panel opens. null = none found, undefined = not
   // yet checked (loading).
-  let latestBackupRun = $state<{ id: number; job_name: string; finished_at?: string; size_bytes: number } | null | undefined>(undefined);
+  let latestBackupRun = $state<{ id: number; job_name: string; finished_at?: string; size_bytes: number; sha256?: string } | null | undefined>(undefined);
   let restoreBusy = $state(false);
 
   async function loadLatestBackupRun() {
@@ -1401,7 +1401,7 @@
         r.sources?.some(s => s.type === 'stack' && s.name === name)
       );
       latestBackupRun = match
-        ? { id: match.id, job_name: match.job_name, finished_at: match.finished_at, size_bytes: match.size_bytes }
+        ? { id: match.id, job_name: match.job_name, finished_at: match.finished_at, size_bytes: match.size_bytes, sha256: match.sha256 }
         : null;
     } catch {
       latestBackupRun = null;
@@ -1427,16 +1427,18 @@
   }
   async function restoreFromBackup() {
     if (restoreBusy || anyBusy || !latestBackupRun) return;
+    // Without a recorded checksum the server only merges, once confirmed.
+    const unverified = !latestBackupRun.sha256;
     if (!(await confirm.ask({
       title: m.stacks_d_restore_title({ name }),
       message: m.stacks_d_restore_message({ date: latestBackupRun.finished_at ?? m.stacks_d_unknown() }),
-      body: m.stacks_d_restore_body(),
+      body: unverified ? m.stacks_d_restore_body_unverified() : m.stacks_d_restore_body(),
       confirmLabel: m.stacks_d_restore(),
       danger: true
     }))) return;
     restoreBusy = true;
     try {
-      const res = await api.backups.restoreStack(latestBackupRun.id, { target_stack: name, mode: 'replace' });
+      const res = await api.backups.restoreStack(latestBackupRun.id, { target_stack: name, mode: unverified ? 'merge' : 'replace', accept_unverified: unverified });
       // Pull the freshly restored compose back into the editor.
       const detail = await api.stacks.get(name);
       compose = detail.compose;

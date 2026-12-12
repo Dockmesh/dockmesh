@@ -23,6 +23,8 @@
   let error = $state('');
   let file = $state<File | null>(null);
   let key = $state<File | null>(null);
+  let acceptUnverified = $state(false);
+  const unverified = $derived(!!run && !run.sha256);
 
   $effect(() => {
     if (!open) return;
@@ -32,6 +34,7 @@
       error = '';
       file = null;
       key = null;
+      acceptUnverified = false;
     });
   });
 
@@ -40,7 +43,7 @@
     error = '';
     try {
       result = run
-        ? await api.backups.stageSystemRestoreFromRun(run.id)
+        ? await api.backups.stageSystemRestoreFromRun(run.id, acceptUnverified)
         : await api.backups.stageSystemRestoreUpload(file!, key);
       if (result.sanity && !result.sanity.passed) {
         error = result.sanity.summary ?? m.backups_sysrestore_checks_failed();
@@ -100,6 +103,10 @@
     {#if phase === 'pick' || phase === 'staging'}
       {#if run}
         <p>{m.backups_sysrestore_backup_label()} <span class="font-mono">{run.job_name}</span>{m.backups_sysrestore_run_suffix({ id: run.id })}{run.finished_at ? `, ${fmtDateTime(run.finished_at)}` : ''}.</p>
+        {#if unverified}
+          <p class="text-[var(--color-warning-400)]">{m.backups_restore_unverified()}</p>
+          <label class="flex items-center gap-2"><input type="checkbox" bind:checked={acceptUnverified} /> {m.backups_restore_unverified_accept()}</label>
+        {/if}
       {:else}
         <label class="block">
           <span class="block text-xs font-medium text-[var(--fg-muted)] mb-1.5">{m.backups_sysrestore_file_label()}</span>
@@ -136,7 +143,7 @@
       <Button variant="danger" onclick={apply}>{m.backups_restart_and_restore()}</Button>
     {:else if phase !== 'restarting'}
       <Button variant="secondary" onclick={onclose}>{m.common_cancel()}</Button>
-      <Button variant="danger" onclick={stage} disabled={phase === 'staging' || (!run && !file)}>
+      <Button variant="danger" onclick={stage} disabled={phase === 'staging' || (!run && !file) || (unverified && !acceptUnverified)}>
         {phase === 'staging' ? m.backups_checking() : m.backups_check_backup()}
       </Button>
     {/if}

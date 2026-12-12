@@ -1,11 +1,12 @@
 //go:build linux || darwin
 
-package scanner
+// Package diskfree reports the free space of a directory's file system.
+package diskfree
 
 import "syscall"
 
-// freeBytes is the space available in dir, ok=false when unknown.
-func freeBytes(dir string) (uint64, bool) {
+// Bytes is the space available in dir, ok=false when unknown.
+func Bytes(dir string) (uint64, bool) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(dir, &st); err != nil {
 		return 0, false

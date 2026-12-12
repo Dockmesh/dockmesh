@@ -18,6 +18,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/redact"
+	"github.com/dockmesh/dockmesh/internal/spool"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/go-chi/chi/v5"
 )
@@ -449,6 +450,9 @@ type restoreRequest struct {
 	TargetStack string `json:"target_stack"`
 	HostID      string `json:"host_id"`
 	Mode        string `json:"mode"`
+	// AcceptUnverified confirms restoring a run without a recorded
+	// checksum.
+	AcceptUnverified bool `json:"accept_unverified"`
 }
 
 // RestoreBackup restores a volume run into dest_volume (default: the
@@ -499,7 +503,7 @@ func (h *Handlers) restoreRun(w http.ResponseWriter, r *http.Request, stackOnly 
 	if kind == "volume" && req.DestVolume != "" && !h.requireVolumeNotOwn(w, r, req.DestVolume) {
 		return
 	}
-	opts := backup.RestoreOptions{Target: req.DestVolume, HostID: req.HostID, Replace: req.Mode == "replace"}
+	opts := backup.RestoreOptions{Target: req.DestVolume, HostID: req.HostID, Replace: req.Mode == "replace", AcceptUnverified: req.AcceptUnverified}
 	if !h.callerIsAdmin(r) {
 		opts.CheckVolume = h.checkRestoreVolume
 	}
@@ -535,6 +539,12 @@ func (h *Handlers) restoreRun(w http.ResponseWriter, r *http.Request, stackOnly 
 		}
 	}
 
+	// Refused before an operation is recorded: the caller is only asked.
+	if run.Restorable() && run.Unverified() && !opts.Replace && !opts.AcceptUnverified {
+		writeUnverified(w)
+		return
+	}
+
 	target := opts.Target
 	if target == "" && len(run.Sources) > 0 {
 		target = run.Sources[0].Name
@@ -564,6 +574,9 @@ func (h *Handlers) restoreRun(w http.ResponseWriter, r *http.Request, stackOnly 
 	case errors.Is(err, docker.ErrInvalidVolumeName):
 		writeError(w, http.StatusBadRequest, "dest_volume must be a Docker volume name, not a path")
 		return
+	case errors.Is(err, spool.ErrNoSpace):
+		writeError(w, http.StatusInsufficientStorage, err.Error())
+		return
 	case errors.Is(err, backup.ErrNotRestorable), errors.Is(err, backup.ErrSystemRestore), errors.Is(err, backup.ErrRestoreBusy),
 		errors.Is(err, backup.ErrUnverifiedReplace), errors.Is(err, host.ErrAgentTooOld), errors.As(err, &inUse),
 		errors.Is(err, operations.ErrCancelled):
@@ -578,8 +591,23 @@ func (h *Handlers) restoreRun(w http.ResponseWriter, r *http.Request, stackOnly 
 	}
 	h.audit(r, audit.ActionBackupRestore, operations.BackupRunRef(id), map[string]string{
 		"kind": report.Kind, "target": opts.Target, "host": report.HostID, "mode": report.Mode,
+		"checksum": checksumState(run),
 	})
 	writeJSON(w, http.StatusOK, report)
+}
+
+// writeUnverified asks the caller to confirm restoring a run without a
+// recorded checksum.
+func writeUnverified(w http.ResponseWriter) {
+	writeJSON(w, http.StatusConflict, map[string]string{"error": backup.ErrUnverified.Error(), "code": "backup_unverified"})
+}
+
+// checksumState is how a restore's audit entry names the run's checksum.
+func checksumState(run *backup.Run) string {
+	if run.Unverified() {
+		return "none"
+	}
+	return "verified"
 }
 
 // requireStackRestoreTarget guards writing a stack's files from a backup:
