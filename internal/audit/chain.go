@@ -790,11 +790,6 @@ func (s *Service) verify(ctx context.Context, snap logSnapshot) (*VerifyReport, 
 	return report, nil
 }
 
-func sha256Hex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
-}
-
 func short(rowHash string) string {
 	if len(rowHash) > 24 {
 		return rowHash[:24]

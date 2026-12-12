@@ -7,7 +7,9 @@ package audit
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"path/filepath"
@@ -339,6 +341,11 @@ func (s *Service) ListFiltered(ctx context.Context, f ListFilter) ([]Entry, erro
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 func nullable(s string) any {
