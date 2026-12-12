@@ -25,6 +25,7 @@ Dockmesh keeps stack definitions as files and runtime state in one SQLite databa
 │   ├── agents-ca.key            agent CA private key (0400)
 │   ├── agents-server.crt        certificate of the :8443 agent listener
 │   ├── agents-server.key        its private key
+│   ├── ui-server.crt, .key      Dockmesh's own certificate for the web UI (TLS mode internal)
 │   ├── *.old                    previous CA and server cert, after `dockmesh ca rotate`
 │   ├── git-cache/<stack>/       clones of Git-backed stacks
 │   ├── backups/                 default directory of local backup targets

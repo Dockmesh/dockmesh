@@ -12,7 +12,6 @@
   import { getLocale } from '$lib/paraglide/runtime.js';
   import {
     DOCS,
-    DOCS_BASE,
     agentURL,
     agentURLError,
     baseURLError,
@@ -1107,7 +1106,7 @@
       <div class="counter">
         {#if early}{m.sw_counter_early({ n: idx + 1, name: stepName(step) })}{:else}{m.sw_counter({ n: idx + 1, total: steps.length, name: stepName(step) })}{/if}
       </div>
-      <a class="docs" href={DOCS_BASE + DOCS[step]} target="_blank" rel="noopener noreferrer">{m.sw_docs()}</a>
+      <a class="docs" href={DOCS[step]} target="_blank" rel="noopener noreferrer">{m.sw_docs()}</a>
     </div>
     {#if !early}
       <div class="mbar" aria-hidden="true"><i style:width="{Math.round(((idx + 1) / steps.length) * 100)}%"></i></div>

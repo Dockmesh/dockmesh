@@ -30,8 +30,8 @@ func TestCheck(t *testing.T) {
 			files: fstest.MapFS{
 				"nav.json":    {Data: []byte(`{"version":1,"sections":[{"title":"A","items":[{"title":"X","path":"a/x.md"},{"title":"Y","path":"a/y.md"}]}]}`)},
 				"README.md":   {Data: []byte("# not a page\n")},
-				"a/x.md":      {Data: []byte("---\r\ntitle: X\r\ndescription: \"Has: colon\"\r\n---\r\n\r\nSee [y](./y.md#part), [site](https://example.com), [top](#top), `[no](./nope.md)`.\r\n\r\n```\r\n[also](./nope.md)\r\n```\r\n")},
-				"a/y.md":      {Data: []byte(page)},
+				"a/x.md":      {Data: []byte("---\r\ntitle: X\r\ndescription: \"Has: colon\"\r\n---\r\n\r\n## Top\r\n\r\nSee [y](./y.md#a-part), [site](https://example.com), [top](#top), `[no](./nope.md)`.\r\n\r\n```\r\n[also](./nope.md)\r\n```\r\n")},
+				"a/y.md":      {Data: []byte(page + "\n## A `part`\n")},
 				"assets/i.md": {Data: []byte("not a page")},
 			},
 		},
@@ -52,7 +52,7 @@ func TestCheck(t *testing.T) {
 			name: "bad frontmatter and links",
 			files: fstest.MapFS{
 				"nav.json": {Data: []byte(`{"version":2,"sections":[{"title":"A","items":[{"title":"X","path":"a/x.md"},{"title":"","path":"../y.md"}]}]}`)},
-				"a/x.md":   {Data: []byte("---\ntitle: X\nsidebar: 3\n---\n\n[a](../b.md) [c](/abs.md) [d](../../out.md)\n")},
+				"a/x.md":   {Data: []byte("---\ntitle: X\nsidebar: 3\n---\n\n[a](../b.md) [c](/abs.md) [d](../../out.md) [e](#gone) [f](./x.md#gone)\n")},
 			},
 			want: []string{
 				"nav.json: version 2, want 1",
@@ -63,6 +63,8 @@ func TestCheck(t *testing.T) {
 				"a/x.md: link ../b.md: target does not exist",
 				"a/x.md: link /abs.md: absolute link, use a relative path",
 				"a/x.md: link ../../out.md: points outside docs/site",
+				"a/x.md: link #gone: no heading #gone",
+				"a/x.md: link ./x.md#gone: no heading #gone",
 			},
 		},
 		{

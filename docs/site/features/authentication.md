@@ -7,7 +7,7 @@ Dockmesh has its own user accounts with passwords, and can also sign users in th
 
 ## Local sign-in
 
-Users sign in on `/login` with username and password. Passwords are hashed with argon2id (64 MiB memory, 3 iterations, 4 threads). The first admin account is created by the setup wizard, or with `dockmesh admin create`. See [dockmesh CLI](../reference/dockmesh-cli.md).
+Users sign in on `/login` with username and password. Passwords are hashed with argon2id (64 MiB memory, 3 iterations, 4 threads). The first admin account is created by the setup wizard, or with `dockmesh admin create`. See [Users](../admin/users.md) and [dockmesh CLI](../reference/dockmesh-cli.md).
 
 ## Password policy
 
@@ -37,7 +37,8 @@ Independent of that policy, Dockmesh limits failed attempts. The per-username co
 | 10 failed password or 2FA attempts for one username within 15 minutes | 15 minutes, that username |
 | 100 failed password sign-ins from one client address within 15 minutes | 15 minutes, that address |
 | 20 failed 2FA codes from one client address within 15 minutes | 15 minutes, that address |
-| 10 failed LDAP sign-ins per address and per username within 15 minutes | 15 minutes |
+| 10 failed LDAP sign-ins for one username within 15 minutes | 15 minutes, that username |
+| 100 failed LDAP sign-ins from one client address within 15 minutes | 15 minutes, that address |
 | 5 wrong codes when turning off your own 2FA within 15 minutes | 15 minutes |
 
 Unknown usernames are counted and answered the same way as existing ones, and take as long to reject as a wrong password. IPv6 clients are counted per `/64`.

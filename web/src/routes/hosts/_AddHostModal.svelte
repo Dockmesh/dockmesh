@@ -8,7 +8,7 @@
   import { toast } from '$lib/stores/toast.svelte';
   import { fmtTime } from '$lib/i18n';
   import { copyToClipboard } from '$lib/clipboard';
-  import { DOCS_BASE } from '$lib/setupWizard';
+  import { docsUrl } from '$lib/docs';
   import { tagProblem } from './_host';
   import { X, Check, Copy, Info, AlertTriangle, ChevronRight, ChevronDown } from 'lucide-svelte';
 
@@ -232,7 +232,7 @@
           {#if created.behind_proxy}
             <div class="ah-callout info"><Info size={14} strokeWidth={1.8} />
               <span>{m.hosts_add_proxy_hint({ port: agentPort })}
-                <a class="ah-docs" href="{DOCS_BASE}features/multi-host#check-the-agent-url" target="_blank" rel="noopener noreferrer">{m.hosts_add_docs()}</a></span>
+                <a class="ah-docs" href={docsUrl('features/multi-host#agent-port')} target="_blank" rel="noopener noreferrer">{m.hosts_add_docs()}</a></span>
             </div>
           {/if}
 
@@ -256,7 +256,8 @@
                 <div class="ah-flag"><code>--stacks-dir &lt;path&gt;</code><span>{m.hosts_add_flag_stacks()}</span></div>
                 <div class="ah-flag"><code>--skip-docker</code><span>{m.hosts_add_flag_docker()}</span></div>
                 <div class="ah-flag"><code>API</code><span>{m.hosts_add_api({ endpoint: 'POST /api/v1/agents', fields: 'name, tags, stacks_dir' })} ·
-                  <a class="ah-docs" href="{DOCS_BASE}reference/api#openapi-spec-and-swagger-ui" target="_blank" rel="noopener noreferrer">{m.hosts_add_api_docs()}</a></span></div>
+                  <a class="ah-docs" href={docsUrl('reference/api#openapi-spec-and-swagger-ui')} target="_blank" rel="noopener noreferrer">{m.hosts_add_api_docs()}</a></span></div>
+                <a class="ah-docs" href={docsUrl('features/multi-host#automation')} target="_blank" rel="noopener noreferrer">{m.hosts_add_docs()}</a>
               </div>
             {/if}
           </div>
@@ -288,7 +289,7 @@
 
     <footer class="ah-foot">
       {#if !connected}
-        <a class="ah-docs" href="{DOCS_BASE}features/multi-host#add-a-host" target="_blank" rel="noopener noreferrer">{m.hosts_add_docs()}</a>
+        <a class="ah-docs" href={docsUrl('features/multi-host#add-a-host')} target="_blank" rel="noopener noreferrer">{m.hosts_add_docs()}</a>
       {/if}
       <span class="dm-sp"></span>
       {#if !created}

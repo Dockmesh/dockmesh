@@ -6,6 +6,7 @@
       "items": [
         { "title": "Introduction", "path": "getting-started/introduction.md" },
         { "title": "Installation", "path": "getting-started/installation.md" },
+        { "title": "Set up the server", "path": "install/setup.md" },
         { "title": "Supported systems", "path": "getting-started/supported-systems.md" },
         { "title": "First steps", "path": "getting-started/first-steps.md" }
       ]
@@ -41,6 +42,7 @@
         { "title": "Alerts", "path": "features/alerts.md" },
         { "title": "Notifications", "path": "features/notifications.md" },
         { "title": "Audit log", "path": "features/audit-log.md" },
+        { "title": "Users", "path": "admin/users.md" },
         { "title": "Authentication", "path": "features/authentication.md" },
         { "title": "Single sign-on", "path": "features/sso.md" },
         { "title": "API tokens", "path": "features/api-tokens.md" },

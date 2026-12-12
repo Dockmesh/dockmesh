@@ -28,7 +28,7 @@ Boolean variables are case-sensitive: "on by default" variables are only switche
 | `DOCKMESH_AGENT_PUBLIC_URL` | unset | `wss://` URL agents enroll at and connect to. Wins over **Agent public URL** under **Settings → General**. With neither set: `wss://<host of the base URL>:<port of DOCKMESH_AGENT_LISTEN>/connect` |
 | `DOCKMESH_AGENT_SANS` | empty | Comma-separated extra host names and IPs for the agent listener certificate. `localhost`, `127.0.0.1`, `::1` and the agent URL's host are always included |
 | `DOCKMESH_AGENT_ENROLL_TOKEN_TTL` | `1h` | Lifetime of host enrollment tokens, as a Go duration from `1m` to `720h`. Any other value stops the server at startup |
-| `DOCKMESH_TRUSTED_PROXIES` | unset | Used when **Trusted proxies** under **Settings → General** is empty: comma-separated IPs or CIDRs whose forwarding headers are believed. With neither, only localhost; with `DOCKMESH_TLS_MODE` `caddy` or `proxy`, the IP of `DOCKMESH_HTTP_ADDR` (none for a wildcard address) |
+| `DOCKMESH_TRUSTED_PROXIES` | unset | Used when **Trusted proxies** under **Settings → General** is empty: comma-separated IPs or CIDRs whose forwarding headers are believed. With neither, only localhost; with `DOCKMESH_TLS_MODE` `caddy` or `proxy`, the IP of `DOCKMESH_HTTP_ADDR` (only localhost for a wildcard address) |
 
 The web setup wizard stores the address you enter as the **Base URL** and **Agent public URL** settings, and agent install commands, SSO callback URLs and invite links are built from them, so you don't need to edit `dockmesh.env`. A change under **Settings → General** applies without a restart.
 
@@ -97,7 +97,7 @@ Written by `install-agent.sh` to `/etc/dockmesh-agent/agent.env`.
 | Variable | Default | Meaning |
 |---|---|---|
 | `DOCKMESH_DATA_DIR` | `/var/lib/dockmesh-agent` (`/var/lib/dockmesh` when only that directory holds an enrollment) | Agent state: certificate, key, CA, saved URL, staging and stack mirror. The installer writes it to `/etc/dockmesh-agent/agent.env`, which the agent also reads when started by hand |
-| `DOCKMESH_STACKS_DIR` | `<data dir>/stacks` | Where new stacks go. Change it on the host's **Setup** tab ([Changing the stacks directory](../features/multi-host.md#changing-the-stacks-directory)) |
+| `DOCKMESH_STACKS_DIR` | `<data dir>/stacks` | Where new stacks go. Change it on the host's **Setup** tab ([Stacks directory](../features/multi-host.md#stacks-directory)) |
 | `DOCKMESH_ENROLL_URL` | none | Enrollment endpoint on the agent port (`https://<host>:8443/enroll`), required on first start |
 | `DOCKMESH_TOKEN` | none | One-time enrollment token for a first start without `<data dir>/enroll-token`. The installer writes the token to that file instead, and the agent deletes it after enrollment |
 | `DOCKMESH_CA_FINGERPRINT` | none | SHA-256 fingerprint of the server's agent CA. Required for enrollment over `https://`; the CA the server returns must match it |

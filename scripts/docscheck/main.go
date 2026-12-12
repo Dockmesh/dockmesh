@@ -1,8 +1,9 @@
 // Command docscheck validates the user documentation in docs/site: every
 // page is listed in nav.json exactly once, every nav entry exists, each page
-// carries title and description frontmatter, and relative links resolve.
+// carries title and description frontmatter, relative links and their
+// anchors resolve, and so does every link from the app into the docs.
 //
-//	docscheck [-root docs/site]
+//	docscheck [-root docs/site] [-repo .]
 package main
 
 import (
@@ -37,8 +38,14 @@ type navItem struct {
 
 func main() {
 	root := flag.String("root", "docs/site", "documentation root")
+	repo := flag.String("repo", ".", "repository root with the app's sources")
 	flag.Parse()
 	problems, err := check(os.DirFS(*root))
+	if err == nil {
+		var app []string
+		app, err = checkAppLinks(os.DirFS(*repo), os.DirFS(*root))
+		problems = append(problems, app...)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "docscheck:", err)
 		os.Exit(1)
@@ -188,14 +195,15 @@ func checkPage(fsys fs.FS, p string, body []byte) []string {
 }
 
 func checkLink(fsys fs.FS, page, target string) string {
-	if schemeRe.MatchString(target) || strings.HasPrefix(target, "#") {
+	if schemeRe.MatchString(target) {
 		return ""
+	}
+	target, anchor, _ := strings.Cut(target, "#")
+	if target == "" {
+		return checkAnchor(fsys, page, anchor)
 	}
 	if strings.HasPrefix(target, "/") {
 		return "absolute link, use a relative path"
-	}
-	if i := strings.IndexByte(target, '#'); i >= 0 {
-		target = target[:i]
 	}
 	resolved := path.Clean(path.Join(path.Dir(page), target))
 	if !fs.ValidPath(resolved) {
@@ -204,7 +212,7 @@ func checkLink(fsys fs.FS, page, target string) string {
 	if _, err := fs.Stat(fsys, resolved); err != nil {
 		return "target does not exist"
 	}
-	return ""
+	return checkAnchor(fsys, resolved, anchor)
 }
 
 func splitFrontmatter(body []byte) (map[string]string, []byte, error) {

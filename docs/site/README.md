@@ -50,5 +50,8 @@ go run ./scripts/docscheck
 ```
 
 checks that `nav.json` and the pages match, that every page has its
-frontmatter and that relative links resolve. The same check runs as part of
-`go test ./...`.
+frontmatter and that relative links and their `#anchors` resolve. It also
+resolves every link from the app into the docs: URLs under
+`https://dockmesh.dev/docs` in the sources and the paths passed to `docsUrl()`
+in the web UI. Renaming a page or a heading the app links to therefore fails
+until the link is changed too. The same check runs as part of `go test ./...`.

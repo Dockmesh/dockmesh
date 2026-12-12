@@ -84,8 +84,8 @@ The push webhook of a git-backed stack only works with a webhook secret of at le
 - The install command downloads the installer and the agent binary from the agent port and pins the agent listener's public key, so a wrong server stops curl before the script runs. Commands created by earlier versions (`<base-url>/install/agent.sh?token=…`) still work but fetch the script from the base URL: with an `http://` base URL, run those only from a trusted network, or copy a new command from **Hosts → Add host**.
 - The agent enrolls over HTTPS on the agent port and checks the server's certificate against the pinned CA fingerprint. It refuses plain-HTTP enrollment unless started with `--insecure-enroll` (or `DOCKMESH_INSECURE_ENROLL=true`); use that only in an isolated lab.
 - Enrollment tokens expire after 1 hour (`DOCKMESH_AGENT_ENROLL_TOKEN_TTL`, a Go duration such as `4h`). Treat an install command like a password until then, and revoke hosts you never finished enrolling.
-- Managed agents install only releases with a valid signature, through a root updater that rolls back when the new version doesn't connect. Legacy agents check only the SHA-256 the server sends; [move them](../features/multi-host.md#move-an-agent-to-the-managed-layout).
-- Revoking a host closes a connected agent's session. Remove the agent on the host with `sudo dockmesh-agent uninstall`; see [Uninstall](./uninstall.md#remove-an-agent).
+- Managed agents install only releases with a valid signature, through a root updater that rolls back when the new version doesn't connect. Legacy agents check only the SHA-256 the server sends; [move them](../features/multi-host.md#legacy-layout).
+- Revoking a host closes a connected agent's session. Remove the agent on the host with `sudo dockmesh-agent uninstall`; see [Uninstall](./uninstall.md#agents).
 
 ## Secrets and files
 
@@ -131,7 +131,7 @@ Dockmesh sends no telemetry. Everything below is a connection the server, the ag
 | OIDC providers | the issuer (discovery, keys, token endpoint) | sign-in through the provider (discovery cached for 30 minutes), **Test discovery** | Disable or delete the provider |
 | OAuth2 providers | token and userinfo URLs | sign-in, provider test | Disable or delete the provider |
 | LDAP providers | the directory host and port | every LDAP sign-in, provider test | Disable or delete the provider |
-| SAML providers | none; the browser carries the redirects, and the IdP metadata is pasted | | |
+| SAML providers | the **Metadata URL** of the provider, and the IdP's artifact resolution URL if it uses the artifact binding; otherwise the browser carries the sign-in | when the provider is saved, at server start and once a day; artifact resolution at sign-in | Paste the metadata XML instead of a URL |
 | Backup targets | S3, SFTP, SMB or WebDAV servers | backup runs, restores, target tests, audit log archiving to a target | Use local targets only |
 | Git sources | the repository URL (HTTPS or SSH) | on creating or saving the source, every 300 seconds per git-backed stack by default, on webhook and on manual sync | Set the poll interval to 0; sync by webhook or by hand |
 | Certificate checks | `<site hostname>:443` for each proxy site | the reverse proxy and overview pages, alert rules for certificate expiry | Don't create proxy sites, or rules for certificate expiry |

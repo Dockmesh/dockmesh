@@ -2,6 +2,7 @@
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
   import { api, ApiError } from '$lib/api';
+  import { docsUrl } from '$lib/docs';
   import { allowed } from '$lib/rbac.svelte';
   import { toast } from '$lib/stores/toast.svelte';
   import { confirm } from '$lib/stores/confirm.svelte';
@@ -69,7 +70,7 @@
         </button>
         <span class="dm-sub">
           {m.settings_restore_before()} <code class="dm-mono">dockmesh restore</code>{m.settings_restore_after()}
-          <a href="https://dockmesh.dev/docs/operations/disaster-recovery/" target="_blank" rel="noopener">{m.settings_playbook()}</a>
+          <a href={docsUrl('operations/disaster-recovery')} target="_blank" rel="noopener">{m.settings_playbook()}</a>
         </span>
       </div>
     </div>

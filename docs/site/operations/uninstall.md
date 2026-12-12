@@ -24,11 +24,11 @@ It asks one question per component:
 | Remove the dockmesh binary? | yes | `dockmesh`, `dockmesh.bak` and `dmctl` in `/usr/local/bin` (or `DOCKMESH_INSTALL_DIR`) |
 | Remove agent installer + bundled binaries? | yes | The asset directory, normally `/usr/local/share/dockmesh` |
 | Remove data directory (DB, stacks, age-keys)? | **no** | Dockmesh's files in the data root, see below |
-| Remove the 'dockmesh' service user? | yes | `userdel dockmesh` (Linux only), after killing its processes. Skipped while the account still owns the kept data root or `/etc/dockmesh` |
+| Remove the 'dockmesh' service user? | yes | `userdel dockmesh` (Linux only), after killing its processes. Kept as long as the data root or `/etc/dockmesh` is kept |
 
 | Flag | Effect |
 |---|---|
-| `--yes` | Accept every default without asking. The data root is kept |
+| `--yes` | Accept every default without asking. The data root, `/etc/dockmesh` and the `dockmesh` user are kept |
 | `--purge` | Like `--yes`, and also removes Dockmesh's files from the data root. Cannot be undone |
 | `--dry-run` | Print the commands and what would be kept instead of running them |
 
@@ -46,7 +46,7 @@ The script refuses a data root that is not a plain absolute path, has a symlink 
 
 ### What `--purge` removes
 
-`--purge` removes only the files Dockmesh writes, from the data root and from `/var/lib/dockmesh` (macOS: `/usr/local/var/dockmesh`), where setup keeps its state before the wizard has chosen the data root:
+`--purge`, or answering yes to the data directory question, removes only the files Dockmesh writes, from the data root and from `/var/lib/dockmesh` (macOS: `/usr/local/var/dockmesh`), where setup keeps its state before the wizard has chosen the data root:
 
 - the database with its WAL, SHM and pre-migration and pre-update snapshots
 - `secrets.env`, the age key `secrets.age-key` with its key history, `audit-genesis.sha256`, `audit-chain.key` and the agent and web certificates and keys
@@ -95,6 +95,8 @@ sudo rm -rf /var/lib/dockmesh-update
 sudo systemctl daemon-reload
 ```
 
+**Drop-ins.** Your changes to the service in `/etc/systemd/system/dockmesh.service.d/` stay. Remove them with `sudo rm -r /etc/systemd/system/dockmesh.service.d` and `sudo systemctl daemon-reload`.
+
 **Backups.** Local backup targets, in the data root (`data/backups`) or elsewhere such as `/srv/backups`, and archives on remote targets are not touched.
 
 **Helper images.** Dockmesh pulls a `caddy` image for the proxy (by default `caddy:2.11.7` pinned by digest, or the Caddy version you switched to, or `DOCKMESH_PROXY_IMAGE`), `alpine:3.24` pinned by digest for volume backups, restores and the volume browser, and `busybox:1.38` pinned by digest for volume tar streams, for deleting stack data owned by another user and for moving bind-mount data of containers deployed by older versions. Agents pull the same pinned `busybox:1.38` on their hosts, and the pinned `alpine:3.24` to browse a volume they can't read directly. Remove the images with `docker image rm` if nothing else uses them.
@@ -103,9 +105,9 @@ sudo systemctl daemon-reload
 
 **Docker group.** Removing the `dockmesh` user also removes it from the `docker` group. Nothing else changes in your Docker setup.
 
-## Remove an agent
+## Agents
 
-Run this on the agent host:
+To remove an agent, run this on its host:
 
 ```bash
 sudo dockmesh-agent uninstall
@@ -133,7 +135,7 @@ If you revoke the host in Dockmesh first, the agent's certificate is no longer a
 
 ## Reinstall later
 
-If you kept the data root, run the installer again:
+If you kept the data root, run the installer again (on Linux; on macOS the installer doesn't create the launchd job again):
 
 ```bash
 curl -fsSL https://get.dockmesh.dev | sudo bash

@@ -16,7 +16,7 @@ Every provider has a slug (used in its URLs), a display name, a **Default role**
 
 ## The sign-in page
 
-`/login` lists every enabled provider. OIDC, OAuth2 and SAML providers get a **Continue with <display name>** button that starts the sign-in at the provider; when two providers share a display name, the kind is added in brackets. When LDAP providers are enabled, **Sign in with** above the username lets users choose between **Dockmesh account** and each directory; the browser remembers the choice. A directory sign-in uses the same username and password fields and has its own limits: 10 failed attempts per username and 100 per address in 15 minutes. Failed attempts are in the audit log as `auth.login_failed` with `"kind": "ldap"`. **Forgot password?** is hidden while a directory is chosen. When the directory can't be reached or refuses the service account, the page says so in general terms and the server log has the details. Sign-in with a local Dockmesh account is always available.
+`/login` lists every enabled provider. OIDC, OAuth2 and SAML providers get a **Continue with <display name>** button that starts the sign-in at the provider; when two providers share a display name, the kind is added in brackets. When LDAP providers are enabled, **Sign in with** above the username lets users choose between **Dockmesh account** and each directory; the browser remembers the choice. A directory sign-in uses the same username and password fields and has its own limits: 10 failed attempts per username and 100 per address in 15 minutes. Failed attempts are in the audit log as `auth.login_failed` with `"kind": "ldap"`. **Forgot password?** is hidden while a directory is chosen. When the directory can't be reached or refuses the service account, the page says so in general terms and the server log has the details. Sign-in with a local Dockmesh account is always available and can't be turned off.
 
 ## Callback URLs
 
@@ -86,6 +86,10 @@ When a SAML sign-in matches no mapping, its `auth.sso_login` entry in the audit 
 
 Saving a provider needs that you could grant its default role and every mapping yourself. You also need to be able to manage every account it can sign in to: the accounts linked to it and, with linking by verified email on, every account with an email address. That applies to every save, including turning the provider on or off; deleting a provider needs it for the linked accounts. If a sign-in would remove the last admin assignment on everything, Dockmesh keeps it and tells admins in a notice. See [Permissions](../concepts/permissions.md#identity-providers).
 
+### If no admin can sign in any more
+
+When every admin signs in through a provider and that provider is down, misconfigured or refuses them, nobody can fix it in the UI. Create a local admin on the server as described in [Get back in from the server](../admin/users.md#get-back-in-from-the-server), sign in with it on `/login` and correct the provider under **Settings → Authentication**.
+
 ## How sign-ins find their account
 
 Each SSO account is linked to one provider and one subject: the OIDC `sub`, the SAML NameID or subject attribute, the OAuth2 subject field, or the LDAP subject attribute. A sign-in enters the account whose provider and subject match. When none does:
@@ -106,7 +110,7 @@ Until then the **Authentication** page and a notice list the accounts that haven
 
 ## Security notes
 
-SSO sign-ins skip the Dockmesh second factor and the local account lockout. The provider is fully responsible for authenticating the user. LDAP sign-ins are limited to 10 failures per client address and per username within 15 minutes.
+SSO sign-ins skip the Dockmesh second factor and the local account lockout. The provider is fully responsible for authenticating the user. LDAP sign-ins have [their own limits](./authentication.md#lockout-and-rate-limits).
 
 The state cookies used during the redirect are `HttpOnly` and get the `Secure` flag when the request came over HTTPS (directly, or through a [trusted proxy](./authentication.md#client-address-and-trusted-proxies) that sends `X-Forwarded-Proto: https`) or when the base URL starts with `https://`. Serve Dockmesh over HTTPS.
 

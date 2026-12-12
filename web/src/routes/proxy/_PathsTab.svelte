@@ -1,6 +1,7 @@
 <script lang="ts">
   import { m } from '$lib/paraglide/messages.js';
   import { api, ApiError } from '$lib/api';
+  import { docsUrl } from '$lib/docs';
   import { toast } from '$lib/stores/toast.svelte';
   import { TriangleAlert } from 'lucide-svelte';
   import UpstreamTLSFields from './_UpstreamTLSFields.svelte';
@@ -293,7 +294,7 @@
 
 <section class="paths">
   <div class="sec-h">
-    <span class="dm-sub">{m.proxy_paths_intro()} <a class="docs" href="https://dockmesh.dev/docs/features/reverse-proxy#path-routes" target="_blank" rel="noopener">{m.proxy_paths_docs()}</a></span>
+    <span class="dm-sub">{m.proxy_paths_intro()} <a class="docs" href={docsUrl('features/reverse-proxy#path-routes')} target="_blank" rel="noopener">{m.proxy_paths_docs()}</a></span>
     <span class="dm-sp"></span>
     {#if !readonly}
       {#if dirty}<span class="dm-sub">{m.proxy_paths_changed()}</span>{/if}
