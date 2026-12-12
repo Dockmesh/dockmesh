@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/types"
+	"gopkg.in/yaml.v3"
 )
 
 // ErrEnvironmentNotFound is returned by MergeEnvironment when the
@@ -77,37 +78,113 @@ func ValidateEnvironmentName(name string) error {
 // flattened compose file and doesn't need to know about overrides.
 // With keepRelative, relative paths stay relative, so the deploying host
 // resolves them against its own stack directory as it does for a plain
-// compose.yaml; without it they are resolved against stackDir, for hosts
-// that would resolve them against their staging copy instead.
+// compose.yaml. Without it they are resolved against stackDir, for hosts
+// that would resolve them against their staging copy instead; only
+// env_file .env stays relative, and other env and label files are refused
+// (optional env files are dropped).
 //
 // When overrideName is empty or no matching file exists, returns an
 // error for the "requested-but-missing" case (caller bug); the "not
 // requested" case just loads the base.
 func MergeEnvironment(ctx context.Context, stackDir, stackName, envContent, overrideName string, keepRelative bool) (*types.Project, string, error) {
-	files := []string{filepath.Join(stackDir, "compose.yaml")}
-	if overrideName != "" {
-		if err := ValidateEnvironmentName(overrideName); err != nil {
-			return nil, "", err
-		}
-		overlay := filepath.Join(stackDir, "compose."+overrideName+".yaml")
-		if _, err := os.Stat(overlay); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil, "", fmt.Errorf("%w: %s", ErrEnvironmentNotFound, overlay)
-			}
-			return nil, "", err
-		}
-		files = append(files, overlay)
-	}
-
-	proj, err := loadChecked(ctx, stackDir, files, stackName, envContent, !keepRelative)
+	files, err := composeFilesWithOverride(stackDir, overrideName)
 	if err != nil {
 		return nil, "", err
 	}
+	mode := loadForMerge
+	if keepRelative {
+		mode = loadRelative
+	}
+	proj, err := loadChecked(ctx, stackDir, files, stackName, envContent, mode)
+	if err != nil {
+		return nil, "", err
+	}
+	merged, err := marshalMerged(proj)
+	if err != nil {
+		return nil, "", err
+	}
+	return proj, merged, nil
+}
+
+// marshalMerged serialises a project whose variables are already filled in.
+// The deploying host interpolates the values again, but not the mapping
+// keys, so every $ in a value is escaped.
+func marshalMerged(proj *types.Project) (string, error) {
 	out, err := proj.MarshalYAML()
 	if err != nil {
-		return nil, "", fmt.Errorf("marshal merged yaml: %w", err)
+		return "", fmt.Errorf("marshal merged yaml: %w", err)
 	}
-	return proj, strings.TrimRight(string(out), "\n") + "\n", nil
+	var doc yaml.Node
+	if err := yaml.Unmarshal(out, &doc); err != nil {
+		return "", fmt.Errorf("marshal merged yaml: %w", err)
+	}
+	escapeDollars(&doc, false)
+	if out, err = yaml.Marshal(&doc); err != nil {
+		return "", fmt.Errorf("marshal merged yaml: %w", err)
+	}
+	return strings.TrimRight(string(out), "\n") + "\n", nil
+}
+
+func escapeDollars(n *yaml.Node, key bool) {
+	if n.Kind == yaml.ScalarNode {
+		if !key {
+			n.Value = strings.ReplaceAll(n.Value, "$", "$$")
+		}
+		// yaml.v3 writes a block scalar in a list with the wrong indent
+		// when its first line is blank or indented.
+		if strings.Contains(n.Value, "\n") {
+			n.Style = yaml.DoubleQuotedStyle
+		}
+	}
+	for i, c := range n.Content {
+		escapeDollars(c, n.Kind == yaml.MappingNode && i%2 == 0)
+	}
+}
+
+// composeFilesWithOverride returns the paths of compose.yaml and, when an
+// override is named, its file, which must exist.
+func composeFilesWithOverride(stackDir, overrideName string) ([]string, error) {
+	if err := ValidateEnvironmentName(overrideName); err != nil {
+		return nil, err
+	}
+	files := composeFiles(stackDir, overrideName)
+	if overrideName == "" {
+		return files, nil
+	}
+	root, err := os.OpenRoot(stackDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	overlay := files[len(files)-1]
+	if _, err := root.Stat(filepath.Base(overlay)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", ErrEnvironmentNotFound, overlay)
+		}
+		return nil, refused("%s: %v", filepath.Base(overlay), err)
+	}
+	return files, nil
+}
+
+// LoadVolumes returns the top-level volumes of the stack's compose.yaml
+// merged with the override. Env and label files can't declare volumes, so
+// they are neither read nor checked: one that a deploy would refuse must
+// not stop a backup.
+func LoadVolumes(ctx context.Context, stackDir, stackName, envContent, overrideName string) (types.Volumes, error) {
+	composePaths, err := composeFilesWithOverride(stackDir, overrideName)
+	if err != nil {
+		return nil, err
+	}
+	files, err := openStackFiles(stackDir)
+	if err != nil {
+		return nil, err
+	}
+	defer files.Close()
+	proj, err := loadUnresolved(ctx, files, composePaths, stackName, envContent, true)
+	if err != nil {
+		return nil, err
+	}
+	return proj.Volumes, nil
 }
 
 // MergeEnvironmentContent is MergeEnvironment on file contents already
@@ -143,9 +220,5 @@ func MergeEnvironmentContent(ctx context.Context, stackDir, stackName, envConten
 		return merged, nil
 	}
 	RebaseStagedPaths(proj, staged, stackDir)
-	out, err := proj.MarshalYAML()
-	if err != nil {
-		return "", fmt.Errorf("marshal merged yaml: %w", err)
-	}
-	return strings.TrimRight(string(out), "\n") + "\n", nil
+	return marshalMerged(proj)
 }

@@ -44,12 +44,12 @@ func tarStackWithVolumes(ctx context.Context, vts volumeTarSource, files *stackh
 	// Without the compose file there is no way to tell which volumes
 	// belong to the stack, and an archive without them would look like a
 	// complete backup.
-	proj, _, err := compose.MergeEnvironment(ctx, stackDir, stackName, env.Env, env.Override, false)
+	volumes, err := compose.LoadVolumes(ctx, stackDir, stackName, env.Env, env.Override)
 	if err != nil {
 		return 0, fmt.Errorf("parse compose to find the stack's volumes: %w", err)
 	}
 	var volumeNames []string
-	for key, v := range proj.Volumes {
+	for key, v := range volumes {
 		// Default compose name is <stack>_<key>; respect explicit name.
 		name := v.Name
 		if name == "" {

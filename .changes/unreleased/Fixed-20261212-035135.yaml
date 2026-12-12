@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'Stacks with `env_file: .env` can be backed up, migrated and deployed with an environment override while their environment is stored encrypted (the default); before, this failed with "env file .env not found"'
+time: 2026-12-12T03:51:35.173015681Z

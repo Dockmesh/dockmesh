@@ -378,7 +378,7 @@ func sha256Hex(b []byte) string {
 
 func TestStackArchiveVolumes(t *testing.T) {
 	dir := t.TempDir()
-	compose := "services:\n  app:\n    image: nginx\n    volumes: [\"data:/d\", \"cache:/c\"]\nvolumes:\n  data: {}\n  cache: {}\n"
+	compose := "services:\n  app:\n    image: nginx\n    env_file: [.env, /srv/app.env]\n    volumes: [\"data:/d\", \"cache:/c\"]\nvolumes:\n  data: {}\n  cache: {}\n"
 	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(compose), 0o600); err != nil {
 		t.Fatal(err)
 	}

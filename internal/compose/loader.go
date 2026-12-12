@@ -3,7 +3,10 @@ package compose
 import (
 	"context"
 	"fmt"
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/cli"
@@ -13,46 +16,141 @@ import (
 )
 
 // LoadProject parses <stackDir>/compose.yaml with stackName as the project
-// name. Env vars are passed explicitly (never read from a .env file on disk)
-// so the secrets service can decrypt .env.age into memory and hand us the
-// plaintext without touching the filesystem.
+// name. Env vars are passed explicitly, so the stack's .env may be stored
+// encrypted; the plaintext is only written to a private temporary file, for
+// an env_file entry that names .env.
 func LoadProject(ctx context.Context, stackDir, stackName, envContent string) (*types.Project, error) {
-	return loadChecked(ctx, stackDir, []string{filepath.Join(stackDir, "compose.yaml")}, stackName, envContent, true)
+	return loadChecked(ctx, stackDir, []string{filepath.Join(stackDir, "compose.yaml")}, stackName, envContent, loadForDeploy)
 }
 
-// loadChecked loads the compose files in stackDir after checking every
-// file they make compose-go read: include and extends targets before the
-// load, env and label files before compose-go resolves them. All of them
-// must be regular files inside stackDir.
-//
-// Without resolvePaths, relative paths stay as written and env and label
-// files are checked but not read: the project is only re-serialised for a
-// host that loads it again with its own checks.
-func loadChecked(ctx context.Context, stackDir string, composeFiles []string, stackName, envContent string, resolvePaths bool) (*types.Project, error) {
+// loadMode says what becomes of a loaded project.
+type loadMode int
+
+const (
+	// loadForDeploy resolves paths, environment and labels.
+	loadForDeploy loadMode = iota
+	// loadForMerge resolves paths only. The project is re-serialised and
+	// loaded again from a staging directory that holds only compose.yaml
+	// and .env, so it may name no other env or label file.
+	loadForMerge
+	// loadRelative keeps relative paths as written; env and label files are
+	// checked but not read. The project is re-serialised for a host that
+	// loads it again with its own checks.
+	loadRelative
+)
+
+// loadChecked loads the compose files in stackDir. Include and extends
+// targets must be regular files inside stackDir and are checked before the
+// load. The same goes for env and label files, except that loadForMerge
+// refuses them without looking. The stack's own .env is usually stored
+// encrypted, so an env_file entry naming it never opens the file:
+// loadForDeploy uses envContent for it.
+func loadChecked(ctx context.Context, stackDir string, composeFiles []string, stackName, envContent string, mode loadMode) (*types.Project, error) {
 	files, err := openStackFiles(stackDir)
 	if err != nil {
 		return nil, err
 	}
 	defer files.Close()
-	proj, err := loadUnresolved(ctx, files, composeFiles, stackName, envContent, resolvePaths)
+	proj, err := loadUnresolved(ctx, files, composeFiles, stackName, envContent, mode != loadRelative)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkProjectFileRefs(files, proj, !resolvePaths); err != nil {
+	if mode == loadForMerge {
+		return proj, keepOwnEnvOnly(files, proj)
+	}
+	if err := checkProjectFileRefs(files, proj, mode == loadRelative); err != nil {
 		return nil, err
 	}
-	if !resolvePaths {
+	if mode == loadRelative {
 		return proj, nil
 	}
-	proj, err = proj.WithServicesEnvironmentResolved(false)
+	return resolveSpecs(proj, files.ownEnv(), envContent)
+}
+
+// keepOwnEnvOnly points env_file entries for the stack's .env at the .env of
+// the directory the project is loaded from next. Other env files are
+// refused, or dropped when optional, and label files are refused.
+func keepOwnEnvOnly(files *stackFiles, proj *types.Project) error {
+	var err error
+	eachSpec(proj, func(spec *types.ContainerSpec) {
+		var kept []types.EnvFile
+		for _, ef := range spec.EnvFiles {
+			switch {
+			case ef.Path == files.ownEnv():
+				ef.Path = ".env"
+				kept = append(kept, ef)
+			case bool(ef.Required) && err == nil:
+				err = files.notRead("env_file", ef.Path, useOwnEnv)
+			}
+		}
+		spec.EnvFiles = kept
+		if len(spec.LabelFiles) > 0 && err == nil {
+			err = files.notRead("label_file", spec.LabelFiles[0], inlineLabels)
+		}
+	})
+	return err
+}
+
+// resolveSpecs reads the env and label files of every service; entries
+// naming ownEnv, the stack's .env, get envContent.
+func resolveSpecs(proj *types.Project, ownEnv, envContent string) (*types.Project, error) {
+	var own []*types.EnvFile
+	eachSpec(proj, func(spec *types.ContainerSpec) {
+		for i := range spec.EnvFiles {
+			if spec.EnvFiles[i].Path == ownEnv {
+				own = append(own, &spec.EnvFiles[i])
+			}
+		}
+	})
+	if len(own) > 0 {
+		staged, cleanup, err := stageOwnEnv(envContent)
+		if err != nil {
+			return nil, err
+		}
+		defer cleanup()
+		for _, ef := range own {
+			ef.Path = staged
+		}
+	}
+	proj, err := proj.WithServicesEnvironmentResolved(false)
 	if err != nil {
-		return nil, fmt.Errorf("resolve environment: %w", err)
+		return nil, errEnvFileInvalid
 	}
 	proj, err = proj.WithServicesLabelsResolved(false)
 	if err != nil {
-		return nil, fmt.Errorf("resolve labels: %w", err)
+		// Like errEnvFileInvalid, without the parser's error.
+		return nil, refused("a label_file can't be parsed; every line must be KEY=VALUE")
 	}
 	return proj, nil
+}
+
+// stageOwnEnv writes the stack's environment to a private file for
+// compose-go, which reads env files only by path.
+func stageOwnEnv(content string) (string, func(), error) {
+	dir, err := os.MkdirTemp("", "dockmesh-env-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	f := filepath.Join(dir, ".env")
+	if err := os.WriteFile(f, []byte(content), 0o600); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return f, cleanup, nil
+}
+
+// eachSpec calls fn for every service and its pre_start hooks, in a fixed
+// order.
+func eachSpec(proj *types.Project, fn func(*types.ContainerSpec)) {
+	for _, name := range slices.Sorted(maps.Keys(proj.Services)) {
+		svc := proj.Services[name]
+		fn(&svc.ContainerSpec)
+		for i := range svc.PreStart {
+			fn(&svc.PreStart[i].ContainerSpec)
+		}
+		proj.Services[name] = svc
+	}
 }
 
 // loadUnresolved loads the project without checking or reading env and
