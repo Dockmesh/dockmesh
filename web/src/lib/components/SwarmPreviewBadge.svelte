@@ -1,11 +1,11 @@
 <script lang="ts">
   import { m } from '$lib/paraglide/messages.js';
-  import { DOCS_BASE } from '$lib/setupWizard';
+  import { docsUrl } from '$lib/docs';
 </script>
 
 <a
   class="dm-pill dm-pill-info"
-  href="{DOCS_BASE}features/swarm"
+  href={docsUrl('features/swarm')}
   target="_blank"
   rel="noopener"
   title={m.swarm_preview_tip()}

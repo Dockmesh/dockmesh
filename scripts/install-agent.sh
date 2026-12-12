@@ -326,7 +326,7 @@ case "$(uname -s)" in
 esac
 [[ $EUID -eq 0 ]] || die "The agent installer must run as root: … | sudo bash -s -- --token <token>"
 command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]] ||
-  die "Dockmesh agents need systemd. This host has none. See https://dockmesh.dev/docs/features/multi-host#what-the-installer-does"
+  die "Dockmesh agents need systemd. This host has none. See https://dockmesh.dev/docs/features/multi-host#requirements"
 ARCH="$(detect_arch)"
 for tool in curl sha256sum setpriv; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is required (install curl, coreutils and util-linux) and run again."

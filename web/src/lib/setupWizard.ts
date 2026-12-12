@@ -1,3 +1,5 @@
+import { docsUrl } from './docs';
+
 export type StepId = 'W1' | 'W2' | 'N1' | 'N2' | 'N3' | 'N4' | 'N5' | 'N6' | 'N7' | 'R1' | 'R2' | 'R3';
 export type SetupPath = 'new' | 'restore';
 export type TLSChoice = 'internal' | 'file' | 'caddy' | 'proxy';
@@ -14,21 +16,20 @@ export function isEarly(step: StepId): boolean {
   return step === 'W1' || step === 'W2';
 }
 
-export const DOCS_BASE = 'https://dockmesh.dev/docs/';
-
+/** Docs link of each step. */
 export const DOCS: Record<StepId, string> = {
-  W1: 'getting-started/installation#the-setup-wizard',
-  W2: 'getting-started/installation#the-setup-wizard',
-  N1: 'getting-started/installation#the-setup-wizard',
-  N2: 'getting-started/installation#the-setup-wizard',
-  N3: 'getting-started/installation#the-setup-wizard',
-  N4: 'features/reverse-proxy',
-  N5: 'features/notifications',
-  N6: 'getting-started/installation#the-setup-wizard',
-  N7: 'getting-started/installation#the-setup-wizard',
-  R1: 'getting-started/installation#the-setup-wizard',
-  R2: 'operations/disaster-recovery#rebuild-a-server',
-  R3: 'operations/disaster-recovery#rebuild-a-server'
+  W1: docsUrl('install/setup#setup-code'),
+  W2: docsUrl('install/setup'),
+  N1: docsUrl('admin/users'),
+  N2: docsUrl('install/setup#data-directory'),
+  N3: docsUrl('install/setup#tls'),
+  N4: docsUrl('features/reverse-proxy'),
+  N5: docsUrl('features/notifications'),
+  N6: docsUrl('install/setup'),
+  N7: docsUrl('install/setup#what-setup-writes'),
+  R1: docsUrl('install/setup#data-directory'),
+  R2: docsUrl('operations/disaster-recovery#rebuild-a-server'),
+  R3: docsUrl('operations/disaster-recovery#rebuild-a-server')
 };
 
 /**

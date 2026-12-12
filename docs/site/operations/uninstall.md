@@ -103,9 +103,9 @@ sudo systemctl daemon-reload
 
 **Docker group.** Removing the `dockmesh` user also removes it from the `docker` group. Nothing else changes in your Docker setup.
 
-## Remove an agent
+## Agents
 
-Run this on the agent host:
+To remove an agent, run this on its host:
 
 ```bash
 sudo dockmesh-agent uninstall

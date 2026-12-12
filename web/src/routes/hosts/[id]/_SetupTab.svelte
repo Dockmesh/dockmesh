@@ -6,7 +6,7 @@
   import { fmtMem } from '$lib/format';
   import { fmtVersion } from '$lib/version';
   import { copyWithToast } from '$lib/clipboard';
-  import { DOCS_BASE } from '$lib/setupWizard';
+  import { docsUrl } from '$lib/docs';
   import { TagPill } from '$lib/components/ui';
   import DiskList from '$lib/components/setup/DiskList.svelte';
   import { Check, X, AlertTriangle, Info, Copy, Loader } from 'lucide-svelte';
@@ -178,7 +178,7 @@
   <section class="sec">
     <div class="hrow">
       <h2>{m.hosts_setup_title()}</h2>
-      <a class="docs" href="{DOCS_BASE}features/multi-host#changing-the-stacks-directory" target="_blank" rel="noopener noreferrer">Docs ↗</a>
+      <a class="docs" href={docsUrl('features/multi-host#stacks-directory')} target="_blank" rel="noopener noreferrer">Docs ↗</a>
     </div>
     <p class="sub">{m.hosts_setup_text()}</p>
 

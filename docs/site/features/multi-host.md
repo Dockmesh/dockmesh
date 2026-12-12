@@ -34,6 +34,73 @@ The listener certificate always covers `localhost`, `127.0.0.1` and `::1`. Port 
 
 The check runs from the server. With split DNS or NAT, remote hosts can still get a different answer.
 
+### Agent port
+
+Agents use one port on the server for everything: install script, enrollment, the permanent connection, certificate renewal and upgrades. The default is 8443. Choose another one in the setup wizard, or later with `DOCKMESH_AGENT_LISTEN` in `/etc/dockmesh/dockmesh.env` and a restart; if you set an **Agent public URL** by hand, change it too.
+
+Open the port in the server's firewall for your agent hosts, and let them connect to it directly. This also applies when the web UI is **Behind my own reverse proxy**: the proxy for the UI has nothing to do with this port.
+
+If agents can only reach your proxy, the proxy has to pass the TCP connection through without touching TLS. Dockmesh checks the agent's client certificate and the install command pins Dockmesh's own key, so a proxy that terminates TLS breaks both. An HTTP proxy site or Cloudflare's proxy does not work.
+
+In these examples the Dockmesh server is `10.0.0.5`, the proxy runs on another machine, and the agent URL is `wss://dockmesh.example.com:8443/connect`, with the name pointing to the proxy.
+
+nginx needs the `stream` module, which some distributions package separately. The block goes next to `http`, not into it:
+
+```nginx
+stream {
+    server {
+        listen 8443;
+        proxy_pass 10.0.0.5:8443;
+    }
+}
+```
+
+Traefik needs an entry point in the static configuration and a TCP router with passthrough in the dynamic one:
+
+```yaml
+# static configuration
+entryPoints:
+  dockmesh-agents:
+    address: ":8443"
+```
+
+```yaml
+# dynamic configuration
+tcp:
+  routers:
+    dockmesh-agents:
+      entryPoints: [dockmesh-agents]
+      rule: "HostSNI(`dockmesh.example.com`)"
+      service: dockmesh-agents
+      tls:
+        passthrough: true
+  services:
+    dockmesh-agents:
+      loadBalancer:
+        servers:
+          - address: "10.0.0.5:8443"
+```
+
+The router matches the host name in the agent URL, so the agent URL needs a name there, not an IP address.
+
+Caddy forwards TCP only with the [layer4 plugin](https://github.com/mholt/caddy-l4), which is not part of the standard build. The Caddy that Dockmesh runs doesn't include it:
+
+```text
+{
+    layer4 {
+        :8443 {
+            route {
+                proxy 10.0.0.5:8443
+            }
+        }
+    }
+}
+```
+
+On the Dockmesh server itself, port 8443 is already taken by Dockmesh. A proxy there needs another port, or Dockmesh has to listen on another one.
+
+Run **Check connection** afterwards; it fails when the proxy answers with its own certificate. Behind a proxy all agent hosts share one address for the [installer's limits](#agent-user).
+
 ## Add a host
 
 1. Open **Hosts** and click **Add host**.
@@ -56,11 +123,43 @@ The token is an argument of the installer, not part of a URL, so it doesn't end 
 
 Adding a host needs the `hosts.create` permission.
 
+### Requirements
+
+The new host needs
+
+- Linux with systemd on `x86_64` or `aarch64`. The agent doesn't run without systemd, on macOS or on Windows. Tested distributions: [Supported systems](../getting-started/supported-systems.md),
+- root access for the installer, and `curl`, `sha256sum` and `setpriv`,
+- Docker, or internet access so the installer can install it from `get.docker.com`,
+- an outbound connection to the [agent port](#agent-port) of the server and a synchronised clock. It needs no open inbound port.
+
+### Automation
+
+**Automation and flags** in the dialog shows the token on its own and the installer's flags:
+
+| Flag | Effect |
+|---|---|
+| `--token <token>` | The enrollment token. Without it, the installer [repairs an agent](#running-the-installer-again) |
+| `--data-dir <path>` | Data directory of the agent, default `/var/lib/dockmesh-agent`. First install only |
+| `--stacks-dir <path>` | [Stacks directory](#stacks-directory) of the agent. Skips **Waiting for setup** |
+| `--skip-docker` | Stop instead of installing Docker when it is missing |
+| `--switch-to-service-user` | Move an agent that runs as root to the [`dockmesh-agent` user](#agent-user). Re-run only |
+
+To add hosts from a script, create the host through the API with an [API token](./api-tokens.md) that has Hosts: Manage on everything. `install_hint` in the answer is the command to run on the host:
+
+```bash
+curl -fsS -X POST https://dockmesh.example.com/api/v1/agents \
+  -H "Authorization: Bearer dmt_xxxxxxxx" -H "Content-Type: application/json" \
+  -d '{"name": "web-02", "tags": ["prod"], "stacks_dir": "/srv/stacks"}' \
+  | jq -r .install_hint | ssh root@web-02 bash
+```
+
+All fields are optional. Without `name` the host takes its own hostname. `stacks_dir` does the same as `--stacks-dir`: the agent applies it at its first connection, and the host is ready without the setup step. If the agent refuses the directory, the host stays in **Waiting for setup** and its **Setup** tab shows the reason. The token works once and expires after an hour (`DOCKMESH_AGENT_ENROLL_TOKEN_TTL`); `POST /api/v1/agents/{id}/rotate-token` issues a new one. The full contract is in the [API reference](../reference/api.md).
+
 ### What the installer does
 
 The script served at `/install/agent.sh` on the agent port is `scripts/install-agent.sh` with the URLs, the listener's key pin, the agent CA and the agent binary checksums filled in. It holds no secret; the token comes from `--token`. It:
 
-- supports Linux with systemd only (it exits on macOS and other systems) on `x86_64` and `aarch64`; tested distributions are listed in [Supported systems](../getting-started/supported-systems.md),
+- checks the [requirements](#requirements) and stops if one is missing,
 - installs Docker from `get.docker.com` if it's missing (with `--skip-docker` it stops instead),
 - downloads `dockmesh-agent-linux-amd64` or `dockmesh-agent-linux-arm64` from the agent port with the same key pin, refuses it if its SHA-256 doesn't match, and installs it root-owned to `/usr/local/bin/dockmesh-agent`,
 - creates a locked `dockmesh-agent` system user in the `docker` group; when the Docker socket belongs to another group, the service gets that group too (see [Agent user](#agent-user)),
@@ -68,8 +167,6 @@ The script served at `/install/agent.sh` on the agent port is `scripts/install-a
 - writes the agent CA and the token to the data directory as the agent's account, starts the agent and waits up to 60 seconds for it to connect; when systemd cannot start the binary it says so, with the SELinux label and what to run.
 
 The output uses colours only on a terminal; with `NO_COLOR`, `TERM=dumb` or when the output is not a terminal it is plain text with an ASCII box.
-
-Flags: `--token <token>`, `--data-dir <path>` (first install only, default `/var/lib/dockmesh-agent`), `--stacks-dir <path>`, `--skip-docker` and `--switch-to-service-user` (see below).
 
 ### Running the installer again
 
@@ -119,9 +216,13 @@ The agent reads these from its environment (the installer puts them in `agent.en
 
 The host's details page shows the stacks directories the agent reports, with the number of stacks in each (`stacks_dirs` in `GET /api/v1/agents`).
 
-### Changing the stacks directory
+### Stacks directory
 
-Open the host's **Setup** tab, enter the new directory and save (`PUT /api/v1/hosts/{id}/stacks-dir` in the API). The agent restarts; existing stacks stay where they are. A legacy agent has to be [moved to the managed layout](#move-an-agent-to-the-managed-layout) first.
+The stacks directory is where the agent keeps the files of each stack: `compose.yaml`, the other files of the stack and the data of relative bind mounts such as `./data`. The default is `/var/lib/dockmesh-agent/stacks`. A new host shows **Waiting for setup** until you confirm or change it.
+
+The agent writes no `.env` file there. Docker itself still keeps the environment of every container in plaintext on the host, and anyone who may run `docker inspect` can read it.
+
+To change the directory, open the host's **Setup** tab, enter the new directory and save (`PUT /api/v1/hosts/{id}/stacks-dir` in the API). The agent restarts; existing stacks stay where they are. A legacy agent has to be [moved to the managed layout](#legacy-layout) first.
 
 The root updater switches the directory (`stacks-dir-apply`). The agent checks the path first with the same rules and only asks root when they pass; root then checks everything again on its own, because the request comes from the agent's account.
 
@@ -275,11 +376,11 @@ curl -X PUT https://dockmesh.example.com/api/v1/agents/upgrade-policy \
 
 See also [Upgrade](../operations/upgrade.md#upgrading-agents).
 
-### Move an agent to the managed layout
+### Legacy layout
 
 Agents installed by 0.5.x or earlier show **Legacy layout** on the Hosts page, and admins get the notice **Agents stop when Docker stops**. They keep working and updating, but they stop when Docker stops, don't start again with it, and check updates only against the server's checksum.
 
-To move one, open its host page while it is online, copy the command from **This agent uses the old layout** and run it on that host. It needs no token, and the host keeps its ID, certificate, stacks and backups. Don't reuse the install command from 0.5.x; it only works with a token. The notice goes away when no legacy agent is left.
+To move one to the managed layout with signed updates, open its host page while it is online, copy the command from **This agent uses the old layout** and run it on that host. It needs no token, and the host keeps its ID, certificate, stacks and backups. Don't reuse the install command from 0.5.x; it only works with a token. The notice goes away when no legacy agent is left.
 
 ## Remove a host
 

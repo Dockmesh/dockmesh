@@ -28,7 +28,7 @@
   import { hosts } from '$lib/stores/host.svelte';
   import { auth } from '$lib/stores/auth.svelte';
   import { browserStorage, hideLegacyNotice, legacyNoticeHidden } from '$lib/legacyNotice';
-  import { DOCS_BASE } from '$lib/setupWizard';
+  import { docsUrl } from '$lib/docs';
   import MountTable from '$lib/components/MountTable.svelte';
   import SetupTab from './_SetupTab.svelte';
   import HostMetrics from '$lib/components/HostMetrics.svelte';
@@ -437,7 +437,7 @@
               </button>
             </div>
           {/if}
-          <a class="docs" href="{DOCS_BASE}features/multi-host#move-an-agent-to-the-managed-layout" target="_blank" rel="noopener noreferrer">{m.hosts_legacy_docs()}</a>
+          <a class="docs" href={docsUrl('features/multi-host#legacy-layout')} target="_blank" rel="noopener noreferrer">{m.hosts_legacy_docs()}</a>
         </div>
         <button type="button" class="dm-btn dm-btn-ghost dm-btn-xs infox" onclick={hideLegacy} aria-label={m.hosts_legacy_hide()} title={m.hosts_legacy_hide()}>
           <X size={13} strokeWidth={1.8} />
