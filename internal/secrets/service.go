@@ -119,11 +119,18 @@ var ErrRotationRunning = errors.New("a key rotation is already running")
 // LockRotation keeps other rotations of this key out, those of the CLI
 // beside a running server included, until unlock is called.
 func (s *Service) LockRotation() (unlock func(), err error) {
-	f, err := os.OpenFile(s.keyPath+".lock", os.O_CREATE|os.O_RDONLY, 0o600)
+	f, err := os.OpenFile(s.keyPath+".lock", os.O_CREATE|os.O_RDONLY|oNoFollow, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err := pki.ChownLike(f, s.keyPath); err != nil {
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", f.Name())
+	}
+	if err == nil {
+		err = pki.ChownLike(f, s.keyPath)
+	}
+	if err != nil {
 		f.Close()
 		return nil, err
 	}
