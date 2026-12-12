@@ -268,10 +268,13 @@ func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
 	writeFiles(t, current, map[string]string{"sent/config/app.conf": "sent"})
 	h := sha256.Sum256([]byte("sent"))
 	sentSum := hex.EncodeToString(h[:])
-	if err := writeStackFilesManifest(filepath.Join(agentData, stackFilesDir), "sent", &stackfiles.Manifest{
-		Files: map[string]string{"config/app.conf": sentSum, "grown/app.conf": sentSum}, Dirs: []string{"config", "grown"},
-	}); err != nil {
-		t.Fatal(err)
+	writeManifest := func() {
+		t.Helper()
+		if err := writeStackFilesManifest(filepath.Join(agentData, stackFilesDir), "sent", &stackfiles.Manifest{
+			Files: map[string]string{"config/app.conf": sentSum, "grown/app.conf": sentSum}, Dirs: []string{"config", "grown"},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	binds := func(_ context.Context, name string) ([]string, error) {
 		var out []string
@@ -282,6 +285,8 @@ func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
 	}
 
 	for run := range 2 {
+		// The second run finds the manifest of one that ended after the move.
+		writeManifest()
 		res, err := adoptStackData(context.Background(), server, agentData, current, os.Getuid(), os.Getgid(), binds)
 		if err != nil {
 			t.Fatal(err)

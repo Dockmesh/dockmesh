@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -196,6 +197,13 @@ func adoptStackData(ctx context.Context, from, dataDir, stacksDir string, uid, g
 		}
 		moved, err := adoptStack(srcRoot, dstRoot, name, dirs, filepath.Join(stacksDir, name), own, uid, gid, &res)
 		own.close()
+		// Folders of an earlier run count too, in case it ended before this.
+		for _, d := range dirs {
+			link, lerr := os.Readlink(filepath.Join(srcStacks, name, d))
+			if lerr == nil && link == filepath.Join(stacksDir, name, d) && !slices.Contains(moved, d) {
+				moved = append(moved, d)
+			}
+		}
 		if sent != nil && sent.Forget(moved) {
 			// The server can't send these files any more: its folder is a
 			// link now. Still listed, the next deploy would remove them as
@@ -568,11 +576,43 @@ func readManifestAsRoot(dir, name string) (*stackfiles.Manifest, error) {
 	return parseStackFilesManifest(name, b), nil
 }
 
+// writeManifestAsRoot replaces a manifest in the agent's directory. The
+// agent's account could swap that directory for a link, so everything goes
+// through one handle on it.
 func writeManifestAsRoot(dir, name string, m *stackfiles.Manifest, uid, gid int) error {
-	if err := writeStackFilesManifest(dir, name, m); err != nil {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	dirfd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: dir, Err: err}
+	}
+	defer unix.Close(dirfd)
+	tmp := name + ".json.tmp-adopt"
+	if err := unix.Unlinkat(dirfd, tmp, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	fd, err := unix.Openat(dirfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), tmp)
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Chown(uid, gid)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = unix.Renameat(dirfd, tmp, dirfd, name+".json")
+	}
+	if err != nil {
+		_ = unix.Unlinkat(dirfd, tmp, 0)
 		return fmt.Errorf("record the moved folders: %w", err)
 	}
-	return os.Lchown(filepath.Join(dir, name+".json"), uid, gid)
+	return nil
 }
 
 func copyRegular(from, to string) error {
