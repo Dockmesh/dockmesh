@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/config"
 	"github.com/dockmesh/dockmesh/internal/layout"
 	"github.com/dockmesh/dockmesh/internal/restore"
@@ -171,6 +172,7 @@ func (p Probe) Scan() Facts {
 		p.Paths.SecretsPath,
 		p.Paths.SecretsKeyPath,
 		p.Paths.AuditGenesisPath,
+		filepath.Join(dataDir, audit.KeyFile),
 		filepath.Join(dataDir, "agents-ca.key"),
 		filepath.Join(dataDir, "agents-ca.crt"),
 	}

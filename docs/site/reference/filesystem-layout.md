@@ -20,6 +20,7 @@ Dockmesh keeps stack definitions as files and runtime state in one SQLite databa
 │   ├── secrets.age-key          age identity for .env.age, encrypted DB fields and backups (0400)
 │   ├── secrets.age-key.history  previous keys, after a key rotation (0400)
 │   ├── audit-genesis.sha256     genesis hash of the audit chain (0400)
+│   ├── audit-chain.key          key that signs audit entries (0400)
 │   ├── agents-ca.crt            agent CA certificate
 │   ├── agents-ca.key            agent CA private key (0400)
 │   ├── agents-server.crt        certificate of the :8443 agent listener
@@ -51,6 +52,7 @@ What each file is for:
 | `secrets.age-key` | Key for `.env.age` files, for encrypted DB fields (OIDC and OAuth2 client secrets, the LDAP bind password, registry passwords, Git credentials, backup target credentials, secret global variables) and for encrypted backups | Encrypted data cannot be recovered |
 | `agents-ca.key` | Root of trust for agent mTLS | Every agent must re-enroll |
 | `audit-genesis.sha256` | Anchor of the audit hash chain | The chain cannot be checked against its start |
+| `audit-chain.key` | Key that signs audit entries | The chain shows as broken at the first entry signed with it |
 
 Keep `secrets.age-key` somewhere outside the server as well: it is the only way to read encrypted backups. Copy the file, or download it under **Settings** → **Encryption key** → **Download key backup** (permission `backups.key_export`, the API is `GET /api/v1/system/backup-key/export`). See [Backups](../operations/backups.md).
 

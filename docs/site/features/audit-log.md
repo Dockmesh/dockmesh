@@ -44,13 +44,24 @@ curl -H "Authorization: Bearer dmt_…" \
 
 ## Hash chain
 
-Every entry stores the hash of the previous entry and its own hash, SHA-256 over the previous hash, timestamp, user, action, target and details. Changing or deleting an entry in the middle breaks the chain from that point on.
+Every entry stores the hash of the previous entry and its own hash over the previous hash, its number, timestamp, user, action, target and details. The hash is an HMAC-SHA256 with a key the server keeps in `audit-chain.key` in its data directory (mode `0400`), so someone who can only write to the database can't change an entry and recompute the hashes after it.
 
 The first entry's previous hash is the genesis value, stored in `audit-genesis.sha256` (path set by `DOCKMESH_AUDIT_GENESIS_PATH`, default `<data root>/data/audit-genesis.sha256`). The server writes it once with mode `0400` and logs it at first start.
 
-Click **Verify chain** to recompute the chain (`GET /api/v1/audit/verify`). The check walks every entry in order, stops at the first broken link and shows it, or reports the chain as intact. Entries written before the chain existed are reported as warnings and skipped.
+Click **Verify chain** to recompute the chain (`GET /api/v1/audit/verify`). The check walks every entry in order, stops at the first one that doesn't fit and shows it, or reports the chain as intact. It fails when
 
-Verification starts from the first chained entry in the table. It doesn't check that entry against the genesis file, so someone who can rewrite the whole table can rebuild a valid chain. To make the log tamper-evident in practice, copy `audit-genesis.sha256` somewhere the server can't write, and forward entries to an external system with the webhook below.
+- an entry was changed, moved or removed, or has no hash
+- the first entry doesn't follow the genesis value, unless a retention run removed the entries before it
+- unsigned entries follow signed ones
+- the newest entries the running server wrote are missing
+
+Entries from versions up to 0.5 have a plain SHA-256 hash. On the first start after the upgrade the server writes an `audit.chain_seal` entry, whose signature covers all of them from then on, the single entries that an earlier retention run left standing included. It can't tell whether they were changed before the upgrade in a way that kept the old hashes valid.
+
+An intact chain can come with notes. After a downgrade, an update that was rolled back, or restoring a backup of version 0.5, the log contains unsigned entries although the server already had a key; the server seals them again at the next start and the check says so from then on. If none of that happened, treat that note as a sign that someone replaced entries. A retention run checks the log first: when the chain is broken, the `audit.chain_bridge` entry says so, and the check shows it as a note from then on. Entries the database refused to store since the server started show as a note too, and so does an index or trigger on the log's table that Dockmesh did not create.
+
+Three things the check can't show. Someone who can read the server's data directory can read the key and rebuild the chain. If the newest entries are removed and the server is then restarted, nothing in the log shows it. The retention settings are in the same database, so someone who can write to it can shorten the retention; the removal itself is recorded in the `audit.chain_bridge` entry. To cover all of that, forward entries to an external system with the webhook below and compare.
+
+Keep `audit-chain.key` with your backups; system backups contain it. Without it, entries signed with it can't be verified any more.
 
 ## Retention
 
@@ -67,7 +78,7 @@ The server's systemd unit makes the folder writable for the service, so choosing
 
 Up to v0.5.3 the server wrote to `data/audit-archive` below its working directory when no folder was set (`/data/audit-archive` for the systemd service). A server that finds that folder keeps archiving there, so old and new archives stay together.
 
-Retention runs daily at 03:00 server time, or right away with **Run now…**. The tab shows how many entries the next run would remove. After removing entries, Dockmesh writes an `audit.chain_bridge` entry so the remaining chain still verifies. The backup target the log is archived to is hidden from non-admins, and only admins can change, delete or pick it for a job.
+Retention runs daily at 03:00 server time, or right away with **Run now…**. The tab shows how many entries the next run would remove. After removing entries, Dockmesh writes an `audit.chain_bridge` entry so the remaining chain still verifies; older `audit.chain_bridge` entries are removed like any other old entry. Entries are removed from the start of the log up to the first one that is recent enough. The backup target the log is archived to is hidden from non-admins, and only admins can change, delete or pick it for a job.
 
 ## Webhook
 

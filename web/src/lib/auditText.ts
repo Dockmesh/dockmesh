@@ -21,6 +21,7 @@ const ACTIONS: Record<string, [Phrase, Sentence]> = {
   'assignment.add': [m.audit_act_assignment_add, m.audit_sen_assignment_add],
   'assignment.remove': [m.audit_act_assignment_remove, m.audit_sen_assignment_remove],
   'audit.chain_bridge': [m.audit_act_audit_chain_bridge, m.audit_sen_audit_chain_bridge],
+  'audit.chain_seal': [m.audit_act_audit_chain_seal, m.audit_sen_audit_chain_seal],
   'audit.genesis': [m.audit_act_audit_genesis, m.audit_sen_audit_genesis],
   'audit.retention_configure': [m.audit_act_audit_retention_configure, m.audit_sen_audit_retention_configure],
   'audit.retention_run': [m.audit_act_audit_retention_run, m.audit_sen_audit_retention_run],

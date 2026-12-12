@@ -613,7 +613,7 @@ purge_class() {
   if [ "$3" = "1" ]; then
     case "$n" in
       "$db"|"$db"-*|"$db".*) printf file; return ;;
-      secrets.env|secrets.env.tmp-*|secrets.age-key|secrets.age-key.tmp-*|audit-genesis.sha256) printf file; return ;;
+      secrets.env|secrets.env.tmp-*|secrets.age-key|secrets.age-key.tmp-*|audit-genesis.sha256|audit-chain.key|.audit-chain.key.tmp-*) printf file; return ;;
       secrets.age-key.history|secrets.age-key.history.tmp-*|secrets.age-key.old) printf file; return ;;
       agents-ca.crt|agents-ca.key|agents-server.crt|agents-server.key|ui-server.crt|ui-server.key) printf file; return ;;
       .agents-*.tmp-*|.ui-server.*.tmp-*) printf file; return ;;

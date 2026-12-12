@@ -6,6 +6,7 @@ package handlers
 var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error texts and their codes, no credentials
 	{"?for=<perm> required (one of containers.view, containers.logs, containers.exec, system.view)", "ws_ticket_perm_required"},
 	{"a key rotation is already running", "a_key_rotation_is_already_running"},
+	{"a retention run is already going on", "audit_retention_running"},
 	{"a restore is being staged", "a_restore_is_being_staged"},
 	{"a scope restriction needs a role", "a_scope_restriction_needs_a_role"},
 	{"a token can only create tokens restricted at least as far as itself", "token_cannot_widen_restriction"},

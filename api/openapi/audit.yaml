@@ -99,8 +99,10 @@ paths:
       description: |
         Runs the configured policy immediately. For `archive_local` /
         `archive_target` modes, writes the archive before pruning so a
-        failure to write does not lose data. A `chain.bridge` audit
-        entry is written before prune to document the transition.
+        failure to write does not lose data. An `audit.chain_bridge`
+        entry is written before prune to document the transition; its
+        `notes` keep the warnings of the removed entries and any break found
+        in the log.
       responses:
         "200":
           description: Run result.
@@ -109,6 +111,11 @@ paths:
               schema: {$ref: "#/components/schemas/AuditRetentionResult"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: Another retention run is going on.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "502":
           description: Archive step failed (credentials, disk space, …).
           content:
@@ -182,8 +189,12 @@ paths:
       tags: [audit]
       summary: Verify the hash chain from genesis to the latest entry
       description: |
-        Re-computes each row's `row_hash` from the prior hash + canonical
-        fields. A broken chain indicates tampering.
+        Recomputes the hash of every entry, from the genesis hash or, after a
+        retention run, from the entries its `audit.chain_bridge` names as
+        removed, and stops at the first entry that doesn't fit. Entries
+        without a hash and unsigned entries after signed ones count as a
+        break, and so do missing newest entries that this server process
+        wrote. `broken` above 0 indicates tampering.
       responses:
         "200":
           description: Verification result.
@@ -191,12 +202,19 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [ok, verified_rows]
+                required: [verified, broken, genesis]
                 properties:
-                  ok: {type: boolean}
-                  verified_rows: {type: integer}
-                  first_broken_id: {type: integer, format: int64}
-                  message: {type: string}
+                  verified: {type: integer, description: Entries checked without a break.}
+                  broken: {type: integer, description: "0 when the chain is intact, 1 after a break."}
+                  first_break: {type: integer, format: int64, description: Entry the check stopped at; absent when the log is empty or the entry has number 0.}
+                  break_reason: {type: string}
+                  genesis: {type: string, description: "Genesis hash from the genesis file, or the first entry's `prev_hash` when the file is missing."}
+                  warnings:
+                    type: array
+                    description: |
+                      What can't be proven although the chain is intact, for
+                      example entries written unsigned after a downgrade.
+                    items: {type: string}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
 components:
@@ -277,9 +295,9 @@ components:
       type: object
       required: [id, ts, action, category]
       description: |
-        Tamper-evident: each row's `row_hash` chains to the previous
-        entry's `prev_hash`. The genesis row anchors the chain against a
-        file stored outside the DB.
+        Tamper-evident: each entry's `prev_hash` is the `row_hash` of the
+        entry before it. The genesis entry anchors the chain against a file
+        stored outside the DB.
       properties:
         id: {type: integer, format: int64}
         ts: {type: string, format: date-time}
@@ -297,4 +315,8 @@ components:
         target: {type: string}
         details: {type: string, description: JSON-encoded contextual metadata.}
         prev_hash: {type: string}
-        row_hash: {type: string}
+        row_hash:
+          type: string
+          description: |
+            `hmac:<key id>:<hex>`, signed with the server's audit key. Entries
+            written up to v0.5 have a plain SHA-256 in hex.
