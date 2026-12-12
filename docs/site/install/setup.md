@@ -125,6 +125,8 @@ To get rid of the warning, import the CA certificate into the trust store of you
 sudo cat /var/lib/dockmesh/data/agents-ca.crt > dockmesh-ca.pem
 ```
 
+With another data directory, the file is `<data directory>/data/agents-ca.crt`.
+
 This works only for the addresses in the certificate: the server's host name and its IP addresses. A different DNS name in the base URL is not covered, and browsers keep warning about it. Use your own certificate or Caddy for such a name.
 
 A device that trusts this CA accepts every certificate signed with its key `agents-ca.key`. The key is on the Dockmesh server and in its system backups, so encrypt those. Import the CA only on devices you manage, and remove it there after `dockmesh ca rotate`.
@@ -133,7 +135,7 @@ The certificate is valid for five years. When Dockmesh starts in its last 30 day
 
 ### My own certificate
 
-Enter the absolute paths of the certificate with its chain and of the key, both PEM. The `dockmesh` account must be able to read them; the wizard names the file it can't read. Every directory above them must belong to root and be writable only by root. The wizard doesn't check that on this step; if it isn't so, the install fails at the end. A key that doesn't belong to the certificate or an expired certificate stops the step. A certificate that doesn't cover the base URL's host, or ends within 30 days, gets a warning.
+Enter the absolute paths of the certificate with its chain and of the key, both PEM. The `dockmesh` account must be able to read them; the wizard names the file it can't read. Every directory above them must belong to root and be writable only by root. This is checked only when you select **Install**, which then fails. A key that doesn't belong to the certificate or an expired certificate stops the step. A certificate that doesn't cover the base URL's host, or ends within 30 days, gets a warning.
 
 Dockmesh reloads the files when they change, so a renewal needs no restart. If a new pair doesn't load, the old one stays in use.
 

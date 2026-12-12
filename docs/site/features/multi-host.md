@@ -30,7 +30,7 @@ The listener certificate always covers `localhost`, `127.0.0.1` and `::1`. Port 
 
 ### Check the agent URL
 
-**Check connection** under the **Agent public URL** field, and the same check that runs when you open the **Add host** dialog, test the saved agent URL from the server: that it isn't `localhost` or a loopback address, that the listener certificate covers its host, that the name resolves, that the port accepts connections, and that the Dockmesh listener answers with its own certificate. A failed TLS check usually means a proxy terminates TLS in front of the port (a reverse proxy, or Cloudflare with proxying on). Agents authenticate with client certificates, so the connection must reach Dockmesh unchanged: use a DNS-only record, TCP passthrough or an address that bypasses the proxy.
+**Check connection** under the **Agent public URL** field, and the same check that runs when you open the **Add host** dialog, test the saved agent URL from the server: that it isn't `localhost` or a loopback address, that the listener certificate covers its host, that the name resolves, that the port accepts connections, and that the Dockmesh listener answers with its own certificate. A failed TLS check usually means a proxy terminates TLS in front of the port (a reverse proxy, or Cloudflare with proxying on). Use a DNS-only record, TCP passthrough or an address that bypasses the proxy; see [Agent port](#agent-port).
 
 The check runs from the server. With split DNS or NAT, remote hosts can still get a different answer.
 
@@ -159,9 +159,9 @@ curl -fsS -X POST https://dockmesh.example.com/api/v1/agents \
   | jq -er .install_hint | ssh admin@web-02 bash
 ```
 
-The command runs the installer with `sudo`, so the account on the host needs `sudo` without a password. Give the token an expiry date and no more access than this.
+The command runs the installer with `sudo`, so the account on the host needs `sudo` without a password. Give the API token an expiry date and no more access than this.
 
-All fields are optional. Without `name` the host takes its own hostname. `stacks_dir` does the same as `--stacks-dir`: the agent applies it at its first connection, and the host is ready without the setup step. If the agent refuses the directory, the host stays in **Waiting for setup** and its **Setup** tab shows the reason. The token works once and expires after an hour (`DOCKMESH_AGENT_ENROLL_TOKEN_TTL`); `POST /api/v1/agents/{id}/rotate-token` issues a new one. The full contract is in the [API reference](../reference/api.md).
+All fields are optional. Without `name` the host takes its own hostname. `stacks_dir` does the same as `--stacks-dir`: the agent applies it at its first connection, and the host is ready without the setup step. If the agent refuses the directory, the host stays in **Waiting for setup** and its **Setup** tab shows the reason. The enrollment token works once and expires after an hour (`DOCKMESH_AGENT_ENROLL_TOKEN_TTL`); `POST /api/v1/agents/{id}/rotate-token` issues a new one. The full contract is in the [API reference](../reference/api.md).
 
 ### What the installer does
 
