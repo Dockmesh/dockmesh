@@ -283,15 +283,16 @@ func TestOverrideDeployWithEnvFile(t *testing.T) {
 		want          map[string]string
 		wantErr       string
 	}{
-		{name: "own env encrypted", envFile: ".env", want: own},
-		{name: "own env encrypted, agent", envFile: ".env", keepRelative: true, want: own},
-		{name: "own env in plain text", envFile: ".env", plainOnDisk: true, want: own},
-		{name: "own env in plain text, agent", envFile: ".env", plainOnDisk: true, keepRelative: true, want: own},
-		{name: "own env, git deploy", envFile: ".env", content: true, want: own},
-		{name: "own env, git deploy to an agent", envFile: ".env", content: true, keepRelative: true, want: own},
-		{name: "file in the stack folder", envFile: "app.env", want: map[string]string{"APP": "1", "B": "c"}},
-		{name: "both", envFile: "[.env, app.env]", want: map[string]string{"FOO": "bar", "APP": "1", "B": "c"}},
-		{name: "file in the stack folder, agent", envFile: "app.env", keepRelative: true, wantErr: "env_file app.env can't be used here"},
+		{name: "own env encrypted, old agent", envFile: ".env", want: own},
+		{name: "own env encrypted", envFile: ".env", keepRelative: true, want: own},
+		{name: "own env in plain text, old agent", envFile: ".env", plainOnDisk: true, want: own},
+		{name: "own env in plain text", envFile: ".env", plainOnDisk: true, keepRelative: true, want: own},
+		{name: "own env, git deploy to an old agent", envFile: ".env", content: true, want: own},
+		{name: "own env, git deploy", envFile: ".env", content: true, keepRelative: true, want: own},
+		{name: "file in the stack folder, old agent", envFile: "app.env", wantErr: "env_file app.env can't be used here"},
+		{name: "both, old agent", envFile: "[.env, app.env]", wantErr: "env_file app.env can't be used here"},
+		{name: "optional file, old agent", envFile: "[.env, {path: app.env, required: false}]", want: own},
+		{name: "file in the stack folder", envFile: "app.env", keepRelative: true, wantErr: "env_file app.env can't be used here"},
 		{name: "file in the stack folder, git deploy", envFile: "app.env", content: true, wantErr: "env_file app.env can't be used here"},
 	}
 	for _, tt := range tests {
@@ -343,8 +344,26 @@ func TestLoadProjectOwnEnvNotOnDisk(t *testing.T) {
 	if v := proj.Services["web"].Environment["FOO"]; v == nil || *v != "bar" {
 		t.Errorf("FOO = %v, want bar", v)
 	}
-	if _, err := LoadProject(context.Background(), dir, "app", ""); err == nil || !strings.Contains(err.Error(), "the stack has no environment") {
-		t.Errorf("without an environment: %v", err)
+	if _, err := LoadProject(context.Background(), dir, "app", ""); err != nil {
+		t.Errorf("empty environment: %v", err)
+	}
+}
+
+func TestEnvAndLabelFileErrorsHideContent(t *testing.T) {
+	for name, env := range map[string]string{
+		"odd name":           "A=1\nMIIEhunter2+abc/def\n",
+		"unterminated quote": "PW=\"hunter2\n",
+	} {
+		for _, key := range []string{"env_file: .env", "env_file: x.env", "label_file: x.env"} {
+			t.Run(name+" "+key, func(t *testing.T) {
+				dir := t.TempDir()
+				writeFiles(t, dir, map[string]string{"compose.yaml": svcNginx + "    " + key + "\n", "x.env": env})
+				_, err := LoadProject(context.Background(), dir, "app", env)
+				if !errors.Is(err, ErrComposeFileRef) || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), os.TempDir()) {
+					t.Fatalf("err = %v, want a refusal without the line or a path", err)
+				}
+			})
+		}
 	}
 }
 

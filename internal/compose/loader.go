@@ -29,9 +29,9 @@ type loadMode int
 const (
 	// loadForDeploy resolves paths, environment and labels.
 	loadForDeploy loadMode = iota
-	// loadForMerge resolves them too, but the project is re-serialised and
+	// loadForMerge resolves paths only. The project is re-serialised and
 	// loaded again from a staging directory that holds only compose.yaml
-	// and .env, so no reference to another env or label file is left.
+	// and .env, so it may name no other env or label file.
 	loadForMerge
 	// loadRelative keeps relative paths as written; env and label files are
 	// checked but not read. The project is re-serialised for a host that
@@ -55,38 +55,47 @@ func loadChecked(ctx context.Context, stackDir string, composeFiles []string, st
 	if err != nil {
 		return nil, err
 	}
-	if err := checkProjectFileRefs(files, proj, mode == loadRelative, envContent != ""); err != nil {
+	if mode == loadForMerge {
+		return proj, keepOwnEnvOnly(files, proj)
+	}
+	if err := checkProjectFileRefs(files, proj, mode == loadRelative); err != nil {
 		return nil, err
 	}
 	if mode == loadRelative {
 		return proj, nil
 	}
-	return resolveSpecs(proj, filepath.Join(files.dir, ".env"), envContent, mode == loadForMerge)
+	return resolveSpecs(proj, files.ownEnv(), envContent)
+}
+
+// keepOwnEnvOnly points env_file entries for the stack's .env at the .env of
+// the directory the project is loaded from next. Other env files are
+// refused, or dropped when optional, and label files are refused.
+func keepOwnEnvOnly(files *stackFiles, proj *types.Project) error {
+	var err error
+	eachSpec(proj, func(spec *types.ContainerSpec) {
+		var kept []types.EnvFile
+		for _, ef := range spec.EnvFiles {
+			switch {
+			case ef.Path == files.ownEnv():
+				ef.Path = ".env"
+				kept = append(kept, ef)
+			case bool(ef.Required) && err == nil:
+				err = files.notRead("env_file", ef.Path, useOwnEnv)
+			}
+		}
+		spec.EnvFiles = kept
+		if len(spec.LabelFiles) > 0 && err == nil {
+			err = files.notRead("label_file", spec.LabelFiles[0], inlineLabels)
+		}
+	})
+	return err
 }
 
 // resolveSpecs reads the env and label files of every service; entries
-// naming ownEnv, the stack's .env, get envContent. For a merge the
-// references are dropped afterwards, except that a service whose only env
-// file is .env keeps it unread: the second load would otherwise
-// interpolate its values twice.
-func resolveSpecs(proj *types.Project, ownEnv, envContent string, merge bool) (*types.Project, error) {
-	type savedEnv struct {
-		env   types.MappingWithEquals
-		files []types.EnvFile
-	}
-	var saved []*savedEnv
+// naming ownEnv, the stack's .env, get envContent.
+func resolveSpecs(proj *types.Project, ownEnv, envContent string) (*types.Project, error) {
 	var own []*types.EnvFile
 	eachSpec(proj, func(spec *types.ContainerSpec) {
-		var d *savedEnv
-		others := slices.ContainsFunc(spec.EnvFiles, func(ef types.EnvFile) bool { return ef.Path != ownEnv })
-		if merge && len(spec.EnvFiles) > 0 && !others {
-			d = &savedEnv{env: spec.Environment, files: slices.Clone(spec.EnvFiles)}
-			for i := range d.files {
-				d.files[i].Path = ".env"
-			}
-			spec.EnvFiles = nil
-		}
-		saved = append(saved, d)
 		for i := range spec.EnvFiles {
 			if spec.EnvFiles[i].Path == ownEnv {
 				own = append(own, &spec.EnvFiles[i])
@@ -103,21 +112,16 @@ func resolveSpecs(proj *types.Project, ownEnv, envContent string, merge bool) (*
 			ef.Path = staged
 		}
 	}
-	proj, err := proj.WithServicesEnvironmentResolved(merge)
+	// The parser's errors quote the line they fail on, which may hold a
+	// secret, and these errors reach users who may not read the values.
+	proj, err := proj.WithServicesEnvironmentResolved(false)
 	if err != nil {
-		return nil, fmt.Errorf("resolve environment: %w", err)
+		return nil, errEnvFileInvalid
 	}
-	proj, err = proj.WithServicesLabelsResolved(merge)
+	proj, err = proj.WithServicesLabelsResolved(false)
 	if err != nil {
-		return nil, fmt.Errorf("resolve labels: %w", err)
+		return nil, refused("a label_file can't be parsed; every line must be KEY=VALUE")
 	}
-	i := 0
-	eachSpec(proj, func(spec *types.ContainerSpec) {
-		if d := saved[i]; d != nil {
-			spec.Environment, spec.EnvFiles = d.env, d.files
-		}
-		i++
-	})
 	return proj, nil
 }
 

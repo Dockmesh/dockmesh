@@ -34,6 +34,9 @@ const (
 // the checks don't see.
 var ErrComposeFileRef = errors.New("compose file reference refused")
 
+// errEnvFileInvalid names no line: the parser's own error quotes it.
+var errEnvFileInvalid = refused("an env_file can't be parsed; every line must be KEY=VALUE")
+
 func refused(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrComposeFileRef, fmt.Sprintf(format, args...))
 }
@@ -123,19 +126,37 @@ func (s *stackFiles) checkDir(p string) error {
 	return nil
 }
 
+// What to do instead of a reference a deploy doesn't follow.
+const (
+	useOwnEnv    = "move its variables into the stack's environment and use env_file: .env"
+	inlineLabels = "write the labels into compose.yaml"
+)
+
+// ownEnv is the path of the stack's .env in the folder.
+func (s *stackFiles) ownEnv() string { return filepath.Join(s.dir, ".env") }
+
 // missing is the error for a file that isn't in the folder. A staging
 // directory never holds more than the stack's own files, so there the
-// message says what to do instead of naming a temporary path.
+// message says what to do instead.
 func (s *stackFiles) missing(key, p, instead string) error {
-	rel, err := filepath.Rel(s.dir, p)
-	if err != nil {
-		rel = p
-	}
-	rel = filepath.ToSlash(rel)
 	if stagingBase(s.dir) == s.dir {
-		return refused("%s %s not found in the stack folder", key, rel)
+		return refused("%s %s not found in the stack folder", key, s.display(p))
 	}
-	return refused("%s %s can't be used here: a deploy reads only compose.yaml, its override and the stack's environment; %s", key, rel, instead)
+	return s.notRead(key, p, instead)
+}
+
+func (s *stackFiles) notRead(key, p, instead string) error {
+	return refused("%s %s can't be used here: a deploy reads only compose.yaml, its override and the stack's environment; %s", key, s.display(p), instead)
+}
+
+// display returns p relative to the folder when it is inside, so messages
+// don't name a temporary directory.
+func (s *stackFiles) display(p string) string {
+	rel, err := filepath.Rel(s.dir, p)
+	if err != nil || !filepath.IsLocal(rel) {
+		return p
+	}
+	return filepath.ToSlash(rel)
 }
 
 func (s *stackFiles) count(n int64) error {
@@ -352,7 +373,7 @@ func (w *refWalker) includeEnv(file, projectDir, loaderDir string, envFiles []st
 	}
 	fromFiles, err := dotenv.GetEnvFromFile(env, files)
 	if err != nil {
-		return nil, err
+		return nil, errEnvFileInvalid
 	}
 	return env.Clone().Merge(fromFiles), nil
 }
@@ -534,11 +555,9 @@ func strictStrings(file, field string, v any) ([]string, error) {
 // for every service and pre_start hook, mirroring when compose-go would
 // read them (a missing optional env file is skipped), and the services'
 // develop.watch paths. With unresolved set, the project was loaded without
-// resolving paths, and relative ones start from the stack folder. hasEnv
-// says whether the stack has an environment of its own, which stands for
-// the folder's .env.
-func checkProjectFileRefs(files *stackFiles, proj *types.Project, unresolved, hasEnv bool) error {
-	ownEnv := filepath.Join(files.dir, ".env")
+// resolving paths, and relative ones start from the stack folder. The
+// stack's own .env is passed in, not read, so it isn't looked at.
+func checkProjectFileRefs(files *stackFiles, proj *types.Project, unresolved bool) error {
 	abs := func(p string) string {
 		if unresolved && !filepath.IsAbs(p) {
 			return filepath.Join(files.dir, p)
@@ -547,16 +566,13 @@ func checkProjectFileRefs(files *stackFiles, proj *types.Project, unresolved, ha
 	}
 	checkSpec := func(spec *types.ContainerSpec) error {
 		for _, ef := range spec.EnvFiles {
-			if abs(ef.Path) == ownEnv {
-				if !hasEnv && bool(ef.Required) {
-					return refused("env_file .env: the stack has no environment; add its variables to the stack or remove the entry")
-				}
+			if abs(ef.Path) == files.ownEnv() {
 				continue
 			}
 			if err := files.check(abs(ef.Path)); err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
 					if ef.Required {
-						return files.missing("env_file", abs(ef.Path), "move its variables into the stack's environment and use env_file: .env")
+						return files.missing("env_file", abs(ef.Path), useOwnEnv)
 					}
 					continue
 				}
@@ -566,7 +582,7 @@ func checkProjectFileRefs(files *stackFiles, proj *types.Project, unresolved, ha
 		for _, lf := range spec.LabelFiles {
 			if err := files.check(abs(lf)); err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
-					return files.missing("label_file", abs(lf), "write the labels into compose.yaml")
+					return files.missing("label_file", abs(lf), inlineLabels)
 				}
 				return err
 			}
