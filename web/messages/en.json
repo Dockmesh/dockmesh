@@ -5167,6 +5167,8 @@
   "stacks_git_path": "Path in repo",
   "stacks_git_pending": "Deploy pending — waiting for {operation}",
   "stacks_git_pending_desc": "Commit {sha} deploys as soon as the stack is free.",
+  "stacks_git_moved_folders": "Git syncs do not update {folders}",
+  "stacks_git_moved_folders_desc": "The agent installer moved this data to the agent. Keep the repository's files in a folder of their own.",
   "stacks_delete_pending": "Delete pending on {host}",
   "stacks_delete_pending_desc": "The stack is deleted when {host} reconnects. Deploying it cancels the delete.",
   "stacks_git_poll": "Poll interval (seconds, 0 = webhook / manual only)",

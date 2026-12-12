@@ -259,12 +259,17 @@ func readStackFilesManifest(dir, name string) (*stackfiles.Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseStackFilesManifest(name, b), nil
+}
+
+// parseStackFilesManifest returns nil for an unreadable manifest.
+func parseStackFilesManifest(name string, b []byte) *stackfiles.Manifest {
 	var m stackfiles.Manifest
 	if err := json.Unmarshal(b, &m); err != nil {
 		slog.Warn("stack files manifest unreadable; treating every file as not written by Dockmesh", "stack", name, "err", err)
-		return nil, nil
+		return nil
 	}
-	return &m, nil
+	return &m
 }
 
 func writeStackFilesManifest(dir, name string, m *stackfiles.Manifest) error {

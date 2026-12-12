@@ -5167,6 +5167,8 @@
   "stacks_git_path": "Pfad im Repo",
   "stacks_git_pending": "Deploy ausstehend – wartet auf {operation}",
   "stacks_git_pending_desc": "Commit {sha} wird deployt, sobald der Stack frei ist.",
+  "stacks_git_moved_folders": "Git-Syncs aktualisieren {folders} nicht",
+  "stacks_git_moved_folders_desc": "Der Agent-Installer hat diese Daten zum Agent verschoben. Die Dateien aus dem Repository besser in einem eigenen Ordner halten.",
   "stacks_delete_pending": "Löschen ausstehend auf {host}",
   "stacks_delete_pending_desc": "Der Stack wird gelöscht, sobald {host} wieder verbunden ist. Ein Deploy bricht das Löschen ab.",
   "stacks_git_poll": "Abfrageintervall (Sekunden, 0 = nur Webhook / manuell)",

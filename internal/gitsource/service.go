@@ -32,6 +32,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/secrets"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
+	"github.com/dockmesh/dockmesh/internal/stacksdir"
 	"github.com/go-git/go-git/v5"
 	gitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -70,8 +71,12 @@ type Source struct {
 	LastSyncError    string         `json:"last_sync_error,omitempty"`
 	LastEnvDrift     *EnvDrift      `json:"last_env_drift,omitempty"`
 	PendingDeploy    *PendingDeploy `json:"pending_deploy,omitempty"`
-	CreatedAt        time.Time      `json:"created_at"`
-	UpdatedAt        time.Time      `json:"updated_at"`
+	// MovedFolders are folders of the repository that syncs don't update,
+	// because the agent installer moved them to the agent. Set by
+	// AddMovedFolders.
+	MovedFolders []string  `json:"moved_folders,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // PendingDeploy is a synced commit whose auto-deploy found the stack busy.
@@ -876,7 +881,8 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 	if err != nil {
 		return drift, created, nil // non-fatal — compose + env are already in place
 	}
-	if err := copyTreeSiblings(repo, src.dir, dstDir); err != nil {
+	moved, err := copyTreeSiblings(repo, src.dir, dstDir)
+	if err != nil {
 		return drift, created, err
 	}
 	envFiles, err := s.stacks.ConfirmedEnvFiles(stackName)
@@ -884,7 +890,8 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 		return drift, created, err
 	}
 	for _, f := range envFiles {
-		if skipSibling(f) {
+		top, _, _ := strings.Cut(f, "/")
+		if skipSibling(f) || slices.Contains(moved, top) {
 			continue
 		}
 		p := filepath.Join(src.dir, filepath.FromSlash(f))
@@ -969,22 +976,62 @@ func skipSibling(rel string) bool {
 	return strings.HasPrefix(rel, ".dockmesh") || compose.IsEnvironmentFile(rel)
 }
 
+// movedToAgent reports whether name in the folder of stack is the link the
+// agent installer leaves in place of a folder it moved. A sync never writes
+// through it. Only the agent's default stacks directory is recognised: a
+// container could have planted any other link, so that fails the sync.
+func movedToAgent(dir *os.Root, stack, name string) bool {
+	target, err := dir.Readlink(name)
+	return err == nil && target == filepath.Join(stacksdir.AgentDataDir, "stacks", stack, name)
+}
+
+// AddMovedFolders fills in src.MovedFolders.
+func (s *Service) AddMovedFolders(src *Source) {
+	dir, err := s.stacks.Dir(src.StackName)
+	if err != nil {
+		return
+	}
+	stack, err := os.OpenRoot(dir)
+	if err != nil {
+		return
+	}
+	defer stack.Close()
+	repo, err := os.OpenRoot(s.cloneDir(src.StackName))
+	if err != nil {
+		return
+	}
+	defer repo.Close()
+	entries, err := fs.ReadDir(stack.FS(), ".")
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.Type()&fs.ModeSymlink == 0 || !movedToAgent(stack, src.StackName, e.Name()) {
+			continue
+		}
+		if fi, err := repo.Stat(filepath.Join(filepath.FromSlash(src.PathInRepo), e.Name())); err == nil && fi.IsDir() {
+			src.MovedFolders = append(src.MovedFolders, e.Name())
+		}
+	}
+}
+
 // copyTreeSiblings mirrors the entries under srcRel (relative to the
 // clone) into dst, recursively, except what skipSibling excludes. Tops out at 64 MiB per file to keep
 // build-contexts sane. Symlinks are copied as the file they point to and
 // skipped when that lies outside the clone. dst is written through an
 // os.Root as well: containers bind-mount parts of the stack directory and
-// could leave symlinks there.
-func copyTreeSiblings(repo *os.Root, srcRel, dst string) error {
+// could leave symlinks there. It returns the top-level folders it left
+// alone because the agent installer moved them.
+func copyTreeSiblings(repo *os.Root, srcRel, dst string) (moved []string, err error) {
 	const maxFile = 64 << 20
 	out, err := os.OpenRoot(dst)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer out.Close()
 	fsys := repo.FS()
 	start := filepath.ToSlash(srcRel)
-	return fs.WalkDir(fsys, start, func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(fsys, start, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -1003,6 +1050,11 @@ func copyTreeSiblings(repo *os.Root, srcRel, dst string) error {
 		}
 		dstRel := filepath.FromSlash(rel)
 		if d.IsDir() {
+			if !strings.Contains(rel, "/") && movedToAgent(out, filepath.Base(dst), rel) {
+				slog.Warn("git sync: skipping a folder the agent installer moved to the agent's stacks directory", "stack", filepath.Base(dst), "path", rel)
+				moved = append(moved, rel)
+				return fs.SkipDir
+			}
 			return out.MkdirAll(dstRel, 0o755)
 		}
 		info, err := fs.Stat(fsys, p)
@@ -1028,6 +1080,7 @@ func copyTreeSiblings(repo *os.Root, srcRel, dst string) error {
 		}
 		return out.WriteFile(dstRel, b, info.Mode().Perm())
 	})
+	return moved, err
 }
 
 // -----------------------------------------------------------------------------

@@ -1823,6 +1823,16 @@
     </div>
   {/if}
 
+  {#if gitSource?.moved_folders?.length}
+    <div class="stk-notice warn stk-notice-row" data-testid="git-moved-folders">
+      <GitBranch size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_git_moved_folders({ folders: gitSource.moved_folders.join(', ') })}</b>
+        <span>{m.stacks_git_moved_folders_desc()}</span>
+      </div>
+    </div>
+  {/if}
+
   {#if gitSource && (gitSource.last_sync_error || !gitSource.has_webhook_secret || ((gitSource.last_env_drift?.new_from_repo?.length ?? 0) + (gitSource.last_env_drift?.new_from_compose?.length ?? 0) > 0))}
     <div class="stk-notice warn stk-notice-row">
       <GitBranch size={15} />

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 func TestValidateInputPathInRepo(t *testing.T) {
@@ -101,7 +103,7 @@ func TestReadCompose(t *testing.T) {
 func TestCopyTreeSiblingsSkipsLinksOutOfRepo(t *testing.T) {
 	clone := repo(t)
 	dst := t.TempDir()
-	if err := copyTreeSiblings(openRepo(t, clone), "app", dst); err != nil {
+	if _, err := copyTreeSiblings(openRepo(t, clone), "app", dst); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(filepath.Join(dst, "conf", "b.yml")); err != nil || string(b) != "a" {
@@ -124,12 +126,66 @@ func TestCopyTreeSiblingsDoesNotFollowLinksInStackDir(t *testing.T) {
 	if err := os.Symlink(victim, filepath.Join(dst, "conf")); err != nil {
 		t.Skip(err)
 	}
-	err := copyTreeSiblings(openRepo(t, clone), "app", dst)
+	_, err := copyTreeSiblings(openRepo(t, clone), "app", dst)
 	if err == nil {
 		t.Error("sync wrote through a symlink in the stack dir")
 	}
 	if entries, _ := os.ReadDir(victim); len(entries) != 0 {
 		t.Errorf("files written outside the stack dir: %v", entries)
+	}
+}
+
+// The agent installer leaves a link where it moved bind mount data from a
+// stack folder; a sync updates the rest and leaves the link alone.
+func TestCopyTreeSiblingsSkipsFolderMovedToAgent(t *testing.T) {
+	clone := repo(t)
+	if err := os.WriteFile(filepath.Join(clone, "app", "other.conf"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "web")
+	const moved = "/var/lib/dockmesh-agent/stacks/web/conf"
+	if err := os.MkdirAll(dst, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, filepath.Join(dst, "conf")); err != nil {
+		t.Skip(err)
+	}
+	skipped, err := copyTreeSiblings(openRepo(t, clone), "app", dst)
+	if err != nil || len(skipped) != 1 || skipped[0] != "conf" {
+		t.Fatalf("skipped %v, %v", skipped, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "other.conf")); err != nil || string(b) != "new" {
+		t.Errorf("other.conf: %q %v", b, err)
+	}
+	if target, err := os.Readlink(filepath.Join(dst, "conf")); err != nil || target != moved {
+		t.Errorf("link: %q %v", target, err)
+	}
+	mgr, err := stacks.NewManager(filepath.Dir(dst), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	s := &Service{stacks: mgr, cacheDir: filepath.Join(t.TempDir(), "cache")}
+	if err := os.MkdirAll(s.cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(clone, s.cloneDir("web")); err != nil {
+		t.Fatal(err)
+	}
+	src := &Source{StackName: "web", PathInRepo: "app"}
+	if s.AddMovedFolders(src); len(src.MovedFolders) != 1 || src.MovedFolders[0] != "conf" {
+		t.Errorf("moved folders: %v", src.MovedFolders)
+	}
+	clone = s.cloneDir("web")
+	// The same link in place of a file is not the installer's.
+	if err := os.Remove(filepath.Join(dst, "other.conf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/var/lib/dockmesh-agent/stacks/web/other.conf", filepath.Join(dst, "other.conf")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyTreeSiblings(openRepo(t, clone), "app", dst); err == nil {
+		t.Error("a planted link in place of a file was skipped")
 	}
 }
 
@@ -192,7 +248,7 @@ func TestCopyTreeSiblingsKeepsDockmeshFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dst, ".dockmesh.meta.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyTreeSiblings(openRepo(t, clone), "app", dst); err != nil {
+	if _, err := copyTreeSiblings(openRepo(t, clone), "app", dst); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dst, ".dockmesh.meta.json")); string(b) != "{}" {

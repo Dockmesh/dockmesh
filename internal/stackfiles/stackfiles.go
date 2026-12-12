@@ -13,8 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -184,6 +186,20 @@ type Manifest struct {
 	Files map[string]string `json:"files"`
 	Sizes map[string]int64  `json:"sizes,omitempty"`
 	Dirs  []string          `json:"dirs,omitempty"`
+}
+
+// Forget drops everything in the top-level folders dirs and reports
+// whether there was anything.
+func (m *Manifest) Forget(dirs []string) bool {
+	in := func(p string) bool {
+		top, _, _ := strings.Cut(p, "/")
+		return slices.Contains(dirs, top)
+	}
+	before := len(m.Files) + len(m.Dirs)
+	maps.DeleteFunc(m.Files, func(p, _ string) bool { return in(p) })
+	maps.DeleteFunc(m.Sizes, func(p string, _ int64) bool { return in(p) })
+	m.Dirs = slices.DeleteFunc(m.Dirs, in)
+	return len(m.Files)+len(m.Dirs) != before
 }
 
 const tempPrefix = ".dockmesh-tmp-"

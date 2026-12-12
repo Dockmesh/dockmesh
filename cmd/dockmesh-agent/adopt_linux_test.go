@@ -7,17 +7,22 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
+	"github.com/dockmesh/dockmesh/internal/stackfiles"
 )
 
 func writeAgentCert(t *testing.T, dir, id string) {
@@ -194,5 +199,135 @@ func TestAdoptStackDataSkipsLinkedStackDir(t *testing.T) {
 	}
 	if got := readFile(t, filepath.Join(stacksDir, "other", "data", "secret")); got != "other stack" {
 		t.Errorf("other stack's data %q", got)
+	}
+}
+
+// Folders that hold only files of the server stay with it: a git sync and
+// the next deploy keep updating them. Data next to repository files moves.
+func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
+	server := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(server, "data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	database, err := dbtest.Open(filepath.Join(server, "data", "dockmesh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stack := range []string{"git", "noclone", "unsynced", "sent"} {
+		if _, err := database.Exec(`INSERT INTO stack_deployments (stack_name, target_kind, target_id, host_id, status) VALUES (?, 'host', 'agent-1', 'agent-1', 'deployed')`, stack); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for stack, sha := range map[string]string{"git": "abc", "noclone": "abc", "unsynced": ""} {
+		if _, err := database.Exec(`INSERT INTO stack_git_sources (stack_name, repo_url, path_in_repo, last_sync_sha) VALUES (?, 'https://example.com/r.git', 'app', ?)`, stack, sha); err != nil {
+			t.Fatal(err)
+		}
+	}
+	database.Close()
+	writeFiles(t, filepath.Join(server, "data", "git-cache", "git", "app"), map[string]string{
+		"compose.yaml":         "services: {}\n",
+		"config/app.conf":      "v2",
+		"config/conf.d/x.conf": "x",
+		"mixed/init.sql":       "create",
+		"mixed/sub/.gitkeep":   "",
+	})
+	// A sync copies a link inside the clone as the file it points to.
+	writeFiles(t, filepath.Join(server, "data", "git-cache", "git", "shared"), map[string]string{"l.conf": "shared"})
+	if err := os.MkdirAll(filepath.Join(server, "data", "git-cache", "git", "app", "linked"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../shared/l.conf", filepath.Join(server, "data", "git-cache", "git", "app", "linked", "l.conf")); err != nil {
+		t.Fatal(err)
+	}
+	stacksDir := filepath.Join(server, "stacks")
+	writeFiles(t, stacksDir, map[string]string{
+		"git/config/app.conf":      "v1, edited on the host",
+		"git/config/conf.d/x.conf": "x",
+		"git/mixed/init.sql":       "create",
+		"git/mixed/sub/.gitkeep":   "",
+		"git/mixed/sub/table":      "rows",
+		"git/data/db":              "rows",
+		"git/data/\xff\x1b/x":      "any name",
+		"git/linked/l.conf":        "shared",
+		"noclone/data/db":          "rows",
+		"unsynced/data/db":         "rows",
+		"sent/config/app.conf":     "sent",
+		"sent/grown/app.conf":      "sent",
+		"sent/grown/new":           "not sent",
+	})
+	if err := os.Mkdir(filepath.Join(stacksDir, "git", "fifo"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(stacksDir, "git", "fifo", "p"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agentData := t.TempDir()
+	writeAgentCert(t, agentData, "agent-1")
+	current := filepath.Join(agentData, "stacks")
+	writeFiles(t, current, map[string]string{"sent/config/app.conf": "sent"})
+	h := sha256.Sum256([]byte("sent"))
+	sentSum := hex.EncodeToString(h[:])
+	writeManifest := func() {
+		t.Helper()
+		if err := writeStackFilesManifest(filepath.Join(agentData, stackFilesDir), "sent", &stackfiles.Manifest{
+			Files: map[string]string{"config/app.conf": sentSum, "grown/app.conf": sentSum}, Dirs: []string{"config", "grown"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binds := func(_ context.Context, name string) ([]string, error) {
+		var out []string
+		for _, d := range []string{"config", "mixed", "data", "grown", "linked", "fifo"} {
+			out = append(out, filepath.Join(stacksDir, name, d))
+		}
+		return out, nil
+	}
+
+	for run := range 2 {
+		// The second run finds the manifest of one that ended after the move.
+		writeManifest()
+		res, err := adoptStackData(context.Background(), server, agentData, current, os.Getuid(), os.Getgid(), binds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(res.adopted)
+		wantAdopted, wantMixed := []string{"git", "sent", "unsynced"}, []string{"git/mixed"}
+		if run > 0 {
+			wantAdopted, wantMixed = nil, nil
+		}
+		if !slices.Equal(res.adopted, wantAdopted) || !slices.Equal(res.mixed, wantMixed) || len(res.kept) != 0 {
+			t.Fatalf("run %d: %+v", run, res)
+		}
+		if len(res.failed) != 1 || !strings.HasPrefix(res.failed[0], "noclone: ") {
+			t.Fatalf("run %d: failed %q", run, res.failed)
+		}
+	}
+
+	for _, p := range []string{"git/config", "git/linked", "sent/config", "noclone/data"} {
+		if fi, err := os.Lstat(filepath.Join(stacksDir, p)); err != nil || !fi.IsDir() {
+			t.Errorf("%s left the server's stacks dir: %v", p, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(current, "git", "config")); err == nil {
+		t.Error("the repository's config folder moved to the agent")
+	}
+	for p, want := range map[string]string{"git/mixed/sub/table": "rows", "git/mixed/init.sql": "create", "git/data/db": "rows", "git/data/\xff\x1b/x": "any name", "unsynced/data/db": "rows", "sent/grown/new": "not sent"} {
+		if got := readFile(t, filepath.Join(current, p)); got != want {
+			t.Errorf("%s: %q", p, got)
+		}
+	}
+
+	// The next deploy sends what the server still has and removes nothing
+	// from the moved folder.
+	set, _, err := stackfiles.Collect(filepath.Join(stacksDir, "sent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := applyStackFiles(stackDirs{current: current}, filepath.Join(agentData, stackFilesDir), "sent", set)
+	if err != nil || rep.Removed != 0 || rep.Copied != 1 {
+		t.Errorf("deploy after the move: %+v %v", rep, err)
+	}
+	if got := readFile(t, filepath.Join(current, "sent", "grown", "app.conf")); got != "sent" {
+		t.Errorf("grown/app.conf: %q", got)
 	}
 }
