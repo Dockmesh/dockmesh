@@ -1,6 +1,0 @@
-kind: Upgrade notes
-body: The server signs audit entries with a new key, `audit-chain.key` in its data directory, and seals the existing log on the first start. If you copy single files of the data directory as a backup, add this one; system backups contain it
-time: 2026-12-11T23:23:44.015962043Z
-custom:
-    Audience: admins
-    Id: audit-chain-key

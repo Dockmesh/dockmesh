@@ -1,3 +1,0 @@
-kind: Changed
-body: Restores, stack and system backups and WebDAV uploads keep their temporary copies in the server's data directory (backup-spool) instead of the system's temp directory, check the free space first and stop with a clear message before the disk is full; copies left behind by a crash are removed on start
-time: 2026-12-12T01:09:52.751163243Z

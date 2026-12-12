@@ -1,6 +1,0 @@
-kind: Upgrade notes
-body: 'If you rotated the encryption key because it leaked, rotate it once more after the upgrade: registry, sign-in provider and Git secrets stayed encrypted with the previous key'
-time: 2026-12-11T23:38:28.733872648Z
-custom:
-    Audience: admins
-    Id: rotate-key-again
