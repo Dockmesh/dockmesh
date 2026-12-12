@@ -106,20 +106,19 @@ func MergeEnvironment(ctx context.Context, stackDir, stackName, envContent, over
 // composeFilesWithOverride returns the paths of compose.yaml and, when an
 // override is named, its file, which must exist.
 func composeFilesWithOverride(stackDir, overrideName string) ([]string, error) {
-	if overrideName != "" {
-		if err := ValidateEnvironmentName(overrideName); err != nil {
-			return nil, err
-		}
+	if err := ValidateEnvironmentName(overrideName); err != nil {
+		return nil, err
 	}
 	files := composeFiles(stackDir, overrideName)
-	if overrideName != "" {
-		overlay := files[1]
-		if _, err := os.Stat(overlay); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil, fmt.Errorf("%w: %s", ErrEnvironmentNotFound, overlay)
-			}
-			return nil, err
+	if overrideName == "" {
+		return files, nil
+	}
+	overlay := files[len(files)-1]
+	if _, err := os.Stat(overlay); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", ErrEnvironmentNotFound, overlay)
 		}
+		return nil, err
 	}
 	return files, nil
 }

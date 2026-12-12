@@ -16,9 +16,9 @@ import (
 )
 
 // LoadProject parses <stackDir>/compose.yaml with stackName as the project
-// name. Env vars are passed explicitly (never read from a .env file on disk)
-// so the secrets service can decrypt .env.age into memory and hand us the
-// plaintext without touching the filesystem.
+// name. Env vars are passed explicitly, so the stack's .env may be stored
+// encrypted; the plaintext is only written to a private temporary file, for
+// an env_file entry that names .env.
 func LoadProject(ctx context.Context, stackDir, stackName, envContent string) (*types.Project, error) {
 	return loadChecked(ctx, stackDir, []string{filepath.Join(stackDir, "compose.yaml")}, stackName, envContent, loadForDeploy)
 }
@@ -42,9 +42,9 @@ const (
 // loadChecked loads the compose files in stackDir after checking every
 // file they make compose-go read: include and extends targets before the
 // load, env and label files before compose-go resolves them. All of them
-// must be regular files inside stackDir. The stack's own .env is never
-// read from disk, where it is usually encrypted: an env_file entry naming
-// it gets envContent.
+// must be regular files inside stackDir. An env_file entry naming the
+// stack's own .env gets envContent instead of the file, which is usually
+// stored encrypted.
 func loadChecked(ctx context.Context, stackDir string, composeFiles []string, stackName, envContent string, mode loadMode) (*types.Project, error) {
 	files, err := openStackFiles(stackDir)
 	if err != nil {
@@ -64,40 +64,46 @@ func loadChecked(ctx context.Context, stackDir string, composeFiles []string, st
 	return resolveSpecs(proj, filepath.Join(files.dir, ".env"), envContent, mode == loadForMerge)
 }
 
-// resolveSpecs reads the env and label files of every service. Entries
-// naming ownEnv, the stack's .env, are read from envContent. For a merge,
-// a service with no other env file keeps ".env" for the second load, which
-// then resolves its values once instead of interpolating them twice; env
-// and label files are dropped from all others.
+// resolveSpecs reads the env and label files of every service; entries
+// naming ownEnv, the stack's .env, get envContent. For a merge the
+// references are dropped afterwards, except that a service whose only env
+// file is .env keeps it unread: the second load would otherwise
+// interpolate its values twice.
 func resolveSpecs(proj *types.Project, ownEnv, envContent string, merge bool) (*types.Project, error) {
-	staged, cleanup, err := stageOwnEnv(envContent)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanup()
-	type unresolved struct {
+	type savedEnv struct {
 		env   types.MappingWithEquals
 		files []types.EnvFile
 	}
-	var deferred []*unresolved
+	var saved []*savedEnv
+	var own []*types.EnvFile
 	eachSpec(proj, func(spec *types.ContainerSpec) {
-		var d *unresolved
+		var d *savedEnv
 		others := slices.ContainsFunc(spec.EnvFiles, func(ef types.EnvFile) bool { return ef.Path != ownEnv })
 		if merge && len(spec.EnvFiles) > 0 && !others {
-			d = &unresolved{env: spec.Environment, files: slices.Clone(spec.EnvFiles)}
+			d = &savedEnv{env: spec.Environment, files: slices.Clone(spec.EnvFiles)}
 			for i := range d.files {
 				d.files[i].Path = ".env"
 			}
 			spec.EnvFiles = nil
 		}
-		deferred = append(deferred, d)
+		saved = append(saved, d)
 		for i := range spec.EnvFiles {
 			if spec.EnvFiles[i].Path == ownEnv {
-				spec.EnvFiles[i].Path = staged
+				own = append(own, &spec.EnvFiles[i])
 			}
 		}
 	})
-	proj, err = proj.WithServicesEnvironmentResolved(merge)
+	if len(own) > 0 {
+		staged, cleanup, err := stageOwnEnv(envContent)
+		if err != nil {
+			return nil, err
+		}
+		defer cleanup()
+		for _, ef := range own {
+			ef.Path = staged
+		}
+	}
+	proj, err := proj.WithServicesEnvironmentResolved(merge)
 	if err != nil {
 		return nil, fmt.Errorf("resolve environment: %w", err)
 	}
@@ -107,7 +113,7 @@ func resolveSpecs(proj *types.Project, ownEnv, envContent string, merge bool) (*
 	}
 	i := 0
 	eachSpec(proj, func(spec *types.ContainerSpec) {
-		if d := deferred[i]; d != nil {
+		if d := saved[i]; d != nil {
 			spec.Environment, spec.EnvFiles = d.env, d.files
 		}
 		i++

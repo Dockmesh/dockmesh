@@ -331,8 +331,8 @@ func TestOverrideDeployWithEnvFile(t *testing.T) {
 	}
 }
 
-// Migration and image updates load the compose file from the stack folder,
-// where .env is encrypted.
+// A migration loads the compose file from the stack folder, where .env is
+// usually encrypted.
 func TestLoadProjectOwnEnvNotOnDisk(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"compose.yaml": "services:\n  web:\n    image: nginx\n    env_file: .env\n"})
@@ -349,13 +349,12 @@ func TestLoadProjectOwnEnvNotOnDisk(t *testing.T) {
 }
 
 func TestStagedMissingFileSaysWhatToDo(t *testing.T) {
-	svc := "services:\n  web:\n    image: nginx\n"
 	for name, tt := range map[string]struct{ compose, want string }{
-		"env_file":         {svc + "    env_file: app.env\n", "use env_file: .env"},
-		"label_file":       {svc + "    label_file: l.env\n", "write the labels into compose.yaml"},
-		"include":          {"include: [common.yaml]\n" + svc, "write its content into compose.yaml"},
-		"include folder":   {"include: [sub/common.yaml]\n" + svc, "write the included content into compose.yaml"},
-		"include env_file": {"include: [{path: compose.yaml, env_file: x.env}]\n" + svc, "write the included content into compose.yaml"},
+		"env_file":         {svcNginx + "    env_file: app.env\n", "use env_file: .env"},
+		"label_file":       {svcNginx + "    label_file: l.env\n", "write the labels into compose.yaml"},
+		"include":          {"include: [common.yaml]\n" + svcNginx, "write its content into compose.yaml"},
+		"include folder":   {"include: [sub/common.yaml]\n" + svcNginx, "write the included content into compose.yaml"},
+		"include env_file": {"include: [{path: compose.yaml, env_file: x.env}]\n" + svcNginx, "write the included content into compose.yaml"},
 		"extends":          {"services:\n  web:\n    extends: {file: common.yaml, service: web}\n", "write its content into compose.yaml"},
 	} {
 		t.Run(name, func(t *testing.T) {
