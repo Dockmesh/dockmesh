@@ -1,3 +1,3 @@
 kind: Fixed
-body: 'Git syncs work again for a stack whose bind mount data the agent installer of a 0.6 release candidate moved; they failed with "path escapes from parent". A moved folder that also holds repository files is no longer updated from the repository, and the sync says so'
+body: 'Git syncs work again for a stack whose bind mount data the agent installer of a 0.6 release candidate moved; they failed with "path escapes from parent". A moved folder that also holds repository files is no longer updated from the repository, and the stack''s page says so'
 time: 2026-12-12T01:03:25.963295924Z

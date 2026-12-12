@@ -1258,6 +1258,8 @@ export interface StackGitSource {
   last_sync_error?: string;
   last_env_drift?: EnvDrift;
   pending_deploy?: GitPendingDeploy;
+  // Folders the agent installer moved to the agent; syncs don't update them.
+  moved_folders?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -1285,8 +1287,6 @@ export interface StackGitSyncResult {
   deployed?: boolean;
   deploy_result?: unknown;
   env_drift?: EnvDrift;
-  // Folders the agent installer moved to the agent; not updated by the sync.
-  skipped_folders?: string[];
   duration_ms: number;
 }
 

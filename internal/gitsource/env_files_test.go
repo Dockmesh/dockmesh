@@ -36,7 +36,7 @@ func TestSyncRecordsConfirmedEnvFiles(t *testing.T) {
 	s := &Service{stacks: mgr}
 	sync := func(first bool) {
 		t.Helper()
-		if _, _, _, err := s.copyIntoStack(clone, ".", "web", first); err != nil {
+		if _, _, err := s.copyIntoStack(clone, ".", "web", first); err != nil {
 			t.Fatal(err)
 		}
 	}

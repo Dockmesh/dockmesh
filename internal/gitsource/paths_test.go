@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 func TestValidateInputPathInRepo(t *testing.T) {
@@ -158,6 +160,23 @@ func TestCopyTreeSiblingsSkipsFolderMovedToAgent(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(dst, "conf")); err != nil || target != moved {
 		t.Errorf("link: %q %v", target, err)
 	}
+	mgr, err := stacks.NewManager(filepath.Dir(dst), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	s := &Service{stacks: mgr, cacheDir: filepath.Join(t.TempDir(), "cache")}
+	if err := os.MkdirAll(s.cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(clone, s.cloneDir("web")); err != nil {
+		t.Fatal(err)
+	}
+	src := &Source{StackName: "web", PathInRepo: "app"}
+	if s.AddMovedFolders(src); len(src.MovedFolders) != 1 || src.MovedFolders[0] != "conf" {
+		t.Errorf("moved folders: %v", src.MovedFolders)
+	}
+	clone = s.cloneDir("web")
 	// The same link in place of a file is not the installer's.
 	if err := os.Remove(filepath.Join(dst, "other.conf")); err != nil {
 		t.Fatal(err)

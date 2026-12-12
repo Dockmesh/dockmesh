@@ -44,6 +44,7 @@ func (h *Handlers) GetGitSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.GitSource.AddMovedFolders(src)
 	writeJSON(w, http.StatusOK, src)
 }
 

@@ -7,8 +7,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"math/big"
 	"os"
@@ -264,7 +266,11 @@ func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
 	writeAgentCert(t, agentData, "agent-1")
 	current := filepath.Join(agentData, "stacks")
 	writeFiles(t, current, map[string]string{"sent/config/app.conf": "sent"})
-	if err := writeStackFilesManifest(filepath.Join(agentData, stackFilesDir), "sent", &stackfiles.Manifest{Files: map[string]string{"config/app.conf": "sum", "grown/app.conf": "sum"}}); err != nil {
+	h := sha256.Sum256([]byte("sent"))
+	sentSum := hex.EncodeToString(h[:])
+	if err := writeStackFilesManifest(filepath.Join(agentData, stackFilesDir), "sent", &stackfiles.Manifest{
+		Files: map[string]string{"config/app.conf": sentSum, "grown/app.conf": sentSum}, Dirs: []string{"config", "grown"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	binds := func(_ context.Context, name string) ([]string, error) {
@@ -305,5 +311,19 @@ func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
 		if got := readFile(t, filepath.Join(current, p)); got != want {
 			t.Errorf("%s: %q", p, got)
 		}
+	}
+
+	// The next deploy sends what the server still has and removes nothing
+	// from the moved folder.
+	set, _, err := stackfiles.Collect(filepath.Join(stacksDir, "sent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := applyStackFiles(stackDirs{current: current}, filepath.Join(agentData, stackFilesDir), "sent", set)
+	if err != nil || rep.Removed != 0 || rep.Copied != 1 {
+		t.Errorf("deploy after the move: %+v %v", rep, err)
+	}
+	if got := readFile(t, filepath.Join(current, "sent", "grown", "app.conf")); got != "sent" {
+		t.Errorf("grown/app.conf: %q", got)
 	}
 }

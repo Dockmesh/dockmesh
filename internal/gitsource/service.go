@@ -71,8 +71,12 @@ type Source struct {
 	LastSyncError    string         `json:"last_sync_error,omitempty"`
 	LastEnvDrift     *EnvDrift      `json:"last_env_drift,omitempty"`
 	PendingDeploy    *PendingDeploy `json:"pending_deploy,omitempty"`
-	CreatedAt        time.Time      `json:"created_at"`
-	UpdatedAt        time.Time      `json:"updated_at"`
+	// MovedFolders are folders of the repository that syncs don't update,
+	// because the agent installer moved them to the agent. Set by
+	// AddMovedFolders.
+	MovedFolders []string  `json:"moved_folders,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // PendingDeploy is a synced commit whose auto-deploy found the stack busy.
@@ -110,10 +114,7 @@ type SyncResult struct {
 	Deployed     bool      `json:"deployed,omitempty"`
 	DeployResult any       `json:"deploy_result,omitempty"`
 	EnvDrift     *EnvDrift `json:"env_drift,omitempty"`
-	// SkippedFolders are folders of the repository the sync did not
-	// update, because the agent installer moved them to the agent.
-	SkippedFolders []string `json:"skipped_folders,omitempty"`
-	DurationMS     int64    `json:"duration_ms"`
+	DurationMS   int64     `json:"duration_ms"`
 }
 
 // DeployFunc is the callback the service invokes when auto_deploy is on
@@ -532,9 +533,8 @@ func (s *Service) sync(ctx context.Context, stackName string, firstSync bool) (*
 				}
 			}
 		}
-		drift, moved, justCreated, err := s.copyIntoStack(cloneDir, src.PathInRepo, stackName, firstSync)
+		drift, justCreated, err := s.copyIntoStack(cloneDir, src.PathInRepo, stackName, firstSync)
 		copiedAt = time.Now()
-		res.SkippedFolders = moved
 		created = justCreated
 		if err != nil {
 			s.recordSyncError(ctx, stackName, err)
@@ -830,17 +830,17 @@ func (s *Service) cloneOrPull(ctx context.Context, src *Source, dir string, auth
 // references show up at the end of the file (with comments). The
 // caller persists the returned EnvDrift in stack_git_sources so the
 // UI can render a "drift detected" banner.
-func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSync bool) (drift EnvDrift, moved []string, created bool, err error) {
+func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSync bool) (drift EnvDrift, created bool, err error) {
 	// The repo decides what its files are, including symlinks, so the clone
 	// is only read through an os.Root: nothing outside it can be reached.
 	repo, err := os.OpenRoot(cloneDir)
 	if err != nil {
-		return drift, moved, created, err
+		return drift, created, err
 	}
 	defer repo.Close()
 	src, err := readCompose(repo, pathInRepo)
 	if err != nil {
-		return drift, moved, created, err
+		return drift, created, err
 	}
 	compose, envFromRepo := src.compose, src.env
 	if _, err := s.stacks.Get(stackName); err != nil {
@@ -850,12 +850,12 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 		seeded, d := mergeEnvFiles(envFromRepo, envFromRepo, string(compose))
 		drift = d
 		if _, err := s.stacks.Create(stackName, string(compose), seeded); err != nil {
-			return drift, moved, created, fmt.Errorf("create stack from git: %w", err)
+			return drift, created, fmt.Errorf("create stack from git: %w", err)
 		}
 		created = true
 	} else {
 		if firstSync {
-			return drift, moved, created, ErrStackAppeared
+			return drift, created, ErrStackAppeared
 		}
 		// Read the stack's CURRENT env through the stacks.Manager so
 		// the merger sees the decrypted content. Reading .env directly
@@ -870,23 +870,24 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 		merged, d := mergeEnvFiles(stackEnv, envFromRepo, string(compose))
 		drift = d
 		if _, err := s.stacks.Update(stackName, string(compose), merged); err != nil {
-			return drift, moved, created, fmt.Errorf("update stack from git: %w", err)
+			return drift, created, fmt.Errorf("update stack from git: %w", err)
 		}
 	}
 	// Mirror sibling files when path_in_repo was a directory.
 	if !src.isDir {
-		return drift, moved, created, nil
+		return drift, created, nil
 	}
 	dstDir, err := s.stacks.Dir(stackName)
 	if err != nil {
-		return drift, moved, created, nil // non-fatal — compose + env are already in place
+		return drift, created, nil // non-fatal — compose + env are already in place
 	}
-	if moved, err = copyTreeSiblings(repo, src.dir, dstDir); err != nil {
-		return drift, moved, created, err
+	moved, err := copyTreeSiblings(repo, src.dir, dstDir)
+	if err != nil {
+		return drift, created, err
 	}
 	envFiles, err := s.stacks.ConfirmedEnvFiles(stackName)
 	if err != nil {
-		return drift, moved, created, err
+		return drift, created, err
 	}
 	for _, f := range envFiles {
 		top, _, _ := strings.Cut(f, "/")
@@ -899,13 +900,13 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 		}
 		b, err := repo.ReadFile(p)
 		if err != nil {
-			return drift, moved, created, err
+			return drift, created, err
 		}
 		if err := s.stacks.RecordEnvFile(stackName, f, b); err != nil {
-			return drift, moved, created, err
+			return drift, created, err
 		}
 	}
-	return drift, moved, created, nil
+	return drift, created, nil
 }
 
 type repoCompose struct {
@@ -976,12 +977,42 @@ func skipSibling(rel string) bool {
 }
 
 // movedToAgent reports whether name in the folder of stack is the link the
-// agent installer leaves in place of a folder it moved. Only a link into
-// the managed agent's own directory counts: a container can't change what
-// is there, while any other link it planted fails the sync.
+// agent installer leaves in place of a folder it moved. A sync never writes
+// through it. Any other link, which only a container can have planted,
+// fails the sync.
 func movedToAgent(dir *os.Root, stack, name string) bool {
 	target, err := dir.Readlink(name)
 	return err == nil && target == filepath.Join(stacksdir.AgentDataDir, "stacks", stack, name)
+}
+
+// AddMovedFolders fills in src.MovedFolders.
+func (s *Service) AddMovedFolders(src *Source) {
+	dir, err := s.stacks.Dir(src.StackName)
+	if err != nil {
+		return
+	}
+	stack, err := os.OpenRoot(dir)
+	if err != nil {
+		return
+	}
+	defer stack.Close()
+	repo, err := os.OpenRoot(s.cloneDir(src.StackName))
+	if err != nil {
+		return
+	}
+	defer repo.Close()
+	entries, err := fs.ReadDir(stack.FS(), ".")
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.Type()&fs.ModeSymlink == 0 || !movedToAgent(stack, src.StackName, e.Name()) {
+			continue
+		}
+		if fi, err := repo.Stat(filepath.Join(filepath.FromSlash(src.PathInRepo), e.Name())); err == nil && fi.IsDir() {
+			src.MovedFolders = append(src.MovedFolders, e.Name())
+		}
+	}
 }
 
 // copyTreeSiblings mirrors the entries under srcRel (relative to the

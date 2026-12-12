@@ -1180,7 +1180,6 @@
       const res = await api.stacks.syncGitSource(name);
       toast.success(res.changed ? m.stacks_d_synced_sha_cap({ sha: res.new_sha.slice(0, 7) }) : m.stacks_d_already_up_to_date());
       if (res.deployed) toast.success(m.stacks_d_auto_deploy_triggered());
-      if (res.skipped_folders?.length) toast.warning(m.stacks_d_sync_skipped(), m.stacks_d_sync_skipped_detail({ folders: res.skipped_folders.join(', ') }));
       await loadGitSource();
       await load();
     } catch (err) {
@@ -1818,6 +1817,16 @@
       <div class="stk-notice-t">
         <b>{m.stacks_git_pending({ operation: gitSource.pending_deploy.operation })}</b>
         <span>{m.stacks_git_pending_desc({ sha: gitSource.pending_deploy.sha.slice(0, 7) })}</span>
+      </div>
+    </div>
+  {/if}
+
+  {#if gitSource?.moved_folders?.length}
+    <div class="stk-notice warn stk-notice-row" data-testid="git-moved-folders">
+      <GitBranch size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_git_moved_folders({ folders: gitSource.moved_folders.join(', ') })}</b>
+        <span>{m.stacks_git_moved_folders_desc()}</span>
       </div>
     </div>
   {/if}

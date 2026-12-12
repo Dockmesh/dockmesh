@@ -2671,6 +2671,10 @@ components:
         last_sync_at: {type: string, format: date-time}
         last_sync_error: {type: string}
         pending_deploy: {$ref: "#/components/schemas/GitPendingDeploy"}
+        moved_folders:
+          type: array
+          items: {type: string}
+          description: Folders of the repository that syncs don't update, because the agent installer moved them to the agent's stacks directory together with other data. Only in `GET /stacks/{name}/git`.
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     StackGitSourceInput:
@@ -2720,8 +2724,4 @@ components:
         deploy_result:
           type: object
           description: Deploy result when `deployed` is true; mirrors /stacks/{name}/deploy.
-        skipped_folders:
-          type: array
-          items: {type: string}
-          description: Folders of the repository the sync did not update, because the agent installer moved them to the agent's stacks directory together with other data.
         duration_ms: {type: integer, format: int64}

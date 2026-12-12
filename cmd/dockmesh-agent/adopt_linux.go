@@ -196,6 +196,12 @@ func adoptStackData(ctx context.Context, from, dataDir, stacksDir string, uid, g
 		}
 		moved, err := adoptStack(srcRoot, dstRoot, name, dirs, filepath.Join(stacksDir, name), own, uid, gid, &res)
 		own.close()
+		if sent != nil && sent.Forget(moved) {
+			// The server can't send these files any more: its folder is a
+			// link now. Still listed, the next deploy would remove them as
+			// deleted on the server.
+			err = errors.Join(err, writeManifestAsRoot(filepath.Join(dataDir, stackFilesDir), name, sent, uid, gid))
+		}
 		if err != nil {
 			msg := fmt.Sprintf("%s: %v", name, err)
 			if len(moved) > 0 {
@@ -410,6 +416,7 @@ func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string,
 	}
 	var moved []string
 	for _, d := range move {
+		mixed := own.repoHasFilesIn(d)
 		err := unix.Renameat2(src, d, dst, d, unix.RENAME_NOREPLACE)
 		if errors.Is(err, unix.EXDEV) && len(moved) == 0 {
 			res.otherFS = append(res.otherFS, name)
@@ -419,7 +426,7 @@ func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string,
 			return moved, fmt.Errorf("move %s: %w", d, err)
 		}
 		moved = append(moved, d)
-		if own.repoHasFilesIn(d) {
+		if mixed {
 			res.mixed = append(res.mixed, name+"/"+d)
 		}
 		var st unix.Stat_t
@@ -438,7 +445,7 @@ func adoptStack(srcRoot, dstRoot int, name string, dirs []string, newDir string,
 
 func agentIDFromCert(dataDir string) (string, error) {
 	for _, f := range []string{"agent.crt", "agent.crt.next"} {
-		b, err := os.ReadFile(filepath.Join(dataDir, f)) // #nosec G304 -- the agent's own data dir, read by root
+		b, err := readRegular(filepath.Join(dataDir, f), maxCertBytes)
 		if err != nil {
 			continue
 		}
@@ -534,23 +541,38 @@ func openRegular(name string) (*os.File, error) {
 	return f, nil
 }
 
-// maxManifestBytes is far above a manifest of stackfiles.MaxEntries files.
-const maxManifestBytes = 16 << 20
+const (
+	// maxManifestBytes is far above a manifest of stackfiles.MaxEntries files.
+	maxManifestBytes = 16 << 20
+	maxCertBytes     = 1 << 20
+)
+
+// readRegular reads the first limit bytes of a file openRegular accepts.
+func readRegular(name string, limit int64) ([]byte, error) {
+	f, err := openRegular(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, limit))
+}
 
 func readManifestAsRoot(dir, name string) (*stackfiles.Manifest, error) {
-	f, err := openRegular(filepath.Join(dir, name+".json"))
+	b, err := readRegular(filepath.Join(dir, name+".json"), maxManifestBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxManifestBytes))
-	if err != nil {
-		return nil, err
-	}
 	return parseStackFilesManifest(name, b), nil
+}
+
+func writeManifestAsRoot(dir, name string, m *stackfiles.Manifest, uid, gid int) error {
+	if err := writeStackFilesManifest(dir, name, m); err != nil {
+		return fmt.Errorf("record the moved folders: %w", err)
+	}
+	return os.Lchown(filepath.Join(dir, name+".json"), uid, gid)
 }
 
 func copyRegular(from, to string) error {
