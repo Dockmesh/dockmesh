@@ -121,7 +121,7 @@ func TestCheckURLBlocksInternalTargets(t *testing.T) {
 	g := urlGuard{ownAddrs: func() []netip.Addr { return nil }}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := checkURL(context.Background(), tt.url, false, g)
+			c := checkURL(context.Background(), tt.url, false, g, nil)
 			if c.Status != "fail" || c.Reachable || !strings.HasPrefix(c.Message, "not tested") {
 				t.Fatalf("got %+v, want blocked", c)
 			}
@@ -132,19 +132,32 @@ func TestCheckURLBlocksInternalTargets(t *testing.T) {
 	}
 }
 
+// ownTestAddr is one of this host's own LAN addresses, which the guard
+// allows.
+func ownTestAddr(t *testing.T) netip.Addr {
+	t.Helper()
+	for _, a := range interfaceAddrs() {
+		if a.Is4() && !a.IsLoopback() && !a.IsLinkLocalUnicast() {
+			return a
+		}
+	}
+	t.Skip("no usable IPv4 interface address on this host")
+	return netip.Addr{}
+}
+
+func listenOn(t *testing.T, addr netip.Addr) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("tcp", net.JoinHostPort(addr.String(), "0"))
+	if err != nil {
+		t.Skipf("listen on %s: %v", addr, err)
+	}
+	return ln
+}
+
 func TestCheckURLRedirectToBlockedTarget(t *testing.T) {
 	// The entry server listens on one of this host's own addresses, which
 	// the guard allows; it redirects to a loopback server, which it doesn't.
-	var own netip.Addr
-	for _, a := range interfaceAddrs() {
-		if a.Is4() && !a.IsLoopback() && !a.IsLinkLocalUnicast() {
-			own = a
-			break
-		}
-	}
-	if !own.IsValid() {
-		t.Skip("no usable IPv4 interface address on this host")
-	}
+	own := ownTestAddr(t)
 
 	var internalHits atomic.Int32
 	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -152,10 +165,7 @@ func TestCheckURLRedirectToBlockedTarget(t *testing.T) {
 	}))
 	defer internal.Close()
 
-	ln, err := net.Listen("tcp", net.JoinHostPort(own.String(), "0"))
-	if err != nil {
-		t.Skipf("listen on %s: %v", own, err)
-	}
+	ln := listenOn(t, own)
 	entry := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/direct" {
 			return
@@ -167,23 +177,19 @@ func TestCheckURLRedirectToBlockedTarget(t *testing.T) {
 	defer entry.Close()
 	g := defaultURLGuard(netip.MustParseAddrPort(ln.Addr().String()).Port())
 
-	if c := checkURL(context.Background(), entry.URL+"/direct", false, g); c.Status != "ok" {
+	if c := checkURL(context.Background(), entry.URL+"/direct", false, g, nil); c.Status != "ok" {
 		t.Fatalf("own address: got %+v, want ok", c)
 	}
 	other := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		internalHits.Add(1)
 	}))
-	otherLn, err := net.Listen("tcp", net.JoinHostPort(own.String(), "0"))
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	other.Listener = otherLn
+	other.Listener = listenOn(t, own)
 	other.Start()
 	defer other.Close()
-	if c := checkURL(context.Background(), other.URL, false, g); c.Status != "fail" || !strings.HasPrefix(c.Message, "not tested") {
+	if c := checkURL(context.Background(), other.URL, false, g, nil); c.Status != "fail" || !strings.HasPrefix(c.Message, "not tested") {
 		t.Fatalf("own address on another port: got %+v, want blocked", c)
 	}
-	c := checkURL(context.Background(), entry.URL, false, g)
+	c := checkURL(context.Background(), entry.URL, false, g, nil)
 	if c.Status != "fail" || c.Reachable || !strings.HasPrefix(c.Message, "not tested") {
 		t.Fatalf("got %+v, want redirect blocked", c)
 	}

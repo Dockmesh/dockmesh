@@ -7476,12 +7476,12 @@ paths:
     post:
       operationId: setup.check_ports
       tags: [setup]
-      summary: Check whether the web and agent ports are free
+      summary: Check whether the service can use the web and agent ports
       description: |
-        Reports a port another program listens on. The ports setup mode
-        listens on itself count as free, since the new config takes them
-        over at the restart; a port the service may not bind is not
-        reported.
+        Reports a port another program listens on (`busy`) and one the
+        service may not open, normally below 1024 (`not_allowed`). The
+        ports setup mode listens on itself count as free, since the new
+        config takes them over at the restart.
       security:
         - setupSession: []
       parameters:
@@ -7526,8 +7526,11 @@ paths:
       description: |
         Reads both files as the service account and reports whether it
         can read them, whether they are a matching pair and whether the
-        certificate has expired (`fail`), or does not cover `host` or ends
-        within 30 days (`warn`). Only facts of the certificate are
+        certificate has expired (`fail`). On a systemd install every
+        directory above the files must also belong to root and be
+        writable only by root (`unsafe_dir`), as the install requires.
+        The certificate gets a `warn` if it does not cover `host` or ends
+        within 30 days. Only facts of the certificate are
         returned, never file contents.
       security:
         - setupSession: []
@@ -7554,8 +7557,9 @@ paths:
                 type: object
                 properties:
                   status: {type: string, enum: [ok, warn, fail]}
-                  issue: {type: string, enum: [unreadable, missing, invalid, mismatch, expired, hostname, expiring]}
+                  issue: {type: string, enum: [unreadable, missing, unsafe_dir, invalid, mismatch, expired, hostname, expiring]}
                   file: {type: string, description: The file an unreadable, missing or invalid issue is about.: ''}
+                  dir: {type: string, description: "The directory an `unsafe_dir` issue is about."}
                   not_after: {type: string, format: date-time}
                   days: {type: integer, description: Days left, for `expiring`.: ''}
                   message: {type: string}
@@ -7730,7 +7734,10 @@ paths:
         addresses on the port it is served on, 80 or 443. Loopback,
         link-local, cloud metadata, NAT64 and other private addresses
         are refused after DNS resolution and on every redirect hop; the
-        result is then `status: fail` with a "not tested" message.
+        result is then `status: fail` with a "not tested" message. The
+        certificate setup mode serves is trusted next to the system's
+        roots; if it doesn't cover the URL's host, the result is
+        `status: warn` with `issue: cert_name`.
       security:
         - setupSession: []
       parameters:
@@ -7758,6 +7765,7 @@ paths:
                   reachable: {type: boolean}
                   latency_ms: {type: integer}
                   status: {type: string, enum: [ok, warn, fail]}
+                  issue: {type: string, enum: [cert_name]}
                   message: {type: string}
         "401":
           description: No setup session that may write (`setup code required`).
@@ -13416,7 +13424,7 @@ components:
       properties:
         port: {type: integer}
         status: {type: string, enum: [ok, fail]}
-        issue: {type: string, enum: [invalid, busy]}
+        issue: {type: string, enum: [invalid, busy, not_allowed]}
     SetupCodeError:
       type: object
       properties:

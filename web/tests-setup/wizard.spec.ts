@@ -17,6 +17,22 @@ function newCode(): string {
   return /^code=(.+)$/m.exec(out)?.[1] ?? '';
 }
 
+function inContainer(script: string): string {
+  return execFileSync('docker', ['exec', container, 'sh', '-c', script], { encoding: 'utf8' }).trim();
+}
+
+async function openAddressStep(page: Page) {
+  await enterWithLink(page);
+  await page.getByText('New installation', { exact: true }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.locator('#admin-user').fill('admin');
+  await page.getByRole('button', { name: 'Generate' }).click();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByText(/Free space .* · empty/)).toBeVisible();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByText('Step 5 of 9 · Address and TLS')).toBeVisible();
+}
+
 async function enterWithLink(page: Page) {
   await page.goto(`/setup#${code}`);
   await expect(page.locator('#setup-code')).toHaveValue(code);
@@ -78,6 +94,66 @@ test('another browser that enters a new code takes the setup over', async ({ pag
   await page.getByRole('button', { name: 'Enter a new code' }).click();
   await expect(page.locator('#setup-code')).toBeVisible();
   await other.close();
+});
+
+test('a port the service may not open stops the address step', async ({ page }) => {
+  await openAddressStep(page);
+  await page.locator('#web-port').fill('443');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByText('The Dockmesh service may not open port 443. Use a port from 1024 up. For 443,')).toBeVisible();
+  await page.locator('#web-port').fill('8080');
+  await page.locator('#agent-port').fill('444');
+  await page.locator('#agent-port').blur();
+  await expect(page.getByText('The Dockmesh service may not open port 444.')).toBeVisible();
+  await expect(page.getByText('Step 5 of 9 · Address and TLS')).toBeVisible();
+  await page.locator('#agent-port').fill('8443');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByText('Step 6 of 9 · Reverse proxy')).toBeVisible();
+});
+
+test('a certificate below a directory others can write to stops the address step', async ({ page }) => {
+  // The check follows root's setup-apply, which only a systemd install has.
+  const unit = '/etc/systemd/system/dockmesh-update.path';
+  inContainer(`mkdir -p /etc/systemd/system && touch ${unit}
+    pki=$(dirname "$(find /var/lib /data -name ui-server.crt 2>/dev/null | head -1)")
+    for d in open safe; do mkdir -p /srv/$d && cp "$pki/ui-server.crt" "$pki/ui-server.key" /srv/$d/; done
+    chmod 777 /srv/open`);
+  try {
+    await openAddressStep(page);
+    await page.getByRole('radio', { name: /My own certificate/ }).check();
+    await page.locator('#cert-file').fill('/srv/open/ui-server.crt');
+    await page.locator('#key-file').fill('/srv/open/ui-server.key');
+    await page.getByRole('button', { name: 'Next' }).click();
+    await expect(page.getByText('/srv/open must belong to root, be writable only by root')).toBeVisible();
+    await expect(page.getByText('Step 5 of 9 · Address and TLS')).toBeVisible();
+    await page.locator('#cert-file').fill('/srv/safe/ui-server.crt');
+    await page.locator('#key-file').fill('/srv/safe/ui-server.key');
+    await page.getByRole('button', { name: 'Next' }).click();
+    await expect(page.getByText('Step 6 of 9 · Reverse proxy')).toBeVisible();
+  } finally {
+    inContainer(`rm -rf ${unit} /srv/open /srv/safe`);
+  }
+});
+
+test('Test connection trusts the Dockmesh certificate', async ({ page }) => {
+  const ip = inContainer('hostname -i').split(' ')[0];
+  inContainer(`echo "${ip} other.example.org" >> /etc/hosts`);
+  await openAddressStep(page);
+  await expect(page.getByText(/compare the fingerprint your browser shows with the one the installer printed/)).toBeVisible();
+  await page.locator('#base-url').fill(`https://${ip}:8080`);
+  await page.getByRole('button', { name: 'Test connection' }).click();
+  await expect(page.getByText(/Reached this server in \d+ ms/)).toBeVisible();
+  await expect(page.getByText('The Dockmesh certificate does not cover')).toHaveCount(0);
+
+  await page.locator('#base-url').fill('https://other.example.org:8080');
+  await page.getByRole('button', { name: 'Test connection' }).click();
+  await expect(page.getByText(/Reached this server in \d+ ms/)).toBeVisible();
+  await expect(page.getByText('The Dockmesh certificate does not cover other.example.org.')).toBeVisible();
+
+  await page.locator('#web-port').fill('9090');
+  await page.locator('#base-url').fill(`https://${ip}:9090`);
+  await page.getByRole('button', { name: 'Test connection' }).click();
+  await expect(page.getByText('Port 9090 opens when you install')).toBeVisible();
 });
 
 test('new installation: every step, then install and sign in', async ({ page }) => {

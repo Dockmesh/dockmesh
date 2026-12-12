@@ -17,6 +17,7 @@ package setup
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"sync"
@@ -42,7 +43,7 @@ type State struct {
 	committing bool
 	startedAt  time.Time
 	codes      *Codes
-	tlsFP      string
+	tlsLeaf    *x509.Certificate
 	fresh      bool
 }
 
@@ -96,12 +97,20 @@ func AdminExists(ctx context.Context, db *sql.DB) (bool, error) {
 	return false, rows.Err()
 }
 
-// SetTLSFingerprint records the fingerprint of the certificate setup mode
-// serves, for the wizard to show next to the one the installer printed.
-func (s *State) SetTLSFingerprint(fp string) {
+// SetTLSLeaf records the certificate setup mode serves: the wizard shows
+// its fingerprint, and the URL test trusts it.
+func (s *State) SetTLSLeaf(leaf *x509.Certificate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.tlsFP = fp
+	s.tlsLeaf = leaf
+}
+
+// TLSLeaf is the certificate set by SetTLSLeaf, nil when setup mode serves
+// plain HTTP.
+func (s *State) TLSLeaf() *x509.Certificate {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.tlsLeaf
 }
 
 // SetFresh records that this setup mode belongs to a new install, which
@@ -118,14 +127,6 @@ func (s *State) Fresh() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.fresh
-}
-
-// TLSFingerprint is the fingerprint set by SetTLSFingerprint, empty when
-// setup mode serves plain HTTP.
-func (s *State) TLSFingerprint() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.tlsFP
 }
 
 // Active reports whether requests should be gated to /setup paths.

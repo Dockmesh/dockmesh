@@ -64,7 +64,7 @@ func applySetupAsRoot(ctx context.Context, run *setupFileRun, dryRun bool) (appl
 		}
 	}
 	if dryRun {
-		return appliedSetup{}, a.check(v)
+		return appliedSetup{}, a.check(ctx, v)
 	}
 	a.commit(ctx, v)
 	if last.Status != applyApplied {
@@ -83,17 +83,17 @@ func applySetupAsRoot(ctx context.Context, run *setupFileRun, dryRun bool) (appl
 }
 
 // check is what commit checks before it changes anything, for --dry-run.
-func (a *setupApplier) check(v setup.ApplyValues) error {
-	if err := checkCertDirs(v); err != nil {
-		return err
-	}
+func (a *setupApplier) check(ctx context.Context, v setup.ApplyValues) error {
 	if _, err := a.checkTarget(v.DataDir); err != nil {
 		return err
 	}
 	if webtls.Mode(v.TLSMode) == webtls.File {
-		if c := setup.CheckCertPair(v.TLSCertFile, v.TLSKeyFile, "", time.Now()); c.Status == "fail" {
+		if c := setup.CheckCertPair(v.TLSCertFile, v.TLSKeyFile, "", time.Now(), setup.RootOwnedAncestors); c.Status == "fail" {
 			return fmt.Errorf("tls: %s", c.Message)
 		}
+	}
+	if err := checkListenPorts(ctx, v); err != nil {
+		return err
 	}
 	if err := checkProxyPorts(v); err != nil {
 		return fmt.Errorf("proxy: %w", err)
@@ -102,7 +102,7 @@ func (a *setupApplier) check(v setup.ApplyValues) error {
 		if a.uid > math.MaxInt32 {
 			return errors.New("the dockmesh account has an out-of-range uid")
 		}
-		if res := stacksdir.Check(v.StacksDir, stacksdir.ServerRules(v.DataDir, int(a.uid), layout.ServiceGroup, stacksdir.DockerRoots(context.Background(), ""))); !res.OK() {
+		if res := stacksdir.Check(v.StacksDir, stacksdir.ServerRules(v.DataDir, int(a.uid), layout.ServiceGroup, stacksdir.DockerRoots(ctx, ""))); !res.OK() {
 			return fmt.Errorf("stacks_dir: %s", res.Message)
 		}
 	}
