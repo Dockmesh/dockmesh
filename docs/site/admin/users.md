@@ -9,7 +9,7 @@ Accounts are managed under **Users & roles**. You need Users & roles: View to se
 
 ## The first admin
 
-The setup wizard creates the first account with the role Admin on everything. Its username has 3 to 32 lower-case letters, digits, dots, dashes or underscores, its password at least 12 characters. See [Set up the server](../install/setup.md#admin-account).
+The setup wizard creates the first account with the role Admin on everything. See [Set up the server](../install/setup.md#admin-account).
 
 Create a second admin soon. If everyone else signs in through [single sign-on](../features/sso.md), keep one local admin as the way back in.
 
@@ -17,9 +17,9 @@ Create a second admin soon. If everyone else signs in through [single sign-on](.
 
 **Add user** creates an account with a username and an initial password, which you pass on yourself. Pick a role and the scope it applies to, or **No access yet** to assign something later.
 
-**Invite** creates one link per email address instead, all with the same role and scope. The recipient opens the link and chooses username and password. A link works once and expires after 1, 3 or 7 days. Dockmesh doesn't send the links: copy them from the dialog, they are shown once. Open invites are on the **Invites** tab, where you can revoke them.
+**Invite** creates one link per email address instead, all with the same role and scope; without an address you get a single link. Whoever has the link can use it, and it stays valid only while the person who created it may still give that access. The recipient opens the link and chooses username and password. A link works once and expires after 1, 3 or 7 days. Dockmesh doesn't send the links: copy them from the dialog, they are shown once. Open invites are on the **Invites** tab, where you can revoke them.
 
-Users from an identity provider don't have to be created. Their account appears at the first sign-in, unless **Auto-create accounts on first SSO sign-in** is off. Their access follows the [group mappings](../features/sso.md#roles-from-groups).
+Users from an identity provider don't have to be created. Their account appears at the first sign-in, unless **Auto-create accounts on first SSO sign-in** is off. Their access follows the [group mappings](../features/sso.md#roles-from-groups); without a matching group they get the provider's default role on everything.
 
 You can only give access you hold yourself.
 
@@ -40,11 +40,13 @@ Users change their own password, two-factor authentication and sessions on the *
 | **Turn off 2FA…** | The password alone is enough until the user turns 2FA on again |
 | **End**, **Sign out everywhere…** | Ends one or all sessions |
 
+API tokens keep working after a password reset or a sign-out. If an account may be compromised, revoke its tokens on the **API tokens** tab as well.
+
 To manage a user you must be able to grant every assignment that user has. Password rules, lockout and session lifetimes are described in [Authentication](../features/authentication.md).
 
 ## Delete a user
 
-**Delete** in the user's row menu, or on the **Sessions & 2FA** tab, removes the account with its assignments, sessions and API tokens. You can't delete your own account, and not the last one with an admin role on everything.
+**Delete** in the user's row menu, or on the **Sessions & 2FA** tab, removes the account with its assignments and sessions, and its API tokens stop working. You can't delete your own account or the last one with an admin role on everything, and you can't remove that last admin assignment either.
 
 ## Get back in from the server
 
@@ -56,7 +58,7 @@ sudo -u dockmesh dockmesh admin reset-password --user <name>
 sudo -u dockmesh dockmesh admin unlock --user <name>
 ```
 
-If no admin is left who can sign in, for example after a change at your identity provider, create a local one and restart the service. Without the restart the new account can sign in, but its role has no effect yet:
+If no admin is left who can sign in, for example because the identity provider is down, create a local one and restart the service. Without the restart the new account can sign in, but its role has no effect yet:
 
 ```bash
 sudo -u dockmesh dockmesh admin create --username <name> --role admin

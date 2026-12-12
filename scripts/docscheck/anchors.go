@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,11 +11,11 @@ import (
 )
 
 var (
-	headingRe    = regexp.MustCompile(`^#{1,6}\s+(.+?)\s*#*$`)
-	headingLink  = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
-	siteLinkRe   = regexp.MustCompile(`https://dockmesh\.dev/docs\b/?([A-Za-z0-9/_-]*)(?:#([A-Za-z0-9_-]+))?`)
-	docsURLRe    = regexp.MustCompile(`\bdocsUrl\(([^)]*)\)`)
-	docsURLArgRe = regexp.MustCompile(`^\s*(?:'([^'#]*)(?:#([^'#]+))?'|"([^"#]*)(?:#([^"#]+))?")\s*$`)
+	headingRe     = regexp.MustCompile(`^#{1,6}\s+(.+?)\s*#*$`)
+	headingLinkRe = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	siteLinkRe    = regexp.MustCompile(`https://dockmesh\.dev/docs\b/?([A-Za-z0-9/_-]*)(?:#([A-Za-z0-9_-]+))?`)
+	docsURLRe     = regexp.MustCompile(`\bdocsUrl\(([^)]*)\)`)
+	docsURLArgRe  = regexp.MustCompile(`^\s*(?:'([^'#]*)(?:#([^'#]+))?'|"([^"#]*)(?:#([^"#]+))?")\s*$`)
 )
 
 // docsURLHelper defines docsUrl, so it has no link of its own.
@@ -41,7 +39,7 @@ func anchors(body []byte) map[string]bool {
 		if inFence || m == nil {
 			continue
 		}
-		s := slug(headingLink.ReplaceAllString(m[1], "$1"))
+		s := slug(headingLinkRe.ReplaceAllString(m[1], "$1"))
 		id := s
 		for out[id] {
 			seen[s]++
@@ -71,7 +69,7 @@ func checkAnchor(docs fs.FS, p, anchor string) string {
 	}
 	body, err := fs.ReadFile(docs, p)
 	if err != nil {
-		return "target does not exist"
+		return err.Error()
 	}
 	if !anchors(body)[anchor] {
 		return "no heading #" + anchor
@@ -138,10 +136,8 @@ func checkAppFile(docs fs.FS, p string, body []byte) []string {
 			problems = append(problems, fmt.Sprintf("%s:%d: docs link %s: %s", p, n, link, msg))
 		}
 	}
-	sc := bufio.NewScanner(bytes.NewReader(body))
-	sc.Buffer(nil, len(body)+1)
-	for n := 1; sc.Scan(); n++ {
-		line := sc.Text()
+	for i, line := range strings.Split(string(body), "\n") {
+		n := i + 1
 		for _, m := range siteLinkRe.FindAllStringSubmatch(line, -1) {
 			report(n, m[1], m[2])
 		}
@@ -156,9 +152,6 @@ func checkAppFile(docs fs.FS, p string, body []byte) []string {
 			}
 			report(n, a[1]+a[3], a[2]+a[4])
 		}
-	}
-	if err := sc.Err(); err != nil {
-		problems = append(problems, fmt.Sprintf("%s: %v", p, err))
 	}
 	return problems
 }

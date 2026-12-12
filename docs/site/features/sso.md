@@ -88,14 +88,7 @@ Saving a provider needs that you could grant its default role and every mapping 
 
 ### If no admin can sign in any more
 
-When every admin signs in through a provider and its groups stop matching, nobody can fix the mapping in the UI. Create a local admin on the server and restart the service; without the restart the running server doesn't know the new account's role:
-
-```bash
-sudo -u dockmesh dockmesh admin create --username <name> --role admin
-sudo systemctl restart dockmesh
-```
-
-Sign in with username and password on `/login`, correct the provider under **Settings → Authentication**, and let the others sign in again. It's a good idea to keep one local admin account for this.
+When every admin signs in through a provider and that provider is down, misconfigured or refuses them, nobody can fix it in the UI. Create a local admin on the server as described in [Get back in from the server](../admin/users.md#get-back-in-from-the-server), sign in with it on `/login` and correct the provider under **Settings → Authentication**.
 
 ## How sign-ins find their account
 
@@ -117,7 +110,7 @@ Until then the **Authentication** page and a notice list the accounts that haven
 
 ## Security notes
 
-SSO sign-ins skip the Dockmesh second factor and the local account lockout. The provider is fully responsible for authenticating the user. LDAP sign-ins are limited to 10 failures per username and 100 per client address within 15 minutes.
+SSO sign-ins skip the Dockmesh second factor and the local account lockout. The provider is fully responsible for authenticating the user. LDAP sign-ins have [their own limits](./authentication.md#lockout-and-rate-limits).
 
 The state cookies used during the redirect are `HttpOnly` and get the `Secure` flag when the request came over HTTPS (directly, or through a [trusted proxy](./authentication.md#client-address-and-trusted-proxies) that sends `X-Forwarded-Proto: https`) or when the base URL starts with `https://`. Serve Dockmesh over HTTPS.
 

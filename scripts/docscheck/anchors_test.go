@@ -29,7 +29,8 @@ func TestCheckAppLinks(t *testing.T) {
 		{name: "missing page", file: "internal/a.go", body: "https://dockmesh.dev/docs/a/y#tls", want: []string{"internal/a.go:1: docs link a/y#tls: page does not exist"}},
 		{name: "not a literal", file: "web/src/a.ts", body: "docsUrl(step)", want: []string{"web/src/a.ts:1: docsUrl(step): the argument must be a string literal"}},
 		{name: "helper", file: docsURLHelper, body: "export function docsUrl(path: string)"},
-		{name: "tests and generated files are skipped", file: "web/src/lib/paraglide/a.ts", body: "docsUrl('gone')"},
+		{name: "generated files are skipped", file: "web/src/lib/paraglide/a.ts", body: "docsUrl('gone')"},
+		{name: "tests are skipped", file: "web/src/a.test.ts", body: "docsUrl('gone')"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

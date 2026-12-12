@@ -131,7 +131,7 @@ Dockmesh sends no telemetry. Everything below is a connection the server, the ag
 | OIDC providers | the issuer (discovery, keys, token endpoint) | sign-in through the provider (discovery cached for 30 minutes), **Test discovery** | Disable or delete the provider |
 | OAuth2 providers | token and userinfo URLs | sign-in, provider test | Disable or delete the provider |
 | LDAP providers | the directory host and port | every LDAP sign-in, provider test | Disable or delete the provider |
-| SAML providers | the **Metadata URL** of the provider, and the IdP's artifact resolution URL if it uses the artifact binding; otherwise the browser carries the sign-in | when the provider is saved and once a day; artifact resolution at sign-in | Paste the metadata XML instead of a URL |
+| SAML providers | the **Metadata URL** of the provider, and the IdP's artifact resolution URL if it uses the artifact binding; otherwise the browser carries the sign-in | when the provider is saved, at server start and once a day; artifact resolution at sign-in | Paste the metadata XML instead of a URL |
 | Backup targets | S3, SFTP, SMB or WebDAV servers | backup runs, restores, target tests, audit log archiving to a target | Use local targets only |
 | Git sources | the repository URL (HTTPS or SSH) | on creating or saving the source, every 300 seconds per git-backed stack by default, on webhook and on manual sync | Set the poll interval to 0; sync by webhook or by hand |
 | Certificate checks | `<site hostname>:443` for each proxy site | the reverse proxy and overview pages, alert rules for certificate expiry | Don't create proxy sites, or rules for certificate expiry |

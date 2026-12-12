@@ -100,7 +100,7 @@ sudo -u dockmesh dockmesh admin reset-password --user admin
 
 ### SSO users lost their roles and no admin can sign in
 
-**Cause:** a sign-in through an identity provider replaces the account's roles with the ones its groups give. When no group matches any more, for example a SAML provider that sends all groups in one value after an upgrade to 0.6, everyone gets the provider's default role. If every admin signs in through that provider, no one can fix the mapping in the UI.
+**Cause:** a sign-in through an identity provider replaces the account's roles with the ones its groups give. When no group matches any more, for example a SAML provider that sends all groups in one value after an upgrade to 0.6, users get the provider's default role. Dockmesh keeps the last admin assignment, so one account stays admin; if that person can't sign in or the provider is down, no one can fix the mapping in the UI.
 
 **Fix:** create a local admin on the server, restart the service so the running server loads the new account's role, and sign in with it on the sign-in page. Local sign-in with username and password is always available next to the providers.
 

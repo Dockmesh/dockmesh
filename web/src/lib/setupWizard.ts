@@ -16,7 +16,6 @@ export function isEarly(step: StepId): boolean {
   return step === 'W1' || step === 'W2';
 }
 
-/** Docs link of each step. */
 export const DOCS: Record<StepId, string> = {
   W1: docsUrl('install/setup#setup-code'),
   W2: docsUrl('install/setup'),

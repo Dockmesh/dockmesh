@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { docsUrl } from '$lib/docs';
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
   import { api, ApiError } from '$lib/api';
+  import { docsUrl } from '$lib/docs';
   import { allowed } from '$lib/rbac.svelte';
   import { toast } from '$lib/stores/toast.svelte';
   import { confirm } from '$lib/stores/confirm.svelte';

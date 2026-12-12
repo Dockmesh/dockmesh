@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { docsUrl } from '$lib/docs';
   import { m } from '$lib/paraglide/messages.js';
   import { api, ApiError } from '$lib/api';
+  import { docsUrl } from '$lib/docs';
   import { toast } from '$lib/stores/toast.svelte';
   import { TriangleAlert } from 'lucide-svelte';
   import UpstreamTLSFields from './_UpstreamTLSFields.svelte';

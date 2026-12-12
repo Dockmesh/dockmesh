@@ -47,24 +47,9 @@ Dockmesh installer
 [4/6] Creating user dockmesh     groups: docker
 [5/6] Installing services        dockmesh.service, dockmesh-update.path
 [6/6] Starting setup mode        ok
-
-┌ Finish the setup in your browser ─────────────────────────────┐
-│                                                               │
-│   https://192.168.1.20:8080/setup#K7QD-3MXA-9PRT              │
-│                                                               │
-│   Setup code   K7QD-3MXA-9PRT                                 │
-│   Valid until  14:32 (2 hours)                                │
-│                                                               │
-│   Your browser will warn about the certificate. Check that    │
-│   it shows this SHA-256 fingerprint before you continue:      │
-│   3F:A2:…                                                     │
-│   …:9C                                                        │
-│                                                               │
-│   New code:    sudo dockmesh setup new-code                   │
-└───────────────────────────────────────────────────────────────┘
 ```
 
-The new install has no config yet: the setup wizard writes `/etc/dockmesh/dockmesh.env` when you finish it. The code goes only to the terminal, never to a log. When the group of the Docker socket is not `docker` (Synology, Podman), step 4 names it too, for example `groups: docker, dmsock (Docker socket)`. Output is plain text without colours when `NO_COLOR` is set or the output is not a terminal, and the box uses ASCII characters outside a UTF-8 locale.
+The new install has no config yet: the setup wizard writes `/etc/dockmesh/dockmesh.env` when you finish it. After these lines a box shows the link to the wizard, the [setup code](../install/setup.md#setup-code) and the certificate fingerprint. The code goes only to the terminal, never to a log. When the group of the Docker socket is not `docker` (Synology, Podman), step 4 names it too, for example `groups: docker, dmsock (Docker socket)`. Output is plain text without colours when `NO_COLOR` is set or the output is not a terminal, and the box uses ASCII characters outside a UTF-8 locale.
 
 On an upgrade the script checks and downloads in the same way, then stops the service, writes a snapshot of the database next to it (`dockmesh.db.pre-update.bak`), installs the binaries (the previous server binary is kept as `dockmesh.bak`), moves an old config to `/etc/dockmesh/dockmesh.env` with [`dockmesh system migrate-layout`](../reference/dockmesh-cli.md#system-migrate-layout), rewrites the unit and starts the service again:
 

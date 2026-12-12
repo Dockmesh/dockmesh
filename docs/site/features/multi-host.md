@@ -36,7 +36,7 @@ The check runs from the server. With split DNS or NAT, remote hosts can still ge
 
 ### Agent port
 
-Agents use one port on the server for everything: install script, enrollment, the permanent connection, certificate renewal and upgrades. The default is 8443. Choose another one in the setup wizard, or later with `DOCKMESH_AGENT_LISTEN` in `/etc/dockmesh/dockmesh.env` and a restart; if you set an **Agent public URL** by hand, change it too.
+Agents use one port on the server for everything, by default 8443. Choose another one in the setup wizard. To change it later, set `DOCKMESH_AGENT_LISTEN` in `/etc/dockmesh/dockmesh.env`, restart the server, and change the port in **Agent public URL** under **Settings → General**. Hosts you enrolled before keep dialling the old port and stay offline until you also change `DOCKMESH_AGENT_URL` in their `/etc/dockmesh-agent/agent.env` and run `sudo systemctl restart dockmesh-agent` there.
 
 Open the port in the server's firewall for your agent hosts, and let them connect to it directly. This also applies when the web UI is **Behind my own reverse proxy**: the proxy for the UI has nothing to do with this port.
 
@@ -99,7 +99,9 @@ Caddy forwards TCP only with the [layer4 plugin](https://github.com/mholt/caddy-
 
 On the Dockmesh server itself, port 8443 is already taken by Dockmesh. A proxy there needs another port, or Dockmesh has to listen on another one.
 
-Run **Check connection** afterwards; it fails when the proxy answers with its own certificate. Behind a proxy all agent hosts share one address for the [installer's limits](#agent-user).
+Run **Check connection** afterwards; it fails when the proxy answers with its own certificate.
+
+Allow the port on the proxy only from your agent hosts, and on the Dockmesh server only from the proxy. Dockmesh sees the proxy's address for every agent host, so they all share the per-address [limits of the installer and enrollment](#what-the-installer-does).
 
 ## Add a host
 
@@ -121,20 +123,22 @@ The command fetches the installer from the agent port, at the host and port of t
 
 The token is an argument of the installer, not part of a URL, so it doesn't end up in proxy or access logs. While the installer runs it is visible in the process list and the shell history of the agent host; it can be used once.
 
-Adding a host needs the `hosts.create` permission.
+Adding a host needs Hosts: Manage on everything.
 
 ### Requirements
 
 The new host needs
 
-- Linux with systemd on `x86_64` or `aarch64`. The agent doesn't run without systemd, on macOS or on Windows. Tested distributions: [Supported systems](../getting-started/supported-systems.md),
-- root access for the installer, and `curl`, `sha256sum` and `setpriv`,
+- Linux with systemd on `x86_64` or `aarch64`; tested distributions are listed in [Supported systems](../getting-started/supported-systems.md),
+- root access for the installer, and `sudo`, `curl`, `sha256sum` and `setpriv`,
 - Docker, or internet access so the installer can install it from `get.docker.com`,
-- an outbound connection to the [agent port](#agent-port) of the server and a synchronised clock. It needs no open inbound port.
+- an outbound connection to the [agent port](#agent-port) of the server, and a synchronised clock.
+
+It needs no open inbound port. Agents don't run without systemd, on macOS or on Windows.
 
 ### Automation
 
-**Automation and flags** in the dialog shows the token on its own and the installer's flags:
+**Automation and flags** in the dialog shows the token on its own and the common flags. All flags of the installer:
 
 | Flag | Effect |
 |---|---|
@@ -147,11 +151,15 @@ The new host needs
 To add hosts from a script, create the host through the API with an [API token](./api-tokens.md) that has Hosts: Manage on everything. `install_hint` in the answer is the command to run on the host:
 
 ```bash
+set -euo pipefail
+# auth-header, readable only by you, holds one line: Authorization: Bearer dmt_xxxxxxxx
 curl -fsS -X POST https://dockmesh.example.com/api/v1/agents \
-  -H "Authorization: Bearer dmt_xxxxxxxx" -H "Content-Type: application/json" \
+  -H @auth-header -H "Content-Type: application/json" \
   -d '{"name": "web-02", "tags": ["prod"], "stacks_dir": "/srv/stacks"}' \
-  | jq -r .install_hint | ssh root@web-02 bash
+  | jq -er .install_hint | ssh admin@web-02 bash
 ```
+
+The command runs the installer with `sudo`, so the account on the host needs `sudo` without a password. Give the token an expiry date and no more access than this.
 
 All fields are optional. Without `name` the host takes its own hostname. `stacks_dir` does the same as `--stacks-dir`: the agent applies it at its first connection, and the host is ready without the setup step. If the agent refuses the directory, the host stays in **Waiting for setup** and its **Setup** tab shows the reason. The token works once and expires after an hour (`DOCKMESH_AGENT_ENROLL_TOKEN_TTL`); `POST /api/v1/agents/{id}/rotate-token` issues a new one. The full contract is in the [API reference](../reference/api.md).
 
@@ -159,7 +167,7 @@ All fields are optional. Without `name` the host takes its own hostname. `stacks
 
 The script served at `/install/agent.sh` on the agent port is `scripts/install-agent.sh` with the URLs, the listener's key pin, the agent CA and the agent binary checksums filled in. It holds no secret; the token comes from `--token`. It:
 
-- checks the [requirements](#requirements) and stops if one is missing,
+- checks for Linux, systemd, root, the architecture and the tools it needs, and stops if one is missing (see [Requirements](#requirements)),
 - installs Docker from `get.docker.com` if it's missing (with `--skip-docker` it stops instead),
 - downloads `dockmesh-agent-linux-amd64` or `dockmesh-agent-linux-arm64` from the agent port with the same key pin, refuses it if its SHA-256 doesn't match, and installs it root-owned to `/usr/local/bin/dockmesh-agent`,
 - creates a locked `dockmesh-agent` system user in the `docker` group; when the Docker socket belongs to another group, the service gets that group too (see [Agent user](#agent-user)),
@@ -167,6 +175,8 @@ The script served at `/install/agent.sh` on the agent port is `scripts/install-a
 - writes the agent CA and the token to the data directory as the agent's account, starts the agent and waits up to 60 seconds for it to connect; when systemd cannot start the binary it says so, with the SELinux label and what to run.
 
 The output uses colours only on a terminal; with `NO_COLOR`, `TERM=dumb` or when the output is not a terminal it is plain text with an ASCII box.
+
+The installer and binary routes on the agent port need no sign-in. They and `/enroll` are limited per IP address with the limits of the sign-in endpoints: 100 requests in 15 minutes for the installer and binaries, and 100 failed enrollments in 15 minutes, after which the address waits 15 minutes.
 
 ### Running the installer again
 
@@ -187,8 +197,6 @@ To switch an agent, pass the flag like this:
 ```bash
 curl -fsSLk --pinnedpubkey '<pin>' <install-url> | sudo bash -s -- --switch-to-service-user
 ```
-
-The installer and binary routes on the agent port need no sign-in. They and `/enroll` are limited per IP address with the limits of the sign-in endpoints: 100 requests in 15 minutes for the installer and binaries, and 100 failed enrollments in 15 minutes, after which the address waits 15 minutes. Behind TCP passthrough every agent host shares the proxy's address.
 
 Commands created before 0.6.0 used `<base-url>/install/agent.sh?token=…` on the web port. That route still works for automation in 0.6.x and goes away in 0.7.0; the script it serves downloads the binary from the agent port with the pin, but the script itself still travels over the web port. Each use writes a warning to the server log and counts against the same per-IP limit as the installer on the agent port, and admins get a notice at most once a day while the route is in use.
 

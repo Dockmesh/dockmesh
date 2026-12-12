@@ -140,7 +140,7 @@ Secrets are never written into the file: the admin password is `admin.password_f
 | `address.agent_url` | derived from `base_url` and the agent port | The `wss://` URL agents connect to, saved as the **Agent public URL** setting. |
 | `tls.mode` | `internal` | `internal`, `file`, `caddy` or `proxy`. |
 | `tls.cert_file`, `tls.key_file` | | Your own certificate and key, with `mode: file`. A pair that does not match or an expired certificate is refused. |
-| `tls.trusted_proxies` | the listen address | With `mode: proxy`: addresses or networks of your proxy, comma separated; a network wider than /8 (IPv6 /32) is refused. |
+| `tls.trusted_proxies` | the listen address; loopback when it listens on all addresses | With `mode: proxy`: addresses or networks of your proxy, comma separated; a network wider than /8 (IPv6 /32) is refused. |
 | `proxy.enabled` | `false`, `true` with `tls.mode: caddy` | Turns the managed Caddy proxy on; ports 80 and 443 must be free. |
 | `proxy.acme_email` | none | ACME email for the proxy's certificates; required with `tls.mode: caddy`, which also needs `address.base_url` with a DNS name and creates the proxy route for it. |
 | `notifications` | none | A list of channels to create. Each entry has `type` (`email`, `ntfy`, `gotify`, `webhook`, `discord`, `slack`, `teams`, `pushover`, `pagerduty`), an optional `name` and the channel's fields (as in **Alerts** → **Channels**). Secret fields (URLs of webhook-style channels, tokens, keys, the SMTP password) are only accepted as `<field>_file`, a file holding the value alone. |
