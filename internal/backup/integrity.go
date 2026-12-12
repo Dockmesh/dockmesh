@@ -50,6 +50,7 @@ func fetchArchive(ctx context.Context, src io.ReadCloser, run *Run, tmp io.ReadW
 	h := sha256.New()
 	var r io.Reader = src
 	if run.SizeBytes > 0 {
+		// One byte more tells that the archive is too large.
 		r = io.LimitReader(src, run.SizeBytes+1)
 	}
 	n, err := io.Copy(io.MultiWriter(tmp, h), r)

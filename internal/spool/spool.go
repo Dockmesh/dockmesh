@@ -1,4 +1,4 @@
-// Package spool holds temporary copies of backup archives and volumes.
+// Package spool holds temporary copies of backup archives, volumes and the database.
 // They can be as large as the backups themselves, so they go to the data
 // directory instead of the system's temp directory, which is often a small
 // file system or memory.
@@ -104,16 +104,9 @@ func removeTempLeftovers(tmp string, before time.Time) {
 	}
 }
 
-// Dir is the directory for temporary copies.
-func Dir() string {
-	if d := dir.Load(); d != nil {
-		return *d
-	}
-	return os.TempDir()
-}
-
 // File is a spooled file. Writing to it fails with ErrNoSpace before the
-// disk is full; Close removes it. It is not safe for concurrent use.
+// disk is full; Close removes it. Only Close may be
+// called while another goroutine uses the file.
 type File struct {
 	*os.File
 	left int64 // claimed, not written yet
@@ -121,7 +114,10 @@ type File struct {
 
 // Create creates a spooled file that will hold size bytes, 0 when unknown.
 func Create(pattern string, size int64) (*File, error) {
-	d := Dir()
+	d := os.TempDir()
+	if p := dir.Load(); p != nil {
+		d = *p
+	}
 	f := &File{}
 	if size <= 0 {
 		size = stepBytes

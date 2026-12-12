@@ -28,7 +28,7 @@ Dockmesh keeps stack definitions as files and runtime state in one SQLite databa
 │   ├── *.old                    previous CA and server cert, after `dockmesh ca rotate`
 │   ├── git-cache/<stack>/       clones of Git-backed stacks
 │   ├── backups/                 default directory of local backup targets
-│   ├── backup-spool/            temporary copies during restores, stack backups and WebDAV uploads (0700)
+│   ├── backup-spool/            temporary copies during restores, stack and system backups and WebDAV uploads (0700)
 │   ├── caddy-admin/             socket of the proxy's admin API (0700)
 │   ├── grype-db/                vulnerability database of the scanner
 │   ├── scan-tmp/                image archives while they are scanned

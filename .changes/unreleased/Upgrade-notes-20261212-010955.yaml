@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: 'Restores and WebDAV uploads now need free space in the server''s data directory as large as the archive, stack backups as large as their largest compressed volume, each plus 250 MB. If the data directory is on a small disk, make room there before the next backup or restore'
+body: 'Restores and WebDAV uploads now need free space in the server''s data directory as large as the archive, stack backups as large as their largest compressed volume, system backups as large as the database, each plus 250 MB. If the data directory is on a small disk, make room there before the next backup or restore'
 time: 2026-12-12T01:09:55.704670986Z
 custom:
     Audience: admins
