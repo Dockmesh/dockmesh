@@ -17,6 +17,7 @@ Paths below are for the default `install.sh` layout (`/var/lib/dockmesh`). Insta
 | `data/secrets.env` | JWT signing secret | All sessions end; users sign in again |
 | `data/agents-ca.crt`, `agents-ca.key`, `agents-server.crt`, `agents-server.key` | Agent CA and the server's mTLS certificate | Every agent must re-enroll |
 | `data/audit-genesis.sha256` | Anchor of the audit hash chain | Chain can't be checked against its origin |
+| `data/audit-chain.key` | Key that signs audit entries | Entries signed with it can't be verified |
 | `stacks/` | `compose.yaml`, `.env` / `.env.age`, metadata per stack, and the data of relative bind mounts of stacks on the server's host | Stack definitions |
 | `dockmesh.env` | Server configuration (`DOCKMESH_*` variables) | Settings made only there, e.g. `DOCKMESH_BASE_URL` |
 
@@ -88,7 +89,7 @@ sudo dockmesh restore --from 20261029-030000-r412.tar.gz.age --key dockmesh-back
 sudo dockmesh restore --from 20261029-030000-r412.tar.gz.age --key dockmesh-backup-key.txt
 ```
 
-The restore prints each check as `[ ok ]`, `[warn]` or `[FAIL]`. The database must open and migrate and contain at least one admin; otherwise nothing is replaced. A missing CA certificate or key (`agents-ca.crt`, `agents-ca.key`), audit genesis, `secrets.env` or stacks directory is a warning. The server certificate and the age key are not checked. Then the restored stacks directory replaces the live one as a whole; in the data directory, each file or folder in the archive replaces the live one and everything else stays (`data/backups` is never replaced). The command ends with `restore complete` and the number of files and bytes.
+The restore prints each check as `[ ok ]`, `[warn]` or `[FAIL]`. The database must open and migrate and contain at least one admin; otherwise nothing is replaced. A missing CA certificate or key (`agents-ca.crt`, `agents-ca.key`), audit genesis, audit key, `secrets.env` or stacks directory is a warning. The server certificate and the age key are not checked. Then the restored stacks directory replaces the live one as a whole; in the data directory, each file or folder in the archive replaces the live one and everything else stays (`data/backups` is never replaced). The command ends with `restore complete` and the number of files and bytes.
 
 If the command stops halfway, run it again or start the server: the swap finishes on the next start.
 

@@ -651,6 +651,7 @@ func main() {
 
 	composeSvc := compose.NewService(dockerCli, stacksMgr)
 	auditSvc := audit.NewService(database, cfg.AuditGenesisPath)
+	auditSvc.SetKeyPath(filepath.Join(filepath.Dir(cfg.DBPath), audit.KeyFile))
 	if err := auditSvc.EnsureGenesis(ctx); err != nil {
 		slog.Error("audit genesis failed", "err", err)
 		os.Exit(1)

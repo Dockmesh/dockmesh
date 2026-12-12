@@ -1,0 +1,3 @@
+kind: Security
+body: Audit entries are signed with a key outside the database, and **Verify chain** checks the log against its genesis hash; entries that were removed at the start, have no hash or were rewritten without the key now show as a break
+time: 2026-12-11T23:23:42.721980269Z

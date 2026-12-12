@@ -494,6 +494,7 @@
   "apierr_another_restore_is_being_staged": "another restore is being staged",
   "apierr_api_tokens_store_unavailable": "api tokens store unavailable",
   "apierr_assignment_not_found": "assignment not found",
+  "apierr_audit_retention_running": "a retention run is already going on",
   "apierr_audit_retention_service_not_configured": "audit retention service not configured",
   "apierr_audit_unavailable": "audit unavailable",
   "apierr_audit_webhook_not_configured": "audit webhook not configured",
@@ -774,6 +775,7 @@
   "audit_act_assignment_add": "granted access to",
   "audit_act_assignment_remove": "removed access from",
   "audit_act_audit_chain_bridge": "pruned old audit entries",
+  "audit_act_audit_chain_seal": "started signing the audit log",
   "audit_act_audit_genesis": "started the audit log",
   "audit_act_audit_retention_configure": "set audit retention to",
   "audit_act_audit_retention_run": "ran audit retention",
@@ -936,6 +938,7 @@
   "audit_chain_broken": "hash chain broken",
   "audit_chain_checking": "checking the hash chain…",
   "audit_chain_verified": "hash chain verified",
+  "audit_chain_verified_notes": "hash chain verified, with notes",
   "audit_choose_target": "Choose a target",
   "audit_clear_filters": "Clear filters",
   "audit_col_action": "Action",
@@ -1095,6 +1098,7 @@
   "audit_sen_assignment_add": "{actor} granted access to {target}",
   "audit_sen_assignment_remove": "{actor} removed access from {target}",
   "audit_sen_audit_chain_bridge": "{actor} pruned old audit entries",
+  "audit_sen_audit_chain_seal": "{actor} started signing the audit log",
   "audit_sen_audit_genesis": "{actor} started the audit log",
   "audit_sen_audit_retention_configure": "{actor} set audit retention to {target}",
   "audit_sen_audit_retention_run": "{actor} ran audit retention ({target})",
@@ -1250,21 +1254,6 @@
   "audit_settings": "Audit settings",
   "audit_show_only": "Show only {name}",
   "audit_showing_latest": "Showing the latest {limit} entries. Load more with the selector above.",
-  "audit_skipped_old": [
-    {
-      "declarations": [
-        "input count",
-        "local countPlural = count: plural"
-      ],
-      "selectors": [
-        "countPlural"
-      ],
-      "match": {
-        "countPlural=one": "1 entry from older versions carries no hash and was skipped.",
-        "countPlural=*": "{count} entries from older versions carry no hash and were skipped."
-      }
-    }
-  ],
   "audit_tab_forwarding": "Forwarding",
   "audit_tab_retention": "Retention",
   "audit_table_label": "Audit entries",

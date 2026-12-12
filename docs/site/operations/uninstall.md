@@ -49,7 +49,7 @@ The script refuses a data root that is not a plain absolute path, has a symlink 
 `--purge` removes only the files Dockmesh writes, from the data root and from `/var/lib/dockmesh` (macOS: `/usr/local/var/dockmesh`), where setup keeps its state before the wizard has chosen the data root:
 
 - the database with its WAL, SHM and pre-migration and pre-update snapshots
-- `secrets.env`, the age key `secrets.age-key` with its key history, `audit-genesis.sha256` and the agent and web certificates and keys
+- `secrets.env`, the age key `secrets.age-key` with its key history, `audit-genesis.sha256`, `audit-chain.key` and the agent and web certificates and keys
 - the scanner, Git and proxy socket caches in `data/`, the update, agent release, setup and restore staging directories, and `dockmesh.env`
 - every stack directory that holds only `compose.yaml`, `compose.<environment>.yaml`, `.env`, `.env.age`, `.dockmesh.meta.json` and empty directories
 
