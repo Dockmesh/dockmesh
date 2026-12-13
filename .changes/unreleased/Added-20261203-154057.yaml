@@ -1,3 +1,0 @@
-kind: Added
-body: 'Docker Swarm support is a preview in 0.6.0 and marked so in the UI. Managing overlay networks, proxy routes to Swarm services, backups of Swarm stacks, secrets and configs, and node management are planned for 0.7.0; the auto-scaler for Swarm services comes later'
-time: 2026-12-03T15:40:57.694014204Z

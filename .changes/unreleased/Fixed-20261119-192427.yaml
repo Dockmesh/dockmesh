@@ -1,3 +1,0 @@
-kind: Fixed
-body: Aborting a drain that paused on its last stack records it as aborted instead of completed
-time: 2026-11-19T19:24:27.870774678Z

@@ -1,3 +1,0 @@
-kind: Security
-body: 'Rotating the encryption key re-encrypts every stored secret: registry passwords, OIDC, OAuth2 and LDAP secrets, SAML encryption keys, Git credentials and webhook secrets used to stay under the previous key'
-time: 2026-12-11T23:38:28.172266673Z

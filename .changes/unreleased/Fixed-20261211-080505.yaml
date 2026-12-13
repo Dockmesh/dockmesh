@@ -1,3 +1,0 @@
-kind: Fixed
-body: Stack backups include volumes declared only in an environment override and find volumes whose names come from an encrypted .env or a global variable
-time: 2026-12-11T08:05:05.519494054Z

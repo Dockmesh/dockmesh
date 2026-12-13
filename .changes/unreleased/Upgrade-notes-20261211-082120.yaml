@@ -1,6 +1,0 @@
-kind: Upgrade notes
-body: 'SSH git sources also check host keys against /etc/dockmesh/known_hosts. If a source stopped syncing with a host key error after the server moved off root, run the installer once (it copies the matching entries of /root/.ssh/known_hosts) or add the key to /etc/dockmesh/known_hosts'
-time: 2026-12-11T08:21:20.916690475Z
-custom:
-    Audience: admins
-    Id: git-known-hosts

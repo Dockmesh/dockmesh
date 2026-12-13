@@ -1,6 +1,0 @@
-kind: Upgrade notes
-body: 'On a host with both the server and an agent that a 0.6 release candidate upgraded, run the agent installer again: it moves the stacks'' bind mount data that was left behind into the agent''s directory. Once moved, the data is no longer in the server''s system backup. If the installer warns that a stack has data in two places, the stack was deployed again after the move and uses new bind mount folders, which hold what the stack wrote since then. Stop the stack and decide which copy to keep. To go back to the old data, set the new folders (such as ./data) aside, move the old ones from the first folder the warning names (under /var/lib/dockmesh/stacks/) into the second, make the agent''s user (the owner of /var/lib/dockmesh-agent) the owner of each moved folder that belongs to the dockmesh user with `sudo chown dockmesh-agent: <folder>` (only the folder, not recursively), leave folders owned by other users as they are, and start the stack'
-time: 2026-12-11T12:00:00.000000000Z
-custom:
-    Audience: admins
-    Id: agent-stack-data-manual-move

@@ -1,3 +1,0 @@
-kind: Added
-body: 'Swarm stacks: user, working_dir, hostname, logging, cap_add/cap_drop, init, stop_grace_period, stop_signal, sysctls, ulimits, read_only, tty, stdin_open, dns, dns_search, dns_opt and extra_hosts are now converted like docker stack deploy does instead of being refused; a file that uses them needs manager agents of this version, and the deploy preview names the agents to update'
-time: 2026-12-02T20:33:03.766419913Z

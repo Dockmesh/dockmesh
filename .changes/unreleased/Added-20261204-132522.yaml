@@ -1,3 +1,0 @@
-kind: Added
-body: Swarm deploys read the files a service names with env_file; a deploy with an env_file entry that can't be applied is refused, and the deploy preview hides environment values
-time: 2026-12-04T13:25:22.560869306Z

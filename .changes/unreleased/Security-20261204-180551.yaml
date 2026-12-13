@@ -1,3 +1,0 @@
-kind: Security
-body: SAML group mappings compare each group value as the identity provider sent it, apart from whitespace at the start and end, and no longer split it at `;` or `,` unless the provider is set to. Before, a user who could name a group at the identity provider could put a mapped group name into it, separated by `;` or `,`, and get that role
-time: 2026-12-04T18:05:51.139446828Z

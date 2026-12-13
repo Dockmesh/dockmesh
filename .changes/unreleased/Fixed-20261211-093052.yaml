@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'SSO group mappings ignore spaces, tabs and line breaks at the start and end of group names for every provider kind, so a SAML mapping that matched `Admins ` in 0.5.x matches again; inner spaces still have to match exactly. Mapping names are saved without them, and existing mappings are trimmed once on upgrade'
-time: 2026-12-11T09:30:52.034222701Z
