@@ -1,4 +1,4 @@
-about: Jellyfin with a user, extra hosts and a read-only media mount
+about: Jellyfin with extra hosts and a read-only media mount
 timeout: 3m
 probes:
   - name: the server is healthy

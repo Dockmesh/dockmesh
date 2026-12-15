@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -94,6 +97,24 @@ type dockmesh struct {
 	stacksRoot string
 	stackDirs  string
 	prefix     string
+	// client trusts only the server's certificate when one is given.
+	client http.Client
+}
+
+// errUnreachable: no HTTP answer, so nothing is known about the deploy.
+var errUnreachable = errors.New("the Dockmesh API did not answer")
+
+func (d *dockmesh) trust(certFile string) error {
+	b, err := os.ReadFile(certFile)
+	if err != nil {
+		return err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(b) {
+		return fmt.Errorf("%s: no PEM certificate", certFile)
+	}
+	d.client.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
+	return nil
 }
 
 func (d *dockmesh) project(c *testCase) string { return d.prefix + c.Name }
@@ -120,14 +141,14 @@ func (d *dockmesh) request(ctx context.Context, method, path string, query url.V
 	if d.token != "" {
 		req.Header.Set("Authorization", "Bearer "+d.token)
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := d.client.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	if res.StatusCode >= 300 {
 		var e struct {

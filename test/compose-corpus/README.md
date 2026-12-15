@@ -30,7 +30,7 @@ Some mount the Docker socket or the host's root directory, or run
 privileged, so run it on a machine that is only for tests.
 
 With `-url` and an API token in `DOCKMESH_TOKEN` it uses a running Dockmesh
-instead. It has to run on the Docker host that gets the stacks; `-host` is
+instead (`-ca-cert` for a server with its own certificate). It has to run on the Docker host that gets the stacks; `-host` is
 that host's ID in Dockmesh and `-stack-dirs` its stacks directory. Cases
 with files next to compose.yaml also need `-stacks-root`, the server's
 stacks directory on the same machine. Before and after each case the command
@@ -43,7 +43,7 @@ deletes the stacks and compose projects named `corpus-dm-<case>` (see
 |---|---|
 | PASS | Compared; no difference, or only intended ones. |
 | FAIL | At least one gap, or one side could not deploy the case. |
-| INCONCLUSIVE | Nothing to compare: the case can't be prepared, an image can't be pulled, or a probe fails after `docker compose` too. |
+| INCONCLUSIVE | Nothing to compare: the case can't be prepared, the Dockmesh API doesn't answer, an image can't be pulled, or a probe fails after `docker compose` too. |
 | SKIPPED | Interrupted, out of time (`-limit`), or `-stacks-root` is missing. |
 
 Each difference is either **intended**, when `intended-differences.yaml`

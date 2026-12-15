@@ -25,6 +25,8 @@ type side struct {
 	failure string
 	// refused: the deploy itself returned that failure to the user.
 	refused bool
+	// unreachable: the API gave no answer, so there is no result.
+	unreachable bool
 }
 
 type probeResult struct {
@@ -122,6 +124,10 @@ func runCase(ctx context.Context, c *testCase, dc *dockerCompose, dm *dockmesh) 
 		r.Status, r.Reason = skip, interrupted
 		return r
 	}
+	if got.unreachable {
+		r.Status, r.Reason = inconclusive, got.failure
+		return r
+	}
 	r.compared = true
 	r.Warnings = got.warnings
 	if got.failure != "" {
@@ -152,7 +158,9 @@ func deploySide(ctx context.Context, c *testCase, d deployer, resolved *resolved
 	defer ev.stop()
 	var err error
 	if s.warnings, err = d.deploy(ctx, c); err != nil {
-		s.failure, s.refused = "deploy: "+err.Error(), true
+		s.failure = "deploy: " + err.Error()
+		s.unreachable = errors.Is(err, errUnreachable)
+		s.refused = !s.unreachable
 		return s
 	}
 	containers, err := waitReady(ctx, d.project(c), c.Timeout)

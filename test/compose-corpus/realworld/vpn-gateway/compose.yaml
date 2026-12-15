@@ -11,7 +11,7 @@ services:
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1
     ports:
-      - "127.0.0.1:18213:8080"
+      - "127.0.0.1:18213:18213"
       - "127.0.0.1:18313:6881/udp"
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/up"]
@@ -26,7 +26,7 @@ services:
     environment:
       - PUID=1000
       - PGID=1000
-      - WEBUI_PORT=8080
+      - WEBUI_PORT=18213
     volumes:
       - config:/config
     depends_on:

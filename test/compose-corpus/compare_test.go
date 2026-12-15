@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func sideWith(f fields, probes map[string]probeResult) *side {
 	return &side{obs: &observation{objects: map[string]fields{"service web": f}}, probes: probes}
@@ -88,6 +93,23 @@ func TestAnnounced(t *testing.T) {
 	for _, tt := range tests {
 		if got := announced(ws, tt.object, tt.field); got != tt.want {
 			t.Errorf("announced(%s, %s) = %v", tt.object, tt.field, got)
+		}
+	}
+}
+
+// A server that doesn't answer says nothing about its deploys.
+func TestUnreachableIsNotAnAnswer(t *testing.T) {
+	answers := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":"no"}`, http.StatusUnprocessableEntity)
+	}))
+	defer answers.Close()
+	untrusted := httptest.NewTLSServer(answers.Config.Handler)
+	defer untrusted.Close()
+	for url, want := range map[string]bool{answers.URL: false, untrusted.URL: true, "http://127.0.0.1:1": true} {
+		d := &dockmesh{url: url}
+		err := d.request(t.Context(), http.MethodGet, "/stacks", nil, nil, nil)
+		if err == nil || errors.Is(err, errUnreachable) != want {
+			t.Errorf("%s: %v", url, err)
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -30,6 +31,7 @@ type options struct {
 
 	dockmeshBin string
 	url         string
+	caCert      string
 	host        string
 	stacksRoot  string
 	stackDirs   string
@@ -51,6 +53,7 @@ func main() {
 	flag.DurationVar(&o.limit, "limit", 2*time.Hour, "stop starting new cases after this time; the rest is SKIPPED")
 	flag.StringVar(&o.dockmeshBin, "dockmesh-bin", "", "start a throwaway Dockmesh from this binary")
 	flag.StringVar(&o.url, "url", "", "use a running Dockmesh; the API token comes from DOCKMESH_TOKEN")
+	flag.StringVar(&o.caCert, "ca-cert", "", "with -url: certificate (PEM) to trust for the API, for a server with its own one")
 	flag.StringVar(&o.host, "host", "local", "with -url: ID of the Dockmesh host this command runs on")
 	flag.StringVar(&o.stacksRoot, "stacks-root", "", "with -url: the server's stacks directory, when it is on this machine; cases with extra files need it")
 	flag.StringVar(&o.stackDirs, "stack-dirs", "", "with -url: the directory on this host that holds the stack directories")
@@ -134,6 +137,14 @@ func run(ctx context.Context, o options) (bool, error) {
 			stacksRoot: o.stacksRoot, stackDirs: o.stackDirs}
 		if dm.stackDirs == "" {
 			dm.stackDirs = o.stacksRoot
+		}
+		if o.caCert != "" {
+			if err := dm.trust(o.caCert); err != nil {
+				return false, err
+			}
+		}
+		if err := dm.request(ctx, http.MethodGet, "/stacks", nil, nil, nil); err != nil {
+			return false, err
 		}
 	}
 	dm.prefix = o.prefix
