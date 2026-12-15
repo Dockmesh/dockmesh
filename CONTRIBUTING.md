@@ -64,11 +64,16 @@ go run github.com/miniscruff/changie@v1.26.0 new --kind Fixed --body "What chang
 
 Kinds are `Added`, `Changed`, `Fixed`, `Security` and `Upgrade notes`; the
 body is one line. An upgrade note also needs an id, a short kebab-case name
-that never changes, and who has to act (`all` or `admins`):
+that never changes, who has to act (`all` or `admins`), and a `Gate` value.
+Before a release the maintainers compare an installation before and after
+the update; `Gate` names the rules there that accept your change, or says
+`none - <reason>` if the update leaves nothing different. If you don't know
+the rules, write `none - ` and what you expect to differ; the review fills
+them in.
 
 ```bash
 go run github.com/miniscruff/changie@v1.26.0 new --kind "Upgrade notes" --body "Re-save each SFTP backup target." \
-  --custom Id=sftp-host-key --custom Audience=admins
+  --custom Id=sftp-host-key --custom Audience=admins --custom Gate="none - nothing changes until a target is saved"
 ``` The fragment lands in `.changes/unreleased/`; commit it
 with your change. Don't edit `CHANGELOG.md`, it is generated at release
 time (see `RELEASING.md`). The `changelog` check fails without a fragment.

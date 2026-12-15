@@ -36,3 +36,8 @@ kinds:
         label: Who has to act
         type: enum
         enumOptions: [all, admins]
+      # Not rendered: the maintainers' upgrade test reads it from the fragment.
+      - key: Gate
+        label: Upgrade test rules that accept this change (ids separated by spaces), or "none - <reason>"
+        type: string
+        minLength: 1
