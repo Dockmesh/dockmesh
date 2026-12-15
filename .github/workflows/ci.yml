@@ -332,6 +332,8 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -trimpath -o dockmesh ./cmd/dockmesh
           test/compose-corpus/get-compose.sh "$RUNNER_TEMP/docker-compose"
+      - name: debug ports
+        run: sudo ss -ltnup; cat /proc/sys/net/ipv4/ip_local_port_range
       - name: docker compose against Dockmesh
         run: |
           go run ./test/compose-corpus -dockmesh-bin ./dockmesh -compose "$RUNNER_TEMP/docker-compose" \
