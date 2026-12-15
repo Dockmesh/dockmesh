@@ -3613,7 +3613,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
-          description: "An update of this container is already running, another operation is changing its stack (`stack_busy`), its stack has a migration or migration rollback that has not finished (`migration_active`), the stack files changed outside Dockmesh (`modified_outside`), or the container is a Swarm task (`swarm_managed`)."
+          description: "An update of this container is already running, another operation is changing its stack (`stack_busy`), its stack has a migration or migration rollback that has not finished (`migration_active`), the stack files changed outside Dockmesh (`modified_outside`), a service it depends on is not ready, or the container is a Swarm task (`swarm_managed`)."
           content:
             application/json:
               schema:
@@ -3664,7 +3664,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
-          description: "Already rolled back, the rollback image was pruned or removed, an update of this container is running, another operation is changing its stack (`stack_busy`), its stack has a migration or migration rollback that has not finished (`migration_active`), the stack files changed outside Dockmesh (`modified_outside`), or the container is a Swarm task (`swarm_managed`)."
+          description: "Already rolled back, the rollback image was pruned or removed, an update of this container is running, another operation is changing its stack (`stack_busy`), its stack has a migration or migration rollback that has not finished (`migration_active`), the stack files changed outside Dockmesh (`modified_outside`), a service it depends on is not ready, or the container is a Swarm task (`swarm_managed`)."
           content:
             application/json:
               schema:
@@ -14416,7 +14416,7 @@ components:
               - $ref: "#/components/schemas/StackBusyError"
               - $ref: "#/components/schemas/Error"
     StackDeployConflict:
-      description: Stack files (compose.yaml, .env, .dockmesh.meta.json or a compose.<env>.yaml override) changed outside Dockmesh (`modified_outside`; repeat with `confirm_external=1` after reviewing `files`), the stack is on another host (`stack_on_other_host`; `host_id` is set only when the caller may see that host), or another operation is changing the stack (`stack_busy`, with `operation` and `since`; a running migration shows as `migration`). A deploy, deployment rollback or rolling update of a stack whose migration or migration rollback has not finished is refused with `migration_active`.
+      description: Stack files (compose.yaml, .env, .dockmesh.meta.json or a compose.<env>.yaml override) changed outside Dockmesh (`modified_outside`; repeat with `confirm_external=1` after reviewing `files`), the stack is on another host (`stack_on_other_host`; `host_id` is set only when the caller may see that host), or another operation is changing the stack (`stack_busy`, with `operation` and `since`; a running migration shows as `migration`). A deploy, deployment rollback or rolling update of a stack whose migration or migration rollback has not finished is refused with `migration_active`. A scale or rolling update is also refused, without one of these codes, while a service it depends on is not ready.
       content:
         application/json:
           schema:
@@ -14424,7 +14424,7 @@ components:
             required: [error, code]
             properties:
               error: {type: string}
-              code: {type: string, enum: [modified_outside, stack_on_other_host, stack_busy, migration_active]}
+              code: {type: string, enum: [modified_outside, stack_on_other_host, stack_busy, migration_active, http_conflict]}
               stack: {type: string}
               host_id: {type: string}
               operation: {type: string, description: "With `stack_busy`: the operation that holds the stack."}

@@ -22,6 +22,7 @@ func TestDeployErrorStatus(t *testing.T) {
 		{errors.New("port is already allocated"), http.StatusUnprocessableEntity},
 		{errors.New("agent: compose file can't be deployed: service api waits until db is healthy, but db has no healthcheck"), http.StatusUnprocessableEntity},
 		{errors.New("load project: dependency cycle detected: a -> b -> a"), http.StatusUnprocessableEntity},
+		{errors.New("agent: dependency not ready: service api depends on db: it is not running"), http.StatusConflict},
 		{errors.New("docker daemon gone"), http.StatusInternalServerError},
 		{fmt.Errorf("deploy: %w", &agents.WaitingForSetupError{Name: "edge-1"}), http.StatusConflict},
 	}

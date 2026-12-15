@@ -226,7 +226,7 @@ func (h *Handlers) RollingUpdateService(w http.ResponseWriter, r *http.Request) 
 	res, err := target.RollingReplace(h.withConfirmation(r.Context(), r, snap), name, detail.Compose, detail.Env, service, opts)
 	if err != nil {
 		// User-correctable precondition failures are 422, not 500.
-		status := http.StatusInternalServerError
+		status := deployErrorStatus(err)
 		if errors.Is(err, compose.ErrRollingStartFirstUnsafe) {
 			status = http.StatusUnprocessableEntity
 		}

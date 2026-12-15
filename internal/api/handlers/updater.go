@@ -8,6 +8,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
+	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -51,7 +52,8 @@ func (h *Handlers) UpdateContainer(w http.ResponseWriter, r *http.Request) {
 	if writeMigrationConflict(w, err) {
 		return
 	}
-	if errors.Is(err, updater.ErrBusy) || errors.Is(err, operations.ErrCancelled) || errors.Is(err, stacks.ErrModifiedOutside) {
+	if errors.Is(err, updater.ErrBusy) || errors.Is(err, operations.ErrCancelled) || errors.Is(err, stacks.ErrModifiedOutside) ||
+		errors.Is(err, compose.ErrDependencyNotReady) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -108,7 +110,8 @@ func (h *Handlers) RollbackContainer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "already rolled back")
 		return
 	}
-	if errors.Is(err, updater.ErrRollbackImageGone) || errors.Is(err, updater.ErrBusy) || errors.Is(err, stacks.ErrModifiedOutside) {
+	if errors.Is(err, updater.ErrRollbackImageGone) || errors.Is(err, updater.ErrBusy) || errors.Is(err, stacks.ErrModifiedOutside) ||
+		errors.Is(err, compose.ErrDependencyNotReady) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}

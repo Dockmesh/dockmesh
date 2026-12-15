@@ -1556,6 +1556,8 @@ func deployErrorStatus(err error) int {
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
+	case strings.Contains(msg, compose.ErrDependencyNotReady.Error()):
+		return http.StatusConflict
 	case strings.Contains(msg, "port is already allocated"),
 		strings.Contains(msg, "address already in use"),
 		strings.Contains(msg, "bind: permission denied"),

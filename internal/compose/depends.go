@@ -249,6 +249,10 @@ func waitFinished(ctx context.Context, cli *client.Client, id string, limit time
 	}
 }
 
+// ErrDependencyNotReady marks a scale or an update that a dependency
+// blocks. Like ErrNotDeployable it crosses the agent as text.
+var ErrDependencyNotReady = errors.New("dependency not ready")
+
 // errGone only warns: one-off containers are commonly pruned once they
 // have finished, which must not block a scale or an update.
 var errGone = errors.New("its container is gone, so whether it succeeded is unknown")
@@ -271,7 +275,7 @@ func WaitDependencies(ctx context.Context, cli *client.Client, proj *composetype
 		gone := errors.Is(err, errGone)
 		err = fmt.Errorf("service %s depends on %s: %w", serviceName, dep, err)
 		if deps[dep].Required && !gone {
-			return warnings, err
+			return warnings, fmt.Errorf("%w: %w", ErrDependencyNotReady, err)
 		}
 		warnings = append(warnings, err.Error())
 	}
