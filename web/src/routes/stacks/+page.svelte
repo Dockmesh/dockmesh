@@ -20,6 +20,7 @@
   import DeleteStackDialog from './_DeleteStackDialog.svelte';
   import { m } from '$lib/paraglide/messages.js';
   import { confirmOverride, confirmWritableMounts } from '$lib/deployOverride';
+  import { summarizeKeyWarnings } from '$lib/composeWarnings';
   import { fmtDateTime } from '$lib/i18n';
 
   const canWrite = $derived(allowed('stacks.create'));
@@ -463,6 +464,10 @@
         }
       });
       toast.success(m.stacks_deployed(), m.stacks_deployed_services({ name, count: res.services.length }));
+      if (res.compose_warnings?.length) {
+        toast.warning(m.stacks_d_compose_ignored({ count: res.compose_warnings.length }), summarizeKeyWarnings(res.compose_warnings));
+      }
+      if (res.warnings?.length) toast.warning(m.stacks_d_deploy_warnings(), res.warnings.join('; '));
       await load();
     } catch (err) {
       toast.error(m.stacks_deploy_failed(), err instanceof ApiError ? err.message : undefined);

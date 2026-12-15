@@ -781,6 +781,14 @@ export interface StackDetail {
   scaler_paused?: ScalerPause;
   writable_stack_dir_mounts?: StackDirMount[];
   swarm_name_warnings?: string[];
+  compose_warnings?: ComposeKeyWarning[];
+}
+
+// A compose key a deploy to a host does not apply.
+export interface ComposeKeyWarning {
+  service?: string;
+  key: string;
+  message: string;
 }
 
 // Why the auto-scaler leaves a stack alone.
@@ -2420,9 +2428,9 @@ export const api = {
         stack: string;
         services: Array<{ name: string; container_id: string; image: string }>;
         dependencies_deployed?: string[];
-        replicas_ignored?: string[];
         stack_files?: StackFilesReport;
         warnings?: string[];
+        compose_warnings?: ComposeKeyWarning[];
       }>(`/stacks/${encodeURIComponent(name)}/deploy${qs}`, { method: 'POST' });
     },
     stop: (name: string, host = 'local') => {

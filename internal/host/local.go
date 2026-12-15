@@ -265,6 +265,18 @@ func WriteStagingDir(name, composeYAML, envContent string) (string, func(), erro
 	return writeStagingDir(name, composeYAML, envContent)
 }
 
+// LoadComposeText parses compose text from a staging copy, as a deploy
+// does. Relative paths point into the deleted copy. The environment is
+// passed to the parser without a .env file in the copy.
+func LoadComposeText(ctx context.Context, name, composeYAML, envContent string) (*composetypes.Project, error) {
+	dir, cleanup, err := writeStagingDir(name, composeYAML, "")
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	return compose.LoadProject(ctx, dir, name, envContent)
+}
+
 // localExecSession wraps the docker hijacked response in the ExecSession
 // interface. The Conn carries stdin (Write); the Reader carries the
 // merged tty stdout.

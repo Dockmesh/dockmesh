@@ -153,10 +153,22 @@ func (s *Service) ScaleService(ctx context.Context, proj *composetypes.Project, 
 	var existing []container.Summary
 	var stale []container.Summary
 	for _, c := range allContainers {
-		if c.State == "running" || c.State == "restarting" || c.State == "paused" {
+		if isUp(c) {
 			existing = append(existing, c)
 		} else {
 			stale = append(stale, c)
+		}
+	}
+	dependents, err := FindDependents(ctx, cli, proj, serviceName)
+	if err != nil {
+		return nil, err
+	}
+	if shared := dependents.ShareNetwork(); replicas == 0 && len(shared) > 0 {
+		return nil, fmt.Errorf("service %s can't be scaled to 0: %s uses its network", serviceName, strings.Join(shared, ", "))
+	}
+	if replicas > len(existing) {
+		if err := checkBeforeReplace(ctx, cli, proj, svc); err != nil {
+			return nil, err
 		}
 	}
 	if err := stacks.AcceptConfirmed(ctx, proj.Name); err != nil {
@@ -187,7 +199,7 @@ func (s *Service) ScaleService(ctx context.Context, proj *composetypes.Project, 
 		}
 		for i := current + 1; i <= replicas; i++ {
 			name := replicaName(proj.Name, serviceName, i)
-			cfg, hostCfg, netCfg, err := replicaContainerConfig(proj, svc, netNames, i)
+			cfg, hostCfg, netCfg, err := replicaContainerConfig(ctx, cli, proj, svc, netNames, i)
 			if err != nil {
 				return nil, fmt.Errorf("config replica %d: %w", i, err)
 			}
@@ -209,7 +221,7 @@ func (s *Service) ScaleService(ctx context.Context, proj *composetypes.Project, 
 			// Gate the next replica behind this one becoming healthy —
 			// otherwise a crash-looping replica would still tick result.Created++
 			// and the scale-up reports success while nothing works.
-			if err := WaitHealthy(ctx, cli, resp.ID, &svc); err != nil {
+			if err := waitReady(ctx, cli, proj, svc, resp.ID); err != nil {
 				return nil, fmt.Errorf("replica %d (%s): %w", i, name, err)
 			}
 			result.Created++
@@ -228,6 +240,9 @@ func (s *Service) ScaleService(ctx context.Context, proj *composetypes.Project, 
 	}
 
 	result.Current = replicas
+	if err := dependents.RenewDetached(ctx, cli); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 

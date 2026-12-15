@@ -243,9 +243,21 @@ A scheduled backup of an agent host that isn't connected waits up to 5 minutes f
 
 ### Compose options are ignored
 
-**Cause:** Dockmesh doesn't run `docker compose`. It reads the file with compose-go and creates containers through the Docker API, and supports only a subset of service fields. Fields such as `depends_on` (services start in alphabetical order), `devices`, `extra_hosts`, `dns`, `ulimits`, `logging`, `secrets` and `configs` are dropped without a warning.
+**Cause:** Dockmesh doesn't run `docker compose`. It reads the file with compose-go and creates containers through the Docker API, and supports only a subset of service fields. Fields such as `devices`, `extra_hosts`, `dns`, `ulimits`, `logging`, `secrets` and `configs` are left out. The stack page and every deploy list them by service.
 
-**Fix:** check the field lists in [How stacks work](../concepts/stacks.md) and move unsupported settings into the image or a different construct.
+**Fix:** see what each one means in [Compose fields that are ignored](../concepts/stacks.md#compose-fields-that-are-ignored) and move the setting into the image or a different construct.
+
+### "compose file can't be deployed"
+
+**Cause:** the stack can't start as written, and nothing was changed. The message names the service: a dependency circle, `condition: service_healthy` on a service without a healthcheck, `service_completed_successfully` on a service that always restarts, or `ports`, `networks` or `hostname` next to `network_mode: service:` or `container:`. Before 0.6.1 Dockmesh ignored `depends_on`, so a file with such a mistake could be deployed.
+
+**Fix:** correct the named service. See [Start order and depends_on](../concepts/stacks.md#start-order-and-depends_on).
+
+### "service ... depends on ...: it is not running"
+
+**Cause:** a scale, rolling update or image update needs the services named in `depends_on`, and one of them is stopped, unhealthy or failed.
+
+**Fix:** start that container, or deploy the stack, which starts everything in order.
 
 ### "... on remote hosts is not yet implemented"
 

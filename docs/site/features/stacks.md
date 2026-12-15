@@ -158,7 +158,7 @@ dmctl stack adopt .
 
 The global `--host` flag of `dmctl` picks the host when the project runs on an agent.
 
-Adoption changes nothing on the containers. The first **Deploy** afterwards recreates every container from the adopted `compose.yaml`, so check the file first, especially relative bind mounts and the [fields Dockmesh ignores](../concepts/stacks.md#compose-fields-that-are-silently-ignored).
+Adoption changes nothing on the containers. The first **Deploy** afterwards recreates every container from the adopted `compose.yaml`, so check the file first, especially relative bind mounts and the [fields Dockmesh ignores](../concepts/stacks.md#compose-fields-that-are-ignored).
 
 ## Recovering a stack
 

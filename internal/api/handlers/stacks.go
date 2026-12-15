@@ -35,6 +35,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+	"golang.org/x/sync/semaphore"
 )
 
 // mergeGlobalEnv puts the global variables in front of the stack's .env.
@@ -433,6 +434,48 @@ func resolveRealPath(p string) string {
 	return p
 }
 
+// A large compose file takes seconds to load, so composeWarnings is
+// bounded in size and number, and gives up instead of holding up the
+// stack page.
+const (
+	maxWarningsYAML  = 64 << 10
+	warningsSlotWait = 200 * time.Millisecond
+)
+
+var warningLoads = semaphore.NewWeighted(4)
+
+// composeWarnings are the keys a deploy of the stack to a host would not
+// apply, with the stack's default override. A file that can't be loaded
+// has none: the deploy says what is wrong with it.
+func (h *Handlers) composeWarnings(ctx context.Context, d *stacks.Detail) []compose.KeyWarning {
+	if len(d.Compose) > maxWarningsYAML {
+		return nil
+	}
+	env, err := h.mergeGlobalEnv(ctx, d.Env)
+	if err != nil {
+		return nil
+	}
+	dir, err := h.Stacks.Dir(d.Name)
+	if err != nil {
+		return nil
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, warningsSlotWait)
+	defer cancel()
+	if err := warningLoads.Acquire(waitCtx, 1); err != nil {
+		return nil
+	}
+	defer warningLoads.Release(1)
+	spec, err := deploy.Resolve(ctx, nil, dir, d.Name, d.Compose, env, true)
+	if err != nil || len(spec.Compose) > maxWarningsYAML {
+		return nil
+	}
+	proj, err := host.LoadComposeText(ctx, d.Name, spec.Compose, spec.Env)
+	if err != nil {
+		return nil
+	}
+	return compose.ComposeWarnings(proj)
+}
+
 func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	d, err := h.Stacks.Get(name)
@@ -442,6 +485,10 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 		d.MountsStackDir = len(d.WritableStackDirMounts) > 0
 		if h.stackTargetRes(r.Context(), name).ClusterID == "" {
 			d.SwarmNameWarnings = compose.SwarmNameWarnings(name, files)
+			// Which keys are set can depend on env values.
+			if h.canReadStackEnv(r, name) {
+				d.ComposeWarnings = h.composeWarnings(r.Context(), d)
+			}
 		}
 		if d.ModifiedOutside, err = h.Stacks.ModifiedOutside(name); err != nil {
 			slog.Warn("stack file checksums", "stack", name, "err", err)
@@ -1420,6 +1467,9 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if len(res.Warnings) > 0 {
 		out["warnings"] = res.Warnings
 	}
+	if len(res.ComposeWarnings) > 0 {
+		out["compose_warnings"] = res.ComposeWarnings
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -1506,6 +1556,8 @@ func deployErrorStatus(err error) int {
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
+	case strings.Contains(msg, compose.ErrDependencyNotReady.Error()):
+		return http.StatusConflict
 	case strings.Contains(msg, "port is already allocated"),
 		strings.Contains(msg, "address already in use"),
 		strings.Contains(msg, "bind: permission denied"),
@@ -1515,6 +1567,8 @@ func deployErrorStatus(err error) int {
 		strings.Contains(msg, "unauthorized"),
 		strings.Contains(msg, "yaml:"),
 		strings.Contains(msg, "invalid compose"),
+		strings.Contains(msg, compose.ErrNotDeployable.Error()),
+		strings.Contains(msg, "load project:"),
 		strings.Contains(msg, "is reserved for dockmesh"),
 		strings.Contains(msg, "compose file reference refused"),
 		strings.Contains(msg, "upgrade the agent from the hosts page"):
@@ -1546,10 +1600,8 @@ func friendlyDeployError(err error) string {
 	return raw
 }
 
-// stackRunning returns true when every service container for the
-// named stack is in state=running on the given host. "Every" covers
-// the realistic homelab case where a stack with no services (not yet
-// deployed) returns zero rows — that's NOT running. P.12.7.
+// stackRunning reports whether every container of the stack on the host
+// runs or finished as intended. A stack without containers is not running.
 func (h *Handlers) stackRunning(ctx context.Context, target interface {
 	StackStatus(context.Context, string) ([]compose.StatusEntry, error)
 }, stackName string) (bool, error) {
@@ -1557,15 +1609,7 @@ func (h *Handlers) stackRunning(ctx context.Context, target interface {
 	if err != nil {
 		return false, err
 	}
-	if len(status) == 0 {
-		return false, nil
-	}
-	for _, s := range status {
-		if s.State != "running" {
-			return false, nil
-		}
-	}
-	return true, nil
+	return compose.Settled(status), nil
 }
 
 // deployStackOnce is the single-stack slice of DeployStack, factored

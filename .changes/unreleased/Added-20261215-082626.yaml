@@ -1,0 +1,3 @@
+kind: Added
+body: The stack page and every deploy list the compose settings a host deploy does not apply, by service
+time: 2026-12-15T08:26:26.25613734Z

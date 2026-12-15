@@ -187,7 +187,7 @@ const (
 // ProtocolVersion is bumped whenever a frame or capability is added.
 // Agents that report an older version (or none) still work; the server
 // skips what they lack and recommends an update.
-const ProtocolVersion = 10
+const ProtocolVersion = 11
 
 // MaxFrameBytes bounds one inbound frame on either side; the largest
 // legitimate ones are 1 MiB file reads and exec output, base64-encoded.
@@ -231,6 +231,9 @@ const (
 	// its stack directory, and resolves a deployed compose file's
 	// relative paths against that directory.
 	CapStackFiles = "stacks.files"
+	// CapComposeDependsOn, agent: deploys in depends_on order, resolves
+	// network_mode: service: and reports DeployResult.ComposeWarnings.
+	CapComposeDependsOn = "compose.depends_on"
 	// CapNetworkTopology, agent: answers req.networks.topology.
 	CapNetworkTopology = "networks.topology"
 	// CapSwarmNodes, agent: answers req.swarm.nodes.

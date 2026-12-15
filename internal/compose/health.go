@@ -33,8 +33,14 @@ const healthWaitMargin = 10 * time.Second
 
 // fallbackWait is what WaitHealthy uses when the service has no
 // healthcheck. We don't wait forever — just long enough to catch an
-// obvious crash-loop (Exited within a few seconds of Start).
-const fallbackWait = 5 * time.Second
+// obvious crash-loop (Exited within a few seconds of Start). Tests
+// shorten it and pollInterval.
+var fallbackWait = 5 * time.Second
+
+// pollInterval is fast enough to cut the wait in half for quick services
+// (nginx, redis) without slamming docker for slow ones (postgres,
+// elasticsearch).
+var pollInterval = 500 * time.Millisecond
 
 // WaitHealthy blocks until the container reaches a healthy state (if
 // a healthcheck is defined) or has been running for the fallback grace
@@ -54,11 +60,6 @@ func WaitHealthy(ctx context.Context, cli *client.Client, containerID string, sv
 
 	deadline := time.Now().Add(healthWaitTimeout(svc))
 	span.SetAttributes(attribute.String("deadline", deadline.Format(time.RFC3339)))
-
-	// 500ms interval is fast enough to cut the wait in half for quick
-	// services (nginx, redis) without slamming docker for slow ones
-	// (postgres, elasticsearch).
-	const pollInterval = 500 * time.Millisecond
 
 	hasHealthcheck := svc != nil && svc.HealthCheck != nil && !svc.HealthCheck.Disable && len(svc.HealthCheck.Test) > 0
 

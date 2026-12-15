@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
@@ -65,20 +66,10 @@ const (
 
 // Service wires a Docker client and stack manager into compose operations.
 //
-// Supported compose features:
-//   - services: image, environment, command, entrypoint, ports, volumes,
-//     networks, restart, labels, user, working_dir, hostname, privileged,
-//     read_only, cap_add, cap_drop, tty, stdin_open, healthcheck
-//   - top-level networks/volumes (named, non-external → auto-create; external
-//     assumed to exist)
-//   - .env file resolution
+// hostServiceKeys lists the service keys a deploy applies; IgnoredKeys
+// the ones it leaves out and reports in DeployResult.ComposeWarnings.
 //
-// Not supported (ignored or refused with an error):
-//   - build:, secrets:, configs:, depends_on ordering, deploy: (a
-//     deploy.replicas other than 1 is reported in DeployResult.ReplicasIgnored),
-//     profiles, extends, network aliases, ipam overrides
-//
-// WaitHealthy runs after ContainerStart so a failing probe surfaces at
+// waitReady runs after ContainerStart so a failing probe surfaces at
 // deploy time rather than silently in docker ps.
 type Service struct {
 	docker  *docker.Client
@@ -177,6 +168,8 @@ type DeployResult struct {
 	// Warnings are notes about the project the deploy went ahead with,
 	// such as relative paths that leave the stack directory.
 	Warnings []string `json:"warnings,omitempty"`
+	// ComposeWarnings lists the compose keys the deploy did not apply.
+	ComposeWarnings []KeyWarning `json:"compose_warnings,omitempty"`
 }
 
 type ServiceResult struct {
@@ -196,6 +189,9 @@ type StatusEntry struct {
 	State       string `json:"state"`
 	Status      string `json:"status"`
 	Image       string `json:"image"`
+	// Completed: the container finished with exit code 0 and other
+	// services only wait for that (service_completed_successfully).
+	Completed bool `json:"completed,omitempty"`
 }
 
 // Deploy is the filesystem entry point: looks the stack up via the stacks
@@ -243,8 +239,17 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 	if err := CheckReservedLabels(proj); err != nil {
 		return nil, err
 	}
+	names, err := checkProject(proj)
+	if err != nil {
+		return nil, err
+	}
 	cli := s.docker.Raw()
-	result := &DeployResult{Stack: proj.Name, ReplicasIgnored: ignoredReplicas(proj)}
+	result := &DeployResult{
+		Stack:           proj.Name,
+		ReplicasIgnored: ignoredReplicas(proj),
+		Warnings:        missingOptional(proj),
+		ComposeWarnings: ComposeWarnings(proj),
+	}
 
 	// Live progress for the UI — Begin once, Finish after the loop or
 	// on early-exit error. The tracker is nil-safe.
@@ -259,25 +264,6 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 		}()
 	}
 
-	netNames, err := s.reconcileNetworks(ctx, cli, proj, result)
-	if err != nil {
-		span.SetStatus(codes.Error, "reconcile networks")
-		span.RecordError(err)
-		return nil, err
-	}
-	if err := s.reconcileVolumes(ctx, cli, proj, result); err != nil {
-		span.SetStatus(codes.Error, "reconcile volumes")
-		span.RecordError(err)
-		return nil, err
-	}
-
-	// Deterministic order — we do not yet resolve depends_on.
-	names := make([]string, 0, len(proj.Services))
-	for n := range proj.Services {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-
 	// Phase 1 — pull every image BEFORE we touch any existing container.
 	// If a required image is missing locally AND the pull fails (GHCR
 	// down, bad credentials, image not found, …), abort here so the
@@ -289,6 +275,24 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 		span.RecordError(err)
 		deployErr = err
 		return nil, deployErr
+	}
+	// Needs the images, whose healthchecks count too.
+	if err := checkHealthchecks(ctx, cli, proj, names); err != nil {
+		span.SetStatus(codes.Error, "dependencies")
+		span.RecordError(err)
+		return nil, err
+	}
+
+	netNames, err := s.reconcileNetworks(ctx, cli, proj, result)
+	if err != nil {
+		span.SetStatus(codes.Error, "reconcile networks")
+		span.RecordError(err)
+		return nil, err
+	}
+	if err := s.reconcileVolumes(ctx, cli, proj, result); err != nil {
+		span.SetStatus(codes.Error, "reconcile volumes")
+		span.RecordError(err)
+		return nil, err
 	}
 
 	// Only after the pull: a failed pull must leave the old containers
@@ -303,12 +307,23 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 	// Phase 2 — tear down + recreate per service. Pulls already happened
 	// in phase 1, so deployService never touches the registry.
 	for i, name := range names {
-		svc := proj.Services[name]
-		sr, err := s.deployService(ctx, cli, proj, svc, netNames, i+1)
+		warnings, err := WaitDependencies(ctx, cli, proj, name)
+		result.Warnings = append(result.Warnings, warnings...)
+		var sr *ServiceResult
+		if err == nil {
+			if sr, err = s.deployService(ctx, cli, proj, proj.Services[name], netNames, i+1); err != nil {
+				err = fmt.Errorf("service %s: %w", name, err)
+			}
+		}
+		if err != nil && ctx.Err() == nil && onlyOptional(proj, name) {
+			slog.Warn("optional dependency failed, deploying on", "stack", proj.Name, "service", name, "err", err)
+			result.Warnings = append(result.Warnings, err.Error())
+			continue
+		}
 		if err != nil {
 			span.SetStatus(codes.Error, "service "+name)
 			span.RecordError(err)
-			deployErr = fmt.Errorf("service %s: %w", name, err)
+			deployErr = err
 			return nil, deployErr
 		}
 		result.Services = append(result.Services, *sr)
@@ -337,11 +352,6 @@ func ignoredReplicas(proj *composetypes.Project) []string {
 func (s *Service) prePullImages(ctx context.Context, cli *client.Client, proj *composetypes.Project, names []string) error {
 	for i, name := range names {
 		svc := proj.Services[name]
-		if svc.Image == "" {
-			// validated again per-service in deployService — let that
-			// error message stand. No pull to attempt either way.
-			continue
-		}
 		_, localErr := cli.ImageInspect(ctx, svc.Image)
 		localMissing := cerrdefs.IsNotFound(localErr)
 		if localErr != nil && !localMissing {
@@ -400,6 +410,7 @@ func (s *Service) Stop(ctx context.Context, stackName string) error {
 	if err != nil {
 		return err
 	}
+	sortForStop(list)
 	for _, c := range list {
 		_, _ = cli.ContainerStop(ctx, c.ID, client.ContainerStopOptions{})
 		if _, err := cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
@@ -417,6 +428,7 @@ func (s *Service) Status(ctx context.Context, stackName string) ([]StatusEntry, 
 	if err != nil {
 		return nil, err
 	}
+	completed := completedServices(list)
 	out := make([]StatusEntry, 0, len(list))
 	for _, c := range list {
 		out = append(out, StatusEntry{
@@ -425,6 +437,7 @@ func (s *Service) Status(ctx context.Context, stackName string) ([]StatusEntry, 
 			State:       string(c.State),
 			Status:      c.Status,
 			Image:       c.Image,
+			Completed:   completed[c.Labels[LabelService]],
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Service < out[j].Service })
@@ -520,9 +533,6 @@ func (s *Service) reconcileVolumes(ctx context.Context, cli *client.Client, proj
 // -----------------------------------------------------------------------------
 
 func (s *Service) deployService(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string, step int) (*ServiceResult, error) {
-	if svc.Image == "" {
-		return nil, errors.New("image is required (build: not supported in phase 1)")
-	}
 	track := func(phase string) {
 		if s.tracker != nil {
 			s.tracker.SetPhase(proj.Name, phase, svc.Name, svc.Image, step)
@@ -627,7 +637,7 @@ func (s *Service) replaceReplica(ctx context.Context, cli *client.Client, proj *
 		}
 	}
 
-	cfg, hostCfg, netCfg, err := replicaContainerConfig(proj, svc, netNames, index)
+	cfg, hostCfg, netCfg, err := replicaContainerConfig(ctx, cli, proj, svc, netNames, index)
 	if err != nil {
 		return "", err
 	}
@@ -656,10 +666,10 @@ func (s *Service) replaceReplica(ctx context.Context, cli *client.Client, proj *
 		return "", fmt.Errorf("container start %s: %w", rp.name, err)
 	}
 	track(progressHealthwait)
-	if err := WaitHealthy(startCtx, cli, resp.ID, &svc); err != nil {
-		startSpan.SetStatus(codes.Error, "unhealthy")
+	if err := waitReady(startCtx, cli, proj, svc, resp.ID); err != nil {
+		startSpan.SetStatus(codes.Error, "not ready")
 		startSpan.RecordError(err)
-		return "", fmt.Errorf("service %s did not become healthy: %w", svc.Name, err)
+		return "", fmt.Errorf("%s did not become ready: %w", rp.name, err)
 	}
 	return resp.ID, nil
 }
@@ -667,8 +677,8 @@ func (s *Service) replaceReplica(ctx context.Context, cli *client.Client, proj *
 // Replicas after the first get unless-stopped when the service sets no
 // restart policy: without it a crashed extra replica stays down until
 // the next scale.
-func replicaContainerConfig(proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string, index int) (*container.Config, *container.HostConfig, *dnetwork.NetworkingConfig, error) {
-	cfg, hostCfg, netCfg, err := serviceToContainerConfig(proj, svc, netNames)
+func replicaContainerConfig(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string, index int) (*container.Config, *container.HostConfig, *dnetwork.NetworkingConfig, error) {
+	cfg, hostCfg, netCfg, err := joinedContainerConfig(ctx, cli, proj, svc, netNames)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -676,6 +686,16 @@ func replicaContainerConfig(proj *composetypes.Project, svc composetypes.Service
 		hostCfg.RestartPolicy.Name = "unless-stopped"
 	}
 	return cfg, hostCfg, netCfg, nil
+}
+
+// joinedContainerConfig is serviceToContainerConfig with a
+// `network_mode: service:` resolved to the container that runs now.
+func joinedContainerConfig(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string) (*container.Config, *container.HostConfig, *dnetwork.NetworkingConfig, error) {
+	svc, err := joinNetworkOwner(ctx, cli, proj.Name, svc)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return serviceToContainerConfig(proj, svc, netNames)
 }
 
 func serviceToContainerConfig(proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string) (*container.Config, *container.HostConfig, *dnetwork.NetworkingConfig, error) {
@@ -756,6 +776,11 @@ func serviceToContainerConfig(proj *composetypes.Project, svc composetypes.Servi
 		return nil, nil, nil, err
 	}
 
+	delete(labels, LabelDependsOn)
+	if deps := dependsOnLabel(proj, svc); deps != "" {
+		labels[LabelDependsOn] = deps
+	}
+
 	cfg := &container.Config{
 		Image:        svc.Image,
 		Env:          env,
@@ -780,10 +805,8 @@ func serviceToContainerConfig(proj *composetypes.Project, svc composetypes.Servi
 		CapAdd:         svc.CapAdd,
 		CapDrop:        svc.CapDrop,
 	}
-	if svc.Restart != "" {
-		hostCfg.RestartPolicy = container.RestartPolicy{
-			Name: container.RestartPolicyMode(svc.Restart),
-		}
+	if hostCfg.RestartPolicy, err = restartPolicy(svc.Restart); err != nil {
+		return nil, nil, nil, err
 	}
 	if svc.NetworkMode != "" {
 		hostCfg.NetworkMode = container.NetworkMode(svc.NetworkMode)
@@ -822,6 +845,21 @@ func serviceToContainerConfig(proj *composetypes.Project, svc composetypes.Servi
 	}
 
 	return cfg, hostCfg, netCfg, nil
+}
+
+// restartPolicy parses `restart:`, including the retry limit of
+// `on-failure:<n>`.
+func restartPolicy(restart string) (container.RestartPolicy, error) {
+	name, count, limited := strings.Cut(restart, ":")
+	p := container.RestartPolicy{Name: container.RestartPolicyMode(name)}
+	if limited {
+		n, err := strconv.Atoi(count)
+		if err != nil || n < 0 || p.Name != container.RestartPolicyOnFailure {
+			return p, fmt.Errorf("restart: %q is not a restart policy", restart)
+		}
+		p.MaximumRetryCount = n
+	}
+	return p, nil
 }
 
 func listProjectContainers(ctx context.Context, cli *client.Client, stackName string) ([]container.Summary, error) {

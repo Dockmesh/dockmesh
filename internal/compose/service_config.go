@@ -13,12 +13,12 @@ import (
 // ServiceContainerConfig returns the create config a deploy of the
 // project would use for one service, so callers that replace a single
 // service's containers (the image updater) stay in line with compose.yaml.
-func ServiceContainerConfig(proj *composetypes.Project, serviceName string) (*container.Config, *container.HostConfig, *dnetwork.NetworkingConfig, *composetypes.ServiceConfig, error) {
+func ServiceContainerConfig(ctx context.Context, cli *client.Client, proj *composetypes.Project, serviceName string) (*container.Config, *container.HostConfig, *dnetwork.NetworkingConfig, *composetypes.ServiceConfig, error) {
 	svc, ok := proj.Services[serviceName]
 	if !ok {
 		return nil, nil, nil, nil, fmt.Errorf("service %q not found in project %s", serviceName, proj.Name)
 	}
-	cfg, hostCfg, netCfg, err := serviceToContainerConfig(proj, svc, projectNetworkNames(proj))
+	cfg, hostCfg, netCfg, err := joinedContainerConfig(ctx, cli, proj, svc, projectNetworkNames(proj))
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}

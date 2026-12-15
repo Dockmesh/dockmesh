@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"net/url"
 
 	"github.com/spf13/cobra"
@@ -135,12 +136,34 @@ func stacksDeployCmd() *cobra.Command {
 				if svcs, ok := res["services"].([]any); ok {
 					fmt.Fprintf(cmd.OutOrStdout(), "  %d service(s)\n", len(svcs))
 				}
+				printDeployWarnings(cmd.OutOrStdout(), res)
 				return nil, nil
 			})
 		},
 	}
 	cmd.Flags().StringVar(&env, "environment", "", "Compose overlay name (compose.<name>.yaml)")
 	return cmd
+}
+
+// printDeployWarnings lists the notes of a deploy and the compose keys it
+// did not apply.
+func printDeployWarnings(w io.Writer, res map[string]any) {
+	notes, _ := res["warnings"].([]any)
+	for _, n := range notes {
+		fmt.Fprintf(w, "  Warning: %v\n", n)
+	}
+	keys, _ := res["compose_warnings"].([]any)
+	for _, k := range keys {
+		kw, ok := k.(map[string]any)
+		if !ok {
+			continue
+		}
+		where := fmt.Sprint(kw["key"])
+		if svc, ok := kw["service"].(string); ok && svc != "" {
+			where = svc + "." + where
+		}
+		fmt.Fprintf(w, "  Not applied: %s: %v\n", where, kw["message"])
+	}
 }
 
 func stacksStopCmd() *cobra.Command {
