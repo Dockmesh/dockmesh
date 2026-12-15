@@ -1,6 +1,0 @@
-kind: Upgrade notes
-body: '`depends_on` in existing stacks takes effect with the next deploy. A deploy now stops when a dependency with `service_healthy` has no healthcheck or stays unhealthy, or when a one-off service with `service_completed_successfully` fails or runs longer than 10 minutes. Running containers are not changed by the update itself'
-time: 2026-12-15T08:26:31.825125135Z
-custom:
-    Audience: all
-    Id: depends-on-enforced
