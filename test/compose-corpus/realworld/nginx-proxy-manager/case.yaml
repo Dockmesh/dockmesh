@@ -1,0 +1,7 @@
+about: Nginx Proxy Manager with MariaDB
+timeout: 5m
+probes:
+  - name: the API reached its database
+    http: http://127.0.0.1:18217/api/
+    status: 200
+    match: '"status":"OK"'

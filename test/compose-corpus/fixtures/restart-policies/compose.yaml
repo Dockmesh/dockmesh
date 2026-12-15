@@ -1,0 +1,26 @@
+services:
+  never:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    restart: "no"
+  always:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    restart: always
+  unless-stopped:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    restart: unless-stopped
+  on-failure:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    restart: on-failure
+  on-failure-limit:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    restart: on-failure:3
+  deploy-policy:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    deploy:
+      restart_policy: {condition: on-failure, max_attempts: 4}

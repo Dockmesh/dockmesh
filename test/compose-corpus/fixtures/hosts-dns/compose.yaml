@@ -1,0 +1,16 @@
+services:
+  app:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    hostname: corpus-host
+    domainname: corpus.test
+    extra_hosts:
+      - "db.corpus.test:192.0.2.10"
+      - "host.docker.internal:host-gateway"
+    dns: [192.0.2.53, 192.0.2.54]
+    dns_search: [corpus.test]
+    dns_opt: ["ndots:2"]
+  mapped:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    extra_hosts: {six.corpus.test: "2001:db8::1"}

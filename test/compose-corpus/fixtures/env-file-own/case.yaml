@@ -1,0 +1,6 @@
+about: env_file naming the .env file of the project
+probes:
+  - name: the variables reach the container
+    service: app
+    exec: ["sh", "-c", "echo $STACK_VALUE/$LEVEL"]
+    match: ^from the stack/environment

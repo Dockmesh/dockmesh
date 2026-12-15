@@ -1,0 +1,6 @@
+about: env_file in the short and long form, precedence and optional files
+probes:
+  - name: the last file and then environment win
+    service: app
+    exec: ["sh", "-c", "echo $LEVEL/$FROM_BOTH/$COMMON"]
+    match: ^app/environment/common

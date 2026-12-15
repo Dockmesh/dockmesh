@@ -1,0 +1,10 @@
+about: bind mounts of files and directories, relative paths, read-only and bind options
+probes:
+  - name: the file next to compose.yaml is served
+    http: http://127.0.0.1:18102/
+    status: 200
+    match: corpus page
+  - name: a single file is mounted as a file
+    service: web
+    exec: ["cat", "/etc/app.conf"]
+    match: ^mode = corpus

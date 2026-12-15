@@ -1,0 +1,10 @@
+about: extends from the same file and another one, with merged maps and lists
+probes:
+  - name: the extending service wins
+    service: local
+    exec: ["sh", "-c", "echo $LEVEL/$KEPT"]
+    match: ^local/base
+  - name: the path of the extended file is relative to it
+    service: other
+    exec: ["cat", "/note.txt"]
+    match: ^common note

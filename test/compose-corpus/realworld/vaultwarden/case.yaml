@@ -1,0 +1,7 @@
+about: Vaultwarden with one volume
+timeout: 3m
+probes:
+  - name: the server is alive
+    http: http://127.0.0.1:18210/alive
+    status: 200
+    match: '[0-9]{4}-'

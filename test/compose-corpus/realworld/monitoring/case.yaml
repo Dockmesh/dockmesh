@@ -1,0 +1,15 @@
+about: Prometheus, node exporter and Grafana with host mounts
+timeout: 3m
+probes:
+  - name: Grafana is healthy
+    http: http://127.0.0.1:18214/api/health
+    status: 200
+    match: '"database": ?"ok"'
+  - name: Prometheus answers in the stack's network
+    service: grafana
+    exec: ["wget", "-qO-", "http://prometheus:9090/-/ready"]
+    match: Ready
+  - name: Grafana has its memory limit
+    service: grafana
+    exec: ["cat", "/sys/fs/cgroup/memory.max"]
+    match: ^536870912

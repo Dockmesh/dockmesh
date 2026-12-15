@@ -1,0 +1,3 @@
+# Differences from docker compose that Dockmesh makes on purpose. One entry
+# is one field of one object of one case, with the reason; there are no
+# wildcards. A deploy or a probe that fails is never intended.

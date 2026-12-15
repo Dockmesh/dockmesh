@@ -1,0 +1,14 @@
+services:
+  vaultwarden:
+    image: ghcr.io/dani-garcia/vaultwarden:alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191
+    restart: unless-stopped
+    environment:
+      DOMAIN: "http://vault.corpus.test"
+      SIGNUPS_ALLOWED: "false"
+    volumes:
+      - vw-data:/data
+    ports:
+      - 127.0.0.1:18210:80
+
+volumes:
+  vw-data:

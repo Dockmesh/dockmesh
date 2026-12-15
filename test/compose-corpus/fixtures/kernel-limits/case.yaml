@@ -1,0 +1,10 @@
+about: ulimits, sysctls and the size of /dev/shm
+probes:
+  - name: the open file limit applies
+    service: app
+    exec: ["sh", "-c", "ulimit -n"]
+    match: ^2048
+  - name: the kernel setting applies
+    service: app
+    exec: ["cat", "/proc/sys/net/core/somaxconn"]
+    match: ^1024

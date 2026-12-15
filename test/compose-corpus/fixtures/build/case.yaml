@@ -1,0 +1,6 @@
+about: a service that is built from a Dockerfile next to the file
+probes:
+  - name: the built image runs
+    service: app
+    exec: ["cat", "/greeting"]
+    match: ^hello

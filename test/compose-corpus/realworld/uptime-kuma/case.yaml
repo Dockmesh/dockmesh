@@ -1,0 +1,7 @@
+about: Uptime Kuma with the healthcheck of its image
+timeout: 5m
+probes:
+  - name: the setup page answers
+    http: http://127.0.0.1:18212/setup-database
+    status: 200
+    match: 'Uptime Kuma'

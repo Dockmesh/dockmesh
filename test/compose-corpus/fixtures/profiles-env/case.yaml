@@ -1,0 +1,6 @@
+about: a profile that COMPOSE_PROFILES in the .env file activates
+probes:
+  - name: the service of the active profile runs
+    service: extra
+    exec: ["echo", "up"]
+    match: ^up

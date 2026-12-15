@@ -1,0 +1,19 @@
+services:
+  string:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: sh -c "echo 'one two'; pwd; exec tail -f /dev/null"
+    working_dir: /var/tmp
+  entry:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    entrypoint: ["sh", "-c"]
+    command: ["echo entry; exec tail -f /dev/null"]
+  cleared:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    entrypoint: []
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+  terminal:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: sh
+    tty: true
+    stdin_open: true
+    container_name: corpus-terminal

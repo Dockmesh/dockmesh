@@ -1,0 +1,6 @@
+about: depends_on in the short and long form, with every condition, required and restart
+probes:
+  - name: the service after the job sees its result
+    service: c-after-job
+    logs: true
+    match: ^done

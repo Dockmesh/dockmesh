@@ -1,0 +1,7 @@
+about: Nextcloud with MariaDB, Valkey and a cron container
+timeout: 8m
+probes:
+  - name: the installation finished
+    http: http://127.0.0.1:18205/status.php
+    status: 200
+    match: '"installed":true'

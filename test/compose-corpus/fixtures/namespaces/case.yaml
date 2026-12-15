@@ -1,0 +1,6 @@
+about: shared process, IPC and host name namespaces
+probes:
+  - name: the sidecar sees the main process
+    service: sidecar
+    exec: ["ps"]
+    match: tail -f /dev/null

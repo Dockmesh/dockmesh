@@ -1,0 +1,6 @@
+about: the number of containers from deploy.replicas and scale
+probes:
+  - name: the workers run
+    service: workers
+    exec: ["echo", "up"]
+    match: ^up

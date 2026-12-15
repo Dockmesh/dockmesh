@@ -1,0 +1,25 @@
+services:
+  shell:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["httpd", "-f", "-p", "80"]
+    healthcheck:
+      test: nc -z localhost 80 || exit 1
+      interval: 1s
+      timeout: 2s
+      retries: 5
+
+  slow:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "sleep 4; touch /tmp/ready; exec tail -f /dev/null"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 2s
+      timeout: 1s
+      retries: 1
+      start_period: 20s
+      start_interval: 1s
+
+  disabled:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    healthcheck: {disable: true}

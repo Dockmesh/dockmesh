@@ -1,0 +1,8 @@
+about: Keycloak in development mode with Postgres
+timeout: 6m
+large: true
+probes:
+  - name: the master realm answers
+    http: http://127.0.0.1:18225/realms/master
+    status: 200
+    match: '"realm":"master"'

@@ -1,0 +1,15 @@
+about: aliases, internal, external and custom networks, IPAM, static addresses and driver options
+networks: [corpus-external-network]
+probes:
+  - name: an alias resolves in the shared network
+    service: client
+    exec: ["sh", "-c", "wget -O- http://api.internal/ 2>&1 || true"]
+    match: 404 Not Found
+  - name: the service has an address in each of its networks
+    service: api
+    exec: ["sh", "-c", "ip -4 addr | grep -c 'inet '"]
+    match: ^3
+  - name: the service has its static address
+    service: api
+    exec: ["ip", "-4", "addr"]
+    match: inet 10\.213\.7\.10/24

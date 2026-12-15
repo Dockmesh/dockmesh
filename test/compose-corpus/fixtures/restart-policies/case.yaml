@@ -1,0 +1,6 @@
+about: every restart policy, and deploy.restart_policy
+probes:
+  - name: the service runs
+    service: always
+    exec: ["echo", "up"]
+    match: ^up

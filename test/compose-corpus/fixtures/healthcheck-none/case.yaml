@@ -1,0 +1,6 @@
+about: a healthcheck with the test NONE
+probes:
+  - name: the service runs
+    service: app
+    exec: ["echo", "up"]
+    match: ^up

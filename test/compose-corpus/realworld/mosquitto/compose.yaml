@@ -1,0 +1,26 @@
+services:
+  broker:
+    image: eclipse-mosquitto:2@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+    command: ["mosquitto", "-c", "/mosquitto-no-auth.conf"]
+    restart: unless-stopped
+    volumes:
+      - data:/mosquitto/data
+      - log:/mosquitto/log
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-t", "$$SYS/broker/uptime", "-C", "1", "-W", "3"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  subscriber:
+    image: eclipse-mosquitto:2@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+    command: ["mosquitto_sub", "-h", "broker", "-t", "$$SYS/broker/version", "-v"]
+    init: true
+    depends_on:
+      broker:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  data:
+  log:

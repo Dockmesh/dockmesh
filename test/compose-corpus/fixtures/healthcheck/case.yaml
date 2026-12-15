@@ -1,0 +1,6 @@
+about: healthcheck forms, timings, disable, and a check that needs its start period
+probes:
+  - name: the slow service is up
+    service: slow
+    exec: ["ls", "/tmp/ready"]
+    match: ready

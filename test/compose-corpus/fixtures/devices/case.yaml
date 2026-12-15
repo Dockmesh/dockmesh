@@ -1,0 +1,6 @@
+about: host devices and cgroup rules for devices
+probes:
+  - name: the device exists in the container
+    service: app
+    exec: ["sh", "-c", "test -c /dev/corpus-null && echo device"]
+    match: ^device

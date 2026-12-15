@@ -1,0 +1,10 @@
+about: file based secrets and configs in the short and long form
+probes:
+  - name: the secret is readable
+    service: app
+    exec: ["cat", "/run/secrets/token"]
+    match: ^not-a-real-secret
+  - name: the config is readable at its path
+    service: app
+    exec: ["cat", "/etc/corpus/settings.conf"]
+    match: ^level = corpus

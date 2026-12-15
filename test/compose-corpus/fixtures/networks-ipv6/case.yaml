@@ -1,0 +1,6 @@
+about: a network with IPv6 and its own address range
+probes:
+  - name: the container has an address of the range
+    service: app
+    exec: ["ip", "-6", "addr"]
+    match: "inet6 fd00:c0:7b5:"

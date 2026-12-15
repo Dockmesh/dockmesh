@@ -1,0 +1,25 @@
+# Adapted from docker/compose pkg/e2e/fixtures/network-test/compose.yaml
+# (Apache-2.0, see ../../NOTICE).
+services:
+  app:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["httpd", "-f", "-p", "8080"]
+    network_mode: "service:gateway"
+
+  gateway:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    ports: ["127.0.0.1:18101:8080"]
+    networks: [dbnet, closenetworkname1, closenetworkname2]
+
+  offline:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    network_mode: none
+
+networks:
+  dbnet:
+  closenetworkname1:
+    name: corpus-closename
+  closenetworkname2:
+    name: corpus-closename-2

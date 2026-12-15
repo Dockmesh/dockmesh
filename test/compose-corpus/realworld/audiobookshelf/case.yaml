@@ -1,0 +1,6 @@
+about: Audiobookshelf with several bind mounts
+timeout: 3m
+probes:
+  - name: the server is healthy
+    http: http://127.0.0.1:18223/healthcheck
+    status: 200

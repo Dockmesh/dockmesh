@@ -1,0 +1,6 @@
+about: post_start and pre_stop commands
+probes:
+  - name: the hook ran
+    service: app
+    exec: ["cat", "/tmp/hook"]
+    match: ^started

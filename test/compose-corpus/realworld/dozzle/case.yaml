@@ -1,0 +1,7 @@
+about: Dozzle, the log viewer that reads the Docker socket
+timeout: 3m
+probes:
+  - name: the page answers
+    http: http://127.0.0.1:18220/
+    status: 200
+    match: 'Dozzle'

@@ -1,0 +1,6 @@
+about: log driver and options per service
+probes:
+  - name: the log of the default driver is readable
+    service: plain
+    logs: true
+    match: ^hello

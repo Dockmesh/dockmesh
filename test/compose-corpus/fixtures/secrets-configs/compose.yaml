@@ -1,0 +1,23 @@
+# Follows docker/compose pkg/e2e/fixtures/volume-test/compose.yaml
+# (Apache-2.0, see ../../NOTICE).
+services:
+  app:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    secrets:
+      - token
+      - source: token
+        target: renamed
+        mode: 0o440
+    configs:
+      - settings
+      - source: settings
+        target: /etc/corpus/settings.conf
+
+secrets:
+  token:
+    file: ./token.txt
+
+configs:
+  settings:
+    file: ./settings.conf

@@ -1,0 +1,49 @@
+services:
+  prometheus:
+    image: quay.io/prometheus/prometheus:latest@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle
+    volumes:
+      - prometheus:/prometheus
+    expose:
+      - "9090"
+    networks: [monitoring]
+
+  node-exporter:
+    image: quay.io/prometheus/node-exporter:latest@sha256:011e2d12c5bff759b90804bda642664775d7b4b127bf5148539bb82d3f590bb7
+    restart: unless-stopped
+    pid: host
+    command: ["--path.rootfs=/host"]
+    volumes:
+      - "/:/host:ro,rslave"
+    networks: [monitoring]
+
+  grafana:
+    image: grafana/grafana:latest@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    restart: unless-stopped
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_INSTALL_PLUGINS: ""
+    volumes:
+      - grafana:/var/lib/grafana
+    ports:
+      - "127.0.0.1:18214:3000"
+    networks: [monitoring]
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  monitoring:
+    driver: bridge
+
+volumes:
+  prometheus:
+  grafana:

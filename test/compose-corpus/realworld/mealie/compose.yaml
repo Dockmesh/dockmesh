@@ -1,0 +1,21 @@
+services:
+  mealie:
+    image: ghcr.io/mealie-recipes/mealie:latest@sha256:43e341f29ce3929e90ba3492e6f72046793bb18833d81138b0b0149903882392
+    restart: always
+    ports:
+      - "127.0.0.1:18221:9000"
+    deploy:
+      resources:
+        limits:
+          memory: 1000M
+    volumes:
+      - mealie-data:/app/data/
+    environment:
+      ALLOW_SIGNUP: "false"
+      PUID: 1000
+      PGID: 1000
+      TZ: Etc/UTC
+      BASE_URL: http://mealie.corpus.test
+
+volumes:
+  mealie-data:

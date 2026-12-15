@@ -1,0 +1,7 @@
+about: Miniflux with Postgres and the healthcheck of the application
+timeout: 3m
+probes:
+  - name: the server is healthy
+    http: http://127.0.0.1:18218/healthcheck
+    status: 200
+    match: 'OK'

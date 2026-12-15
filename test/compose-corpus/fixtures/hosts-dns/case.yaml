@@ -1,0 +1,10 @@
+about: extra_hosts, DNS servers, search domains, host name and domain name
+probes:
+  - name: the extra host resolves
+    service: app
+    exec: ["cat", "/etc/hosts"]
+    match: 192\.0\.2\.10\s+db\.corpus\.test
+  - name: the host name is set
+    service: app
+    exec: ["hostname"]
+    match: ^corpus-host

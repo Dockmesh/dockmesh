@@ -1,0 +1,6 @@
+about: variables of the .env file in every form, and how its values are parsed
+probes:
+  - name: the container sees the interpolated values
+    service: app
+    exec: ["sh", "-c", "echo $PLAIN/$QUOTED/$DEFAULTED/$REPLACED"]
+    match: ^plain/two words/fallback/replaced

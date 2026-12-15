@@ -1,0 +1,10 @@
+about: tmpfs in the short form and as a volume with size and mode
+probes:
+  - name: every path is a tmpfs
+    service: app
+    exec: ["sh", "-c", "for p in /run /scratch /cache /plain; do grep -c \" $p tmpfs \" /proc/mounts; done | tr -d '\\n'"]
+    match: ^1111
+  - name: the size limit applies
+    service: app
+    exec: ["sh", "-c", "df -k /cache | tail -n 1"]
+    match: \s8192\s

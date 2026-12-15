@@ -1,0 +1,6 @@
+about: anchors, merge keys and extension fields
+probes:
+  - name: the merged value wins
+    service: two
+    exec: ["sh", "-c", "echo $TZ/$LEVEL"]
+    match: ^Etc/UTC/two

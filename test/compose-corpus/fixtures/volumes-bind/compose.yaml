@@ -1,0 +1,23 @@
+# The shared directory follows docker/compose
+# pkg/e2e/fixtures/volume-test/compose.yaml (Apache-2.0, see ../../NOTICE).
+services:
+  web:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["httpd", "-f", "-p", "80", "-h", "/www"]
+    ports: ["127.0.0.1:18102:80"]
+    volumes:
+      - ./static:/www:ro
+      - ./app.conf:/etc/app.conf
+      - ./created-by-docker:/created
+      - type: bind
+        source: ./static
+        target: /long
+        read_only: true
+      - type: bind
+        source: ./static
+        target: /slave
+        bind: {propagation: rslave}
+      - type: bind
+        source: ./created-by-option
+        target: /created-too
+        bind: {create_host_path: true}

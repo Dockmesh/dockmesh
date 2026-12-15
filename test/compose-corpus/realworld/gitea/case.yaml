@@ -1,0 +1,7 @@
+about: Gitea rootless with Postgres
+timeout: 3m
+probes:
+  - name: the server and its database are healthy
+    http: http://127.0.0.1:18211/api/healthz
+    status: 200
+    match: '"status": ?"pass"'

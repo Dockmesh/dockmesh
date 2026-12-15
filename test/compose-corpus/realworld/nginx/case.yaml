@@ -1,0 +1,7 @@
+about: a web server with a read-only root and tmpfs directories
+timeout: 3m
+probes:
+  - name: the start page answers
+    http: http://127.0.0.1:18201/
+    status: 200
+    match: 'Welcome to nginx'

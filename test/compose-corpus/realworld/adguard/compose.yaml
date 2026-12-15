@@ -1,0 +1,21 @@
+services:
+  adguardhome:
+    image: adguard/adguardhome:latest@sha256:bf07bd1fcdc47c4b5878897442d77ff8ed103de9cbe65c6b1d868829bf86d152
+    restart: unless-stopped
+    hostname: adguard
+    cap_add:
+      - NET_ADMIN
+    dns:
+      - 127.0.0.1
+      - 9.9.9.9
+    ports:
+      - "127.0.0.1:18316:53/tcp"
+      - "127.0.0.1:18316:53/udp"
+      - "127.0.0.1:18216:3000/tcp"
+    volumes:
+      - work:/opt/adguardhome/work
+      - conf:/opt/adguardhome/conf
+
+volumes:
+  work:
+  conf:

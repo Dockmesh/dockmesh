@@ -1,0 +1,7 @@
+about: FreshRSS with log limits
+timeout: 3m
+probes:
+  - name: the installer answers
+    http: http://127.0.0.1:18219/i/
+    status: 200
+    match: 'FreshRSS'

@@ -1,0 +1,7 @@
+about: Traefik that finds its backend through container labels
+timeout: 3m
+probes:
+  - name: the request reaches the backend
+    http: http://127.0.0.1:18204/
+    status: 200
+    match: 'Hostname:'
