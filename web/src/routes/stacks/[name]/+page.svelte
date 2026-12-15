@@ -20,7 +20,8 @@
   import { pageContext } from '$lib/stores/pageContext.svelte';
   import { EventStream } from '$lib/events';
   import { Play, Square, Save, Trash2, AlertTriangle, RefreshCw, Maximize2, ArrowRightLeft, CheckCircle2, XCircle, Loader2, GitBranch, Link as LinkIcon, Unlink, History, RotateCcw, User, Plus, X, Layers, Repeat, Pencil, Eye, EyeOff } from 'lucide-svelte';
-  import type { StackGitSource, StackGitSourceInput } from '$lib/api';
+  import type { ComposeKeyWarning, StackGitSource, StackGitSourceInput } from '$lib/api';
+  import { docsUrl } from '$lib/docs';
   import DeleteStackDialog from '../_DeleteStackDialog.svelte';
   import SwarmPreviewDialog from '../_SwarmPreviewDialog.svelte';
   import SwarmKeepLiveDialog from '../_SwarmKeepLiveDialog.svelte';
@@ -36,6 +37,7 @@
   import { clusterStackState, taskTotals } from '$lib/cluster';
   import { isSecretKey } from '$lib/envSecrets';
   import { confirmOverride, confirmWritableMounts, formatMounts } from '$lib/deployOverride';
+  import { summarizeKeyWarnings } from '$lib/composeWarnings';
   import { m } from '$lib/paraglide/messages.js';
   import { containerStateLabel } from '$lib/labels';
   import { fmtDateTime, fmtNumber, fmtTime } from '$lib/i18n';
@@ -153,6 +155,7 @@
   let modifiedOutside = $state<string[]>([]);
   let writableMounts = $state<StackDirMount[]>([]);
   let swarmNames = $state<string[]>([]);
+  let composeWarnings = $state<ComposeKeyWarning[]>([]);
   let scalerPaused = $state<ScalerPause | null>(null);
 
   // An action built from stack files changed outside Dockmesh needs an explicit OK.
@@ -1219,6 +1222,7 @@
       modifiedOutside = detail.modified_outside ?? [];
       writableMounts = detail.writable_stack_dir_mounts ?? [];
       swarmNames = detail.swarm_name_warnings ?? [];
+      composeWarnings = detail.compose_warnings ?? [];
       scalerPaused = detail.scaler_paused ?? null;
       stackStatus = detail.status === 'needs_recovery' ? 'needs_recovery' : 'ok';
       if (stackStatus === 'needs_recovery') {
@@ -1239,6 +1243,16 @@
       toast.error(m.stacks_d_load_failed(), err instanceof ApiError ? err.message : undefined);
     } finally {
       loading = false;
+    }
+  }
+
+  async function refreshComposeWarnings() {
+    const stack = name;
+    try {
+      const detail = await api.stacks.get(stack);
+      if (stack === name) composeWarnings = detail.compose_warnings ?? [];
+    } catch {
+      /* the deploy lists them again */
     }
   }
 
@@ -1290,6 +1304,7 @@
       );
       setLoadedVersions(res);
       modifiedOutside = res.modified_outside ?? [];
+      void refreshComposeWarnings();
       if (opts.force) externalChange = null;
       dirty = false;
       toast.success(m.common_saved());
@@ -1349,7 +1364,9 @@
       modifiedOutside = [];
       if (scalerPaused && scalerPaused.reason !== 'invalid_rules') scalerPaused = null;
       toast.success(m.stacks_deployed(), m.stacks_d_deployed_on({ count: res.services.length, host: hosts.selected?.name ?? m.common_local() }));
-      if (res.replicas_ignored?.length) {
+      if (res.compose_warnings?.length) {
+        toast.warning(m.stacks_d_compose_ignored({ count: res.compose_warnings.length }), summarizeKeyWarnings(res.compose_warnings));
+      } else if (res.replicas_ignored?.length) {
         toast.warning(m.stacks_d_replicas_ignored(), m.stacks_d_replicas_ignored_services({ services: res.replicas_ignored.join(', ') }));
       }
       const files = res.stack_files;
@@ -1783,6 +1800,21 @@
         <span><code>{formatMounts(writableMounts)}</code></span>
         <span>{m.stacks_d_mounts_a()}<code>./data:/app/data</code>{m.stacks_d_mounts_b()} <code>:ro</code>{m.stacks_d_mounts_c()}</span>
       </div>
+    </div>
+  {/if}
+
+  {#if composeWarnings.length && !cluster}
+    <div class="stk-notice warn stk-notice-row" data-testid="compose-warnings">
+      <AlertTriangle size={15} />
+      <details class="stk-ignored">
+        <summary><b>{m.stacks_d_compose_ignored({ count: composeWarnings.length })}</b> <span>{summarizeKeyWarnings(composeWarnings)}</span></summary>
+        <ul>
+          {#each composeWarnings as w (`${w.service ?? ''}/${w.key}`)}
+            <li><code>{w.service ? `${w.service}: ` : ''}{w.key}</code> {w.message}</li>
+          {/each}
+        </ul>
+        <a href={docsUrl('concepts/stacks#compose-fields-that-are-ignored')} target="_blank" rel="noopener noreferrer">{m.stacks_d_compose_ignored_docs()}</a>
+      </details>
     </div>
   {/if}
 
@@ -2827,6 +2859,10 @@
   .stk-notice ul { margin: 6px 0 0; padding-left: 20px; color: var(--muted); }
   .stk-notice code, .stk-line code { font-family: var(--font-mono); font-size: 12px; }
   .stk-notice-row { display: flex; align-items: center; gap: 10px; }
+  .stk-ignored summary { cursor: pointer; }
+  .stk-ignored { flex: 1; min-width: 0; }
+  .stk-ignored a { color: var(--accent); }
+  .stk-ignored summary span { color: var(--muted); }
   .stk-notice-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .stk-notice-t > span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
   .stk-recover { border-bottom: 0; }

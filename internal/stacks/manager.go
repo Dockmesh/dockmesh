@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/composekeys"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/pki"
 	"github.com/dockmesh/dockmesh/internal/secrets"
@@ -106,6 +107,9 @@ type Detail struct {
 	// SwarmNameWarnings says where the files of a host stack use labels or
 	// network names of Swarm stacks.
 	SwarmNameWarnings []string `json:"swarm_name_warnings,omitempty"`
+	// ComposeWarnings lists the compose keys a deploy to a host would not
+	// apply.
+	ComposeWarnings []composekeys.Warning `json:"compose_warnings,omitempty"`
 	// Status is "ok" when compose.yaml exists and is non-empty.
 	// "needs_recovery" means the stack record exists (filesystem entry
 	// or deployment row) but the compose file is empty / missing — the

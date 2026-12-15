@@ -320,6 +320,9 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 		return nil, fmt.Errorf("decode deploy result: %w", err)
 	}
 	out.StackFiles = mergeFileReports(out.StackFiles, fileReport)
+	if ag, err := h.live(); err == nil && !ag.Hello.Has(agents.CapComposeDependsOn) {
+		out.ComposeWarnings = outdatedAgentWarnings(ctx, name, composeYAML, envContent)
+	}
 	if h.afterDeploy != nil {
 		h.afterDeploy(ctx, h.id, name, &out)
 	}
@@ -339,6 +342,17 @@ func mergeFileReports(agent, server *stackfiles.Report) *stackfiles.Report {
 	}
 	agent.Skipped = append(agent.Skipped, server.Skipped...)
 	return agent
+}
+
+// outdatedAgentWarnings are the compose warnings of a deploy by an agent
+// that doesn't report them itself and has no depends_on.
+func outdatedAgentWarnings(ctx context.Context, name, composeYAML, envContent string) []compose.KeyWarning {
+	proj, err := LoadComposeText(ctx, name, composeYAML, envContent)
+	if err != nil {
+		slog.Warn("compose warnings for outdated agent", "stack", name, "err", err)
+		return nil
+	}
+	return append(compose.OutdatedAgentWarnings(proj), compose.ComposeWarnings(proj)...)
 }
 
 func (h *RemoteHost) StopStack(ctx context.Context, name string) error {

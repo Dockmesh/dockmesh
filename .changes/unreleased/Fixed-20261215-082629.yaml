@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`restart: on-failure:<n>` keeps its retry limit instead of failing the deploy'
+time: 2026-12-15T08:26:29.047394909Z

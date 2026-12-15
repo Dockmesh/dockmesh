@@ -657,17 +657,8 @@ func (s *Service) phaseHealthCheck(ctx context.Context, m *Migration) error {
 	deadline := time.Now().Add(5 * time.Minute)
 	for time.Now().Before(deadline) {
 		status, err := target.StackStatus(ctx, m.StackName)
-		if err == nil && len(status) > 0 {
-			allRunning := true
-			for _, entry := range status {
-				if entry.State != "running" {
-					allRunning = false
-					break
-				}
-			}
-			if allRunning {
-				return nil
-			}
+		if err == nil && compose.Settled(status) {
+			return nil
 		}
 		select {
 		case <-ctx.Done():

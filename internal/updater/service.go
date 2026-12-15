@@ -581,15 +581,34 @@ func (s *Service) swapService(ctx context.Context, cli *client.Client, st *stack
 	if err != nil {
 		return "", err
 	}
+	op := operations.FromContext(ctx)
+	warnings, err := compose.WaitDependencies(ctx, cli, st.proj, st.svc.Name)
+	if err != nil {
+		return "", err
+	}
+	for _, w := range warnings {
+		op.Logf("warn", "%s", w)
+	}
+	dependents, err := compose.FindDependents(ctx, cli, st.proj, st.svc.Name)
+	if err != nil {
+		return "", err
+	}
+	// Also after a failure: the old container was stopped and started
+	// again, which cuts off what shares its network.
+	defer func() {
+		if err := dependents.Renew(ctx, cli); err != nil {
+			op.Logf("error", "%s", err)
+			slog.Error("updater: renew dependents failed", "stack", st.stack, "service", st.svc.Name, "err", err)
+		}
+	}()
 	var done []string
 	var picked string
 	for _, c := range cs {
 		// A container parked by an earlier swap that could not be
 		// removed still carries the service labels.
-		if strings.Contains(containerNameOf(c), "-dmold-") {
+		if strings.Contains(containerNameOf(c), compose.ParkedInfix) {
 			continue
 		}
-		op := operations.FromContext(ctx)
 		op.Logf("info", "replacing %s", containerNameOf(c))
 		id, err := s.swapReplica(ctx, cli, st, c.ID, image)
 		if err != nil {
@@ -619,7 +638,7 @@ func (s *Service) swapReplica(ctx context.Context, cli *client.Client, st *stack
 		return "", fmt.Errorf("inspect: %w", err)
 	}
 	old := res.Container
-	cfg, hostCfg, netCfg, svc, err := compose.ServiceContainerConfig(st.proj, st.svc.Name)
+	cfg, hostCfg, netCfg, svc, err := compose.ServiceContainerConfig(ctx, cli, st.proj, st.svc.Name)
 	if err != nil {
 		return "", err
 	}
@@ -700,7 +719,7 @@ func standaloneSpec(info *container.InspectResponse, image string, oldImg, newIm
 			}
 		}
 	}
-	return newSpec{cfg: &cfg, hostCfg: &hostCfg, netCfg: netCfg, health: healthFromConfig(health)}
+	return newSpec{cfg: &cfg, hostCfg: &hostCfg, netCfg: netCfg, health: compose.HealthFromConfig(health)}
 }
 
 // dropImageDefaults removes from cfg what it inherited from img, so the

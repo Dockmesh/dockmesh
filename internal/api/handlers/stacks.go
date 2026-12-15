@@ -433,6 +433,29 @@ func resolveRealPath(p string) string {
 	return p
 }
 
+// composeWarnings are the keys a deploy of the stack to a host would not
+// apply, with the stack's default override. A file that can't be loaded
+// has none: the deploy says what is wrong with it.
+func (h *Handlers) composeWarnings(r *http.Request, d *stacks.Detail) []compose.KeyWarning {
+	env, err := h.mergeGlobalEnv(r.Context(), d.Env)
+	if err != nil {
+		return nil
+	}
+	yaml := d.Compose
+	if dir, err := h.Stacks.Dir(d.Name); err == nil {
+		if meta, err := scaling.LoadMeta(dir); err == nil && meta != nil && meta.ActiveEnvironment != "" {
+			if _, yaml, err = compose.MergeEnvironment(r.Context(), dir, d.Name, env, meta.ActiveEnvironment, true); err != nil {
+				return nil
+			}
+		}
+	}
+	proj, err := host.LoadComposeText(r.Context(), d.Name, yaml, env)
+	if err != nil {
+		return nil
+	}
+	return compose.ComposeWarnings(proj)
+}
+
 func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	d, err := h.Stacks.Get(name)
@@ -442,6 +465,7 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 		d.MountsStackDir = len(d.WritableStackDirMounts) > 0
 		if h.stackTargetRes(r.Context(), name).ClusterID == "" {
 			d.SwarmNameWarnings = compose.SwarmNameWarnings(name, files)
+			d.ComposeWarnings = h.composeWarnings(r, d)
 		}
 		if d.ModifiedOutside, err = h.Stacks.ModifiedOutside(name); err != nil {
 			slog.Warn("stack file checksums", "stack", name, "err", err)
@@ -1420,6 +1444,9 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if len(res.Warnings) > 0 {
 		out["warnings"] = res.Warnings
 	}
+	if len(res.ComposeWarnings) > 0 {
+		out["compose_warnings"] = res.ComposeWarnings
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -1515,6 +1542,8 @@ func deployErrorStatus(err error) int {
 		strings.Contains(msg, "unauthorized"),
 		strings.Contains(msg, "yaml:"),
 		strings.Contains(msg, "invalid compose"),
+		strings.Contains(msg, compose.ErrNotDeployable.Error()),
+		strings.Contains(msg, "load project:"),
 		strings.Contains(msg, "is reserved for dockmesh"),
 		strings.Contains(msg, "compose file reference refused"),
 		strings.Contains(msg, "upgrade the agent from the hosts page"):
@@ -1546,8 +1575,8 @@ func friendlyDeployError(err error) string {
 	return raw
 }
 
-// stackRunning returns true when every service container for the
-// named stack is in state=running on the given host. "Every" covers
+// stackRunning returns true when every service container for the named
+// stack runs on the given host, or finished as intended. "Every" covers
 // the realistic homelab case where a stack with no services (not yet
 // deployed) returns zero rows — that's NOT running. P.12.7.
 func (h *Handlers) stackRunning(ctx context.Context, target interface {
@@ -1557,15 +1586,7 @@ func (h *Handlers) stackRunning(ctx context.Context, target interface {
 	if err != nil {
 		return false, err
 	}
-	if len(status) == 0 {
-		return false, nil
-	}
-	for _, s := range status {
-		if s.State != "running" {
-			return false, nil
-		}
-	}
-	return true, nil
+	return compose.Settled(status), nil
 }
 
 // deployStackOnce is the single-stack slice of DeployStack, factored

@@ -1,0 +1,92 @@
+package compose
+
+import (
+	"slices"
+	"strings"
+
+	composetypes "github.com/compose-spec/compose-go/v2/types"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+)
+
+// ParkedInfix is part of the name the updater gives a container while its
+// replacement starts. One it could not remove still carries the service
+// labels.
+const ParkedInfix = "-dmold-"
+
+func isParked(c container.Summary) bool {
+	return slices.ContainsFunc(c.Names, func(n string) bool { return strings.Contains(n, ParkedInfix) })
+}
+
+// CarryVolumes makes the new container reuse the old one's volumes at
+// every mount point the new config doesn't already bind by name.
+// Without it, anonymous volumes (`-v /data`, image VOLUME, compose
+// `- /data`) are replaced by fresh empty ones on every recreate.
+func CarryVolumes(old []container.MountPoint, cfg *container.Config, hostCfg *container.HostConfig) {
+	bound := make(map[string]bool)
+	for _, b := range hostCfg.Binds {
+		if dst := bindTarget(b); dst != "" {
+			bound[dst] = true
+		}
+	}
+	anon := make(map[string]int)
+	for i, m := range hostCfg.Mounts {
+		if m.Type == mount.TypeVolume && m.Source == "" {
+			anon[m.Target] = i
+			continue
+		}
+		bound[m.Target] = true
+	}
+	for _, m := range old {
+		if m.Type != mount.TypeVolume || m.Name == "" || bound[m.Destination] {
+			continue
+		}
+		if i, ok := anon[m.Destination]; ok {
+			hostCfg.Mounts[i].Source = m.Name
+			continue
+		}
+		hostCfg.Mounts = append(hostCfg.Mounts, mount.Mount{
+			Type:     mount.TypeVolume,
+			Source:   m.Name,
+			Target:   m.Destination,
+			ReadOnly: !m.RW,
+		})
+		delete(cfg.Volumes, m.Destination)
+		bound[m.Destination] = true
+	}
+}
+
+// bindTarget returns the container path of a `src:dst[:opts]` bind.
+func bindTarget(b string) string {
+	parts := strings.Split(b, ":")
+	if len(parts) < 2 {
+		return ""
+	}
+	// Windows sources carry a drive letter (`C:\x:/dst`).
+	if len(parts) >= 3 && len(parts[0]) == 1 && strings.HasPrefix(parts[1], `\`) {
+		return parts[2]
+	}
+	return parts[1]
+}
+
+// HealthFromConfig lets WaitHealthy honour a healthcheck that lives on
+// the container (or its image) rather than in a compose file.
+func HealthFromConfig(hc *container.HealthConfig) *composetypes.ServiceConfig {
+	if hc == nil || len(hc.Test) == 0 || hc.Test[0] == "NONE" {
+		return nil
+	}
+	out := &composetypes.HealthCheckConfig{Test: hc.Test}
+	if hc.Interval > 0 {
+		d := composetypes.Duration(hc.Interval)
+		out.Interval = &d
+	}
+	if hc.StartPeriod > 0 {
+		d := composetypes.Duration(hc.StartPeriod)
+		out.StartPeriod = &d
+	}
+	if hc.Retries > 0 {
+		r := uint64(hc.Retries)
+		out.Retries = &r
+	}
+	return &composetypes.ServiceConfig{HealthCheck: out}
+}

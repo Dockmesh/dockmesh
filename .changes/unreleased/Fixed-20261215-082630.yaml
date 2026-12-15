@@ -1,0 +1,3 @@
+kind: Fixed
+body: A one-off container that finished as intended no longer makes a migration's health check fail
+time: 2026-12-15T08:26:30.430589293Z

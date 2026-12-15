@@ -9,7 +9,6 @@
 package swarmconvert
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -23,6 +22,8 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/swarm"
+
+	"github.com/dockmesh/dockmesh/internal/composekeys"
 )
 
 // Labels the CLI puts on everything it creates for a stack.
@@ -335,11 +336,11 @@ func convertEndpoint(ports []types.ServicePortConfig) (*swarm.EndpointSpec, erro
 }
 
 // serviceKeys says how the converter treats each key of a service in
-// compose-go's JSON form: converted keys are mapped completely, walked
+// compose-go's JSON form: mapped keys are converted completely, walked
 // keys are maps or lists of maps whose own keys are looked up one level
 // down. Every other key that is set is reported as not converted.
-var serviceKeys = keyTable{
-	converted: set(
+var serviceKeys = composekeys.Table{
+	Mapped: composekeys.Set(
 		"image", "environment", "env_file", "command", "entrypoint", "labels", "healthcheck", "restart",
 		"secrets.source", "secrets.target", "secrets.uid", "secrets.gid", "secrets.mode",
 		"configs.source", "configs.target", "configs.uid", "configs.gid", "configs.mode",
@@ -361,7 +362,7 @@ var serviceKeys = keyTable{
 		"stop_grace_period", "stop_signal", "tty", "stdin_open", "read_only", "init",
 		"sysctls", "cap_add", "cap_drop", "ulimits", "logging.driver", "logging.options",
 	),
-	walked: set(
+	Walked: composekeys.Set(
 		"ports", "deploy", "deploy.placement", "deploy.update_config", "deploy.rollback_config",
 		"deploy.resources", "deploy.resources.limits", "deploy.resources.reservations",
 		"volumes", "volumes.bind", "volumes.volume", "volumes.tmpfs", "volumes.image",
@@ -369,101 +370,28 @@ var serviceKeys = keyTable{
 	),
 	// Service networks are keyed by network name; the walk goes through
 	// the names to the settings of each attachment.
-	named: set("networks"),
+	Named: composekeys.Set("networks"),
 }
 
-var networkKeys = keyTable{
-	converted: set("name", "driver", "driver_opts", "internal", "attachable", "labels", "external",
+var networkKeys = composekeys.Table{
+	Mapped: composekeys.Set("name", "driver", "driver_opts", "internal", "attachable", "labels", "external",
 		"ipam.driver", "ipam.config.subnet"),
-	walked: set("ipam", "ipam.config"),
+	Walked: composekeys.Set("ipam", "ipam.config"),
 }
 
-var volumeKeys = keyTable{
-	converted: set("name", "driver", "driver_opts", "labels", "external"),
-}
-
-type keyTable struct {
-	converted, walked, named map[string]bool
-}
-
-func set(keys ...string) map[string]bool {
-	m := make(map[string]bool, len(keys))
-	for _, k := range keys {
-		m[k] = true
-	}
-	return m
-}
-
-// unmapped returns the dotted paths below v that t does not convert,
-// sorted and without duplicates. v is compose-go's JSON form, so a key
-// compose-go learns later shows up here instead of vanishing.
-func (t keyTable) unmapped(v any) []string {
-	seen := map[string]bool{}
-	var walk func(path string, v any)
-	walkMap := func(path string, v any) {
-		m, ok := v.(map[string]any)
-		if !ok {
-			if !empty(v) {
-				seen[path] = true
-			}
-			return
-		}
-		for k, el := range m {
-			if path != "" {
-				k = path + "." + k
-			}
-			walk(k, el)
-		}
-	}
-	walk = func(path string, v any) {
-		switch {
-		case empty(v) || t.converted[path]:
-		case t.named[path]:
-			m, ok := v.(map[string]any)
-			if !ok {
-				seen[path] = true
-				return
-			}
-			for _, el := range m {
-				walkMap(path, el)
-			}
-		case t.walked[path]:
-			if list, ok := v.([]any); ok {
-				for _, el := range list {
-					walkMap(path, el)
-				}
-				return
-			}
-			walkMap(path, v)
-		default:
-			seen[path] = true
-		}
-	}
-	walkMap("", v)
-	return sortedKeys(seen)
-}
-
-func jsonForm(v any) (any, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	var out any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
+var volumeKeys = composekeys.Table{
+	Mapped: composekeys.Set("name", "driver", "driver_opts", "labels", "external"),
 }
 
 // notConverted lists the keys of svc that convertService leaves out.
 func notConverted(svc types.ServiceConfig) ([]NotConverted, error) {
-	v, err := jsonForm(svc)
+	v, err := composekeys.JSONForm(svc)
 	if err != nil {
 		return nil, err
 	}
 	// The name is the map key of the service, not a setting.
 	delete(v.(map[string]any), "name")
-	keys := serviceKeys.unmapped(v)
+	keys := serviceKeys.Unmapped(v)
 	out := make([]NotConverted, 0, len(keys))
 	for _, k := range keys {
 		out = append(out, NotConverted{Service: svc.Name, Key: k})
@@ -529,12 +457,12 @@ func projectNotConverted(project *types.Project) ([]NotConverted, error) {
 	return out, nil
 }
 
-func topLevelUnmapped(t keyTable, prefix string, v any) ([]NotConverted, error) {
-	form, err := jsonForm(v)
+func topLevelUnmapped(t composekeys.Table, prefix string, v any) ([]NotConverted, error) {
+	form, err := composekeys.JSONForm(v)
 	if err != nil {
 		return nil, err
 	}
-	keys := t.unmapped(form)
+	keys := t.Unmapped(form)
 	out := make([]NotConverted, 0, len(keys))
 	for _, k := range keys {
 		out = append(out, NotConverted{Key: prefix + "." + k})
@@ -547,23 +475,6 @@ func topLevelUnmapped(t keyTable, prefix string, v any) ([]NotConverted, error) 
 func isPlainDefault(n types.NetworkConfig) bool {
 	n.Name = ""
 	return reflect.DeepEqual(n, types.NetworkConfig{})
-}
-
-// empty reports whether a value from compose-go's JSON form was left
-// unset. compose-go omits unset fields, so a value that is present counts
-// as set, even false or 0; only empty strings, maps and lists don't.
-func empty(v any) bool {
-	switch t := v.(type) {
-	case nil:
-		return true
-	case string:
-		return t == ""
-	case map[string]any:
-		return len(t) == 0
-	case []any:
-		return len(t) == 0
-	}
-	return false
 }
 
 func sortedKeys[V any](m map[string]V) []string {

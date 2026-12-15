@@ -137,7 +137,7 @@ var ErrRollingStartFirstUnsafe = errors.New("service is not start-first-safe (co
 // Delay > replace-time-per-replica (which is most of them).
 //
 // P.12.5b.
-func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project, serviceName string, opts RollingOptions) (*RollingResult, error) {
+func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project, serviceName string, opts RollingOptions) (res *RollingResult, err error) {
 	if s.docker == nil {
 		return nil, errors.New("docker unavailable")
 	}
@@ -200,7 +200,7 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 	}
 	sortByReplicaIndex(existing, proj.Name, serviceName)
 
-	res := &RollingResult{
+	res = &RollingResult{
 		Service:       serviceName,
 		TotalReplicas: len(existing),
 		NewImage:      svc.Image,
@@ -208,9 +208,30 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 	if len(existing) == 0 {
 		return res, nil
 	}
+	if err := checkNetworkMode(svc); err != nil {
+		return nil, fmt.Errorf("service %s: %w", serviceName, err)
+	}
+	warnings, err := WaitDependencies(ctx, cli, proj, serviceName)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range warnings {
+		slog.Warn("rolling replace: optional dependency", "stack", proj.Name, "detail", w)
+	}
+	dependents, err := FindDependents(ctx, cli, proj, serviceName)
+	if err != nil {
+		return nil, err
+	}
 	if err := stacks.AcceptConfirmed(ctx, proj.Name); err != nil {
 		return nil, err
 	}
+	// Also after a failed rollout, which has replaced containers too.
+	defer func() {
+		if rerr := dependents.Renew(ctx, cli); rerr != nil {
+			res.Errors = append(res.Errors, rerr.Error())
+			err = errors.Join(err, rerr)
+		}
+	}()
 	// Capture rollback image from the first existing container — all
 	// replicas should be on the same image, so this is safe.
 	res.PreviousImage = existing[0].Image
@@ -291,7 +312,7 @@ func stopFirstReplace(ctx context.Context, cli *client.Client, oldC container.Su
 	if _, err := cli.ContainerRemove(ctx, oldC.ID, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
 		return "", fmt.Errorf("remove old: %w", err)
 	}
-	cfg, hostCfg, netCfg, err := serviceToContainerConfig(proj, svc, netNames)
+	cfg, hostCfg, netCfg, err := joinedContainerConfig(ctx, cli, proj, svc, netNames)
 	if err != nil {
 		return "", fmt.Errorf("config: %w", err)
 	}
@@ -302,7 +323,7 @@ func stopFirstReplace(ctx context.Context, cli *client.Client, oldC container.Su
 	if _, err := cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
 		return resp.ID, fmt.Errorf("start: %w", err)
 	}
-	if err := WaitHealthy(ctx, cli, resp.ID, &svc); err != nil {
+	if err := waitReady(ctx, cli, proj, svc, resp.ID); err != nil {
 		return resp.ID, fmt.Errorf("wait healthy: %w", err)
 	}
 	return resp.ID, nil
@@ -318,7 +339,7 @@ func startFirstReplace(ctx context.Context, cli *client.Client, oldC container.S
 		_, _ = cli.ContainerRemove(ctx, prev.Container.ID, client.ContainerRemoveOptions{Force: true})
 	}
 
-	cfg, hostCfg, netCfg, err := serviceToContainerConfig(proj, svc, netNames)
+	cfg, hostCfg, netCfg, err := joinedContainerConfig(ctx, cli, proj, svc, netNames)
 	if err != nil {
 		return "", fmt.Errorf("config: %w", err)
 	}
@@ -331,7 +352,7 @@ func startFirstReplace(ctx context.Context, cli *client.Client, oldC container.S
 		_, _ = cli.ContainerRemove(ctx, resp.ID, client.ContainerRemoveOptions{Force: true})
 		return "", fmt.Errorf("start sibling: %w", err)
 	}
-	if err := WaitHealthy(ctx, cli, resp.ID, &svc); err != nil {
+	if err := waitReady(ctx, cli, proj, svc, resp.ID); err != nil {
 		_, _ = cli.ContainerStop(ctx, resp.ID, client.ContainerStopOptions{})
 		_, _ = cli.ContainerRemove(ctx, resp.ID, client.ContainerRemoveOptions{Force: true})
 		return "", fmt.Errorf("wait healthy: %w", err)
@@ -377,7 +398,7 @@ func doRollback(ctx context.Context, cli *client.Client, proj *composetypes.Proj
 		// Stop + remove the freshly-replaced container.
 		_, _ = cli.ContainerStop(ctx, d.newID, client.ContainerStopOptions{})
 		_, _ = cli.ContainerRemove(ctx, d.newID, client.ContainerRemoveOptions{Force: true})
-		cfg, hostCfg, netCfg, err := serviceToContainerConfig(proj, rbSvc, netNames)
+		cfg, hostCfg, netCfg, err := joinedContainerConfig(ctx, cli, proj, rbSvc, netNames)
 		if err != nil {
 			slog.Error("rollback config", "error", err, "replica", d.replicaIndex)
 			continue
@@ -392,7 +413,7 @@ func doRollback(ctx context.Context, cli *client.Client, proj *composetypes.Proj
 			continue
 		}
 		// Best-effort wait — on rollback we don't block for long.
-		_ = WaitHealthy(ctx, cli, resp.ID, &rbSvc)
+		_ = waitReady(ctx, cli, proj, rbSvc, resp.ID)
 		rolled++
 	}
 	return rolled

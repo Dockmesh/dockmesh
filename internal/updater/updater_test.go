@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/moby/moby/api/types/container"
@@ -31,7 +32,7 @@ func TestCarryVolumes(t *testing.T) {
 			{Type: mount.TypeVolume, Source: "fresh", Target: "/explicit"},
 		},
 	}
-	carryVolumes(old, cfg, hostCfg)
+	compose.CarryVolumes(old, cfg, hostCfg)
 
 	want := []mount.Mount{
 		{Type: mount.TypeVolume, Source: "c0de", Target: "/compose-anon"},
@@ -44,21 +45,6 @@ func TestCarryVolumes(t *testing.T) {
 	}
 	if _, ok := cfg.Volumes["/data"]; ok {
 		t.Fatal("/data still declared as a fresh anonymous volume")
-	}
-}
-
-func TestBindTarget(t *testing.T) {
-	tests := []struct{ in, want string }{
-		{"vol:/data", "/data"},
-		{"/srv:/srv:ro", "/srv"},
-		{"a:/x:rw", "/x"},
-		{`C:\data:/data`, "/data"},
-		{"bogus", ""},
-	}
-	for _, tt := range tests {
-		if got := bindTarget(tt.in); got != tt.want {
-			t.Errorf("bindTarget(%q) = %q, want %q", tt.in, got, tt.want)
-		}
 	}
 }
 

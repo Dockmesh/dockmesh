@@ -61,46 +61,148 @@ The stack page deploys to the host selected in the host switcher. With **All hos
 Before a deploy, Dockmesh puts the global environment variables in front of the stack's `.env` (a key in the stack's `.env` wins) and, when an [environment override](#environment-overrides) is active, merges it into `compose.yaml`. The deploy itself runs the same steps on the server's host or inside the agent:
 
 1. Write `compose.yaml` and the environment into a temporary staging directory and parse them with the Compose library (compose-go). The environment is used for `${VAR}` interpolation.
-2. Create missing project networks and volumes. Existing ones are left alone.
+2. Check the start order and the `depends_on` conditions. A file that can't be deployed as written is refused here, before anything changes.
 3. Pull images for all services. An image is pulled when it is missing locally, when the service sets `pull_policy: always`, or when a git auto-deploy forces it. If a pull fails for an image that is not cached, the deploy stops here and the running containers are not touched.
-4. For each service in **alphabetical order**: stop and remove the existing container with the same name, create a new one, start it and wait for it to become healthy.
+4. Create missing project networks and volumes. Existing ones are left alone.
+5. For each service, dependencies first: stop and remove the existing container with the same name, create a new one, start it and wait for it to become healthy. Services that don't depend on each other go in alphabetical order.
 
 Every deploy recreates every container in the stack, even when nothing changed. There is no config-hash comparison. Expect a short restart of each service on each deploy.
 
 Containers are named `container_name` if set, otherwise `<stack>-<service>-1`. Networks and volumes without an explicit `name` become `<stack>_<key>`.
 
-**Health gate.** If the service has a `healthcheck`, Dockmesh waits up to `start_period + interval × retries + 10s` (retries defaults to 3; 70 s if neither is set) for `healthy`. Without a healthcheck it waits 5 seconds and fails only if the container exited with a non-zero code. A failed health gate aborts the deploy at that service. Services earlier in the alphabet are already replaced, later ones still run the old version, and there is no automatic rollback.
+**Health gate.** If the service has a `healthcheck`, Dockmesh waits up to `start_period + interval × retries + 10s` (retries defaults to 3; 70 s if neither is set) for `healthy`. Without a healthcheck it waits 5 seconds and fails only if the container exited with a non-zero code. A failed health gate aborts the deploy at that service. Services earlier in the start order are already replaced, later ones still run the old version, and there is no automatic rollback.
 
 **Removed services.** Services you delete from `compose.yaml` are not removed; their containers keep running. Remove them by hand.
 
-**Stop** removes all of the stack's containers. Networks and volumes stay.
+**Stop** removes all of the stack's containers, dependents before what they depend on. Networks and volumes stay. Containers deployed before 0.6.1 don't record their dependencies and are removed in no particular order.
+
+### Start order and depends_on
+
+`depends_on` works as in `docker compose`, in the short form (`depends_on: [db]`) and the long one:
+
+| Setting | Effect |
+|---|---|
+| `condition: service_started` | The dependency is started first. This is what the short form means. |
+| `condition: service_healthy` | Waits until the healthcheck passes, for as long as the health gate above. The healthcheck can come from the image. Without any healthcheck the deploy is refused. |
+| `condition: service_completed_successfully` | Waits until the container has finished with exit code 0, for at most 10 minutes. Any other exit code fails the deploy at that service. A dependency with `restart: always` or `unless-stopped` never finishes and is refused. |
+| `required: false` | When the dependency fails or isn't deployed, the deploy goes on and names it in a warning. |
+| `restart: true` | When a rolling update or an image update replaces the dependency, this service is restarted afterwards. |
+
+A dependency circle or a dependency on a service that doesn't exist is refused before anything changes.
+
+Scaling up, rolling updates and image updates of a single service check its dependencies the same way, but don't start them: when one isn't running, the action is refused. Start it or deploy the stack. A finished one-off container that was pruned since the last deploy counts as finished.
+
+Starting, stopping or restarting a single container from the container list acts on that container only. An agent older than 0.6.1 still starts services in alphabetical order; the deploy says so in a warning.
+
+### Sharing another container's network
+
+`network_mode: service:<name>` puts a service into the network of another service of the stack, for example behind a VPN container. That service starts first. When it is replaced by a rolling update, an image update or a scale, Dockmesh recreates the containers that share its network with the configuration they already run. `network_mode: container:<name>` joins any container on the host by name; Dockmesh doesn't recreate the service when that container is replaced.
+
+A service with either form can't have `ports`, `networks` or `hostname`; the deploy is refused. Publish the ports on the service that owns the network.
+
+Restarting the container that owns the network on its own, outside a deploy or update, cuts off the containers that share it, as with plain Docker. Restart those too, or deploy the stack.
 
 ### Compose fields that are honoured
 
 | Area | Fields |
 |---|---|
-| Service | `image`, `container_name`, `command`, `entrypoint`, `environment` (including values loaded through `env_file`), `labels`, `user`, `working_dir`, `hostname`, `restart`, `privileged`, `read_only`, `cap_add`, `cap_drop`, `tty`, `stdin_open`, `healthcheck` (test, interval, timeout, retries, start_period, start_interval, disable), `pull_policy: always`, `network_mode` |
+| Service | `image`, `container_name`, `command`, `entrypoint`, `environment` (including values loaded through `env_file`), `labels`, `user`, `working_dir`, `hostname`, `restart`, `privileged`, `read_only`, `cap_add`, `cap_drop`, `tty`, `stdin_open`, `healthcheck` (test, interval, timeout, retries, start_period, start_interval, disable), `pull_policy: always`, `depends_on` (short and long form), `network_mode` (`bridge`, `host`, `none`, a network name, `service:<name>`, `container:<name>`) |
 | Ports | `ports` with host IP, published port, target port and protocol |
 | Service volumes | bind mounts with `:ro`, named volumes with `read_only`, `tmpfs` (target only) |
 | Service networks | `networks` with `aliases` (the service name is always added as an alias) |
 | Top-level networks | `name`, `external`, `driver`, `driver_opts`, `internal`, `attachable`, `labels` |
 | Top-level volumes | `name`, `external`, `driver`, `driver_opts`, `labels` |
 
-### Compose fields that are silently ignored
+### Compose fields that are ignored
 
-These parse without error but have no effect on the container. Check this list before you migrate an existing project:
+These fields have no effect on the container. A deploy goes ahead without them and lists each one by service, and the stack page shows the same list before you deploy. `*` stands for the name of a network.
 
-- `depends_on` (ordering is alphabetical, conditions are not checked)
-- `deploy` and everything under it: `replicas`, `resources` (CPU and memory limits), `restart_policy`, `placement`. `deploy.update_config` is read only by rolling updates.
-- `mem_limit`, `cpus`, `shm_size`, `ulimits`, `sysctls`, `devices`, `gpus`
-- `extra_hosts`, `dns`, `dns_search`, `expose`, `mac_address`, `ipv4_address`/`ipv6_address`, top-level network `ipam` and `enable_ipv6`
-- `logging`, `security_opt`, `pid`, `ipc`, `init`, `stop_signal`, `stop_grace_period`, `group_add`, `platform`, `runtime`, `links`
-- `secrets` and `configs`
-- bind-mount options other than read-only (propagation, SELinux `:z`/`:Z`, `create_host_path`), volume `nocopy`/`subpath`, tmpfs `size`
-- the service-level `tmpfs:` key and `volumes_from` (use a `type: tmpfs` volume entry instead of `tmpfs:`)
-- `build` when `image` is also set (the image is pulled instead)
+| Field | What happens |
+|---|---|
+| `profiles` | The service is not deployed, because no profile is ever active. |
+| `scale` | Use Scale on the stack page; a deploy keeps the number of containers that run. |
+| `deploy.mode` | A host runs the number of containers set with Scale. |
+| `deploy.replicas` | Use Scale on the stack page; a deploy keeps the number of containers that run. |
+| `deploy.resources` | The container runs without these CPU, memory and device settings. |
+| `deploy.restart_policy` | Use restart: instead. |
+| `deploy.placement` | Placement only works on a Swarm. |
+| `deploy.endpoint_mode` | Endpoint modes only work on a Swarm. |
+| `deploy.labels` | Labels of a Swarm service; use labels: for the container. |
+| `deploy.rollback_config` | A rolling update rolls back with its own settings. |
+| `deploy.update_config.monitor` | A rolling update waits for the healthcheck instead. |
+| `deploy.update_config.max_failure_ratio` | A rolling update stops at the first failure unless failure_action is continue. |
+| `build`, `dockerfile` | Dockmesh doesn't build images; it uses image: as it is. |
+| `pull_policy` | Only always has an effect; otherwise an image is pulled when it is missing. |
+| `pull_refresh_after` | An image is pulled when it is missing, or on every deploy with pull_policy: always. |
+| `provider` | Dockmesh doesn't run compose provider plugins. |
+| `models` | Dockmesh doesn't run models. |
+| `jobs` | Dockmesh doesn't run compose jobs. |
+| `pre_start`, `post_start`, `pre_stop` | The hook does not run. |
+| `cpus`, `cpu_count`, `cpu_percent`, `cpu_period`, `cpu_quota`, `cpu_rt_period`, `cpu_rt_runtime`, `cpu_shares` | The container runs without this limit. |
+| `cpuset` | The container may run on every CPU. |
+| `mem_limit`, `mem_reservation`, `memswap_limit` | The container runs without this limit. |
+| `mem_swappiness` | The host's setting applies. |
+| `pids_limit` | The container runs without this limit. |
+| `shm_size` | /dev/shm has Docker's default of 64 MB. |
+| `ulimits` | Docker's default limits apply. |
+| `blkio_config` | The container runs without this limit. |
+| `oom_kill_disable` | The kernel may stop the container when memory runs out. |
+| `oom_score_adj`, `storage_opt` | Docker's default applies. |
+| `devices`, `device_cgroup_rules` | The container gets no access to the device. |
+| `gpus` | The container gets no GPU. |
+| `runtime` | The container uses Docker's default runtime. |
+| `platform` | The image is pulled for the host's platform. |
+| `isolation` | Docker's default applies. |
+| `credential_spec` | The container runs without it. |
+| `security_opt` | Docker's default security profile applies. |
+| `group_add` | The user gets no additional groups. |
+| `userns_mode` | Docker's default applies. |
+| `use_api_socket` | The container gets no access to the Docker API. |
+| `umask` | The image's default applies. |
+| `sysctls` | The container runs with the default kernel settings. |
+| `cgroup`, `cgroup_parent` | Docker's default applies. |
+| `pid` | The container has its own process namespace. |
+| `ipc` | The container has its own IPC namespace. |
+| `uts` | The container has its own host name. |
+| `init` | The container starts without an init process. |
+| `stop_signal` | The image's stop signal applies. |
+| `stop_grace_period` | Docker waits its default of 10 seconds before it kills the container. |
+| `logging`, `log_driver`, `log_opt` | The Docker daemon's log settings apply. |
+| `annotations` | The container has no annotations. |
+| `secrets` | The secret is not mounted. Use an environment variable or a bind mount. |
+| `configs` | The config is not mounted. Use a bind mount. |
+| `tmpfs` | Nothing is mounted there. Use a volumes entry with type: tmpfs. |
+| `volumes_from` | Nothing is mounted. Mount the same named volume in both services. |
+| `volume_driver` | Set the driver of the volume under the top-level volumes. |
+| `volumes.bind.propagation` | Docker's default applies. |
+| `volumes.bind.selinux` | The path is not relabelled; on an SELinux host the container may not be able to read it. |
+| `volumes.bind.create_host_path` | Docker creates a missing path as a directory. |
+| `volumes.bind.recursive` | Docker's default applies. |
+| `volumes.volume.nocopy` | An empty volume is filled with the image's files. |
+| `volumes.volume.subpath` | The whole volume is mounted. |
+| `volumes.volume.labels` | The volume gets no additional labels. |
+| `volumes.tmpfs.size` | The tmpfs has no size limit. |
+| `volumes.tmpfs.mode` | Docker's default mode applies. |
+| `expose` | Services in the same network reach every port without it. |
+| `extra_hosts` | The names are not added to /etc/hosts. |
+| `dns`, `dns_search`, `dns_opt` | Docker's DNS settings apply. |
+| `domainname` | The container has no domain name. |
+| `mac_address` | Docker assigns the address. |
+| `links` | Only the start order is kept. Services reach each other by name, or with networks aliases. |
+| `external_links` | Attach both containers to the same network instead. |
+| `net` | Use network_mode: instead. |
+| `networks.ipv4_address`, `networks.ipv6_address`, `networks.link_local_ips`, `networks.mac_address` | Docker assigns the address. |
+| `networks.driver_opts` | The attachment has no driver options. |
+| `networks.priority` | Docker chooses the order. |
+| `networks.gw_priority` | Docker chooses the default gateway. |
+| `networks.interface_name` | Docker names the interface. |
+| `networks.use_service_name_alias` | The service name is always an alias. |
+| `networks.*.ipam` | Docker chooses the subnet. |
+| `networks.*.enable_ipv4`, `networks.*.enable_ipv6` | Docker's default applies. |
 
-Two cases fail instead of being ignored: a service with `build:` and no `image:` is rejected, and services that declare `profiles:` are skipped because no profile is ever activated. `restart: on-failure:N` is passed to Docker as one string; use `on-failure` without a count.
+`pull_policy`, `scale`, `deploy.mode` and `deploy.replicas` are only listed when they ask for something a deploy doesn't do anyway. `attach`, `develop`, port names and `x-` extensions don't change a container in `docker compose` either and are not listed.
+
+A service without `image:` is refused.
 
 ### Relative paths and the staging directory
 

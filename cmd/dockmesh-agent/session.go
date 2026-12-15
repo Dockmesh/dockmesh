@@ -34,7 +34,7 @@ var agentCapabilities = []string{
 	agents.CapRequestCancel, agents.CapStreamCredit, agents.CapDiskMounts, agents.CapDockerEvents,
 	agents.CapVolumeReplace, agents.CapMetricsHistory, agents.CapVolumeStaged, agents.CapContainerFiles,
 	agents.CapVolumeManage, agents.CapResourceManage, agents.CapVolumeFileDownload, agents.CapImageTransfer,
-	agents.CapImageHistory, agents.CapNoEnvMirror, agents.CapNetworkTopology, agents.CapReservedLabels, agents.CapStackFiles,
+	agents.CapImageHistory, agents.CapNoEnvMirror, agents.CapNetworkTopology, agents.CapReservedLabels, agents.CapStackFiles, agents.CapComposeDependsOn,
 	agents.CapSwarmNodes, agents.CapSwarmRead, agents.CapSwarmLogs, agents.CapSwarmProve,
 	agents.CapSwarmWrite, agents.CapSwarmAdopt, agents.CapSwarmService, agents.CapSwarmScale, agents.CapSwarmImages,
 	agents.CapSwarmContainerOptions,

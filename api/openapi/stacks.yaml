@@ -1241,6 +1241,9 @@ paths:
                     state: {type: string, enum: [running, exited, paused, restarting, dead, created]}
                     status: {type: string}
                     image: {type: string}
+                    completed:
+                      type: boolean
+                      description: The container finished with exit code 0 and other services only wait for that (`service_completed_successfully`).
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
   /stacks/{name}/scale:
@@ -2015,6 +2018,13 @@ components:
             Where the compose files of a host stack use `com.docker.stack.*`
             labels or create overlay networks, which can get in the way of a
             Swarm stack. A deploy is not refused for them.
+        compose_warnings:
+          type: array
+          items: {$ref: '#/components/schemas/ComposeKeyWarning'}
+          description: |
+            Compose keys a deploy of the stack to a host would not apply,
+            with the default environment override merged in. Absent for a
+            stack on a Swarm and when the file can't be loaded.
         writable_stack_dir_mounts:
           type: array
           description: |
@@ -2228,7 +2238,12 @@ components:
           description: |
             Notes about the deployed project, such as a relative path
             (`../shared`) that leaves the stack directory, with the host
-            path it now points to.
+            path it now points to, or a dependency with `required: false`
+            that failed.
+        compose_warnings:
+          type: array
+          items: {$ref: '#/components/schemas/ComposeKeyWarning'}
+          description: Compose keys the deploy did not apply.
         replicas_ignored:
           type: array
           items: {type: string}
@@ -2238,6 +2253,19 @@ components:
             containers it runs.
         stack_files:
           $ref: '#/components/schemas/StackFilesReport'
+    ComposeKeyWarning:
+      type: object
+      required: [key, message]
+      properties:
+        service:
+          type: string
+          description: Service the key belongs to; absent for top-level keys.
+        key:
+          type: string
+          description: Compose path of the key, e.g. `ulimits` or `networks.back.ipam`.
+        message:
+          type: string
+          description: What happens without it.
     StackFilesReport:
       type: object
       description: |

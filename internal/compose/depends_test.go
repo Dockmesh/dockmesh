@@ -1,0 +1,625 @@
+package compose
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	composetypes "github.com/compose-spec/compose-go/v2/types"
+	"github.com/dockmesh/dockmesh/internal/docker"
+	"github.com/moby/moby/api/types/container"
+)
+
+func TestMain(m *testing.M) {
+	fallbackWait, pollInterval = 20*time.Millisecond, 2*time.Millisecond
+	os.Exit(m.Run())
+}
+
+// behaviour is what a container of an image does once started.
+type behaviour struct {
+	health string // healthcheck state, "" without a healthcheck
+	exit   int    // exit code after a few inspects, -1 to keep running
+}
+
+type engineContainer struct {
+	id, name   string
+	state      container.ContainerState
+	exit       int
+	polls      int
+	Config     container.Config
+	HostConfig container.HostConfig
+}
+
+// engine is a Docker daemon whose containers act by their image, and
+// which refuses to join the network of a container that isn't running.
+type engine struct {
+	mu         sync.Mutex
+	next       int
+	images     map[string]behaviour
+	containers []*engineContainer
+	events     []string
+}
+
+func newEngine(images map[string]behaviour) *engine { return &engine{images: images} }
+
+func (e *engine) service(t *testing.T) *Service {
+	t.Helper()
+	return NewService(docker.Wrap(fakeClient(t, e)), nil)
+}
+
+// take returns the events since the last call.
+func (e *engine) take() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := e.events
+	e.events = nil
+	return out
+}
+
+func (e *engine) find(ref string) *engineContainer {
+	for _, c := range e.containers {
+		if c.id == ref || c.name == ref {
+			return c
+		}
+	}
+	return nil
+}
+
+func (e *engine) get(t *testing.T, name string) engineContainer {
+	t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c := e.find(name)
+	if c == nil {
+		t.Fatalf("no container %s", name)
+	}
+	return *c
+}
+
+func (e *engine) setState(t *testing.T, name string, state container.ContainerState, exit int) {
+	t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c := e.find(name)
+	if c == nil {
+		t.Fatalf("no container %s", name)
+	}
+	c.state, c.exit = state, exit
+}
+
+func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	reply := func(code int, v any) {
+		w.WriteHeader(code)
+		if v != nil {
+			_ = json.NewEncoder(w).Encode(v)
+		}
+	}
+	fail := func(code int, msg string) { reply(code, map[string]string{"message": msg}) }
+	if _, rest, ok := strings.Cut(r.URL.Path, "/images/"); ok {
+		image := strings.TrimSuffix(rest, "/json")
+		b, ok := e.images[image]
+		if !ok {
+			fail(http.StatusNotFound, "No such image: "+image)
+			return
+		}
+		cfg := map[string]any{}
+		if b.health != "" {
+			cfg["Healthcheck"] = map[string]any{"Test": []string{"CMD", "check"}, "Interval": 1000000, "Retries": 1}
+		}
+		reply(http.StatusOK, map[string]any{"Id": "sha256:" + image, "Config": cfg})
+		return
+	}
+	if _, rest, ok := strings.Cut(r.URL.Path, "/networks"); ok {
+		switch rest {
+		case "/create":
+			e.events = append(e.events, "network")
+			reply(http.StatusCreated, map[string]string{"Id": "net"})
+		default:
+			fail(http.StatusNotFound, "no such network")
+		}
+		return
+	}
+	_, path, _ := strings.Cut(r.URL.Path, "/containers/")
+	if path == "json" {
+		out := []map[string]any{}
+		for _, c := range e.containers {
+			status := "Up 2 minutes"
+			if c.state == container.StateExited {
+				status = fmt.Sprintf("Exited (%d) 2 minutes ago", c.exit)
+			}
+			out = append(out, map[string]any{"Id": c.id, "Names": []string{"/" + c.name}, "Labels": c.Config.Labels,
+				"Image": c.Config.Image, "State": c.state, "Status": status,
+				"HostConfig": map[string]any{"NetworkMode": c.HostConfig.NetworkMode}})
+		}
+		reply(http.StatusOK, out)
+		return
+	}
+	if path == "create" {
+		c := &engineContainer{name: r.URL.Query().Get("name"), state: container.StateCreated}
+		var body struct {
+			container.Config
+			HostConfig container.HostConfig
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			fail(http.StatusBadRequest, err.Error())
+			return
+		}
+		c.Config, c.HostConfig = body.Config, body.HostConfig
+		if e.find(c.name) != nil {
+			fail(http.StatusConflict, "name in use")
+			return
+		}
+		if ref, ok := strings.CutPrefix(string(c.HostConfig.NetworkMode), "container:"); ok {
+			if e.find(ref) == nil {
+				fail(http.StatusNotFound, "No such container: "+ref)
+				return
+			}
+			if c.Config.Hostname != "" || len(c.Config.ExposedPorts) > 0 {
+				fail(http.StatusBadRequest, "conflicting options")
+				return
+			}
+		} else if strings.HasPrefix(string(c.HostConfig.NetworkMode), "service:") {
+			fail(http.StatusBadRequest, "invalid network mode")
+			return
+		}
+		e.next++
+		c.id = fmt.Sprintf("%064d", e.next)
+		e.containers = append(e.containers, c)
+		reply(http.StatusCreated, map[string]string{"Id": c.id})
+		return
+	}
+	ref, action, _ := strings.Cut(path, "/")
+	c := e.find(ref)
+	if c == nil {
+		fail(http.StatusNotFound, "No such container: "+ref)
+		return
+	}
+	b := e.images[c.Config.Image]
+	switch {
+	case r.Method == http.MethodDelete:
+		e.events = append(e.events, "remove "+c.name)
+		e.containers = slices.DeleteFunc(e.containers, func(x *engineContainer) bool { return x == c })
+		reply(http.StatusNoContent, nil)
+	case action == "start" || action == "restart":
+		e.events = append(e.events, action+" "+c.name)
+		c.state, c.polls = container.StateRunning, 0
+		reply(http.StatusNoContent, nil)
+	case action == "stop":
+		if c.state == container.StateRunning {
+			c.state = container.StateExited
+		}
+		reply(http.StatusNoContent, nil)
+	case action == "rename":
+		c.name = r.URL.Query().Get("name")
+		reply(http.StatusNoContent, nil)
+	case action == "json":
+		if c.polls++; c.polls > 3 && c.state == container.StateRunning && b.exit >= 0 {
+			c.state, c.exit = container.StateExited, b.exit
+		}
+		st := map[string]any{"Status": c.state, "Running": c.state == container.StateRunning, "ExitCode": c.exit}
+		cfg := c.Config
+		hc := cfg.Healthcheck
+		if hc == nil && b.health != "" {
+			hc = &container.HealthConfig{Test: []string{"CMD", "check"}, Interval: time.Millisecond, Retries: 1}
+		}
+		if hc != nil {
+			cfg.Healthcheck = hc
+			health := "starting"
+			if c.polls > 2 {
+				health = b.health
+			}
+			st["Health"] = map[string]any{"Status": health}
+		}
+		// Like Docker, which shows the owner's name in a shared network.
+		if c.HostConfig.NetworkMode.IsContainer() {
+			cfg.Hostname = "owner"
+		}
+		reply(http.StatusOK, map[string]any{"Id": c.id, "Name": "/" + c.name, "State": st, "Config": cfg, "HostConfig": c.HostConfig})
+	default:
+		fail(http.StatusNotFound, "not found")
+	}
+}
+
+func project(t *testing.T, yaml string) *composetypes.Project {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := LoadProject(context.Background(), dir, "demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return proj
+}
+
+var testImages = map[string]behaviour{
+	"postgres": {health: "healthy", exit: -1},
+	"sick":     {health: "unhealthy", exit: -1},
+	"app":      {exit: -1},
+	"job":      {exit: 0},
+	"badjob":   {exit: 3},
+}
+
+func starts(events []string) []string {
+	var out []string
+	for _, e := range events {
+		if n, ok := strings.CutPrefix(e, "start "); ok {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+const issueStack = `services:
+  api:
+    image: app
+    depends_on:
+      postgres:
+        condition: service_healthy
+  postgres:
+    image: postgres
+    healthcheck: {test: [CMD, pg_isready], interval: 1s, retries: 2}
+  web:
+    image: app
+    depends_on: [api]
+`
+
+func TestDeployFollowsDependsOn(t *testing.T) {
+	e := newEngine(testImages)
+	s := e.service(t)
+	ctx := context.Background()
+	want := []string{"demo-postgres-1", "demo-api-1", "demo-web-1"}
+	for _, run := range []string{"first deploy", "redeploy"} {
+		if _, err := s.DeployProject(ctx, project(t, issueStack)); err != nil {
+			t.Fatalf("%s: %v", run, err)
+		}
+		if got := starts(e.take()); !slices.Equal(got, want) {
+			t.Errorf("%s started %v, want %v", run, got, want)
+		}
+	}
+	if err := s.Stop(ctx, "demo"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := e.take(), []string{"remove demo-web-1", "remove demo-api-1", "remove demo-postgres-1"}; !slices.Equal(got, want) {
+		t.Errorf("stop: %v, want %v", got, want)
+	}
+}
+
+func TestDeployConditions(t *testing.T) {
+	dep := func(image, condition, extra string) string {
+		return "services:\n  api:\n    image: app\n    depends_on:\n      dep: {condition: " + condition + extra + "}\n  dep:\n    image: " + image + "\n"
+	}
+	tests := []struct {
+		name, yaml  string
+		wantStarts  []string
+		wantErr     string
+		wantWarning string
+	}{
+		{name: "healthcheck of the image", yaml: dep("postgres", "service_healthy", ""), wantStarts: []string{"demo-dep-1", "demo-api-1"}},
+		{name: "unhealthy", yaml: dep("sick", "service_healthy", ""), wantStarts: []string{"demo-dep-1"}, wantErr: "service dep: demo-dep-1 did not become ready: container became unhealthy"},
+		{name: "unhealthy, optional", yaml: dep("sick", "service_healthy", ", required: false"), wantStarts: []string{"demo-dep-1", "demo-api-1"}, wantWarning: "service dep: demo-dep-1 did not become ready"},
+		{name: "no healthcheck", yaml: dep("app", "service_healthy", ""), wantErr: "service api waits until dep is healthy, but dep has no healthcheck"},
+		{name: "no healthcheck, optional", yaml: dep("app", "service_healthy", ", required: false"), wantStarts: []string{"demo-dep-1", "demo-api-1"}, wantWarning: "service api depends on dep: it has no healthcheck"},
+		{name: "job succeeds", yaml: dep("job", "service_completed_successfully", ""), wantStarts: []string{"demo-dep-1", "demo-api-1"}},
+		{name: "job fails", yaml: dep("badjob", "service_completed_successfully", ""), wantStarts: []string{"demo-dep-1"}, wantErr: "service dep: demo-dep-1 did not become ready: it exited with code 3"},
+		{name: "job fails, optional", yaml: dep("badjob", "service_completed_successfully", ", required: false"), wantStarts: []string{"demo-dep-1", "demo-api-1"}, wantWarning: "it exited with code 3"},
+		{name: "started", yaml: dep("app", "service_started", ""), wantStarts: []string{"demo-dep-1", "demo-api-1"}},
+		{name: "optional and behind a profile", yaml: dep("app", "service_started", ", required: false") + "    profiles: [debug]\n", wantStarts: []string{"demo-api-1"}, wantWarning: "service api depends on dep, which is not deployed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEngine(testImages)
+			res, err := e.service(t).DeployProject(context.Background(), project(t, tt.yaml))
+			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, tt.wantErr)
+			}
+			events := e.take()
+			if got := starts(events); !slices.Equal(got, tt.wantStarts) {
+				t.Errorf("started %v, want %v", got, tt.wantStarts)
+			}
+			if tt.wantStarts == nil && len(events) > 0 {
+				t.Errorf("a refused deploy changed something: %v", events)
+			}
+			if tt.wantWarning != "" && !strings.Contains(strings.Join(res.Warnings, "\n"), tt.wantWarning) {
+				t.Errorf("warnings = %q, want %q", res.Warnings, tt.wantWarning)
+			}
+			if tt.wantWarning == "" && err == nil && len(res.Warnings) > 0 {
+				t.Errorf("warnings = %q", res.Warnings)
+			}
+		})
+	}
+}
+
+func TestCheckProjectRefuses(t *testing.T) {
+	svc := func(name string, f func(*composetypes.ServiceConfig)) composetypes.ServiceConfig {
+		s := composetypes.ServiceConfig{Name: name}
+		s.Image = "app"
+		f(&s)
+		return s
+	}
+	on := func(dep, cond string) func(*composetypes.ServiceConfig) {
+		return func(s *composetypes.ServiceConfig) {
+			s.DependsOn = composetypes.DependsOnConfig{dep: {Condition: cond, Required: true}}
+		}
+	}
+	plain := func(*composetypes.ServiceConfig) {}
+	tests := []struct {
+		name string
+		a, b composetypes.ServiceConfig
+		want string
+	}{
+		{"circle", svc("a", on("b", "")), svc("b", on("a", "")), "services depend on each other in a circle: a, b"},
+		{"unknown service", svc("a", on("c", "")), svc("b", plain), "service a depends on c, which is not a service of this stack"},
+		{"unknown condition", svc("a", on("b", "service_bored")), svc("b", plain), `unknown depends_on condition "service_bored"`},
+		{"never finishes", svc("a", on("b", "service_completed_successfully")), svc("b", func(s *composetypes.ServiceConfig) { s.Restart = "always" }), "b has restart: always and never finishes"},
+		{"no image", svc("a", func(s *composetypes.ServiceConfig) { s.Image = "" }), svc("b", plain), "service a: image is required"},
+		{"own network", svc("a", func(s *composetypes.ServiceConfig) { s.NetworkMode = "service:a" }), svc("b", plain), "circle"},
+		{"ports", svc("a", func(s *composetypes.ServiceConfig) {
+			s.NetworkMode, s.Ports = "service:b", []composetypes.ServicePortConfig{{Target: 80}}
+		}), svc("b", plain), "ports can't be combined with network_mode: service:b"},
+		{"networks", svc("a", func(s *composetypes.ServiceConfig) {
+			s.NetworkMode, s.Networks = "container:x", map[string]*composetypes.ServiceNetworkConfig{"n": nil}
+		}), svc("b", plain), "networks can't be combined with network_mode: container:x"},
+		{"hostname", svc("a", func(s *composetypes.ServiceConfig) { s.NetworkMode, s.Hostname = "service:b", "h" }), svc("b", plain), "hostname can't be combined"},
+		{"no container name", svc("a", func(s *composetypes.ServiceConfig) { s.NetworkMode = "container:" }), svc("b", plain), "needs a container name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			proj := &composetypes.Project{Name: "demo", Services: composetypes.Services{"a": tt.a, "b": tt.b}}
+			e := newEngine(testImages)
+			_, err := e.service(t).DeployProject(context.Background(), proj)
+			if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.HasPrefix(err.Error(), ErrNotDeployable.Error()) {
+				t.Fatalf("err = %v, want %q", err, tt.want)
+			}
+			if events := e.take(); len(events) > 0 {
+				t.Fatalf("changed something: %v", events)
+			}
+		})
+	}
+}
+
+const sharedStack = `services:
+  app:
+    image: app
+    network_mode: service:vpn
+    environment: {A: "1"}
+  proxy:
+    image: app
+    depends_on:
+      vpn: {condition: service_started, restart: true}
+  other:
+    image: app
+    depends_on: [vpn]
+  vpn:
+    image: app
+`
+
+func TestSharedNetwork(t *testing.T) {
+	e := newEngine(testImages)
+	s := e.service(t)
+	ctx := context.Background()
+	proj := project(t, sharedStack)
+	inVPN := func(step string) {
+		t.Helper()
+		if got, want := string(e.get(t, "demo-app-1").HostConfig.NetworkMode), "container:"+e.get(t, "demo-vpn-1").id; got != want {
+			t.Errorf("%s: network mode = %s, want %s", step, got, want)
+		}
+	}
+	for _, step := range []string{"deploy", "redeploy"} {
+		if _, err := s.DeployProject(ctx, proj); err != nil {
+			t.Fatal(err)
+		}
+		inVPN(step)
+	}
+	e.take()
+
+	// The file changes without a deploy: the renewed container keeps what it ran with.
+	edited := project(t, strings.Replace(sharedStack, `A: "1"`, `A: "2"`, 1))
+	for _, order := range []UpdateOrder{OrderStopFirst, OrderStartFirst} {
+		if _, err := s.RollingReplace(ctx, edited, "vpn", RollingOptions{Order: order}); err != nil {
+			t.Fatal(err)
+		}
+		inVPN(string(order))
+		if env := e.get(t, "demo-app-1").Config.Env; !slices.Equal(env, []string{"A=1"}) {
+			t.Errorf("%s: env = %v", order, env)
+		}
+		events := strings.Join(e.take(), ", ")
+		if !strings.Contains(events, "start demo-app-1, restart demo-proxy-1") || strings.Contains(events, "demo-other-1") {
+			t.Errorf("%s: events = %s", order, events)
+		}
+	}
+
+	if _, err := s.ScaleService(ctx, proj, "vpn", 2); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.take(); !slices.Equal(got, []string{"start demo-vpn-2"}) {
+		t.Errorf("scale up touched dependents: %v", got)
+	}
+	if _, err := s.ScaleService(ctx, proj, "vpn", 0); err == nil || !strings.Contains(err.Error(), "app uses its network") {
+		t.Errorf("scale to 0: %v", err)
+	}
+	if _, err := s.ScaleService(ctx, proj, "vpn", 1); err != nil {
+		t.Fatal(err)
+	}
+	e.take()
+	e.setState(t, "demo-vpn-1", container.StateExited, 137)
+	if _, err := s.ScaleService(ctx, proj, "vpn", 1); err != nil {
+		t.Fatal(err)
+	}
+	inVPN("scale that replaces a dead container")
+}
+
+func TestRenewSkipsStoppedContainers(t *testing.T) {
+	e := newEngine(testImages)
+	s := e.service(t)
+	ctx := context.Background()
+	proj := project(t, sharedStack)
+	if _, err := s.DeployProject(ctx, proj); err != nil {
+		t.Fatal(err)
+	}
+	e.setState(t, "demo-app-1", container.StateExited, 0)
+	e.setState(t, "demo-proxy-1", container.StateExited, 0)
+	e.take()
+	if _, err := s.RollingReplace(ctx, proj, "vpn", RollingOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := e.take(), []string{"remove demo-vpn-1", "start demo-vpn-1"}; !slices.Equal(got, want) {
+		t.Errorf("events = %v, want %v", got, want)
+	}
+}
+
+func TestFailedRolloutStillRenewsDependents(t *testing.T) {
+	e := newEngine(testImages)
+	s := e.service(t)
+	ctx := context.Background()
+	if _, err := s.DeployProject(ctx, project(t, sharedStack)); err != nil {
+		t.Fatal(err)
+	}
+	sick := project(t, strings.Replace(sharedStack, "  vpn:\n    image: app\n", "  vpn:\n    image: sick\n    healthcheck: {test: [CMD, x], interval: 1s, retries: 1}\n", 1))
+	if _, err := s.RollingReplace(ctx, sick, "vpn", RollingOptions{FailureAction: FailurePause}); err == nil {
+		t.Fatal("rollout to an unhealthy image succeeded")
+	}
+	if got, want := string(e.get(t, "demo-app-1").HostConfig.NetworkMode), "container:"+e.get(t, "demo-vpn-1").id; got != want {
+		t.Errorf("network mode = %s, want %s", got, want)
+	}
+}
+
+func TestScaleAndRollingWaitForDependencies(t *testing.T) {
+	ctx := context.Background()
+	ops := map[string]func(*Service, *composetypes.Project) error{
+		"scale": func(s *Service, p *composetypes.Project) error {
+			_, err := s.ScaleService(ctx, p, "api", 2)
+			return err
+		},
+		"rolling": func(s *Service, p *composetypes.Project) error {
+			_, err := s.RollingReplace(ctx, p, "api", RollingOptions{})
+			return err
+		},
+	}
+	const jobStack = "services:\n  api:\n    image: app\n    depends_on:\n      migrate: {condition: service_completed_successfully}\n  migrate:\n    image: job\n"
+	tests := []struct {
+		name, yaml string
+		change     func(*testing.T, *engine)
+		wantErr    string
+	}{
+		{"dependency healthy", issueStack, func(*testing.T, *engine) {}, ""},
+		{"dependency stopped", issueStack, func(t *testing.T, e *engine) { e.setState(t, "demo-postgres-1", container.StateExited, 0) }, "service api depends on postgres: it is not running"},
+		{"job finished", jobStack, func(*testing.T, *engine) {}, ""},
+		{"job failed since", jobStack, func(t *testing.T, e *engine) { e.setState(t, "demo-migrate-1", container.StateExited, 1) }, "service api depends on migrate: it exited with code 1"},
+		{"finished job pruned", jobStack, func(_ *testing.T, e *engine) {
+			e.containers = slices.DeleteFunc(e.containers, func(c *engineContainer) bool { return c.name == "demo-migrate-1" })
+		}, ""},
+	}
+	for _, tt := range tests {
+		for op, run := range ops {
+			t.Run(tt.name+"/"+op, func(t *testing.T) {
+				e := newEngine(testImages)
+				s := e.service(t)
+				proj := project(t, tt.yaml)
+				if _, err := s.DeployProject(ctx, proj); err != nil {
+					t.Fatal(err)
+				}
+				tt.change(t, e)
+				e.take()
+				err := run(s, proj)
+				if tt.wantErr == "" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				if events := e.take(); len(events) > 0 {
+					t.Errorf("changed something: %v", events)
+				}
+			})
+		}
+	}
+}
+
+func TestWaitFinishedTimesOut(t *testing.T) {
+	e := newEngine(testImages)
+	cli := fakeClient(t, e)
+	e.containers = []*engineContainer{{id: "x", name: "x", state: container.StateRunning, Config: container.Config{Image: "app"}}}
+	if err := waitFinished(context.Background(), cli, "x", 10*time.Millisecond); err == nil || !strings.Contains(err.Error(), "did not finish") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestStatusCompleted(t *testing.T) {
+	e := newEngine(testImages)
+	s := e.service(t)
+	ctx := context.Background()
+	yaml := "services:\n  api:\n    image: app\n    depends_on:\n      migrate: {condition: service_completed_successfully}\n  migrate:\n    image: job\n  web:\n    image: app\n"
+	if _, err := s.DeployProject(ctx, project(t, yaml)); err != nil {
+		t.Fatal(err)
+	}
+	settled := func() bool {
+		t.Helper()
+		st, err := s.Status(ctx, "demo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Settled(st)
+	}
+	if !settled() {
+		t.Error("a finished job counts as down")
+	}
+	e.setState(t, "demo-web-1", container.StateExited, 0)
+	if settled() {
+		t.Error("a stopped service counts as finished")
+	}
+	if Settled(nil) {
+		t.Error("a stack without containers counts as running")
+	}
+}
+
+func TestSortForStop(t *testing.T) {
+	c := func(service, deps string) container.Summary {
+		return container.Summary{Labels: map[string]string{LabelService: service, LabelDependsOn: deps}}
+	}
+	cs := []container.Summary{c("db", ""), c("api", "db:service_healthy:false,cache:service_started:true"), c("cache", "db"),
+		c("x", "y:service_started:false"), c("y", "x:service_started:false"), c("web", "api:service_started:false,gone:service_started:false")}
+	sortForStop(cs)
+	pos := map[string]int{}
+	for i, x := range cs {
+		pos[x.Labels[LabelService]] = i
+	}
+	if pos["web"] >= pos["api"] || pos["api"] >= pos["cache"] || pos["cache"] >= pos["db"] {
+		t.Errorf("order = %v", pos)
+	}
+}
+
+func TestRestartPolicy(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    container.RestartPolicy
+		wantErr bool
+	}{
+		{in: ""},
+		{in: "always", want: container.RestartPolicy{Name: "always"}},
+		{in: "on-failure:3", want: container.RestartPolicy{Name: "on-failure", MaximumRetryCount: 3}},
+		{in: "always:3", wantErr: true},
+		{in: "on-failure:x", wantErr: true},
+	}
+	for _, tt := range tests {
+		got, err := restartPolicy(tt.in)
+		if (err != nil) != tt.wantErr || err == nil && got != tt.want {
+			t.Errorf("restartPolicy(%q) = %+v, %v", tt.in, got, err)
+		}
+	}
+}
