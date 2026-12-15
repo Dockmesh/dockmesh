@@ -203,7 +203,11 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b := e.images[c.Config.Image]
 	switch {
 	case r.Method == http.MethodDelete:
-		e.events = append(e.events, "remove "+c.name)
+		name, _, parked := strings.Cut(c.name, parkedInfix)
+		if parked {
+			name += " (parked)"
+		}
+		e.events = append(e.events, "remove "+name)
 		e.containers = slices.DeleteFunc(e.containers, func(x *engineContainer) bool { return x == c })
 		reply(http.StatusNoContent, nil)
 	case action == "start" || action == "restart":
@@ -451,7 +455,7 @@ func TestSharedNetwork(t *testing.T) {
 			t.Errorf("%s: env = %v", order, env)
 		}
 		events := strings.Join(e.take(), ", ")
-		if !strings.Contains(events, "start demo-app-1, restart demo-proxy-1") || strings.Contains(events, "demo-other-1") {
+		if !strings.Contains(events, "start demo-app-1, remove demo-app-1 (parked), restart demo-proxy-1") || strings.Contains(events, "demo-other-1") {
 			t.Errorf("%s: events = %s", order, events)
 		}
 	}

@@ -11,7 +11,6 @@ import (
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/mount"
 )
 
 func TestBaseRef(t *testing.T) {
