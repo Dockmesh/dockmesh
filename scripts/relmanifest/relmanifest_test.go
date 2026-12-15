@@ -377,9 +377,11 @@ func TestCheckCommand(t *testing.T) {
 		{name: "upgrade note without id", base: base, head: base, frags: map[string]string{"a.yaml": "kind: Upgrade notes\nbody: Sign in again.\ncustom:\n  Audience: all\n"}, changed: ".changes/unreleased/a.yaml\n", wantErr: `id "" must be lower-case kebab-case`},
 		{name: "upgrade note with bad audience", base: base, head: base, frags: map[string]string{"a.yaml": "kind: Upgrade notes\nbody: Sign in again.\ncustom:\n  Id: re-login\n  Audience: users\n"}, changed: ".changes/unreleased/a.yaml\n", wantErr: `audience "users" must be all or admins`},
 		{name: "upgrade note with id in the body", base: base, head: base, frags: map[string]string{"a.yaml": "kind: Upgrade notes\nbody: '[re-login, all] Sign in again.'\ncustom:\n  Id: re-login\n  Audience: all\n"}, changed: ".changes/unreleased/a.yaml\n", wantErr: "Id and Audience fields"},
-		{name: "upgrade note with id", base: base, head: base, frags: map[string]string{"a.yaml": "kind: Upgrade notes\nbody: Sign in again.\ncustom:\n  Id: re-login\n  Audience: all\n"}, changed: ".changes/unreleased/a.yaml\n"},
+		{name: "upgrade note with id", base: base, head: base, frags: map[string]string{"a.yaml": "kind: Upgrade notes\nbody: Sign in again.\ncustom:\n  Id: re-login\n  Audience: all\n  Gate: login-notice login-sessions\n"}, changed: ".changes/unreleased/a.yaml\n"},
+		{name: "upgrade note without gate", base: base, head: base, frags: map[string]string{"a.yaml": "kind: Upgrade notes\nbody: Sign in again.\ncustom:\n  Id: re-login\n  Audience: all\n"}, changed: ".changes/unreleased/a.yaml\n", wantErr: "a.yaml: upgrade note has no Gate field"},
+		{name: "upgrade note without gate on a no-changelog PR", base: base, head: base, frags: map[string]string{"a.yaml": "kind: Upgrade notes\nbody: Sign in again.\ncustom:\n  Id: re-login\n  Audience: all\n"}, optional: true, wantErr: "a.yaml: upgrade note has no Gate field"},
 		{name: "duplicate upgrade ids across fragments", base: base, head: base,
-			frags:   map[string]string{"a.yaml": "kind: Upgrade notes\nbody: One.\ncustom:\n  Id: re-login\n  Audience: all\n", "b.yaml": "kind: Upgrade notes\nbody: Two.\ncustom:\n  Id: re-login\n  Audience: admins\n"},
+			frags:   map[string]string{"a.yaml": "kind: Upgrade notes\nbody: One.\ncustom:\n  Id: re-login\n  Audience: all\n  Gate: none - text only\n", "b.yaml": "kind: Upgrade notes\nbody: Two.\ncustom:\n  Id: re-login\n  Audience: admins\n  Gate: none - text only\n"},
 			changed: ".changes/unreleased/b.yaml\n", wantErr: `duplicate upgrade action id "re-login"`},
 		{name: "minor release cut with highlights", base: base, head: cut("0.4.0", 3)},
 		{name: "minor release cut with four highlights", base: base, head: cut("0.4.0", 4)},
@@ -431,6 +433,45 @@ func TestCheckCommand(t *testing.T) {
 	}
 }
 
+func TestCheckGate(t *testing.T) {
+	tests := []struct {
+		gate    string
+		wantErr string
+	}{
+		{"proxy-notice", ""},
+		{"Proxy-2-binary proxy_dir  saml-notice", ""},
+		{"proxy-notice, saml-notice", "separated by spaces"},
+		{"none - only the wording of a page changes", ""},
+		{"none — only the wording of a page changes", ""},
+		{"", "no Gate field"},
+		{"  ", "no Gate field"},
+		{"none", "must be written as"},
+		{"None - because", "must be written as"},
+		{"none -", "must be written as"},
+		{"none, proxy-notice", "must be written as"},
+		{"proxy-notice none", "must be written as"},
+		{"none-because", "must be written as"},
+		{"none - -", "must be written as"},
+		{"none - one\ntwo", "must be written as"},
+		{"nonexistent-volume", ""},
+		{"proxy-notice,", "separated by spaces"},
+		{"proxy-*", "separated by spaces"},
+		{"proxy-.*", "separated by spaces"},
+	}
+	for _, tt := range tests {
+		err := checkGate(tt.gate)
+		if tt.wantErr == "" {
+			if err != nil {
+				t.Errorf("checkGate(%q) = %v", tt.gate, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+			t.Errorf("checkGate(%q) = %v, want containing %q", tt.gate, err, tt.wantErr)
+		}
+	}
+}
+
 func writeFragments(t *testing.T, dir string, frags map[string]string) string {
 	t.Helper()
 	fd := filepath.Join(dir, "unreleased")
@@ -450,7 +491,7 @@ func TestReleasePreRelease(t *testing.T) {
 		"Fixed-20261101-100000.yaml":         "kind: Fixed\nbody: A fix.\n",
 		"Changed-20261101-090000.yaml":       "kind: Changed\nbody: First change.\n",
 		"Changed-20261102-090000.yaml":       "kind: Changed\nbody: Second change.\n",
-		"Upgrade-notes-20261101-090000.yaml": "kind: Upgrade notes\nbody: Re-save the targets\ncustom:\n    Audience: admins\n    Id: resave\n",
+		"Upgrade-notes-20261101-090000.yaml": "kind: Upgrade notes\nbody: Re-save the targets\ncustom:\n    Audience: admins\n    Id: resave\n    Gate: resave-notice\n",
 		"header.md":                          "not a fragment\n",
 	})
 	notes, body, manifest := filepath.Join(dir, "n.md"), filepath.Join(dir, "b.md"), filepath.Join(dir, "m.json")
@@ -510,7 +551,7 @@ func TestReleasePreReleaseErrors(t *testing.T) {
 		{"rc without number", "v0.6.0-rc", full, "not a release candidate tag"},
 		{"no fragments", "v0.6.0-rc.1", empty, "no entries"},
 		{"advisory as upgrade note id", "v0.6.0-rc.1", writeFragments(t, filepath.Join(dir, "ghsa"), map[string]string{
-			"Upgrade-notes-1.yaml": "kind: Upgrade notes\nbody: Re-login\ncustom:\n    Audience: all\n    Id: ghsa-2c4m-59x9-fr2g\n",
+			"Upgrade-notes-1.yaml": "kind: Upgrade notes\nbody: Re-login\ncustom:\n    Audience: all\n    Id: ghsa-2c4m-59x9-fr2g\n    Gate: none - text only\n",
 		}), "names an advisory"},
 	}
 	for _, tt := range tests {

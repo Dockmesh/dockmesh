@@ -184,7 +184,33 @@ func (f fragment) bullet(body string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := checkGate(f.Custom["Gate"]); err != nil {
+		return "", err
+	}
 	return changelog.ActionBullet(a), nil
+}
+
+var (
+	gateRules = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*( +[A-Za-z0-9][A-Za-z0-9_-]*)*$`)
+	gateNone  = regexp.MustCompile(`(?i)(^|[ ,])none([ ,-]|$)`)
+	gateWhy   = regexp.MustCompile(`^none +[-–—] +\PC*[\pL\pN]\PC*$`)
+)
+
+// checkGate requires an upgrade note to say how the upgrade test, which
+// compares an installation before and after the update, treats its change.
+func checkGate(gate string) error {
+	gate = strings.TrimSpace(gate)
+	switch {
+	case gate == "":
+		return errors.New(`upgrade note has no Gate field; name the upgrade test rules that accept the change (Gate: rule-id other-id) or write "none - <reason>"`)
+	case gateWhy.MatchString(gate):
+		return nil
+	case gateNone.MatchString(gate):
+		return fmt.Errorf(`the Gate field %q must be written as "none - <reason>", in lower case and without rule ids`, gate)
+	case !gateRules.MatchString(gate):
+		return fmt.Errorf(`the Gate field %q must be rule ids separated by spaces, or "none - <reason>"`, gate)
+	}
+	return nil
 }
 
 // checkFragments parses each fragment in dir as its own bullet, then all of
