@@ -623,23 +623,38 @@ func replicaName(stack, service string, index int) string {
 // holding its name, then creates and starts the replica and waits until
 // it is healthy, so the other replicas keep serving meanwhile.
 func (s *Service) replaceReplica(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string, rp plannedReplica, index int, track func(string)) (string, error) {
-	for _, c := range rp.old {
-		if err := removeContainer(ctx, cli, c.ID); err != nil {
-			return "", fmt.Errorf("remove existing %s: %w", rp.name, err)
-		}
-	}
-	if existing, err := cli.ContainerInspect(ctx, rp.name, client.ContainerInspectOptions{}); err == nil {
+	existing, err := cli.ContainerInspect(ctx, rp.name, client.ContainerInspectOptions{})
+	nameTaken := err == nil
+	if nameTaken {
 		if err := ownedBy(existing.Container.Config, proj.Name, svc.Name); err != nil {
 			return "", fmt.Errorf("%s: %w", rp.name, err)
-		}
-		if err := removeContainer(ctx, cli, existing.Container.ID); err != nil {
-			return "", fmt.Errorf("remove existing %s: %w", rp.name, err)
 		}
 	}
 
 	cfg, hostCfg, netCfg, err := replicaContainerConfig(ctx, cli, proj, svc, netNames, index)
 	if err != nil {
 		return "", err
+	}
+	var volumes []container.MountPoint
+	for _, c := range rp.old {
+		volumes = append(volumes, c.Mounts...)
+	}
+	if len(rp.old) == 0 && nameTaken {
+		volumes = existing.Container.Mounts
+	}
+	if err := keepAnonymousVolumes(ctx, cli, volumes, svc.Image, hostCfg); err != nil {
+		return "", fmt.Errorf("%s: %w", rp.name, err)
+	}
+
+	for _, c := range rp.old {
+		if err := removeContainer(ctx, cli, c.ID); err != nil {
+			return "", fmt.Errorf("remove existing %s: %w", rp.name, err)
+		}
+	}
+	if nameTaken {
+		if err := removeContainer(ctx, cli, existing.Container.ID); err != nil {
+			return "", fmt.Errorf("remove existing %s: %w", rp.name, err)
+		}
 	}
 
 	startCtx, startSpan := composeTracer.Start(ctx, "compose.start_container",

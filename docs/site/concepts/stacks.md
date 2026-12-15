@@ -68,6 +68,8 @@ Before a deploy, Dockmesh puts the global environment variables in front of the 
 
 Every deploy recreates every container in the stack, even when nothing changed. There is no config-hash comparison. Expect a short restart of each service on each deploy.
 
+The new container gets the named volumes of `compose.yaml` and keeps the old container's anonymous volumes: a path under `volumes:` without a name, or a `VOLUME` of the image. Anonymous volumes are lost from view when the stack is stopped, so give data that matters a named volume.
+
 Containers are named `container_name` if set, otherwise `<stack>-<service>-1`. Networks and volumes without an explicit `name` become `<stack>_<key>`.
 
 **Health gate.** If the service has a `healthcheck`, Dockmesh waits up to `start_period + interval × retries + 10s` (retries defaults to 3; 70 s if neither is set) for `healthy`. Without a healthcheck it waits 5 seconds and fails only if the container exited with a non-zero code. A failed health gate aborts the deploy at that service. Services earlier in the start order are already replaced, later ones still run the old version, and there is no automatic rollback.

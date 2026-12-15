@@ -1,7 +1,10 @@
 package compose
 
 import (
+	"context"
 	"fmt"
+	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -9,6 +12,7 @@ import (
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/client"
 )
 
 const parkedInfix = "-dmold-"
@@ -60,6 +64,41 @@ func CarryVolumes(old []container.MountPoint, cfg *container.Config, hostCfg *co
 		delete(cfg.Volumes, m.Destination)
 		bound[m.Destination] = true
 	}
+}
+
+// anonymousVolume matches the name Docker gives a volume without one.
+var anonymousVolume = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// keepAnonymousVolumes mounts the anonymous volumes of the container being
+// replaced in the new one, where it still has an anonymous volume: a
+// compose path without a source, or a VOLUME of its image. Named volumes
+// are left out, so removing one from the compose file takes effect.
+// Call it before the old container is removed.
+func keepAnonymousVolumes(ctx context.Context, cli *client.Client, old []container.MountPoint, image string, hostCfg *container.HostConfig) error {
+	old = slices.DeleteFunc(slices.Clone(old), func(m container.MountPoint) bool {
+		return m.Type != mount.TypeVolume || !anonymousVolume.MatchString(m.Name)
+	})
+	if len(old) == 0 {
+		return nil
+	}
+	img, err := cli.ImageInspect(ctx, image)
+	if err != nil {
+		return fmt.Errorf("image inspect %s: %w", image, err)
+	}
+	wanted := map[string]bool{}
+	if img.Config != nil {
+		for target := range img.Config.Volumes {
+			wanted[path.Clean(target)] = true
+		}
+	}
+	for _, m := range hostCfg.Mounts {
+		if m.Type == mount.TypeVolume && m.Source == "" {
+			wanted[path.Clean(m.Target)] = true
+		}
+	}
+	old = slices.DeleteFunc(old, func(m container.MountPoint) bool { return !wanted[path.Clean(m.Destination)] })
+	CarryVolumes(old, &container.Config{}, hostCfg)
+	return nil
 }
 
 // bindTarget returns the container path of a `src:dst[:opts]` bind.

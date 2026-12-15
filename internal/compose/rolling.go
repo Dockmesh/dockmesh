@@ -301,13 +301,16 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 
 // stopFirstReplace: stop + remove old, then create + start + wait-healthy new.
 func stopFirstReplace(ctx context.Context, cli *client.Client, oldC container.Summary, containerName string, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string) (string, error) {
-	_, _ = cli.ContainerStop(ctx, oldC.ID, client.ContainerStopOptions{})
-	if _, err := cli.ContainerRemove(ctx, oldC.ID, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
-		return "", fmt.Errorf("remove old: %w", err)
-	}
 	cfg, hostCfg, netCfg, err := joinedContainerConfig(ctx, cli, proj, svc, netNames)
 	if err != nil {
 		return "", fmt.Errorf("config: %w", err)
+	}
+	if err := keepAnonymousVolumes(ctx, cli, oldC.Mounts, svc.Image, hostCfg); err != nil {
+		return "", err
+	}
+	_, _ = cli.ContainerStop(ctx, oldC.ID, client.ContainerStopOptions{})
+	if _, err := cli.ContainerRemove(ctx, oldC.ID, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
+		return "", fmt.Errorf("remove old: %w", err)
 	}
 	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: containerName})
 	if err != nil {
@@ -323,7 +326,9 @@ func stopFirstReplace(ctx context.Context, cli *client.Client, oldC container.Su
 }
 
 // startFirstReplace: create sibling with a temp name, wait healthy,
-// then stop+remove old and rename new into the original slot.
+// then stop+remove old and rename new into the original slot. The sibling
+// gets its own anonymous volumes: both containers run at the same time, and
+// two databases on one directory can corrupt it.
 func startFirstReplace(ctx context.Context, cli *client.Client, oldC container.Summary, containerName string, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string) (string, error) {
 	tempName := containerName + "-new"
 	// Cleanup any leftover from a prior aborted run.
@@ -388,14 +393,22 @@ func doRollback(ctx context.Context, cli *client.Client, proj *composetypes.Proj
 	for i := len(done) - 1; i >= 0; i-- {
 		d := done[i]
 		name := fmt.Sprintf("%s-%s-%d", proj.Name, svc.Name, d.replicaIndex)
-		// Stop + remove the freshly-replaced container.
-		_, _ = cli.ContainerStop(ctx, d.newID, client.ContainerStopOptions{})
-		_, _ = cli.ContainerRemove(ctx, d.newID, client.ContainerRemoveOptions{Force: true})
 		cfg, hostCfg, netCfg, err := joinedContainerConfig(ctx, cli, proj, rbSvc, netNames)
 		if err != nil {
 			slog.Error("rollback config", "error", err, "replica", d.replicaIndex)
 			continue
 		}
+		replaced, err := cli.ContainerInspect(ctx, d.newID, client.ContainerInspectOptions{})
+		if err == nil {
+			err = keepAnonymousVolumes(ctx, cli, replaced.Container.Mounts, rbSvc.Image, hostCfg)
+		}
+		if err != nil {
+			slog.Error("rollback volumes", "error", err, "replica", d.replicaIndex)
+			continue
+		}
+		// Stop + remove the freshly-replaced container.
+		_, _ = cli.ContainerStop(ctx, d.newID, client.ContainerStopOptions{})
+		_, _ = cli.ContainerRemove(ctx, d.newID, client.ContainerRemoveOptions{Force: true})
 		resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: name})
 		if err != nil {
 			slog.Error("rollback create", "error", err, "replica", d.replicaIndex)
