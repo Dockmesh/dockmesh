@@ -23,11 +23,9 @@ func networkOwner(svc composetypes.ServiceConfig) (string, bool) {
 // that uses another container's network.
 func checkNetworkMode(svc composetypes.ServiceConfig) error {
 	mode := svc.NetworkMode
-	owner, isService := networkOwner(svc)
+	_, isService := networkOwner(svc)
 	ref, isContainer := strings.CutPrefix(mode, composetypes.ContainerPrefix)
 	switch {
-	case isService && owner == svc.Name:
-		return errors.New("network_mode: service: names the service itself")
 	case isContainer && ref == "":
 		return errors.New("network_mode: container: needs a container name")
 	case !isService && !isContainer:
@@ -104,7 +102,7 @@ func FindDependents(ctx context.Context, cli *client.Client, proj *composetypes.
 		if err != nil {
 			return nil, err
 		}
-		cs = slices.DeleteFunc(cs, func(c container.Summary) bool { return !isUp(c) || isParked(c) })
+		cs = slices.DeleteFunc(cs, func(c container.Summary) bool { return !isUp(c) || IsParked(c) })
 		if len(cs) > 0 {
 			d.order = append(d.order, name)
 			d.running[name] = cs
@@ -188,7 +186,8 @@ func (d *Dependents) renew(ctx context.Context, cli *client.Client, replaced map
 // recreateInNetwork replaces a container with one of the same
 // configuration in ownerID's network. The configuration comes from the
 // container and not from the compose file, which may hold changes that
-// were never deployed.
+// were never deployed, and the image is the one it runs, even when its
+// tag has moved since.
 func recreateInNetwork(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, id, ownerID string) error {
 	res, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
@@ -206,15 +205,40 @@ func recreateInNetwork(ctx context.Context, cli *client.Client, proj *composetyp
 	hostCfg.Mounts = slices.Clone(hostCfg.Mounts)
 	CarryVolumes(old.Mounts, &cfg, &hostCfg)
 
-	if err := removeContainer(ctx, cli, id); err != nil {
-		return fmt.Errorf("remove: %w", err)
+	if img, err := cli.ImageInspect(ctx, cfg.Image); err != nil || img.ID != old.Image {
+		cfg.Image = old.Image
 	}
-	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: &cfg, HostConfig: &hostCfg, Name: strings.TrimPrefix(old.Name, "/")})
+
+	// Renaming fails when the container was removed meanwhile, so a stack
+	// stopped at the same time doesn't get it back.
+	name := strings.TrimPrefix(old.Name, "/")
+	if _, err := cli.ContainerRename(ctx, id, client.ContainerRenameOptions{NewName: ParkedName(name)}); err != nil {
+		return fmt.Errorf("rename: %w", err)
+	}
+	restore := func(cause error) error {
+		if _, err := cli.ContainerRename(ctx, id, client.ContainerRenameOptions{NewName: name}); err != nil {
+			return fmt.Errorf("%w; restoring the old container failed: %w", cause, err)
+		}
+		if _, err := cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+			return fmt.Errorf("%w; the old container is kept but doesn't start: %w", cause, err)
+		}
+		return cause
+	}
+	if _, err := cli.ContainerStop(ctx, id, client.ContainerStopOptions{}); err != nil {
+		return restore(fmt.Errorf("stop: %w", err))
+	}
+	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: &cfg, HostConfig: &hostCfg, Name: name})
 	if err != nil {
-		return fmt.Errorf("create: %w", err)
+		return restore(fmt.Errorf("create: %w", err))
 	}
 	if _, err := cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
-		return fmt.Errorf("start: %w", err)
+		if rerr := removeContainer(ctx, cli, resp.ID); rerr != nil {
+			return fmt.Errorf("start: %w; removing the new container failed: %w", err, rerr)
+		}
+		return restore(fmt.Errorf("start: %w", err))
+	}
+	if err := removeContainer(ctx, cli, id); err != nil {
+		return fmt.Errorf("remove old: %w", err)
 	}
 	return waitReady(ctx, cli, proj, svc, resp.ID)
 }

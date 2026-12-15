@@ -1,21 +1,27 @@
 package compose
 
 import (
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 )
 
-// ParkedInfix is part of the name the updater gives a container while its
-// replacement starts. One it could not remove still carries the service
-// labels.
-const ParkedInfix = "-dmold-"
+const parkedInfix = "-dmold-"
 
-func isParked(c container.Summary) bool {
-	return slices.ContainsFunc(c.Names, func(n string) bool { return strings.Contains(n, ParkedInfix) })
+// ParkedName is the name a container gets while its replacement starts.
+func ParkedName(name string) string {
+	return fmt.Sprintf("%s%s%d", name, parkedInfix, time.Now().Unix())
+}
+
+// IsParked reports whether c was set aside for a replacement. One that
+// could not be removed still carries the service labels.
+func IsParked(c container.Summary) bool {
+	return slices.ContainsFunc(c.Names, func(n string) bool { return strings.Contains(n, parkedInfix) })
 }
 
 // CarryVolumes makes the new container reuse the old one's volumes at

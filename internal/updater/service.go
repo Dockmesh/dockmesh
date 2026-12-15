@@ -604,9 +604,7 @@ func (s *Service) swapService(ctx context.Context, cli *client.Client, st *stack
 	var done []string
 	var picked string
 	for _, c := range cs {
-		// A container parked by an earlier swap that could not be
-		// removed still carries the service labels.
-		if strings.Contains(containerNameOf(c), compose.ParkedInfix) {
+		if compose.IsParked(c) {
 			continue
 		}
 		op.Logf("info", "replacing %s", containerNameOf(c))

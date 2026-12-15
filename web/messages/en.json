@@ -4776,8 +4776,6 @@
   "stacks_d_dependencies": "Dependencies",
   "stacks_d_compose_ignored": "Compose settings without effect: {count}",
   "stacks_d_compose_ignored_docs": "What each one means",
-  "stacks_d_replicas_ignored": "deploy.replicas is not applied on host stacks yet",
-  "stacks_d_replicas_ignored_services": "Services: {services}. Each keeps the number of containers it runs; use Scale… to change it.",
   "stacks_d_files_not_sent": "Files next to compose.yaml were not copied",
   "stacks_d_files_not_sent_detail": "{count} files stayed on the server: this agent receives only compose.yaml and .env. Update the agent to copy them.",
   "stacks_d_files_kept": "{count} stack files left as they are on the host",

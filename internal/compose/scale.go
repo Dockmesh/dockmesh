@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -154,7 +153,7 @@ func (s *Service) ScaleService(ctx context.Context, proj *composetypes.Project, 
 	var existing []container.Summary
 	var stale []container.Summary
 	for _, c := range allContainers {
-		if c.State == "running" || c.State == "restarting" || c.State == "paused" {
+		if isUp(c) {
 			existing = append(existing, c)
 		} else {
 			stale = append(stale, c)
@@ -168,15 +167,8 @@ func (s *Service) ScaleService(ctx context.Context, proj *composetypes.Project, 
 		return nil, fmt.Errorf("service %s can't be scaled to 0: %s uses its network", serviceName, strings.Join(shared, ", "))
 	}
 	if replicas > len(existing) {
-		if err := checkNetworkMode(svc); err != nil {
-			return nil, fmt.Errorf("service %s: %w", serviceName, err)
-		}
-		warnings, err := WaitDependencies(ctx, cli, proj, serviceName)
-		if err != nil {
+		if err := checkBeforeReplace(ctx, cli, proj, svc); err != nil {
 			return nil, err
-		}
-		for _, w := range warnings {
-			slog.Warn("scale: optional dependency", "stack", proj.Name, "detail", w)
 		}
 	}
 	if err := stacks.AcceptConfirmed(ctx, proj.Name); err != nil {

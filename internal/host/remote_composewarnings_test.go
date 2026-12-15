@@ -9,7 +9,7 @@ import (
 )
 
 func TestOutdatedAgentGetsComposeWarnings(t *testing.T) {
-	const yaml = "services:\n  api:\n    image: a\n    init: true\n    depends_on: [db]\n  db:\n    image: b\n"
+	const yaml = "services:\n  api:\n    image: a\n    env_file: .env\n    init: true\n    depends_on: [db]\n  db:\n    image: b\n"
 	tests := []struct {
 		name string
 		caps []string
@@ -22,7 +22,7 @@ func TestOutdatedAgentGetsComposeWarnings(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := deployAgent(t, tt.caps, make(chan agents.StackDeployReq, 1))
-			res, err := h.DeployStack(context.Background(), "demo", yaml, "")
+			res, err := h.DeployStack(context.Background(), "demo", yaml, "A=1\n")
 			if err != nil {
 				t.Fatal(err)
 			}

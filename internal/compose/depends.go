@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -19,9 +20,8 @@ import (
 // stop knows the order without the compose file.
 const LabelDependsOn = "com.docker.compose.depends_on"
 
-// finishWait bounds how long a deploy waits for a service others need
-// finished. It stays below the 15 minutes the server waits for an
-// agent's deploy.
+// finishWait bounds one wait for a service others need finished. A single
+// wait fits into the 15 minutes the server gives an agent's deploy.
 const finishWait = 10 * time.Minute
 
 // dependencies returns what svc depends on, including the service whose
@@ -163,11 +163,7 @@ func hasHealthcheck(ctx context.Context, cli *client.Client, svc composetypes.Se
 	if err != nil {
 		return false, fmt.Errorf("image inspect %s: %w", svc.Image, err)
 	}
-	if img.Config == nil || img.Config.Healthcheck == nil {
-		return false, nil
-	}
-	test := img.Config.Healthcheck.Test
-	return len(test) > 0 && test[0] != "NONE", nil
+	return img.Config != nil && HealthFromConfig(img.Config.Healthcheck) != nil, nil
 }
 
 // neededAs reports whether a service of the project waits for name with
@@ -253,6 +249,10 @@ func waitFinished(ctx context.Context, cli *client.Client, id string, limit time
 	}
 }
 
+// errGone only warns: one-off containers are commonly pruned once they
+// have finished, which must not block a scale or an update.
+var errGone = errors.New("its container is gone, so whether it succeeded is unknown")
+
 // WaitDependencies waits until what serviceName depends on is in the
 // state its conditions ask for. The warnings name optional dependencies
 // that are not.
@@ -268,8 +268,9 @@ func WaitDependencies(ctx context.Context, cli *client.Client, proj *composetype
 		if ctx.Err() != nil {
 			return warnings, ctx.Err()
 		}
+		gone := errors.Is(err, errGone)
 		err = fmt.Errorf("service %s depends on %s: %w", serviceName, dep, err)
-		if deps[dep].Required {
+		if deps[dep].Required && !gone {
 			return warnings, err
 		}
 		warnings = append(warnings, err.Error())
@@ -277,15 +278,29 @@ func WaitDependencies(ctx context.Context, cli *client.Client, proj *composetype
 	return warnings, nil
 }
 
+// checkBeforeReplace is what a scale or a rolling update of one service
+// needs before it touches a container.
+func checkBeforeReplace(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig) error {
+	if err := checkNetworkMode(svc); err != nil {
+		return fmt.Errorf("service %s: %w", svc.Name, err)
+	}
+	warnings, err := WaitDependencies(ctx, cli, proj, svc.Name)
+	for _, w := range warnings {
+		slog.Warn("compose dependency", "stack", proj.Name, "detail", w)
+	}
+	return err
+}
+
 func waitDependency(ctx context.Context, cli *client.Client, stack, dep, condition string) error {
 	all, err := ServiceContainers(ctx, cli, stack, dep)
 	if err != nil {
 		return err
 	}
-	cs := slices.DeleteFunc(all, isParked)
+	cs := slices.DeleteFunc(all, IsParked)
 	if condition == composetypes.ServiceConditionCompletedSuccessfully {
-		// None left: a prune removed the finished container of an
-		// earlier deploy, which went on only after it had succeeded.
+		if len(cs) == 0 {
+			return errGone
+		}
 		for _, c := range cs {
 			if err := waitFinished(ctx, cli, c.ID, finishWait); err != nil {
 				return err

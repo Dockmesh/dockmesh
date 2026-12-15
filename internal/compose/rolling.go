@@ -208,15 +208,8 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 	if len(existing) == 0 {
 		return res, nil
 	}
-	if err := checkNetworkMode(svc); err != nil {
-		return nil, fmt.Errorf("service %s: %w", serviceName, err)
-	}
-	warnings, err := WaitDependencies(ctx, cli, proj, serviceName)
-	if err != nil {
+	if err := checkBeforeReplace(ctx, cli, proj, svc); err != nil {
 		return nil, err
-	}
-	for _, w := range warnings {
-		slog.Warn("rolling replace: optional dependency", "stack", proj.Name, "detail", w)
 	}
 	dependents, err := FindDependents(ctx, cli, proj, serviceName)
 	if err != nil {
@@ -324,7 +317,7 @@ func stopFirstReplace(ctx context.Context, cli *client.Client, oldC container.Su
 		return resp.ID, fmt.Errorf("start: %w", err)
 	}
 	if err := waitReady(ctx, cli, proj, svc, resp.ID); err != nil {
-		return resp.ID, fmt.Errorf("wait healthy: %w", err)
+		return resp.ID, fmt.Errorf("did not become ready: %w", err)
 	}
 	return resp.ID, nil
 }
@@ -355,7 +348,7 @@ func startFirstReplace(ctx context.Context, cli *client.Client, oldC container.S
 	if err := waitReady(ctx, cli, proj, svc, resp.ID); err != nil {
 		_, _ = cli.ContainerStop(ctx, resp.ID, client.ContainerStopOptions{})
 		_, _ = cli.ContainerRemove(ctx, resp.ID, client.ContainerRemoveOptions{Force: true})
-		return "", fmt.Errorf("wait healthy: %w", err)
+		return "", fmt.Errorf("did not become ready: %w", err)
 	}
 
 	// Sibling is healthy — tear down the old one and promote.
@@ -412,7 +405,8 @@ func doRollback(ctx context.Context, cli *client.Client, proj *composetypes.Proj
 			slog.Error("rollback start", "error", err, "replica", d.replicaIndex)
 			continue
 		}
-		// Best-effort wait — on rollback we don't block for long.
+		// Best effort: a replica that doesn't become ready still counts as
+		// rolled back.
 		_ = waitReady(ctx, cli, proj, rbSvc, resp.ID)
 		rolled++
 	}

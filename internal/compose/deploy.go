@@ -66,19 +66,10 @@ const (
 
 // Service wires a Docker client and stack manager into compose operations.
 //
-// Supported compose features:
-//   - services: image, environment, command, entrypoint, ports, volumes,
-//     networks, restart, labels, user, working_dir, hostname, privileged,
-//     read_only, cap_add, cap_drop, tty, stdin_open, healthcheck,
-//     depends_on, network_mode
-//   - top-level networks/volumes (named, non-external → auto-create; external
-//     assumed to exist)
-//   - .env file resolution
+// hostServiceKeys lists the service keys a deploy applies; IgnoredKeys
+// the ones it leaves out and reports in DeployResult.ComposeWarnings.
 //
-// Everything else is in IgnoredKeys and reported in
-// DeployResult.ComposeWarnings.
-//
-// WaitHealthy runs after ContainerStart so a failing probe surfaces at
+// waitReady runs after ContainerStart so a failing probe surfaces at
 // deploy time rather than silently in docker ps.
 type Service struct {
 	docker  *docker.Client

@@ -34,6 +34,7 @@ type engineContainer struct {
 	state      container.ContainerState
 	exit       int
 	polls      int
+	image      string // image ID
 	Config     container.Config
 	HostConfig container.HostConfig
 }
@@ -44,11 +45,20 @@ type engine struct {
 	mu         sync.Mutex
 	next       int
 	images     map[string]behaviour
+	imageIDs   map[string]string // overrides the ID of a tag
+	failCreate string            // name that can't be created
 	containers []*engineContainer
 	events     []string
 }
 
 func newEngine(images map[string]behaviour) *engine { return &engine{images: images} }
+
+func (e *engine) imageID(ref string) string {
+	if id, ok := e.imageIDs[ref]; ok {
+		return id
+	}
+	return "sha256:" + ref
+}
 
 func (e *engine) service(t *testing.T) *Service {
 	t.Helper()
@@ -84,7 +94,7 @@ func (e *engine) get(t *testing.T, name string) engineContainer {
 	return *c
 }
 
-func (e *engine) setState(t *testing.T, name string, state container.ContainerState, exit int) {
+func (e *engine) exited(t *testing.T, name string, code int) {
 	t.Helper()
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -92,7 +102,7 @@ func (e *engine) setState(t *testing.T, name string, state container.ContainerSt
 	if c == nil {
 		t.Fatalf("no container %s", name)
 	}
-	c.state, c.exit = state, exit
+	c.state, c.exit = container.StateExited, code
 }
 
 func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +127,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if b.health != "" {
 			cfg["Healthcheck"] = map[string]any{"Test": []string{"CMD", "check"}, "Interval": 1000000, "Retries": 1}
 		}
-		reply(http.StatusOK, map[string]any{"Id": "sha256:" + image, "Config": cfg})
+		reply(http.StatusOK, map[string]any{"Id": e.imageID(image), "Config": cfg})
 		return
 	}
 	if _, rest, ok := strings.Cut(r.URL.Path, "/networks"); ok {
@@ -156,6 +166,11 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.Config, c.HostConfig = body.Config, body.HostConfig
+		c.image = e.imageID(c.Config.Image)
+		if c.name == e.failCreate {
+			fail(http.StatusInternalServerError, "boom")
+			return
+		}
 		if e.find(c.name) != nil {
 			fail(http.StatusConflict, "name in use")
 			return
@@ -225,7 +240,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c.HostConfig.NetworkMode.IsContainer() {
 			cfg.Hostname = "owner"
 		}
-		reply(http.StatusOK, map[string]any{"Id": c.id, "Name": "/" + c.name, "State": st, "Config": cfg, "HostConfig": c.HostConfig})
+		reply(http.StatusOK, map[string]any{"Id": c.id, "Name": "/" + c.name, "Image": c.image, "State": st, "Config": cfg, "HostConfig": c.HostConfig})
 	default:
 		fail(http.StatusNotFound, "not found")
 	}
@@ -454,11 +469,47 @@ func TestSharedNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.take()
-	e.setState(t, "demo-vpn-1", container.StateExited, 137)
+	e.exited(t, "demo-vpn-1", 137)
 	if _, err := s.ScaleService(ctx, proj, "vpn", 1); err != nil {
 		t.Fatal(err)
 	}
 	inVPN("scale that replaces a dead container")
+}
+
+func TestRenewKeepsImageAndContainer(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T) (*engine, *Service, *composetypes.Project) {
+		images := map[string]behaviour{"app": {exit: -1}, "sha256:app": {exit: -1}}
+		e := newEngine(images)
+		s := e.service(t)
+		proj := project(t, sharedStack)
+		if _, err := s.DeployProject(ctx, proj); err != nil {
+			t.Fatal(err)
+		}
+		return e, s, proj
+	}
+	t.Run("tag moved since the deploy", func(t *testing.T) {
+		e, s, proj := setup(t)
+		e.imageIDs = map[string]string{"app": "sha256:newer"}
+		if _, err := s.RollingReplace(ctx, proj, "vpn", RollingOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.get(t, "demo-app-1").Config.Image; got != "sha256:app" {
+			t.Errorf("image = %s, want the one it ran", got)
+		}
+	})
+	t.Run("create fails", func(t *testing.T) {
+		e, s, proj := setup(t)
+		old := e.get(t, "demo-app-1").id
+		e.failCreate = "demo-app-1"
+		res, err := s.RollingReplace(ctx, proj, "vpn", RollingOptions{})
+		if err == nil || !strings.Contains(err.Error(), "service app depends on vpn and could not be restarted") || len(res.Errors) != 1 {
+			t.Fatalf("err = %v, result = %+v", err, res)
+		}
+		if got := e.get(t, "demo-app-1").id; got != old {
+			t.Error("the old container is gone")
+		}
+	})
 }
 
 func TestRenewSkipsStoppedContainers(t *testing.T) {
@@ -469,8 +520,8 @@ func TestRenewSkipsStoppedContainers(t *testing.T) {
 	if _, err := s.DeployProject(ctx, proj); err != nil {
 		t.Fatal(err)
 	}
-	e.setState(t, "demo-app-1", container.StateExited, 0)
-	e.setState(t, "demo-proxy-1", container.StateExited, 0)
+	e.exited(t, "demo-app-1", 0)
+	e.exited(t, "demo-proxy-1", 0)
 	e.take()
 	if _, err := s.RollingReplace(ctx, proj, "vpn", RollingOptions{}); err != nil {
 		t.Fatal(err)
@@ -497,14 +548,13 @@ func TestFailedRolloutStillRenewsDependents(t *testing.T) {
 }
 
 func TestScaleAndRollingWaitForDependencies(t *testing.T) {
-	ctx := context.Background()
 	ops := map[string]func(*Service, *composetypes.Project) error{
 		"scale": func(s *Service, p *composetypes.Project) error {
-			_, err := s.ScaleService(ctx, p, "api", 2)
+			_, err := s.ScaleService(context.Background(), p, "api", 2)
 			return err
 		},
 		"rolling": func(s *Service, p *composetypes.Project) error {
-			_, err := s.RollingReplace(ctx, p, "api", RollingOptions{})
+			_, err := s.RollingReplace(context.Background(), p, "api", RollingOptions{})
 			return err
 		},
 	}
@@ -515,9 +565,9 @@ func TestScaleAndRollingWaitForDependencies(t *testing.T) {
 		wantErr    string
 	}{
 		{"dependency healthy", issueStack, func(*testing.T, *engine) {}, ""},
-		{"dependency stopped", issueStack, func(t *testing.T, e *engine) { e.setState(t, "demo-postgres-1", container.StateExited, 0) }, "service api depends on postgres: it is not running"},
+		{"dependency stopped", issueStack, func(t *testing.T, e *engine) { e.exited(t, "demo-postgres-1", 0) }, "service api depends on postgres: it is not running"},
 		{"job finished", jobStack, func(*testing.T, *engine) {}, ""},
-		{"job failed since", jobStack, func(t *testing.T, e *engine) { e.setState(t, "demo-migrate-1", container.StateExited, 1) }, "service api depends on migrate: it exited with code 1"},
+		{"job failed since", jobStack, func(t *testing.T, e *engine) { e.exited(t, "demo-migrate-1", 1) }, "service api depends on migrate: it exited with code 1"},
 		{"finished job pruned", jobStack, func(_ *testing.T, e *engine) {
 			e.containers = slices.DeleteFunc(e.containers, func(c *engineContainer) bool { return c.name == "demo-migrate-1" })
 		}, ""},
@@ -528,7 +578,7 @@ func TestScaleAndRollingWaitForDependencies(t *testing.T) {
 				e := newEngine(testImages)
 				s := e.service(t)
 				proj := project(t, tt.yaml)
-				if _, err := s.DeployProject(ctx, proj); err != nil {
+				if _, err := s.DeployProject(t.Context(), proj); err != nil {
 					t.Fatal(err)
 				}
 				tt.change(t, e)
@@ -579,7 +629,7 @@ func TestStatusCompleted(t *testing.T) {
 	if !settled() {
 		t.Error("a finished job counts as down")
 	}
-	e.setState(t, "demo-web-1", container.StateExited, 0)
+	e.exited(t, "demo-web-1", 0)
 	if settled() {
 		t.Error("a stopped service counts as finished")
 	}

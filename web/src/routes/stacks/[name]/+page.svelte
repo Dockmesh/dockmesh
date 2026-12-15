@@ -1366,8 +1366,6 @@
       toast.success(m.stacks_deployed(), m.stacks_d_deployed_on({ count: res.services.length, host: hosts.selected?.name ?? m.common_local() }));
       if (res.compose_warnings?.length) {
         toast.warning(m.stacks_d_compose_ignored({ count: res.compose_warnings.length }), summarizeKeyWarnings(res.compose_warnings));
-      } else if (res.replicas_ignored?.length) {
-        toast.warning(m.stacks_d_replicas_ignored(), m.stacks_d_replicas_ignored_services({ services: res.replicas_ignored.join(', ') }));
       }
       const files = res.stack_files;
       if (files?.not_sent) {
@@ -2859,8 +2857,8 @@
   .stk-notice ul { margin: 6px 0 0; padding-left: 20px; color: var(--muted); }
   .stk-notice code, .stk-line code { font-family: var(--font-mono); font-size: 12px; }
   .stk-notice-row { display: flex; align-items: center; gap: 10px; }
-  .stk-ignored summary { cursor: pointer; }
   .stk-ignored { flex: 1; min-width: 0; }
+  .stk-ignored summary { cursor: pointer; }
   .stk-ignored a { color: var(--accent); }
   .stk-ignored summary span { color: var(--muted); }
   .stk-notice-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

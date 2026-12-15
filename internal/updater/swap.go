@@ -34,7 +34,7 @@ func swapContainer(ctx context.Context, cli *client.Client, old *container.Inspe
 		return "", errors.New("container was started with --rm; stopping it would delete it, recreate it without auto-remove first")
 	}
 	name := strings.TrimPrefix(old.Name, "/")
-	parked := fmt.Sprintf("%s%s%d", name, compose.ParkedInfix, time.Now().Unix())
+	parked := compose.ParkedName(name)
 	wasRunning := old.State != nil && (old.State.Running || old.State.Paused)
 
 	compose.CarryVolumes(old.Mounts, spec.cfg, spec.hostCfg)

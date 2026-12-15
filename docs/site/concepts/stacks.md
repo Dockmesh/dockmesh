@@ -90,7 +90,7 @@ Containers are named `container_name` if set, otherwise `<stack>-<service>-1`. N
 
 A dependency circle or a dependency on a service that doesn't exist is refused before anything changes.
 
-Scaling up, rolling updates and image updates of a single service check its dependencies the same way, but don't start them: when one isn't running, the action is refused. Start it or deploy the stack. A finished one-off container that was pruned since the last deploy counts as finished.
+Scaling up, rolling updates and image updates of a single service check its dependencies the same way, but don't start them: when one isn't running, the action is refused. Start it or deploy the stack. A one-off container that was pruned since the last deploy does not block the action; the log says that its result is unknown.
 
 Starting, stopping or restarting a single container from the container list acts on that container only. An agent older than 0.6.1 still starts services in alphabetical order; the deploy says so in a warning.
 
@@ -115,7 +115,7 @@ Restarting the container that owns the network on its own, outside a deploy or u
 
 ### Compose fields that are ignored
 
-These fields have no effect on the container. A deploy goes ahead without them and lists each one by service, and the stack page shows the same list before you deploy. `*` stands for the name of a network.
+These fields have no effect on the container. A deploy goes ahead without them and lists each one by service, and the stack page shows the same list before you deploy to everyone who may deploy the stack (not for files over 256 KiB). `*` stands for the name of a network.
 
 | Field | What happens |
 |---|---|

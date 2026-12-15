@@ -13498,7 +13498,8 @@ components:
           description: |
             Compose keys a deploy of the stack to a host would not apply,
             with the default environment override merged in. Absent for a
-            stack on a Swarm and when the file can't be loaded.
+            stack on a Swarm, when the file can't be loaded or is larger
+            than 256 KiB, and for callers who may not read its .env.
         writable_stack_dir_mounts:
           type: array
           description: |

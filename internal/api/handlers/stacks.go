@@ -35,6 +35,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+	"golang.org/x/sync/semaphore"
 )
 
 // mergeGlobalEnv puts the global variables in front of the stack's .env.
@@ -433,23 +434,36 @@ func resolveRealPath(p string) string {
 	return p
 }
 
+// maxWarningsYAML bounds the compose text parsed for composeWarnings, and
+// warningLoads how many are parsed at once: a large file takes seconds.
+const maxWarningsYAML = 256 << 10
+
+var warningLoads = semaphore.NewWeighted(2)
+
 // composeWarnings are the keys a deploy of the stack to a host would not
 // apply, with the stack's default override. A file that can't be loaded
 // has none: the deploy says what is wrong with it.
-func (h *Handlers) composeWarnings(r *http.Request, d *stacks.Detail) []compose.KeyWarning {
-	env, err := h.mergeGlobalEnv(r.Context(), d.Env)
+func (h *Handlers) composeWarnings(ctx context.Context, d *stacks.Detail) []compose.KeyWarning {
+	if len(d.Compose) > maxWarningsYAML {
+		return nil
+	}
+	env, err := h.mergeGlobalEnv(ctx, d.Env)
 	if err != nil {
 		return nil
 	}
-	yaml := d.Compose
-	if dir, err := h.Stacks.Dir(d.Name); err == nil {
-		if meta, err := scaling.LoadMeta(dir); err == nil && meta != nil && meta.ActiveEnvironment != "" {
-			if _, yaml, err = compose.MergeEnvironment(r.Context(), dir, d.Name, env, meta.ActiveEnvironment, true); err != nil {
-				return nil
-			}
-		}
+	dir, err := h.Stacks.Dir(d.Name)
+	if err != nil {
+		return nil
 	}
-	proj, err := host.LoadComposeText(r.Context(), d.Name, yaml, env)
+	if err := warningLoads.Acquire(ctx, 1); err != nil {
+		return nil
+	}
+	defer warningLoads.Release(1)
+	spec, err := deploy.Resolve(ctx, nil, dir, d.Name, d.Compose, env, true)
+	if err != nil || len(spec.Compose) > maxWarningsYAML {
+		return nil
+	}
+	proj, err := host.LoadComposeText(ctx, d.Name, spec.Compose, spec.Env)
 	if err != nil {
 		return nil
 	}
@@ -465,7 +479,10 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 		d.MountsStackDir = len(d.WritableStackDirMounts) > 0
 		if h.stackTargetRes(r.Context(), name).ClusterID == "" {
 			d.SwarmNameWarnings = compose.SwarmNameWarnings(name, files)
-			d.ComposeWarnings = h.composeWarnings(r, d)
+			// Which keys are set can depend on env values.
+			if h.canReadStackEnv(r, name) {
+				d.ComposeWarnings = h.composeWarnings(r.Context(), d)
+			}
 		}
 		if d.ModifiedOutside, err = h.Stacks.ModifiedOutside(name); err != nil {
 			slog.Warn("stack file checksums", "stack", name, "err", err)
@@ -1575,10 +1592,8 @@ func friendlyDeployError(err error) string {
 	return raw
 }
 
-// stackRunning returns true when every service container for the named
-// stack runs on the given host, or finished as intended. "Every" covers
-// the realistic homelab case where a stack with no services (not yet
-// deployed) returns zero rows — that's NOT running. P.12.7.
+// stackRunning reports whether every container of the stack on the host
+// runs or finished as intended. A stack without containers is not running.
 func (h *Handlers) stackRunning(ctx context.Context, target interface {
 	StackStatus(context.Context, string) ([]compose.StatusEntry, error)
 }, stackName string) (bool, error) {

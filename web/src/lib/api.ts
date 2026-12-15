@@ -2428,7 +2428,6 @@ export const api = {
         stack: string;
         services: Array<{ name: string; container_id: string; image: string }>;
         dependencies_deployed?: string[];
-        replicas_ignored?: string[];
         stack_files?: StackFilesReport;
         warnings?: string[];
         compose_warnings?: ComposeKeyWarning[];
