@@ -1,6 +1,6 @@
 about: labels as map and list, and annotations
 probes:
-  - name: the services run
+  - name: the service runs
     service: map
     exec: ["echo", "up"]
     match: ^up

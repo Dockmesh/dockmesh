@@ -21,7 +21,7 @@ func parse(t *testing.T, s string) map[string]any {
 	return m
 }
 
-// container is an inspect answer of project with extra JSON members in
+// testContainer is an inspect answer of project with extra JSON members in
 // Config and HostConfig.
 func testContainer(t *testing.T, project, config, host string) map[string]any {
 	t.Helper()
@@ -45,7 +45,7 @@ func TestNormaliseHidesOnlyTheProject(t *testing.T) {
 	}{
 		{"names and directory", `,"Env":["A=PROJECT","B=/work/PROJECT/x"]`, `,"Binds":["/work/PROJECT/x:/x"]`},
 		{"generated host name", `,"Hostname":"5a0454cc4c18"`, ``},
-		{"network of a container", ``, `,"PidMode":"container:` + testID + `"`},
+		{"PID namespace of a container", ``, `,"PidMode":"container:` + testID + `"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -71,11 +71,12 @@ func TestObserveKeepsSettings(t *testing.T) {
 		{"zero that means something", ``, `,"MemorySwappiness":0`, "mem_swappiness", `0`},
 		{"zero stop timeout", `,"StopTimeout":0`, ``, "stop_grace_period", `0`},
 		{"zero limit", ``, `,"Memory":0`, "mem_limit", absent},
+		{"proxy password", `,"Env":["HTTP_PROXY=http://u:p@proxy"]`, ``, "environment[HTTP_PROXY]", `"<hidden>"`},
 		{"empty variable", `,"Env":["A="]`, ``, "environment[A]", `""`},
 		{"removed variable", `,"Env":["A"]`, ``, "environment[A]", absent},
-		{"own label", `,"Entrypoint":null`, ``, "labels[com.docker.compose.project]", absent},
+		{"own label", ``, ``, "labels[com.docker.compose.project]", absent},
 		{"host name", `,"Hostname":"web.example"`, ``, "hostname", `"web.example"`},
-		{"host network", ``, `,"UTSMode":"host"`, "uts", `"host"`},
+		{"host UTS namespace", ``, `,"UTSMode":"host"`, "uts", `"host"`},
 		{"tmpfs", ``, `,"Tmpfs":{"/run":""}`, "tmpfs[/run]", `""`},
 		{"volume option", ``, `,"Mounts":[{"Type":"volume","Target":"/d","VolumeOptions":{"NoCopy":true}}]`, "volumes[/d].nocopy", `true`},
 		{"list order", ``, `,"CapAdd":["B","A"]`, "cap_add", `["A","B"]`},

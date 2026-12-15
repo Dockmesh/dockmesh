@@ -28,7 +28,7 @@ func startServer(ctx context.Context, bin, dir string) (*server, error) {
 	}
 	data, stacks := filepath.Join(dir, "data"), filepath.Join(dir, "stacks")
 	for _, d := range []string{data, stacks} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
 	}
@@ -48,6 +48,8 @@ func startServer(ctx context.Context, bin, dir string) (*server, error) {
 		"DOCKMESH_AGENT_LISTEN=127.0.0.1:0",
 		"DOCKMESH_BASE_URL=http://"+addr,
 		"DOCKMESH_SCANNER_ENABLED=false",
+		// Otherwise it adopts a dockmesh-proxy of another Dockmesh on this host.
+		"DOCKMESH_PROXY_ENABLED=false",
 	)
 
 	password := rand.Text()

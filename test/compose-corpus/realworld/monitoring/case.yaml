@@ -5,7 +5,6 @@ probes:
     http: http://127.0.0.1:18214/api/health
     status: 200
     match: '"database": ?"ok"'
-
   - name: Prometheus answers in the stack's network
     service: grafana
     exec: ["wget", "-qO-", "http://prometheus:9090/-/ready"]

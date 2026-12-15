@@ -5,7 +5,6 @@ probes:
     http: http://127.0.0.1:18222/health
     status: 200
     match: 'healthy'
-
   - name: an option that the env file leaves empty is empty
     service: linkding
     exec: ["sh", "-c", "echo [$LD_CONTEXT_PATH]"]

@@ -5,7 +5,7 @@ probes:
     service: client
     exec: ["sh", "-c", "wget -O- http://api.internal/ 2>&1 || true"]
     match: 404 Not Found
-  - name: the internal network has no way out
+  - name: the service has an address in each of its networks
     service: api
     exec: ["sh", "-c", "ip -4 addr | grep -c 'inet '"]
     match: ^3

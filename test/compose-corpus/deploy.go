@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 )
 
@@ -31,12 +31,16 @@ type warning struct {
 	Message string `json:"message"`
 }
 
+const composePrefix = "corpus-cc-"
+
+var stackPrefix = regexp.MustCompile(`^corpus-[a-z0-9]+-$`)
+
 type dockerCompose struct {
 	bin  string
 	work string
 }
 
-func (d *dockerCompose) project(c *testCase) string { return "cc-" + c.Name }
+func (d *dockerCompose) project(c *testCase) string { return composePrefix + c.Name }
 func (d *dockerCompose) dir(c *testCase) string     { return filepath.Join(d.work, d.project(c)) }
 
 func (d *dockerCompose) run(ctx context.Context, c *testCase, args ...string) (string, error) {
@@ -149,8 +153,6 @@ func (d *dockmesh) version(ctx context.Context) string {
 	}
 	return v.Version
 }
-
-var errNeedsFiles = errors.New("the case has files next to compose.yaml and the server's stacks directory is not on this machine")
 
 func (d *dockmesh) deploy(ctx context.Context, c *testCase) ([]warning, error) {
 	name := d.project(c)

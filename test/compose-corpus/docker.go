@@ -98,9 +98,10 @@ func projectIDs(ctx context.Context, kind, project string) ([]string, error) {
 	return strings.Fields(out), err
 }
 
-func inspect(ctx context.Context, kind string, ids []string) ([]map[string]any, error) {
-	if len(ids) == 0 {
-		return nil, nil
+func inspectProject(ctx context.Context, kind, project string) ([]map[string]any, error) {
+	ids, err := projectIDs(ctx, kind, project)
+	if err != nil || len(ids) == 0 {
+		return nil, err
 	}
 	out, err := docker(ctx, append([]string{kind, "inspect"}, ids...)...)
 	if err != nil {
@@ -140,8 +141,8 @@ func removeTree(ctx context.Context, dir string) {
 	if os.RemoveAll(dir) == nil {
 		return
 	}
-	if _, err := docker(ctx, "run", "--rm", "--network", "none", "-v", dir+":/work", helperImage,
-		"find", "/work", "-mindepth", "1", "-delete"); err != nil {
+	if _, err := docker(ctx, "run", "--rm", "--network", "none", "--mount", "type=bind,src="+dir+",dst=/work", helperImage,
+		"find", "/work", "-xdev", "-mindepth", "1", "-delete"); err != nil {
 		log.Printf("empty %s: %v", dir, err)
 	}
 	if err := os.RemoveAll(dir); err != nil {

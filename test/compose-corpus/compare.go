@@ -24,7 +24,8 @@ type diff struct {
 	Class string `json:"class"`
 	// Known: the gap is listed in known-gaps.yaml.
 	Known bool `json:"known,omitempty"`
-	// Announced: the deploy named the key as left out.
+	// Announced: the deploy told the user, by its error or its list of
+	// ignored keys.
 	Announced bool   `json:"announced"`
 	Reason    string `json:"reason,omitempty"`
 }
@@ -83,8 +84,9 @@ func compareSides(c *testCase, ref, got *side) ([]*diff, []fieldCount) {
 	}
 	add := func(object, field, want, have string) {
 		count(object, field).Gap++
+		told := got.refused || announced(got.warnings, object, field)
 		diffs = append(diffs, &diff{Object: object, Field: field, Compose: want, Dockmesh: have, Class: gap,
-			Announced: announced(got.warnings, object, field)})
+			Announced: told})
 	}
 	if got.failure != "" {
 		add("case", "deploy", "deployed", got.failure)
@@ -136,14 +138,10 @@ func flatten(counts map[string]*fieldCount) []fieldCount {
 	return out
 }
 
-// announced reports whether the deploy told the user: by refusing the
-// file or by naming the key as left out.
+// announced reports whether a warning of the deploy covers the field.
 func announced(ws []warning, object, field string) bool {
 	kind, name, _ := strings.Cut(object, " ")
 	key := base("", field)
-	if kind == "case" {
-		return field == "deploy"
-	}
 	group, option, nested := strings.Cut(key, ".")
 	for _, w := range ws {
 		if kind == "network" && strings.HasPrefix(w.Key, "networks."+name+"."+key) {
@@ -154,7 +152,7 @@ func announced(ws []warning, object, field string) bool {
 		}
 		// Keys below volumes and networks are options of one entry.
 		entry := key == "volumes" || key == "networks"
-		if w.Key == key || (!entry && under(w.Key, key)) || slices.ContainsFunc(otherKeys[key], func(k string) bool { return under(w.Key, k) }) {
+		if w.Key == key || (!entry && under(w.Key, key)) || (nested && w.Key == group) || slices.ContainsFunc(otherKeys[key], func(k string) bool { return under(w.Key, k) }) {
 			return true
 		}
 		// volumes[/data].subpath is announced as volumes.volume.subpath.

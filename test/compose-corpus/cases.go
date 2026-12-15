@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -21,7 +22,7 @@ type testCase struct {
 
 	About string `yaml:"about"`
 	// Timeout is how long the containers may take to get ready, and a
-	// probe to succeed. Default 60s.
+	// probe to succeed after docker compose. Default 60s.
 	Timeout time.Duration `yaml:"timeout"`
 	// Large cases need about 4 GB of memory; -skip-large leaves them out.
 	Large bool `yaml:"large"`
@@ -147,7 +148,7 @@ func (p *probe) check() error {
 	}
 	switch {
 	case p.Name == "":
-		return fmt.Errorf("name is missing")
+		return errors.New("name is missing")
 	case kinds != 1:
 		return fmt.Errorf("%s: set exactly one of exec, logs and http", p.Name)
 	case p.HTTP == "" && p.Service == "":

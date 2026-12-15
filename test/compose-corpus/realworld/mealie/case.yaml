@@ -5,7 +5,6 @@ probes:
     http: http://127.0.0.1:18221/api/app/about
     status: 200
     match: 'version'
-
   - name: the memory limit applies
     service: mealie
     exec: ["cat", "/sys/fs/cgroup/memory.max"]

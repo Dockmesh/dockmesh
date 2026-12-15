@@ -23,6 +23,8 @@ type side struct {
 	took time.Duration
 	// failure is why the case could not be deployed or did not get ready.
 	failure string
+	// refused: the deploy itself returned that failure to the user.
+	refused bool
 }
 
 type probeResult struct {
@@ -48,8 +50,9 @@ type caseResult struct {
 	compared bool
 }
 
-// status has the meaning it has in the release tests: only PASS is good.
 type status string
+
+const interrupted = "the run was interrupted"
 
 const (
 	pass         status = "PASS"
@@ -67,7 +70,7 @@ func runCase(ctx context.Context, c *testCase, dc *dockerCompose, dm *dockmesh) 
 	r := &caseResult{Name: c.Name, About: c.About, Probes: len(c.Probes)}
 	defer func() { r.Seconds = int(time.Since(start).Seconds()) }()
 	if len(c.files) > 0 && dm.stacksRoot == "" {
-		r.Status, r.Reason = skip, errNeedsFiles.Error()
+		r.Status, r.Reason = skip, "the case has files next to compose.yaml; set -stacks-root"
 		return r
 	}
 	// Clean up even when the run is interrupted.
@@ -96,6 +99,10 @@ func runCase(ctx context.Context, c *testCase, dc *dockerCompose, dm *dockmesh) 
 	}
 	ref := deploySide(ctx, c, dc, resolved, c.Timeout)
 	dc.remove(cleanCtx, c)
+	if ctx.Err() != nil {
+		r.Status, r.Reason = skip, interrupted
+		return r
+	}
 	if ref.failure != "" {
 		r.Status, r.Reason = fail, "docker compose: "+ref.failure
 		return r
@@ -106,17 +113,13 @@ func runCase(ctx context.Context, c *testCase, dc *dockerCompose, dm *dockmesh) 
 			return r
 		}
 	}
-	if ctx.Err() != nil {
-		r.Status, r.Reason = skip, "the run was interrupted"
-		return r
-	}
 
 	// A probe that docker compose answered quickly won't succeed after a
 	// long wait either.
 	got := deploySide(ctx, c, dm, resolved, min(c.Timeout, 3*ref.took+5*time.Second))
 	dm.remove(cleanCtx, c)
 	if ctx.Err() != nil {
-		r.Status, r.Reason = skip, "the run was interrupted"
+		r.Status, r.Reason = skip, interrupted
 		return r
 	}
 	r.compared = true
@@ -149,7 +152,7 @@ func deploySide(ctx context.Context, c *testCase, d deployer, resolved *resolved
 	defer ev.stop()
 	var err error
 	if s.warnings, err = d.deploy(ctx, c); err != nil {
-		s.failure = "deploy: " + err.Error()
+		s.failure, s.refused = "deploy: "+err.Error(), true
 		return s
 	}
 	containers, err := waitReady(ctx, d.project(c), c.Timeout)
@@ -157,19 +160,12 @@ func deploySide(ctx context.Context, c *testCase, d deployer, resolved *resolved
 		s.failure = err.Error()
 		return s
 	}
-	ids := map[string][]string{}
-	for _, kind := range []string{"network", "volume"} {
-		if ids[kind], err = projectIDs(ctx, kind, d.project(c)); err != nil {
-			s.failure = err.Error()
-			return s
-		}
-	}
-	networks, err := inspect(ctx, "network", ids["network"])
+	networks, err := inspectProject(ctx, "network", d.project(c))
 	if err != nil {
 		s.failure = err.Error()
 		return s
 	}
-	volumes, err := inspect(ctx, "volume", ids["volume"])
+	volumes, err := inspectProject(ctx, "volume", d.project(c))
 	if err != nil {
 		s.failure = err.Error()
 		return s
@@ -190,16 +186,12 @@ func deploySide(ctx context.Context, c *testCase, d deployer, resolved *resolved
 func waitReady(ctx context.Context, project string, timeout time.Duration) ([]map[string]any, error) {
 	deadline := time.Now().Add(timeout)
 	for {
-		ids, err := projectIDs(ctx, "container", project)
+		cs, err := inspectProject(ctx, "container", project)
 		if err != nil {
 			return nil, err
 		}
-		if len(ids) == 0 {
+		if len(cs) == 0 {
 			return nil, errors.New("no containers after the deploy")
-		}
-		cs, err := inspect(ctx, "container", ids)
-		if err != nil {
-			return nil, err
 		}
 		var waiting []string
 		for _, c := range cs {

@@ -1,12 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -55,9 +55,9 @@ var containerKeys = map[string]string{
 // describe the client.
 var notCompared = map[string]string{
 	"Config.Volumes":             "in Mounts",
-	"HostConfig.Binds":           "in Mounts",
-	"HostConfig.Mounts":          "in Mounts",
-	"HostConfig.Tmpfs":           "in Mounts",
+	"HostConfig.Binds":           "read by mounts",
+	"HostConfig.Mounts":          "read by mounts",
+	"HostConfig.Tmpfs":           "read by mounts",
 	"HostConfig.ConsoleSize":     "size of the client's terminal",
 	"HostConfig.ContainerIDFile": "written by the docker CLI only",
 	"Config.AttachStdin":         "only concerns the client that created the container",
@@ -68,7 +68,7 @@ var notCompared = map[string]string{
 // zeroMeans are options where 0 is a setting and not the default.
 var zeroMeans = map[string]bool{"HostConfig.MemorySwappiness": true, "Config.StopTimeout": true}
 
-// bookkeeping are labels docker compose and Dockmesh track projects with.
+// bookkeeping reports whether a label only tracks the project.
 func bookkeeping(label string) bool {
 	return strings.HasPrefix(label, "com.docker.compose.") || strings.HasPrefix(label, "dockmesh.")
 }
@@ -142,7 +142,7 @@ func (n *normaliser) observe(containers, networks, volumes []map[string]any) *ob
 		replicas[s] = append(replicas[s], c)
 	}
 	for s, cs := range replicas {
-		sort.Slice(cs, func(i, j int) bool { return str(cs[i]["Name"]) < str(cs[j]["Name"]) })
+		slices.SortFunc(cs, func(a, b map[string]any) int { return cmp.Compare(str(a["Name"]), str(b["Name"])) })
 		f := n.container(s, cs[0])
 		f["replicas"] = len(cs)
 		o.objects["service "+s] = f
@@ -208,6 +208,11 @@ func (n *normaliser) option(f fields, key string, v any) {
 		// An entry without = removes a variable of the image.
 		for _, e := range list(v) {
 			if k, val, ok := strings.Cut(str(e), "="); ok {
+				if strings.HasSuffix(strings.ToLower(k), "_proxy") && val != "" {
+					// docker compose copies these from the Docker client's
+					// config, and they can hold a password.
+					val = "<hidden>"
+				}
 				f[key+"["+k+"]"] = n.text(val)
 			}
 		}
@@ -326,12 +331,12 @@ func (n *normaliser) mountKey(service, target string) string {
 	if n.resolved != nil {
 		svc := n.resolved.Services[service]
 		for _, s := range svc.Secrets {
-			if target == "/run/secrets/"+firstOf(s.Target, s.Source) || target == s.Target {
+			if target == "/run/secrets/"+cmp.Or(s.Target, s.Source) || target == s.Target {
 				return "secrets[" + target + "]"
 			}
 		}
 		for _, c := range svc.Configs {
-			if target == firstOf(c.Target, "/"+c.Source) {
+			if target == cmp.Or(c.Target, "/"+c.Source) {
 				return "configs[" + target + "]"
 			}
 		}
@@ -354,7 +359,7 @@ func (n *normaliser) endpoints(f fields, service string, c map[string]any) {
 			}
 		}
 		if len(aliases) > 0 {
-			f[key+".aliases"] = sorted(slices.Compact(slices.Sorted(slices.Values(aliases))))
+			f[key+".aliases"] = slices.Compact(slices.Sorted(slices.Values(aliases)))
 		}
 		if !empty(ep["Links"]) {
 			f["links"] = sorted(n.value(ep["Links"]))
@@ -451,13 +456,6 @@ func str(v any) string {
 func list(v any) []any {
 	l, _ := v.([]any)
 	return l
-}
-
-func firstOf(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // encode is the form values are compared and reported in.

@@ -1,8 +1,6 @@
 package main
 
-import (
-	"testing"
-)
+import "testing"
 
 func sideWith(f fields, probes map[string]probeResult) *side {
 	return &side{obs: &observation{objects: map[string]fields{"service web": f}}, probes: probes}
@@ -70,7 +68,7 @@ func TestReportNeedsEvidence(t *testing.T) {
 
 func TestAnnounced(t *testing.T) {
 	ws := []warning{{Service: "web", Key: "init"}, {Service: "web", Key: "deploy.resources.limits.memory"},
-		{Service: "web", Key: "volumes.volume.subpath"}, {Key: "networks.back.ipam"}}
+		{Service: "web", Key: "volumes.volume.subpath"}, {Service: "web", Key: "blkio_config"}, {Key: "networks.back.ipam"}}
 	tests := []struct {
 		object, field string
 		want          bool
@@ -79,11 +77,12 @@ func TestAnnounced(t *testing.T) {
 		{"service db", "init", false},
 		{"service web", "mem_limit", true},
 		{"service web", "volumes[/data].subpath", true},
+		{"service web", "blkio_config.weight", true},
 		{"service web", "volumes[/data].nocopy", false},
 		{"service web", "volumes[/data]", false},
 		{"network back", "ipam[10.0.0.0/24]", true},
 		{"network front", "ipam[10.0.0.0/24]", false},
-		{"case", "deploy", true},
+		{"case", "deploy", false},
 		{"case", "behaviour[x]", false},
 	}
 	for _, tt := range tests {

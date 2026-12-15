@@ -68,7 +68,7 @@ func (r *report) verdict() string {
 	if r.OK {
 		return v + ": as listed in known-gaps.yaml"
 	}
-	return v + ": differs from known-gaps.yaml, see the report"
+	return v + ": not as listed or not every case was compared, see the report"
 }
 
 func (r *report) write(dir string) error {
@@ -111,7 +111,7 @@ func (r *report) markdown() string {
 			if d.Reason != "" {
 				class += ": " + d.Reason
 			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", cell(d.Object), cell(d.Field), cell(d.Compose), cell(d.Dockmesh), cell(class), yesNo(d.Announced))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", cell(d.Object), cell(d.Field), cell(d.Compose), cell(d.Dockmesh), cell(class), d.announcement())
 		}
 		for _, s := range c.Stale {
 			fmt.Fprintf(&b, "\nListed, but no longer different: %s\n", s)
@@ -155,8 +155,12 @@ func cell(s string) string {
 	return strings.NewReplacer("|", "\\|", "\n", " ", "\r", " ", "<", "&lt;").Replace(cmp.Or(s, " "))
 }
 
-func yesNo(b bool) string {
-	if b {
+// announcement is "-" for a probe: it fails because of another gap.
+func (d *diff) announcement() string {
+	switch {
+	case strings.HasPrefix(d.Field, "behaviour["):
+		return "-"
+	case d.Announced:
 		return "yes"
 	}
 	return "no"

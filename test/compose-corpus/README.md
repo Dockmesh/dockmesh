@@ -16,7 +16,7 @@ Needs Docker, Go and a built `./dockmesh`.
 
 ```bash
 make backend-build
-test/compose-corpus/get-compose.sh /tmp/docker-compose
+test/compose-corpus/get-compose.sh /tmp/docker-compose   # linux/amd64
 go run ./test/compose-corpus -dockmesh-bin ./dockmesh -compose /tmp/docker-compose -parallel 4
 ```
 
@@ -31,7 +31,11 @@ privileged, so run it on a machine that is only for tests.
 
 With `-url` and an API token in `DOCKMESH_TOKEN` it uses a running Dockmesh
 instead. It has to run on the Docker host that gets the stacks; `-host` is
-that host's ID in Dockmesh and `-stack-dirs` its stacks directory.
+that host's ID in Dockmesh and `-stack-dirs` its stacks directory. Cases
+with files next to compose.yaml also need `-stacks-root`, the server's
+stacks directory on the same machine. Before and after each case the command
+deletes the stacks and compose projects named `corpus-dm-<case>` (see
+`-prefix`) and `corpus-cc-<case>`, with their volumes.
 
 ## Results
 
@@ -39,32 +43,35 @@ that host's ID in Dockmesh and `-stack-dirs` its stacks directory.
 |---|---|
 | PASS | Compared; no difference, or only intended ones. |
 | FAIL | At least one gap, or one side could not deploy the case. |
-| INCONCLUSIVE | Nothing to compare: an image can't be pulled, or a probe fails after `docker compose` too. |
-| SKIPPED | Not run. |
+| INCONCLUSIVE | Nothing to compare: the case can't be prepared, an image can't be pulled, or a probe fails after `docker compose` too. |
+| SKIPPED | Interrupted, out of time (`-limit`), or `-stacks-root` is missing. |
 
 Each difference is either **intended**, when `intended-differences.yaml`
 names exactly that case, object and field with a reason, or a **gap**.
 
 `known-gaps.yaml` lists today's gaps. They stay FAIL in the report. The
 command exits with 0 when the gaps are exactly the listed ones, and with 1
-on a new gap, on a listed gap that no longer occurs, and on a case that was
-not compared. After closing a gap, take its entries out (`-update-known`
+on a new gap, on an entry of either file that no longer occurs, and on a case
+that was not compared; 2 means the run itself failed. After closing a gap, take its entries out (`-update-known`
 rewrites the list; read the diff before you commit it). Never add an entry
 for a gap your own change causes.
 
-"Announced" says whether the deploy told the user about the gap, by
-refusing the file or in its list of ignored settings.
+"Announced" says whether the deploy told the user about the gap, with an
+error or in its list of ignored settings.
 
 ## What is compared
 
-`docker inspect` of each container: everything under `Config` and
+`docker inspect` of the first container of each service: everything under `Config` and
 `HostConfig`, under the name of the compose key. An option the harness
-doesn't know shows up under Docker's own name, so new options are not
-missed. Not compared, because they have to differ or mean nothing:
+doesn't know shows up under Docker's own name, so new container options are
+not missed. Also the number of containers, name, image, state, mounts and
+network attachments, and the main properties of networks and volumes. An
+option set to its empty value counts as not set. Not compared, because they have to differ or mean nothing:
 
 - the project name, the project directory, IDs, and labels that docker
   compose or Dockmesh track projects with,
-- addresses and subnets Docker picks itself; those in the file are compared,
+- addresses, subnets and anonymous volume names Docker picks itself;
+  addresses in the file are compared,
 - the network named in `NetworkMode`: the attached networks are compared one
   by one,
 - `AttachStdout` and the like, which only concern the creating client.
@@ -77,8 +84,7 @@ a changed file does.
 
 ## Add a case
 
-A directory under `fixtures/` (small, only the pinned busybox image, runs in
-CI) or `realworld/` (real images, no accounts needed) with:
+A directory under `fixtures/` (small, only the pinned busybox image) or `realworld/` (real images, no accounts needed) with:
 
 - `compose.yaml`; images are pinned by digest,
 - `case.yaml`: `about`, at least one probe, and optionally `timeout`,
@@ -87,7 +93,7 @@ CI) or `realworld/` (real images, no accounts needed) with:
 - any other file of the project. Real-world cases have none, because they
   also run on agents.
 
-Host ports: 127.0.0.1:181xx for fixtures, 182xx and 183xx for real-world
-cases, each used by one case only.
+Host ports: 181xx for fixtures, 182xx and 183xx for real-world cases, each
+used by one case only, on 127.0.0.1 unless the case is about the address.
 
 Some fixtures follow docker/compose's own; see `NOTICE`.

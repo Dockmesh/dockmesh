@@ -4,7 +4,6 @@ probes:
   - name: the client answers on the gateway's port
     http: http://127.0.0.1:18213/
     status: 200
-
   - name: the gateway can open a tunnel device
     service: gateway
     exec: ["ls", "/dev/net/tun"]

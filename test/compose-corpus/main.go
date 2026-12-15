@@ -54,7 +54,7 @@ func main() {
 	flag.StringVar(&o.host, "host", "local", "with -url: ID of the Dockmesh host this command runs on")
 	flag.StringVar(&o.stacksRoot, "stacks-root", "", "with -url: the server's stacks directory, when it is on this machine; cases with extra files need it")
 	flag.StringVar(&o.stackDirs, "stack-dirs", "", "with -url: the directory on this host that holds the stack directories")
-	flag.StringVar(&o.prefix, "prefix", "dm-", "start of the stack names in Dockmesh; runs on several hosts of one server need different ones")
+	flag.StringVar(&o.prefix, "prefix", "corpus-dm-", "start of the stack names in Dockmesh, corpus-<word>-; runs on several hosts of one server need different ones")
 	flag.BoolVar(&o.dropImages, "drop-images", false, "remove the images a case pulled once no later case needs them (needs -parallel 1)")
 	flag.BoolVar(&o.updateKnown, "update-known", false, "rewrite the entries of the compared cases in known-gaps.yaml with the result of this run")
 	flag.Parse()
@@ -74,6 +74,19 @@ func main() {
 func run(ctx context.Context, o options) (bool, error) {
 	if (o.dockmeshBin == "") == (o.url == "") {
 		return false, errors.New("set either -dockmesh-bin or -url")
+	}
+	// Clean-up removes whatever has these names, volumes included.
+	if !stackPrefix.MatchString(o.prefix) || o.prefix == composePrefix {
+		return false, fmt.Errorf("-prefix must look like corpus-<word>- and not be %s", composePrefix)
+	}
+	for _, dir := range []*string{&o.stacksRoot, &o.stackDirs} {
+		if *dir != "" {
+			abs, err := filepath.Abs(*dir)
+			if err != nil {
+				return false, err
+			}
+			*dir = abs
+		}
 	}
 	if o.dropImages && o.parallel > 1 {
 		return false, errors.New("-drop-images needs -parallel 1")
@@ -102,7 +115,9 @@ func run(ctx context.Context, o options) (bool, error) {
 
 	var dm *dockmesh
 	if o.dockmeshBin != "" {
-		srv, err := startServer(ctx, o.dockmeshBin, filepath.Join(o.work, "server"))
+		dir := filepath.Join(o.work, "server")
+		defer removeTree(context.WithoutCancel(ctx), dir)
+		srv, err := startServer(ctx, o.dockmeshBin, dir)
 		if err != nil {
 			return false, err
 		}
@@ -135,7 +150,7 @@ func run(ctx context.Context, o options) (bool, error) {
 			var r *caseResult
 			switch {
 			case ctx.Err() != nil:
-				r = skipped(c, "the run was interrupted")
+				r = skipped(c, interrupted)
 			case time.Now().After(deadline):
 				r = skipped(c, "the time limit of the run was reached")
 			default:
