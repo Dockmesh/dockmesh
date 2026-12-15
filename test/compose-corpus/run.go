@@ -95,7 +95,7 @@ func runCase(ctx context.Context, c *testCase, dc *dockerCompose, dm *dockmesh) 
 		r.Status, r.Reason = fail, "docker compose can't read the file: "+err.Error()
 		return r
 	}
-	if _, err := dc.run(ctx, c, "pull", "--quiet", "--policy", "missing", "--ignore-buildable"); err != nil {
+	if err := dc.pull(ctx, c); err != nil {
 		r.Status, r.Reason = inconclusive, "the images can't be pulled: "+err.Error()
 		return r
 	}

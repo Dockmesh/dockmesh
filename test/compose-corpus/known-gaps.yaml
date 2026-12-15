@@ -2,6 +2,15 @@
 # run fails on a gap that is not listed here, and on an entry that no
 # longer occurs. These are still gaps: the case stays FAIL in the report.
 # go run ./test/compose-corpus ... -update-known writes the entries.
+- case: adguard
+  object: service adguardhome
+  field: dns
+- case: authentik
+  object: service server
+  field: shm_size
+- case: authentik
+  object: service worker
+  field: shm_size
 - case: build
   object: case
   field: deploy
@@ -50,9 +59,15 @@
 - case: extends
   object: case
   field: deploy
+- case: freshrss
+  object: service freshrss
+  field: logging
 - case: healthcheck-none
   object: case
   field: deploy
+- case: home-assistant
+  object: service homeassistant
+  field: stop_grace_period
 - case: hooks
   object: case
   field: behaviour[the hook ran]
@@ -77,6 +92,9 @@
 - case: hosts-dns
   object: service mapped
   field: extra_hosts
+- case: immich
+  object: service database
+  field: shm_size
 - case: include
   object: case
   field: deploy
@@ -95,6 +113,9 @@
 - case: init-stop
   object: service no-init
   field: stop_grace_period
+- case: jellyfin
+  object: service jellyfin
+  field: extra_hosts
 - case: kernel-limits
   object: case
   field: behaviour[the kernel setting applies]
@@ -143,6 +164,33 @@
 - case: logging
   object: service quiet
   field: logging
+- case: mealie
+  object: case
+  field: behaviour[the memory limit applies]
+- case: mealie
+  object: service mealie
+  field: mem_limit
+- case: mealie
+  object: service mealie
+  field: memswap_limit
+- case: monitoring
+  object: case
+  field: behaviour[Grafana has its memory limit]
+- case: monitoring
+  object: service grafana
+  field: mem_limit
+- case: monitoring
+  object: service grafana
+  field: memswap_limit
+- case: monitoring
+  object: service node-exporter
+  field: pid
+- case: monitoring
+  object: service node-exporter
+  field: security_opt
+- case: mosquitto
+  object: service subscriber
+  field: init
 - case: namespaces
   object: case
   field: behaviour[the sidecar sees the main process]
@@ -191,9 +239,18 @@
 - case: networks-ipv6
   object: network six
   field: ipam[fd00:c0:7b5::/64]
+- case: nginx
+  object: case
+  field: deploy
 - case: ports
   object: service web
   field: expose
+- case: postgres-adminer
+  object: case
+  field: behaviour[the database has the configured shared memory]
+- case: postgres-adminer
+  object: service db
+  field: shm_size
 - case: profiles
   object: volume debug-only
   field: exists
@@ -329,6 +386,9 @@
 - case: tmpfs
   object: service app
   field: volumes[/cache].size
+- case: traefik
+  object: service traefik
+  field: security_opt
 - case: volumes-bind
   object: service web
   field: volumes[/slave].propagation
@@ -341,3 +401,12 @@
 - case: volumes-named
   object: service sub
   field: volumes[/sub].subpath
+- case: vpn-gateway
+  object: case
+  field: behaviour[the gateway can open a tunnel device]
+- case: vpn-gateway
+  object: service gateway
+  field: devices
+- case: vpn-gateway
+  object: service gateway
+  field: sysctls[net.ipv4.conf.all.src_valid_mark]

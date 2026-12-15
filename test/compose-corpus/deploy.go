@@ -79,6 +79,18 @@ func (d *dockerCompose) remove(ctx context.Context, c *testCase) {
 	sweepProject(ctx, d.project(c))
 }
 
+// pull gets the missing images; registries time out now and then.
+func (d *dockerCompose) pull(ctx context.Context, c *testCase) error {
+	var err error
+	for range 3 {
+		if _, err = d.run(ctx, c, "pull", "--quiet", "--policy", "missing", "--ignore-buildable"); err == nil || ctx.Err() != nil {
+			return err
+		}
+		time.Sleep(10 * time.Second)
+	}
+	return err
+}
+
 // resolved is the project as docker compose reads it.
 func (d *dockerCompose) resolved(ctx context.Context, c *testCase) (*resolvedProject, error) {
 	out, err := d.run(ctx, c, "config", "--format", "json")
