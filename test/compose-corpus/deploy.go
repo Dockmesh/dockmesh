@@ -71,7 +71,7 @@ func (d *dockerCompose) deploy(ctx context.Context, c *testCase) ([]warning, err
 }
 
 func (d *dockerCompose) remove(ctx context.Context, c *testCase) {
-	killProject(ctx, d.project(c))
+	dropContainers(ctx, d.project(c))
 	_, _ = d.run(ctx, c, "down", "-v", "--remove-orphans", "--rmi", "local", "-t", "1")
 	sweepProject(ctx, d.project(c))
 }
@@ -172,7 +172,7 @@ func (d *dockmesh) deploy(ctx context.Context, c *testCase) ([]warning, error) {
 
 func (d *dockmesh) remove(ctx context.Context, c *testCase) {
 	name := d.project(c)
-	killProject(ctx, name)
+	dropContainers(ctx, name)
 	_ = d.request(ctx, http.MethodDelete, "/stacks/"+name, url.Values{"stop": {"true"}, "networks": {"true"}, "volumes": {"true"}}, nil, nil)
 	sweepProject(ctx, name)
 	if d.stacksRoot != "" {

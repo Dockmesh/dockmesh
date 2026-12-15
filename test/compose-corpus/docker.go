@@ -113,12 +113,13 @@ func inspectProject(ctx context.Context, kind, project string) ([]map[string]any
 	return objs, dec.Decode(&objs)
 }
 
-// killProject ends the containers at once, so removing them doesn't wait
-// for the stop timeout.
-func killProject(ctx context.Context, project string) {
+// dropContainers removes a project's containers at once, without waiting
+// for the stop timeout, and their anonymous volumes, which deleting a stack
+// in Dockmesh leaves behind.
+func dropContainers(ctx context.Context, project string) {
 	ids, err := projectIDs(ctx, "container", project)
 	if err == nil && len(ids) > 0 {
-		_, _ = docker(ctx, append([]string{"kill"}, ids...)...)
+		_, _ = docker(ctx, append([]string{"rm", "-fv"}, ids...)...)
 	}
 }
 
