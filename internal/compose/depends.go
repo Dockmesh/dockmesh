@@ -95,7 +95,7 @@ func checkProject(proj *composetypes.Project) ([]string, error) {
 	}
 	for _, name := range order {
 		svc := proj.Services[name]
-		if svc.Image == "" {
+		if svc.Image == "" && (svc.Build == nil || !libraryEngine()) {
 			return nil, fmt.Errorf("%w: service %s: image is required; Dockmesh doesn't build images", ErrNotDeployable, name)
 		}
 		if err := checkNetworkMode(svc); err != nil {

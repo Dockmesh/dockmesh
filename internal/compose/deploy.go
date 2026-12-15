@@ -246,9 +246,11 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 	cli := s.docker.Raw()
 	result := &DeployResult{
 		Stack:           proj.Name,
-		ReplicasIgnored: ignoredReplicas(proj),
-		Warnings:        missingOptional(proj),
-		ComposeWarnings: ComposeWarnings(proj),
+		Warnings: missingOptional(proj),
+	}
+	if !libraryEngine() {
+		result.ReplicasIgnored = ignoredReplicas(proj)
+		result.ComposeWarnings = ComposeWarnings(proj)
 	}
 
 	// Live progress for the UI — Begin once, Finish after the loop or
@@ -281,6 +283,21 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 		span.SetStatus(codes.Error, "dependencies")
 		span.RecordError(err)
 		return nil, err
+	}
+
+	if libraryEngine() {
+		copies, err := s.adoptStagedBindData(ctx, cli, proj)
+		result.BindCopies = copies
+		if err == nil {
+			err = s.libraryUp(ctx, cli, proj, names, result)
+		}
+		if err != nil {
+			span.SetStatus(codes.Error, "library up")
+			span.RecordError(err)
+			deployErr = err
+			return nil, deployErr
+		}
+		return result, nil
 	}
 
 	netNames, err := s.reconcileNetworks(ctx, cli, proj, result)
@@ -352,6 +369,9 @@ func ignoredReplicas(proj *composetypes.Project) []string {
 func (s *Service) prePullImages(ctx context.Context, cli *client.Client, proj *composetypes.Project, names []string) error {
 	for i, name := range names {
 		svc := proj.Services[name]
+		if libraryEngine() && svc.Build != nil {
+			continue
+		}
 		_, localErr := cli.ImageInspect(ctx, svc.Image)
 		localMissing := cerrdefs.IsNotFound(localErr)
 		if localErr != nil && !localMissing {
@@ -406,6 +426,9 @@ func (s *Service) Stop(ctx context.Context, stackName string) error {
 		return errors.New("docker unavailable")
 	}
 	cli := s.docker.Raw()
+	if libraryEngine() {
+		return libraryDown(ctx, cli, stackName)
+	}
 	list, err := listProjectContainers(ctx, cli, stackName)
 	if err != nil {
 		return err
@@ -682,6 +705,10 @@ func replicaContainerConfig(ctx context.Context, cli *client.Client, proj *compo
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if libraryEngine() {
+		cfg.Labels["com.docker.compose.container-number"] = strconv.Itoa(index)
+		return cfg, hostCfg, netCfg, nil
+	}
 	if index > 1 && (hostCfg.RestartPolicy.Name == "" || hostCfg.RestartPolicy.Name == "no") {
 		hostCfg.RestartPolicy.Name = "unless-stopped"
 	}
@@ -691,6 +718,9 @@ func replicaContainerConfig(ctx context.Context, cli *client.Client, proj *compo
 // joinedContainerConfig is serviceToContainerConfig with a
 // `network_mode: service:` resolved to the container that runs now.
 func joinedContainerConfig(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string) (*container.Config, *container.HostConfig, *dnetwork.NetworkingConfig, error) {
+	if libraryEngine() {
+		return libraryContainerConfig(ctx, cli, proj, svc)
+	}
 	svc, err := joinNetworkOwner(ctx, cli, proj.Name, svc)
 	if err != nil {
 		return nil, nil, nil, err

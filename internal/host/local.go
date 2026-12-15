@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -60,6 +61,9 @@ func (h *LocalHost) SetStackDirResolver(f func(name string) (string, error)) { h
 // paths at the persistent stack directory; the warnings name those that
 // leave it.
 func (h *LocalHost) loadStaged(ctx context.Context, dir, name, envContent string) (*composetypes.Project, []string, error) {
+	if proj, err := h.loadInPlace(ctx, dir, name, envContent); proj != nil || err != nil {
+		return proj, nil, err
+	}
 	proj, err := compose.LoadProject(ctx, dir, name, envContent)
 	if err != nil {
 		return nil, nil, err
@@ -73,6 +77,28 @@ func (h *LocalHost) loadStaged(ctx context.Context, dir, name, envContent string
 		warnings = compose.RebaseStagedPaths(proj, dir, stackDir)
 	}
 	return proj, warnings, nil
+}
+
+// loadInPlace parses the stack in its own directory, so env_file, include,
+// extends and label_file find their files. Only for the library engine, and
+// only when the staged compose file is the one on disk.
+func (h *LocalHost) loadInPlace(ctx context.Context, staged, name, envContent string) (*composetypes.Project, error) {
+	if h.stackDir == nil || os.Getenv(compose.EngineEnv) != "library" {
+		return nil, nil
+	}
+	dir, err := h.stackDir(name)
+	if err != nil {
+		return nil, err
+	}
+	want, err := os.ReadFile(filepath.Join(staged, "compose.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	have, err := os.ReadFile(filepath.Join(dir, "compose.yaml"))
+	if err != nil || !bytes.Equal(have, want) {
+		return nil, nil //nolint:nilerr // the staged copy is used instead
+	}
+	return compose.LoadProject(ctx, dir, name, envContent)
 }
 
 // SetProgressTracker propagates deploy-progress reporting into every

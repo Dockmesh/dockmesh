@@ -11,6 +11,7 @@ import (
 
 	"github.com/compose-spec/compose-go/v2/cli"
 	"github.com/compose-spec/compose-go/v2/consts"
+	"github.com/compose-spec/compose-go/v2/dotenv"
 	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 )
@@ -165,6 +166,16 @@ func loadUnresolved(ctx context.Context, files *stackFiles, composeFiles []strin
 		abs[i] = p
 	}
 	envSlice := parseEnvContent(envContent)
+	if libraryEngine() {
+		vars, err := dotenv.UnmarshalWithLookup(envContent, nil)
+		if err != nil {
+			return nil, refused("the stack's .env can't be parsed")
+		}
+		envSlice = envSlice[:0]
+		for k, v := range vars {
+			envSlice = append(envSlice, k+"="+v)
+		}
+	}
 	opts, err := cli.NewProjectOptions(
 		abs,
 		cli.WithName(stackName),
@@ -176,6 +187,11 @@ func loadUnresolved(ctx context.Context, files *stackFiles, composeFiles []strin
 	)
 	if err != nil {
 		return nil, fmt.Errorf("project options: %w", err)
+	}
+	if libraryEngine() {
+		if err := cli.WithDefaultProfiles()(opts); err != nil {
+			return nil, err
+		}
 	}
 	env := opts.Environment.Clone()
 	env[consts.ComposeProjectName] = stackName

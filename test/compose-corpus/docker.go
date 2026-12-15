@@ -21,7 +21,7 @@ const helperImage = "busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d989638
 // cleanEnv keeps the caller's variables out of compose interpolation.
 func cleanEnv() []string {
 	var env []string
-	for _, k := range []string{"PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"} {
+	for _, k := range []string{"PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY", "DOCKMESH_COMPOSE_ENGINE"} {
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
 		}
