@@ -115,7 +115,13 @@ func run(ctx context.Context, o options) (bool, error) {
 
 	var dm *dockmesh
 	if o.dockmeshBin != "" {
-		dir := filepath.Join(o.work, "server")
+		if err := os.MkdirAll(o.work, 0o700); err != nil {
+			return false, err
+		}
+		dir, err := os.MkdirTemp(o.work, "server-")
+		if err != nil {
+			return false, err
+		}
 		defer removeTree(context.WithoutCancel(ctx), dir)
 		srv, err := startServer(ctx, o.dockmeshBin, dir)
 		if err != nil {
