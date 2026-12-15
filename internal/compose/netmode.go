@@ -9,6 +9,7 @@ import (
 	"time"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
@@ -205,7 +206,7 @@ func recreateInNetwork(ctx context.Context, cli *client.Client, proj *composetyp
 	hostCfg.Mounts = slices.Clone(hostCfg.Mounts)
 	CarryVolumes(old.Mounts, &cfg, &hostCfg)
 
-	if img, err := cli.ImageInspect(ctx, cfg.Image); err != nil || img.ID != old.Image {
+	if img, err := cli.ImageInspect(ctx, cfg.Image); old.Image != "" && (err != nil || img.ID != old.Image) {
 		cfg.Image = old.Image
 	}
 
@@ -215,11 +216,14 @@ func recreateInNetwork(ctx context.Context, cli *client.Client, proj *composetyp
 	if _, err := cli.ContainerRename(ctx, id, client.ContainerRenameOptions{NewName: ParkedName(name)}); err != nil {
 		return fmt.Errorf("rename: %w", err)
 	}
+	// The time Renew has left may be what failed the recreate.
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewWait+2*time.Minute)
+	defer cancel()
 	restore := func(cause error) error {
-		if _, err := cli.ContainerRename(ctx, id, client.ContainerRenameOptions{NewName: name}); err != nil {
+		if _, err := cli.ContainerRename(cleanupCtx, id, client.ContainerRenameOptions{NewName: name}); err != nil {
 			return fmt.Errorf("%w; restoring the old container failed: %w", cause, err)
 		}
-		if _, err := cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+		if _, err := cli.ContainerStart(cleanupCtx, id, client.ContainerStartOptions{}); err != nil {
 			return fmt.Errorf("%w; the old container is kept but doesn't start: %w", cause, err)
 		}
 		return cause
@@ -232,12 +236,18 @@ func recreateInNetwork(ctx context.Context, cli *client.Client, proj *composetyp
 		return restore(fmt.Errorf("create: %w", err))
 	}
 	if _, err := cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
-		if rerr := removeContainer(ctx, cli, resp.ID); rerr != nil {
+		if rerr := removeContainer(cleanupCtx, cli, resp.ID); rerr != nil {
 			return fmt.Errorf("start: %w; removing the new container failed: %w", err, rerr)
 		}
 		return restore(fmt.Errorf("start: %w", err))
 	}
-	if err := removeContainer(ctx, cli, id); err != nil {
+	_, err = cli.ContainerRemove(cleanupCtx, id, client.ContainerRemoveOptions{Force: true})
+	if cerrdefs.IsNotFound(err) || cerrdefs.IsConflict(err) {
+		// Someone else removed it, most likely a stop of the stack, which
+		// doesn't know the new container.
+		err = errors.Join(errors.New("the container was removed meanwhile"), removeContainer(cleanupCtx, cli, resp.ID))
+	}
+	if err != nil {
 		return fmt.Errorf("remove old: %w", err)
 	}
 	return waitReady(ctx, cli, proj, svc, resp.ID)

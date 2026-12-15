@@ -434,11 +434,15 @@ func resolveRealPath(p string) string {
 	return p
 }
 
-// maxWarningsYAML bounds the compose text parsed for composeWarnings, and
-// warningLoads how many are parsed at once: a large file takes seconds.
-const maxWarningsYAML = 256 << 10
+// A large compose file takes seconds to load, so composeWarnings is
+// bounded in size and number, and gives up instead of holding up the
+// stack page.
+const (
+	maxWarningsYAML  = 64 << 10
+	warningsSlotWait = 200 * time.Millisecond
+)
 
-var warningLoads = semaphore.NewWeighted(2)
+var warningLoads = semaphore.NewWeighted(4)
 
 // composeWarnings are the keys a deploy of the stack to a host would not
 // apply, with the stack's default override. A file that can't be loaded
@@ -455,7 +459,9 @@ func (h *Handlers) composeWarnings(ctx context.Context, d *stacks.Detail) []comp
 	if err != nil {
 		return nil
 	}
-	if err := warningLoads.Acquire(ctx, 1); err != nil {
+	waitCtx, cancel := context.WithTimeout(ctx, warningsSlotWait)
+	defer cancel()
+	if err := warningLoads.Acquire(waitCtx, 1); err != nil {
 		return nil
 	}
 	defer warningLoads.Release(1)

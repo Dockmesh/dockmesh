@@ -65,7 +65,7 @@ func (d *sharedNetDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if d.broken && ref == "new-app-vpn-1" {
 			state = map[string]any{"Running": false, "Status": "exited", "ExitCode": 1}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"Id": ref, "Name": "/" + name, "State": state,
+		_ = json.NewEncoder(w).Encode(map[string]any{"Id": ref, "Name": "/" + name, "Image": "sha256:x", "State": state,
 			"Config": map[string]any{"Image": "x"}, "HostConfig": map[string]any{}})
 	default:
 		w.WriteHeader(http.StatusNoContent)

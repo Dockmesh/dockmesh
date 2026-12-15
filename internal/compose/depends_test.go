@@ -47,6 +47,7 @@ type engine struct {
 	images     map[string]behaviour
 	imageIDs   map[string]string // overrides the ID of a tag
 	failCreate string            // name that can't be created
+	goneOnStop string            // container someone else removes while it stops
 	containers []*engineContainer
 	events     []string
 }
@@ -217,6 +218,9 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case action == "stop":
 		if c.state == container.StateRunning {
 			c.state = container.StateExited
+		}
+		if strings.HasPrefix(c.name, e.goneOnStop+parkedInfix) {
+			e.containers = slices.DeleteFunc(e.containers, func(x *engineContainer) bool { return x == c })
 		}
 		reply(http.StatusNoContent, nil)
 	case action == "rename":
@@ -481,13 +485,12 @@ func TestSharedNetwork(t *testing.T) {
 }
 
 func TestRenewKeepsImageAndContainer(t *testing.T) {
-	ctx := context.Background()
 	setup := func(t *testing.T) (*engine, *Service, *composetypes.Project) {
 		images := map[string]behaviour{"app": {exit: -1}, "sha256:app": {exit: -1}}
 		e := newEngine(images)
 		s := e.service(t)
 		proj := project(t, sharedStack)
-		if _, err := s.DeployProject(ctx, proj); err != nil {
+		if _, err := s.DeployProject(t.Context(), proj); err != nil {
 			t.Fatal(err)
 		}
 		return e, s, proj
@@ -495,18 +498,30 @@ func TestRenewKeepsImageAndContainer(t *testing.T) {
 	t.Run("tag moved since the deploy", func(t *testing.T) {
 		e, s, proj := setup(t)
 		e.imageIDs = map[string]string{"app": "sha256:newer"}
-		if _, err := s.RollingReplace(ctx, proj, "vpn", RollingOptions{}); err != nil {
+		if _, err := s.RollingReplace(t.Context(), proj, "vpn", RollingOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := e.get(t, "demo-app-1").Config.Image; got != "sha256:app" {
 			t.Errorf("image = %s, want the one it ran", got)
 		}
 	})
+	t.Run("stack stopped meanwhile", func(t *testing.T) {
+		e, s, proj := setup(t)
+		e.goneOnStop = "demo-app-1"
+		if _, err := s.RollingReplace(t.Context(), proj, "vpn", RollingOptions{}); err == nil || !strings.Contains(err.Error(), "removed meanwhile") {
+			t.Fatalf("err = %v", err)
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.find("demo-app-1") != nil {
+			t.Error("the container outlives the stop")
+		}
+	})
 	t.Run("create fails", func(t *testing.T) {
 		e, s, proj := setup(t)
 		old := e.get(t, "demo-app-1").id
 		e.failCreate = "demo-app-1"
-		res, err := s.RollingReplace(ctx, proj, "vpn", RollingOptions{})
+		res, err := s.RollingReplace(t.Context(), proj, "vpn", RollingOptions{})
 		if err == nil || !strings.Contains(err.Error(), "service app depends on vpn and could not be restarted") || len(res.Errors) != 1 {
 			t.Fatalf("err = %v, result = %+v", err, res)
 		}

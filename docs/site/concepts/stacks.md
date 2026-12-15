@@ -115,7 +115,7 @@ Restarting the container that owns the network on its own, outside a deploy or u
 
 ### Compose fields that are ignored
 
-These fields have no effect on the container. A deploy goes ahead without them and lists each one by service, and the stack page shows the same list before you deploy to everyone who may deploy the stack (not for files over 256 KiB). `*` stands for the name of a network.
+These fields have no effect on the container. A deploy goes ahead without them and lists each one by service, and the stack page shows the same list before you deploy to everyone who may deploy the stack (not for files over 64 KiB). `*` stands for the name of a network.
 
 | Field | What happens |
 |---|---|
