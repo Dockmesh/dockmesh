@@ -1,0 +1,10 @@
+about: users, groups, capabilities, security options and a read-only root
+probes:
+  - name: the process may not gain privileges
+    service: locked
+    exec: ["grep", "NoNewPrivs", "/proc/1/status"]
+    match: NoNewPrivs.\s+1
+  - name: the user has the additional group
+    service: locked
+    exec: ["id", "-G"]
+    match: "2000"

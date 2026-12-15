@@ -1,0 +1,22 @@
+services:
+  syncthing:
+    image: ghcr.io/syncthing/syncthing:latest@sha256:49a99e4b6c1304ecd7b726a0fc04c6481a51aa47b5b1cecfb7b595f2ef4f9078
+    hostname: my-syncthing
+    environment:
+      - PUID=1000
+      - PGID=1000
+    volumes:
+      - st-sync:/var/syncthing
+    ports:
+      - 127.0.0.1:18224:8384
+      - 127.0.0.1:18324:22000/tcp
+      - 127.0.0.1:18324:22000/udp
+    restart: unless-stopped
+    healthcheck:
+      test: curl -fkLsS -m 2 127.0.0.1:8384/rest/noauth/health | grep -o --color=never OK || exit 1
+      interval: 1m
+      timeout: 10s
+      retries: 3
+
+volumes:
+  st-sync:

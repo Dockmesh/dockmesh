@@ -1,0 +1,10 @@
+about: secrets and configs from the environment and from inline content
+probes:
+  - name: the secret holds the variable
+    service: app
+    exec: ["cat", "/run/secrets/from-env"]
+    match: ^from-the-environment
+  - name: the inline config is interpolated
+    service: app
+    exec: ["cat", "/etc/inline.conf"]
+    match: ^value = from-the-environment

@@ -1,0 +1,35 @@
+services:
+  app:
+    image: ${IMAGE:-busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4}
+    command: ["sh", "-c", "echo literal=$$HOSTNAME_LITERAL; exec tail -f /dev/null"]
+    environment:
+      PLAIN: ${PLAIN}
+      QUOTED: ${QUOTED}
+      SINGLE: ${SINGLE}
+      COMMENTED: ${COMMENTED}
+      EQUALS: ${EQUALS}
+      HASH: ${HASH}
+      NESTED: ${NESTED}
+      EXPORTED: ${EXPORTED:-not exported}
+      MULTILINE: ${MULTILINE:-}
+      ESCAPES: ${ESCAPES}
+      DEFAULTED: ${MISSING:-fallback}
+      DEFAULT_UNSET: ${EMPTY-fallback}
+      DEFAULT_EMPTY: ${EMPTY:-fallback}
+      REPLACED: ${PLAIN:+replaced}
+      REQUIRED: ${PLAIN:?must be set}
+      DOLLAR: $$PLAIN
+      PROJECT: ${COMPOSE_PROJECT_NAME}
+      NUMBER: 5432
+      BOOLEAN: "true"
+    labels:
+      corpus.plain: ${PLAIN}
+
+  list:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    environment:
+      - PLAIN
+      - NOT_SET_ANYWHERE
+      - INLINE=a=b c
+      - EMPTY_VALUE=

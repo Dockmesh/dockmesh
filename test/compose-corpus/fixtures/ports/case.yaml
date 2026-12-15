@@ -1,0 +1,11 @@
+about: published ports with addresses, ranges, protocols, a free host port and the long form
+probes:
+  - name: the port on one address answers
+    http: http://127.0.0.1:18103/
+    status: 404
+  - name: the long form answers on its address
+    http: http://127.0.0.2:18109/
+    status: 404
+  - name: the port on every address answers
+    http: http://127.0.0.1:18107/
+    status: 404

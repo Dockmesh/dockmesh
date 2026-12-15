@@ -1,0 +1,7 @@
+about: an MQTT broker with a client that waits for a message
+timeout: 3m
+probes:
+  - name: the client receives a message from the broker
+    service: subscriber
+    logs: true
+    match: mosquitto version

@@ -1,0 +1,21 @@
+services:
+  web:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["httpd", "-f", "-p", "80"]
+    ports:
+      - "127.0.0.1:18103:80"
+      - "127.0.0.1:18104-18106:8104-8106"
+      - "18107:80"
+      - "127.0.0.1:18108:5353/udp"
+      - "127.0.0.1::9000"
+      - "9001"
+      - target: 80
+        published: "18109"
+        host_ip: 127.0.0.2
+        protocol: tcp
+        name: web
+        app_protocol: http
+        mode: host
+    expose:
+      - "7000"
+      - "7100-7102"

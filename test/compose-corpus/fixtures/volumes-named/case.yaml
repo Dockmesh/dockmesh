@@ -1,0 +1,15 @@
+about: named volumes with a driver, options, labels, nocopy, subpath, and external ones
+volumes: [corpus-external-volume]
+probes:
+  - name: the read-only mount refuses writes
+    service: app
+    exec: ["sh", "-c", "touch /data/x && ! touch /data-ro/y 2>/dev/null && ls /data-ro"]
+    match: ^x
+  - name: the driver options apply
+    service: app
+    exec: ["stat", "-c", "%u", "/memory"]
+    match: ^1000
+  - name: only the subpath is mounted
+    service: sub
+    exec: ["cat", "/sub/name"]
+    match: ^inner

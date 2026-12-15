@@ -1,0 +1,10 @@
+about: command and entrypoint forms, working directory, TTY, standard input and container_name
+probes:
+  - name: quoting and working directory hold
+    service: string
+    logs: true
+    match: ^one two\n/var/tmp
+  - name: the entrypoint gets the command
+    service: entry
+    logs: true
+    match: ^entry

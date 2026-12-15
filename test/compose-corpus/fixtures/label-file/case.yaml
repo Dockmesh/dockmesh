@@ -1,0 +1,6 @@
+about: labels read from a file
+probes:
+  - name: the service runs
+    service: app
+    exec: ["echo", "up"]
+    match: ^up

@@ -1,0 +1,6 @@
+about: services with a profile that nothing activates
+probes:
+  - name: the app runs
+    service: app
+    exec: ["echo", "up"]
+    match: ^up

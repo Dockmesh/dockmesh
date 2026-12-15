@@ -1,0 +1,15 @@
+services:
+  app:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    ulimits:
+      nproc: 1024
+      nofile: {soft: 2048, hard: 4096}
+    sysctls:
+      net.core.somaxconn: 1024
+      net.ipv4.ip_unprivileged_port_start: 80
+    shm_size: 128m
+  list:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    sysctls: ["net.ipv4.tcp_syncookies=0"]

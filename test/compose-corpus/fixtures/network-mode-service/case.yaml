@@ -1,0 +1,13 @@
+about: network_mode with another service's namespace and without a network
+probes:
+  - name: the app answers on the port of the gateway
+    http: http://127.0.0.1:18101/
+    status: 404
+  - name: the gateway reaches the app on localhost
+    service: gateway
+    exec: ["sh", "-c", "wget -O- http://127.0.0.1:8080/ 2>&1 || true"]
+    match: 404 Not Found
+  - name: the offline service has only the loopback interface
+    service: offline
+    exec: ["ls", "/sys/class/net"]
+    match: ^lo\s*$

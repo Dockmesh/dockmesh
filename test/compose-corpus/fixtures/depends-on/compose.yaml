@@ -1,0 +1,54 @@
+# Adapted from docker/compose pkg/e2e/fixtures/restart-test/compose-depends-on.yaml
+# and ps-test (Apache-2.0, see ../../NOTICE).
+services:
+  a-with-restart:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    init: true
+    command: tail -f /dev/null
+    depends_on:
+      z-web: {condition: service_healthy, restart: true}
+
+  b-short:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    depends_on: [z-web, y-plain]
+
+  c-after-job:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "cat /shared/ready && exec tail -f /dev/null"]
+    volumes: ["shared:/shared"]
+    depends_on:
+      x-job: {condition: service_completed_successfully}
+
+  d-optional:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    depends_on:
+      w-off: {condition: service_started, required: false}
+      y-plain: {condition: service_started}
+
+  w-off:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    profiles: ["off"]
+
+  x-job:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "sleep 2; echo done > /shared/ready"]
+    volumes: ["shared:/shared"]
+
+  y-plain:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+
+  z-web:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "sleep 2; exec httpd -f -p 80"]
+    healthcheck:
+      test: "echo | nc -w 5 localhost 80"
+      interval: 1s
+      timeout: 1s
+      retries: 15
+
+volumes:
+  shared:

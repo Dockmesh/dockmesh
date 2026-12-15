@@ -1,0 +1,44 @@
+services:
+  app:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    volumes:
+      - data:/data
+      - data:/data-ro:ro
+      - named:/named
+      - outside:/outside
+      - memory:/memory
+      - /anonymous
+      - type: volume
+        source: data
+        target: /etc-nocopy
+        volume: {nocopy: true}
+
+  sub:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "trap exit TERM; while :; do sleep 1 & wait $$!; done"]
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+    volumes:
+      - type: volume
+        source: tree
+        target: /sub
+        volume: {subpath: inner}
+
+  prepare:
+    image: busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "-c", "mkdir -p /tree/inner && echo inner > /tree/inner/name"]
+    volumes: ["tree:/tree"]
+
+volumes:
+  data:
+    labels: {corpus.kind: data}
+  tree:
+  named:
+    name: ${COMPOSE_PROJECT_NAME}-custom
+  outside:
+    external: true
+    name: corpus-external-volume
+  memory:
+    driver: local
+    driver_opts: {type: tmpfs, device: tmpfs, o: "size=8m,uid=1000"}

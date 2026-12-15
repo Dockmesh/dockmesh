@@ -1,0 +1,10 @@
+about: links with an alias and volumes_from
+probes:
+  - name: the link alias resolves
+    service: reader
+    exec: ["sh", "-c", "wget -O- http://storage/ 2>&1 || true"]
+    match: 404 Not Found
+  - name: the other service's volume is mounted
+    service: reader
+    exec: ["cat", "/store/name"]
+    match: ^shared

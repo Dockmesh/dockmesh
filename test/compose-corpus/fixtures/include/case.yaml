@@ -1,0 +1,10 @@
+about: include of a second file with its own variables, volume and network
+probes:
+  - name: the included service got its variables
+    service: database
+    exec: ["sh", "-c", "echo $DB_NAME"]
+    match: ^corpus
+  - name: its relative path starts at the included file
+    service: database
+    exec: ["cat", "/init/schema.sql"]
+    match: ^-- schema

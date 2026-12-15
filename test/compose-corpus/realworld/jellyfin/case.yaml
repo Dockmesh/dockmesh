@@ -1,0 +1,7 @@
+about: Jellyfin with a user, extra hosts and a read-only media mount
+timeout: 3m
+probes:
+  - name: the server is healthy
+    http: http://127.0.0.1:18207/health
+    status: 200
+    match: 'Healthy'

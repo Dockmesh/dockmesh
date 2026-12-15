@@ -1,0 +1,8 @@
+about: Immich with machine learning, Valkey and its Postgres image
+timeout: 8m
+large: true
+probes:
+  - name: the API answers
+    http: http://127.0.0.1:18206/api/server/ping
+    status: 200
+    match: 'pong'

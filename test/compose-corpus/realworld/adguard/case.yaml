@@ -1,0 +1,7 @@
+about: AdGuard Home with DNS ports and capabilities
+timeout: 3m
+probes:
+  - name: the setup page answers
+    http: http://127.0.0.1:18216/install.html
+    status: 200
+    match: 'AdGuard Home'

@@ -1,0 +1,15 @@
+services:
+  dozzle:
+    image: ghcr.io/amir20/dozzle:latest@sha256:c72706ef053551396484a067536a9784a1815e80f061c7e57aecdb366932a712
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - 127.0.0.1:18220:8080
+    environment:
+      DOZZLE_NO_ANALYTICS: "true"
+    healthcheck:
+      test: ["CMD", "/dozzle", "healthcheck"]
+      interval: 3s
+      timeout: 30s
+      retries: 5
+      start_period: 30s

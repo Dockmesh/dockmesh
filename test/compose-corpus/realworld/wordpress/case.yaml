@@ -1,0 +1,7 @@
+about: WordPress with MariaDB
+timeout: 3m
+probes:
+  - name: the installer reaches the database
+    http: http://127.0.0.1:18202/wp-admin/install.php
+    status: 200
+    match: 'WordPress'

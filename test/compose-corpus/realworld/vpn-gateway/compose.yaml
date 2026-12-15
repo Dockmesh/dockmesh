@@ -1,0 +1,39 @@
+# gluetun needs a VPN account, so a plain container with the same options
+# owns the network.
+services:
+  gateway:
+    image: alpine:3@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+    command: ["sh", "-c", "touch /tmp/up; exec tail -f /dev/null"]
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+    ports:
+      - "127.0.0.1:18213:8080"
+      - "127.0.0.1:18313:6881/udp"
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/up"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+    restart: unless-stopped
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest@sha256:28815c59056685ecaa8a5daa56c632912093f834268f29763bb51c48600167fc
+    network_mode: "service:gateway"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - WEBUI_PORT=8080
+    volumes:
+      - config:/config
+    depends_on:
+      gateway:
+        condition: service_healthy
+        restart: true
+    restart: unless-stopped
+
+volumes:
+  config:

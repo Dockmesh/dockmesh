@@ -1,0 +1,6 @@
+about: a file without networks, where services find each other by name
+probes:
+  - name: the service name resolves
+    service: simple
+    exec: ["sh", "-c", "wget -O- http://another/ 2>&1 || true"]
+    match: 404 Not Found

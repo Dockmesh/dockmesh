@@ -1,0 +1,23 @@
+services:
+  jellyfin:
+    image: ghcr.io/jellyfin/jellyfin:latest@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+    user: "1000:1000"
+    ports:
+      - "127.0.0.1:18207:8096/tcp"
+      - "127.0.0.1:18207:7359/udp"
+    volumes:
+      - type: tmpfs
+        target: /config
+        tmpfs: {mode: 0o1777}
+      - type: tmpfs
+        target: /cache
+        tmpfs: {mode: 0o1777}
+      - media:/media:ro
+    restart: unless-stopped
+    environment:
+      JELLYFIN_PublishedServerUrl: http://media.corpus.test
+    extra_hosts:
+      - host.docker.internal:host-gateway
+
+volumes:
+  media:

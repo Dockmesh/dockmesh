@@ -47,3 +47,4 @@ coverage.txt
 /.github/shots-old/
 /web/src/lib/paraglide/
 __pycache__/
+/compose-corpus-report/

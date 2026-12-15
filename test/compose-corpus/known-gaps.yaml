@@ -1,0 +1,343 @@
+# Where Dockmesh deploys a case differently from docker compose today. A
+# run fails on a gap that is not listed here, and on an entry that no
+# longer occurs. These are still gaps: the case stays FAIL in the report.
+# go run ./test/compose-corpus ... -update-known writes the entries.
+- case: build
+  object: case
+  field: deploy
+- case: depends-on
+  object: service a-with-restart
+  field: init
+- case: devices
+  object: case
+  field: behaviour[the device exists in the container]
+- case: devices
+  object: service app
+  field: device_cgroup_rules
+- case: devices
+  object: service app
+  field: devices
+- case: env-file
+  object: case
+  field: deploy
+- case: env-interpolation
+  object: case
+  field: behaviour[the container sees the interpolated values]
+- case: env-interpolation
+  object: service app
+  field: environment[COMMENTED]
+- case: env-interpolation
+  object: service app
+  field: environment[ESCAPES]
+- case: env-interpolation
+  object: service app
+  field: environment[EXPORTED]
+- case: env-interpolation
+  object: service app
+  field: environment[HASH]
+- case: env-interpolation
+  object: service app
+  field: environment[MULTILINE]
+- case: env-interpolation
+  object: service app
+  field: environment[NESTED]
+- case: env-interpolation
+  object: service app
+  field: environment[QUOTED]
+- case: env-interpolation
+  object: service app
+  field: environment[SINGLE]
+- case: extends
+  object: case
+  field: deploy
+- case: healthcheck-none
+  object: case
+  field: deploy
+- case: hooks
+  object: case
+  field: behaviour[the hook ran]
+- case: hosts-dns
+  object: case
+  field: behaviour[the extra host resolves]
+- case: hosts-dns
+  object: service app
+  field: dns
+- case: hosts-dns
+  object: service app
+  field: dns_opt
+- case: hosts-dns
+  object: service app
+  field: dns_search
+- case: hosts-dns
+  object: service app
+  field: domainname
+- case: hosts-dns
+  object: service app
+  field: extra_hosts
+- case: hosts-dns
+  object: service mapped
+  field: extra_hosts
+- case: include
+  object: case
+  field: deploy
+- case: init-stop
+  object: case
+  field: behaviour[an init process is PID 1]
+- case: init-stop
+  object: service app
+  field: init
+- case: init-stop
+  object: service app
+  field: stop_grace_period
+- case: init-stop
+  object: service app
+  field: stop_signal
+- case: init-stop
+  object: service no-init
+  field: stop_grace_period
+- case: kernel-limits
+  object: case
+  field: behaviour[the kernel setting applies]
+- case: kernel-limits
+  object: case
+  field: behaviour[the open file limit applies]
+- case: kernel-limits
+  object: service app
+  field: shm_size
+- case: kernel-limits
+  object: service app
+  field: sysctls[net.core.somaxconn]
+- case: kernel-limits
+  object: service app
+  field: sysctls[net.ipv4.ip_unprivileged_port_start]
+- case: kernel-limits
+  object: service app
+  field: ulimits
+- case: kernel-limits
+  object: service list
+  field: sysctls[net.ipv4.tcp_syncookies]
+- case: label-file
+  object: case
+  field: deploy
+- case: labels-annotations
+  object: service map
+  field: annotations[corpus.note]
+- case: links-volumes-from
+  object: case
+  field: behaviour[the link alias resolves]
+- case: links-volumes-from
+  object: case
+  field: behaviour[the other service's volume is mounted]
+- case: links-volumes-from
+  object: service reader
+  field: links
+- case: links-volumes-from
+  object: service reader
+  field: volumes[/store]
+- case: links-volumes-from
+  object: service reader
+  field: volumes_from
+- case: logging
+  object: service limited
+  field: logging
+- case: logging
+  object: service quiet
+  field: logging
+- case: namespaces
+  object: case
+  field: behaviour[the sidecar sees the main process]
+- case: namespaces
+  object: service host-pid
+  field: cgroup
+- case: namespaces
+  object: service host-pid
+  field: pid
+- case: namespaces
+  object: service host-pid
+  field: security_opt
+- case: namespaces
+  object: service host-pid
+  field: uts
+- case: namespaces
+  object: service main
+  field: ipc
+- case: namespaces
+  object: service sidecar
+  field: ipc
+- case: namespaces
+  object: service sidecar
+  field: pid
+- case: networks
+  object: case
+  field: behaviour[the service has its static address]
+- case: networks
+  object: network fixed
+  field: ipam[10.213.7.0/24]
+- case: networks
+  object: service api
+  field: networks[fixed].ipv4_address
+- case: networks
+  object: service attached
+  field: networks[fixed].mac_address
+- case: networks
+  object: service attached
+  field: networks[front].gw_priority
+- case: networks-ipv6
+  object: case
+  field: behaviour[the container has an address of the range]
+- case: networks-ipv6
+  object: network six
+  field: enable_ipv6
+- case: networks-ipv6
+  object: network six
+  field: ipam[fd00:c0:7b5::/64]
+- case: ports
+  object: service web
+  field: expose
+- case: profiles
+  object: volume debug-only
+  field: exists
+- case: profiles-env
+  object: case
+  field: behaviour[the service of the active profile runs]
+- case: profiles-env
+  object: service extra
+  field: exists
+- case: replicas
+  object: service off
+  field: exists
+- case: replicas
+  object: service scaled
+  field: replicas
+- case: replicas
+  object: service workers
+  field: replicas
+- case: resources-deploy
+  object: case
+  field: behaviour[the memory limit applies]
+- case: resources-deploy
+  object: service app
+  field: cpus
+- case: resources-deploy
+  object: service app
+  field: mem_limit
+- case: resources-deploy
+  object: service app
+  field: mem_reservation
+- case: resources-deploy
+  object: service app
+  field: memswap_limit
+- case: resources-deploy
+  object: service app
+  field: pids_limit
+- case: resources-service
+  object: case
+  field: behaviour[the memory limit applies]
+- case: resources-service
+  object: service app
+  field: cpu_shares
+- case: resources-service
+  object: service app
+  field: cpus
+- case: resources-service
+  object: service app
+  field: cpuset
+- case: resources-service
+  object: service app
+  field: mem_limit
+- case: resources-service
+  object: service app
+  field: mem_reservation
+- case: resources-service
+  object: service app
+  field: memswap_limit
+- case: resources-service
+  object: service app
+  field: oom_score_adj
+- case: resources-service
+  object: service app
+  field: pids_limit
+- case: resources-service
+  object: service quota
+  field: blkio_config.weight
+- case: resources-service
+  object: service quota
+  field: cpu_period
+- case: resources-service
+  object: service quota
+  field: cpu_quota
+- case: restart-policies
+  object: service deploy-policy
+  field: restart
+- case: secrets-configs
+  object: case
+  field: behaviour[the config is readable at its path]
+- case: secrets-configs
+  object: case
+  field: behaviour[the secret is readable]
+- case: secrets-configs
+  object: service app
+  field: configs[/etc/corpus/settings.conf]
+- case: secrets-configs
+  object: service app
+  field: configs[/settings]
+- case: secrets-configs
+  object: service app
+  field: secrets[/run/secrets/renamed]
+- case: secrets-configs
+  object: service app
+  field: secrets[/run/secrets/token]
+- case: secrets-configs-inline
+  object: case
+  field: behaviour[the inline config is interpolated]
+- case: secrets-configs-inline
+  object: case
+  field: behaviour[the secret holds the variable]
+- case: security
+  object: case
+  field: behaviour[the process may not gain privileges]
+- case: security
+  object: case
+  field: behaviour[the user has the additional group]
+- case: security
+  object: service locked
+  field: group_add
+- case: security
+  object: service locked
+  field: security_opt
+- case: security
+  object: service open
+  field: security_opt
+- case: security
+  object: service open
+  field: userns_mode
+- case: tmpfs
+  object: case
+  field: behaviour[every path is a tmpfs]
+- case: tmpfs
+  object: case
+  field: behaviour[the size limit applies]
+- case: tmpfs
+  object: service app
+  field: tmpfs[/run]
+- case: tmpfs
+  object: service app
+  field: tmpfs[/scratch]
+- case: tmpfs
+  object: service app
+  field: volumes[/cache].mode
+- case: tmpfs
+  object: service app
+  field: volumes[/cache].size
+- case: volumes-bind
+  object: service web
+  field: volumes[/slave].propagation
+- case: volumes-named
+  object: case
+  field: behaviour[only the subpath is mounted]
+- case: volumes-named
+  object: service app
+  field: volumes[/etc-nocopy].nocopy
+- case: volumes-named
+  object: service sub
+  field: volumes[/sub].subpath

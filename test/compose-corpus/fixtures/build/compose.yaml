@@ -1,0 +1,7 @@
+# Follows docker/compose pkg/e2e/fixtures/simple-build-test (Apache-2.0,
+# see ../../NOTICE).
+services:
+  app:
+    build:
+      context: ./app
+      args: {GREETING: hello}

@@ -1,0 +1,14 @@
+services:
+  linkding:
+    container_name: "${LD_CONTAINER_NAME:-linkding}"
+    image: ghcr.io/sissbruecker/linkding:latest@sha256:e35cb50e0581178f245125ffaa909c565416c94c9f22ace305a7d234a4345522
+    ports:
+      - "127.0.0.1:${LD_HOST_PORT:-9090}:9090"
+    volumes:
+      - data:/etc/linkding/data
+    env_file:
+      - .env
+    restart: unless-stopped
+
+volumes:
+  data:

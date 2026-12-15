@@ -1,0 +1,7 @@
+about: Home Assistant privileged with the host's D-Bus and time
+timeout: 6m
+probes:
+  - name: the frontend answers
+    http: http://127.0.0.1:18215/manifest.json
+    status: 200
+    match: 'Home Assistant'

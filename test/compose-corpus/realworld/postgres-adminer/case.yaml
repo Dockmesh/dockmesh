@@ -1,0 +1,12 @@
+about: Postgres with tuned shared memory and Adminer
+timeout: 3m
+probes:
+  - name: Adminer answers
+    http: http://127.0.0.1:18203/
+    status: 200
+    match: 'Adminer'
+
+  - name: the database has the configured shared memory
+    service: db
+    exec: ["sh", "-c", "df -k /dev/shm | tail -n 1"]
+    match: \s131072\s

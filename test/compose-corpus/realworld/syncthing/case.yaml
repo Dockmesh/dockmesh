@@ -1,0 +1,7 @@
+about: Syncthing with TCP and UDP on one port and a healthcheck
+timeout: 3m
+probes:
+  - name: the API answers
+    http: http://127.0.0.1:18224/rest/noauth/health
+    status: 200
+    match: 'OK'

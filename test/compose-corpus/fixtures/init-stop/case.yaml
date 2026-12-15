@@ -1,0 +1,6 @@
+about: init, stop_signal and stop_grace_period
+probes:
+  - name: an init process is PID 1
+    service: app
+    exec: ["cat", "/proc/1/comm"]
+    match: docker-init|tini

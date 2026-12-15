@@ -1,0 +1,7 @@
+about: authentik server and worker with Postgres
+timeout: 10m
+large: true
+probes:
+  - name: the server is ready
+    http: http://127.0.0.1:18209/-/health/live/
+    status: 200
