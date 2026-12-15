@@ -79,13 +79,13 @@ func run(ctx context.Context, o options) (bool, error) {
 	if !stackPrefix.MatchString(o.prefix) || o.prefix == composePrefix {
 		return false, fmt.Errorf("-prefix must look like corpus-<word>- and not be %s", composePrefix)
 	}
-	for _, dir := range []*string{&o.stacksRoot, &o.stackDirs} {
-		if *dir != "" {
-			abs, err := filepath.Abs(*dir)
+	for _, path := range []*string{&o.compose, &o.stacksRoot, &o.stackDirs} {
+		if *path != "" {
+			abs, err := filepath.Abs(*path)
 			if err != nil {
 				return false, err
 			}
-			*dir = abs
+			*path = abs
 		}
 	}
 	if o.dropImages && o.parallel > 1 {
