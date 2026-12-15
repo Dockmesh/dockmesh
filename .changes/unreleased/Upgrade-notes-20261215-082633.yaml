@@ -1,6 +1,0 @@
-kind: Upgrade notes
-body: 'Update the agents too: an older agent still starts services in alphabetical order, and a deploy on it says so'
-time: 2026-12-15T08:26:33.222323414Z
-custom:
-    Audience: admins
-    Id: depends-on-agents

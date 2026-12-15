@@ -33,6 +33,26 @@ from this file by `scripts/relmanifest`, so it follows a strict format:
 Entries for the next release are the fragments in `.changes/unreleased/`; `changie batch`
 moves them into a release section.
 
+## [0.6.1] - 2026-12-15 [recommended]
+
+Dockmesh 0.6.1 is a patch release for stacks on a host. Services start in the order their depends_on asks for and its conditions are checked, network_mode with the network of another service works, restart: on-failure keeps its retry limit, and compose settings that a deploy does not apply are listed instead of being ignored silently. A deploy can now stop at a dependency that fails, so read the upgrade notes, and update the agents after the server.
+
+
+### Added
+
+- Stacks on a host follow `depends_on`, in the short and the long form: start order, `service_started`, `service_healthy`, `service_completed_successfully`, `required` and `restart`. Deploys, scaling up, rolling updates and image updates check it; Stop removes a container before the ones it depends on
+- Compose settings that a deploy to a host does not apply are no longer ignored silently: the stack page and every deploy, also with `dmctl`, list them by service with what happens instead
+
+### Fixed
+
+- `network_mode: service:<name>` works on host stacks instead of failing the deploy. When a scale, a rolling update or an image update replaces the container that owns the network, the containers that share it are recreated
+- `restart: on-failure:<n>` keeps its retry limit instead of failing the deploy
+- A one-off container that finished as intended no longer makes a migration's health check fail
+
+### Upgrade notes
+
+- `depends_on` in existing stacks takes effect with the next deploy; the update itself does not change running containers. A deploy is now refused when a service waits with `service_healthy` for a dependency without a healthcheck, or with `service_completed_successfully` for one with `restart: always` or `unless-stopped`. It stops when a dependency stays unhealthy, or when a one-off service fails or runs longer than 10 minutes. With `required: false` a missing healthcheck or a failed dependency only gives a warning. Scaling up, rolling updates and image updates of a service are refused while a required dependency isn't running <!-- depends-on-enforced -->
+- **Admins:** Update the agents from the Hosts page after the server. An agent older than 0.6.1 still starts services in alphabetical order, which a deploy on it names in its warnings, and still can't deploy `network_mode: service:<name>` <!-- depends-on-agents -->
 ## [0.6.0] - 2026-12-12 [security]
 
 Dockmesh 0.6.0 adds Docker Swarm support as a preview, signed releases that install from the UI and roll back when they fail, a new HTTPS setup for servers and agents, stack migrations that take their volumes along, and path routes for the reverse proxy. It also fixes three vulnerabilities in SSO and stored secrets that have an advisory, and several smaller security problems. Read the upgrade notes before you upgrade (on the release page they are the list "After upgrading, check"): some need a check beforehand. Update the agents after the server.

@@ -1,3 +1,0 @@
-kind: Fixed
-body: '`network_mode: service:<name>` works on host stacks; containers that share another one''s network are recreated when that one is replaced'
-time: 2026-12-15T08:26:27.664923695Z
