@@ -191,9 +191,9 @@ func (f fragment) bullet(body string) (string, error) {
 }
 
 var (
-	gateRules = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*([ ,]+[A-Za-z0-9][A-Za-z0-9_-]*)*$`)
-	gateNone  = regexp.MustCompile(`(?i)^none([ ,]|$)`)
-	gateWhy   = regexp.MustCompile(`^none +[-–—] +\S`)
+	gateRules = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*( +[A-Za-z0-9][A-Za-z0-9_-]*)*$`)
+	gateNone  = regexp.MustCompile(`(?i)(^|[ ,])none([ ,-]|$)`)
+	gateWhy   = regexp.MustCompile(`^none +[-–—] +\PC*[\pL\pN]\PC*$`)
 )
 
 // checkGate requires an upgrade note to say how the upgrade test, which
@@ -206,7 +206,7 @@ func checkGate(gate string) error {
 	case gateWhy.MatchString(gate):
 		return nil
 	case gateNone.MatchString(gate):
-		return fmt.Errorf(`the Gate field %q needs a reason: "none - <reason>"`, gate)
+		return fmt.Errorf(`the Gate field %q must be written as "none - <reason>", in lower case and without rule ids`, gate)
 	case !gateRules.MatchString(gate):
 		return fmt.Errorf(`the Gate field %q must be rule ids separated by spaces, or "none - <reason>"`, gate)
 	}
