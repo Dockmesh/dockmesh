@@ -1,5 +1,0 @@
-kind: Fixed
-body: Deleting a stack whose host is offline says that its containers, networks, volumes and images were not cleaned up, instead of skipping that silently.
-custom:
-    Gate: none - only answers to later delete requests change
-time: 2026-12-16T08:55:43.976735838Z
