@@ -141,10 +141,13 @@ func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		d.removed = append(d.removed, c.name)
 		delete(d.byID, c.id)
 		w.WriteHeader(http.StatusNoContent)
-	case r.Method == http.MethodPost && (strings.HasSuffix(path, "/stop") || strings.HasSuffix(path, "/start")):
+	case r.Method == http.MethodPost && strings.HasSuffix(path, "/start"):
 		if c := d.find(strings.TrimSuffix(path, "/start")); c != nil {
 			c.started = true
-		} else if d.onStop != nil {
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && strings.HasSuffix(path, "/stop"):
+		if d.onStop != nil {
 			d.onStop()
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -451,20 +454,18 @@ func TestRollingUpdateKeepsContainerName(t *testing.T) {
 
 // container_name was added to the file but not deployed yet.
 func TestRollingUpdateRefusesTakenName(t *testing.T) {
-	for name, others := range map[string][]string{"other container": {"web"}, "two replicas": {"demo-web-2"}} {
+	for name, other := range map[string]string{"other container": "web", "two replicas": "demo-web-2"} {
 		t.Run(name, func(t *testing.T) {
 			proj, svc, _ := anonDemo()
 			svc.ContainerName = "web"
 			proj.Services["web"] = svc
 			d := newFakeDaemon()
 			d.add("demo-web-1", demoWeb)
-			for _, n := range others {
-				labels := demoWeb
-				if n == "web" {
-					labels = nil
-				}
-				d.add(n, labels)
+			labels := demoWeb
+			if other == "web" {
+				labels = nil
 			}
+			d.add(other, labels)
 			s := &Service{docker: docker.Wrap(fakeClient(t, d))}
 			t.Cleanup(func() { _ = s.docker.Close() })
 			if _, err := s.RollingReplace(t.Context(), proj, "web", RollingOptions{}); err == nil {

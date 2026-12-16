@@ -417,7 +417,7 @@ func doRollback(ctx context.Context, cli *client.Client, proj *composetypes.Proj
 			slog.Error("rollback create", "error", err, "replica", d.replicaIndex)
 			continue
 		}
-		if _, err := cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+		if _, err := cli.ContainerStart(context.WithoutCancel(ctx), id, client.ContainerStartOptions{}); err != nil {
 			slog.Error("rollback start", "error", err, "replica", d.replicaIndex)
 			continue
 		}

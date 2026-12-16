@@ -20,13 +20,14 @@ import (
 
 const parkedInfix = "-dmold-"
 
-// ParkedName is the name a container gets while its replacement starts.
+// ParkedName is the name a container has during a swap while another one
+// holds name.
 func ParkedName(name string) string {
 	return fmt.Sprintf("%s%s%d", name, parkedInfix, time.Now().Unix())
 }
 
-// IsParked reports whether c was set aside for a replacement. One that
-// could not be removed still carries the service labels.
+// IsParked reports whether c has a parked name: the old or the new
+// container of a swap. One left behind still carries the service labels.
 func IsParked(c container.Summary) bool {
 	return slices.ContainsFunc(c.Names, func(n string) bool { return strings.Contains(n, parkedInfix) })
 }
@@ -107,9 +108,9 @@ const swapWait = 2 * time.Minute
 
 // createInPlace creates the container o describes, without starting it, in
 // place of the old ones. It is created under a parked name first, so a
-// config Docker refuses leaves the old ones running. At any time one of
-// them or the new container exists, or their anonymous volumes would be
-// left without a container.
+// config Docker refuses leaves the old ones running. The new one exists
+// before the first old one is removed, so their anonymous volumes always
+// belong to a container.
 func createInPlace(ctx context.Context, cli *client.Client, o client.ContainerCreateOptions, old []string) (string, error) {
 	name := o.Name
 	if len(old) > 0 {
@@ -152,9 +153,9 @@ func createInPlace(ctx context.Context, cli *client.Client, o client.ContainerCr
 	return resp.ID, nil
 }
 
-// replicasOf drops containers that were set aside for a replacement: they
-// share their volumes with the container that took their place. One whose
-// place is empty, after an interrupted swap, counts under its own name.
+// replicasOf drops containers a swap left under a parked name: they share
+// their volumes with the one that holds the name. If none does, the newest
+// parked one counts under that name.
 func replicasOf(cs []container.Summary) []container.Summary {
 	taken := map[string]bool{}
 	var out, parked []container.Summary

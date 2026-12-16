@@ -1,3 +1,3 @@
 kind: Fixed
-body: If Docker refuses to create a container during a redeploy, the old container keeps running; closing the browser no longer interrupts the swap of a container.
+body: If Docker refuses to create a container during a redeploy or stop-first rolling update, the old container keeps running; closing the browser no longer leaves a service without its container.
 time: 2026-12-16T00:06:38.680823031Z
