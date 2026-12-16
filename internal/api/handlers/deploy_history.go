@@ -132,7 +132,7 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnprocessableEntity, "this deploy's compose snapshot was removed because it contained .env values; roll back to another deploy")
 		return
 	}
-	release, ok := h.lockStack(w, target.ID(), name, stacklock.OpDeploy)
+	release, ok := h.lockStack(w, r, target.ID(), name, stacklock.OpDeploy)
 	if !ok {
 		return
 	}

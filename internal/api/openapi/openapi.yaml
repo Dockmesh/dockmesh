@@ -12128,7 +12128,7 @@ components:
         code: {type: string, enum: [stack_busy]}
         operation:
           type: string
-          description: What holds the stack, e.g. `deploy`, `stop`, `file save`, `environment change`, `container action`, `scale`, `rolling update`, `image update`, `image rollback`, `git auto-deploy`, `auto-scaling`, `dependency deploy`, `migration` or `maintenance`.
+          description: What holds the stack, e.g. `deploy`, `stop`, `file save`, `environment change`, `container action`, `scale`, `rolling update`, `image update`, `image rollback`, `git auto-deploy`, `auto-scaling`, `dependency deploy`, `cleanup after an interrupted deploy`, `migration` or `maintenance`.
         since: {type: string, format: date-time}
     HistoryReason:
       type: string

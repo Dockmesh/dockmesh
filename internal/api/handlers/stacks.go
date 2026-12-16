@@ -998,7 +998,7 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 	if !h.requireStackScope(w, r, rbac.PermStacksDelete, hostID, name) || h.refuseOwnProject(w, r, hostID, name) {
 		return
 	}
-	release, ok := h.lockStack(w, hostID, name, stacklock.OpDelete)
+	release, ok := h.lockStack(w, r, hostID, name, stacklock.OpDelete)
 	if !ok {
 		return
 	}
@@ -1342,7 +1342,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if h.refuseOwnProject(w, r, target.ID(), name) {
 		return
 	}
-	release, ok := h.lockStack(w, target.ID(), name, stacklock.OpDeploy)
+	release, ok := h.lockStack(w, r, target.ID(), name, stacklock.OpDeploy)
 	if !ok {
 		return
 	}
@@ -1683,7 +1683,7 @@ func (h *Handlers) deployStackOnce(r *http.Request, target host.Host, snap *stac
 		return err
 	}
 	defer targetRelease()
-	release, err := h.StackLocks.TryLock(stacklock.HostKey(target.ID(), name), stacklock.OpDependency)
+	release, err := h.StackLocks.TryLockAfterCleanup(r.Context(), stacklock.HostKey(target.ID(), name), stacklock.OpDependency)
 	if err != nil {
 		return err
 	}
