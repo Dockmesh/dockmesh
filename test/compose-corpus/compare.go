@@ -191,17 +191,20 @@ type rule struct {
 
 func (r *rule) String() string { return r.Case + " / " + r.Object + " / " + r.Field }
 
-const (
-	intendedFile = "intended-differences.yaml"
-	knownFile    = "known-gaps.yaml"
-)
+const intendedFile = "intended-differences.yaml"
+
+// knownFiles lists the gaps of each compose engine.
+var knownFiles = map[string]string{
+	"classic": "known-gaps.yaml",
+	"compose": "known-gaps-compose.yaml",
+}
 
 type rules struct {
 	intended []*rule
 	known    []*rule
 }
 
-func loadRules(root string) (*rules, error) {
+func loadRules(root, knownFile string) (*rules, error) {
 	rs := &rules{}
 	for file, dst := range map[string]*[]*rule{intendedFile: &rs.intended, knownFile: &rs.known} {
 		path := filepath.Join(root, file)

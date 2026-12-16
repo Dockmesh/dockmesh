@@ -43,7 +43,7 @@ func (h *Handlers) resolveEnvOverride(r *http.Request, target host.Host, name, c
 	if err != nil {
 		return "", "", err
 	}
-	_, merged, err := compose.MergeEnvironment(r.Context(), dir, name, envContent, requested, host.ResolvesStackPaths(target))
+	_, merged, err := compose.MergeEnvironment(host.WithEngine(r.Context(), target), dir, name, envContent, requested, host.ResolvesStackPaths(target))
 	if err != nil {
 		return "", "", err
 	}

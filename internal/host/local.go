@@ -194,6 +194,7 @@ func (h *LocalHost) DeployStack(ctx context.Context, name, composeYAML, envConte
 	if h.cli == nil || !h.cli.Connected() {
 		return nil, ErrNoDocker
 	}
+	ctx = h.withEngine(ctx)
 	dir, cleanup, err := writeStagingDir(name, composeYAML, envContent)
 	if err != nil {
 		return nil, err
@@ -204,7 +205,7 @@ func (h *LocalHost) DeployStack(ctx context.Context, name, composeYAML, envConte
 		return nil, err
 	}
 	h.resolveInterrupted(ctx, name)
-	res, err := h.newComposeSvc().DeployProject(h.withEngine(ctx), proj)
+	res, err := h.newComposeSvc().DeployProject(ctx, proj)
 	if res != nil {
 		res.Warnings = append(res.Warnings, warnings...)
 	}
@@ -542,6 +543,7 @@ func (h *LocalHost) ScaleService(ctx context.Context, name, composeYAML, envCont
 	if h.cli == nil || !h.cli.Connected() {
 		return nil, ErrNoDocker
 	}
+	ctx = h.withEngine(ctx)
 	dir, cleanup, err := writeStagingDir(name, composeYAML, envContent)
 	if err != nil {
 		return nil, err
@@ -552,13 +554,14 @@ func (h *LocalHost) ScaleService(ctx context.Context, name, composeYAML, envCont
 		return nil, err
 	}
 	h.resolveInterrupted(ctx, name)
-	return h.newComposeSvc().ScaleService(h.withEngine(ctx), proj, service, replicas)
+	return h.newComposeSvc().ScaleService(ctx, proj, service, replicas)
 }
 
 func (h *LocalHost) CheckScale(ctx context.Context, name, composeYAML, envContent, service string) (*compose.ScaleCheck, error) {
 	if h.cli == nil || !h.cli.Connected() {
 		return nil, ErrNoDocker
 	}
+	ctx = h.withEngine(ctx)
 	dir, cleanup, err := writeStagingDir(name, composeYAML, envContent)
 	if err != nil {
 		return nil, err
@@ -579,6 +582,7 @@ func (h *LocalHost) RollingReplace(ctx context.Context, name, composeYAML, envCo
 	if h.cli == nil || !h.cli.Connected() {
 		return nil, ErrNoDocker
 	}
+	ctx = h.withEngine(ctx)
 	dir, cleanup, err := writeStagingDir(name, composeYAML, envContent)
 	if err != nil {
 		return nil, err
@@ -589,7 +593,7 @@ func (h *LocalHost) RollingReplace(ctx context.Context, name, composeYAML, envCo
 		return nil, err
 	}
 	h.resolveInterrupted(ctx, name)
-	return h.newComposeSvc().RollingReplace(h.withEngine(ctx), proj, service, opts)
+	return h.newComposeSvc().RollingReplace(ctx, proj, service, opts)
 }
 
 // SystemMetrics reads host-level CPU / memory / disk / uptime via the

@@ -626,17 +626,17 @@ func (e *libraryEvents) warnings() []string {
 // Dockmesh's log, because each deploy result has its own readers.
 var libraryLog = &logRouter{runs: map[*libraryEvents]bool{}}
 
+func init() {
+	logrus.SetOutput(io.Discard)
+	logrus.AddHook(libraryLog)
+}
+
 type logRouter struct {
-	once sync.Once
 	mu   sync.Mutex
 	runs map[*libraryEvents]bool
 }
 
 func (l *logRouter) attach(e *libraryEvents) (release func()) {
-	l.once.Do(func() {
-		logrus.SetOutput(io.Discard)
-		logrus.AddHook(l)
-	})
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.runs[e] = true

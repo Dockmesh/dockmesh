@@ -128,6 +128,24 @@ func (r *Registry) Engine(hostID string) EngineInfo {
 	return info
 }
 
+// WithEngine selects the engine h uses, for a caller that loads or merges
+// the compose files it deploys there.
+func WithEngine(ctx context.Context, h Host) context.Context {
+	if e, ok := h.(interface {
+		withEngine(context.Context) context.Context
+	}); ok {
+		return e.withEngine(ctx)
+	}
+	return ctx
+}
+
+func (h *RemoteHost) withEngine(ctx context.Context) context.Context {
+	if h.engine() == "" {
+		return ctx
+	}
+	return compose.WithEngine(ctx, compose.EngineCompose)
+}
+
 func (h *LocalHost) withEngine(ctx context.Context) context.Context {
 	if h.engines == nil {
 		return ctx

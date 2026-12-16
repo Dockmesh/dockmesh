@@ -497,6 +497,7 @@ func (h *Handlers) composeWarnings(ctx context.Context, d *stacks.Detail) []comp
 		return nil
 	}
 	defer warningLoads.Release(1)
+	ctx = compose.WithEngine(ctx, h.stackEngine(ctx, d.Name))
 	spec, err := deploy.Resolve(ctx, nil, dir, d.Name, d.Compose, env, true)
 	if err != nil || len(spec.Compose) > maxWarningsYAML {
 		return nil
@@ -505,7 +506,7 @@ func (h *Handlers) composeWarnings(ctx context.Context, d *stacks.Detail) []comp
 	if err != nil {
 		return nil
 	}
-	return compose.ComposeWarnings(proj, h.stackEngine(ctx, d.Name))
+	return compose.ComposeWarnings(proj, compose.EngineOf(ctx))
 }
 
 func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
