@@ -150,7 +150,7 @@ func adoptedLabels(c container.Summary) map[string]string {
 	l[composeapi.ConfigHashLabel] = unlabelledHash
 	l[composeapi.OneoffLabel] = "False"
 	n := replicaIndex(c, l[LabelProject]+"-"+l[LabelService]+"-")
-	if n < 1 {
+	if n < 1 || n > maxReplicas {
 		n = 1
 	}
 	l[composeapi.ContainerNumberLabel] = strconv.Itoa(n)
@@ -397,4 +397,15 @@ func libraryContainerConfig(ctx context.Context, cli *client.Client, proj *compo
 		return nil, nil, nil, fmt.Errorf("container config of %s: %w", svc.Name, err)
 	}
 	return rec.got.Config, rec.got.HostConfig, rec.got.NetworkingConfig, nil
+}
+
+// numberReplica gives a container the library's replica number: it names and
+// counts replicas by that label.
+func numberReplica(cfg *container.Config, name string) {
+	if !libraryEngine() {
+		return
+	}
+	if n, err := strconv.Atoi(name[strings.LastIndex(name, "-")+1:]); err == nil {
+		cfg.Labels[composeapi.ContainerNumberLabel] = strconv.Itoa(n)
+	}
 }

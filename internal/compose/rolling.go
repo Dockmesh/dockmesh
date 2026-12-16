@@ -309,6 +309,7 @@ func stopFirstReplace(ctx context.Context, cli *client.Client, oldC container.Su
 	if err != nil {
 		return "", fmt.Errorf("config: %w", err)
 	}
+	numberReplica(cfg, containerName)
 	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: containerName})
 	if err != nil {
 		return "", fmt.Errorf("create: %w", err)
@@ -336,6 +337,7 @@ func startFirstReplace(ctx context.Context, cli *client.Client, oldC container.S
 	if err != nil {
 		return "", fmt.Errorf("config: %w", err)
 	}
+	numberReplica(cfg, containerName)
 	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: tempName})
 	if err != nil {
 		return "", fmt.Errorf("create sibling: %w", err)
@@ -396,6 +398,7 @@ func doRollback(ctx context.Context, cli *client.Client, proj *composetypes.Proj
 			slog.Error("rollback config", "error", err, "replica", d.replicaIndex)
 			continue
 		}
+		numberReplica(cfg, name)
 		resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: name})
 		if err != nil {
 			slog.Error("rollback create", "error", err, "replica", d.replicaIndex)
