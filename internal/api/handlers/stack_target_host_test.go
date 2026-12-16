@@ -47,8 +47,16 @@ func (f *projectHost) CleanupPreview(_ context.Context, name string) (*compose.C
 }
 
 func (f *projectHost) InspectContainer(_ context.Context, id string) (container.InspectResponse, error) {
-	return container.InspectResponse{ID: id, Name: "/" + f.project + "-db-1", HostConfig: &container.HostConfig{}, Config: &container.Config{Image: f.image,
-		Env: []string{"WHERE=" + f.id}, Labels: map[string]string{compose.LabelProject: f.project, compose.LabelService: "db"}}}, nil
+	return container.InspectResponse{
+		ID:         id,
+		Name:       "/" + f.project + "-db-1",
+		HostConfig: &container.HostConfig{},
+		Config: &container.Config{
+			Image:  f.image,
+			Env:    []string{"WHERE=" + f.id},
+			Labels: map[string]string{compose.LabelProject: f.project, compose.LabelService: "db"},
+		},
+	}, nil
 }
 
 func targetHostEnv(t *testing.T, local, agent *projectHost, names ...string) *authzEnv {
@@ -143,6 +151,9 @@ func TestRecoverReadsTheStacksHost(t *testing.T) {
 			rr := e.do(http.MethodPost, "/api/v1/stacks/shop/recover", e.login("up").AccessToken, nil)
 			if rr.Code != tt.want || strings.Contains(rr.Body.String(), "WHERE=local") || strings.Contains(rr.Body.String(), "WHERE: local") {
 				t.Errorf("%d %s, want %d without the server's environment", rr.Code, rr.Body, tt.want)
+			}
+			if tt.want == http.StatusOK && !strings.Contains(rr.Body.String(), "WHERE: agent1") && !strings.Contains(rr.Body.String(), "WHERE=agent1") {
+				t.Errorf("the agent's environment is missing: %s", rr.Body)
 			}
 		})
 	}

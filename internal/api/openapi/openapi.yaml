@@ -8404,6 +8404,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/HostUnavailable"}
         "404":
           description: No running containers carry the project label.
           content:
