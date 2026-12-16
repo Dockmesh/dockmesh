@@ -175,14 +175,19 @@ func (v *stackView) ImagePull(_ context.Context, ref string, _ client.ImagePullO
 	return nil, fmt.Errorf("image %s is not on this host for the platform of the service; deploy the stack to pull it", ref)
 }
 
+// ContainerCreate completes the labels of a replica. The empty hook labels
+// override those an image may bring along, which would make the library
+// remove the replica as a left-over hook.
 func (v *stackView) ContainerCreate(ctx context.Context, o client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
 	if o.Config != nil && o.Config.Labels[composeapi.HookLabel] == "" {
-		if deps := v.dependsOn[o.Config.Labels[LabelService]]; deps != "" {
-			cfg := *o.Config
-			cfg.Labels = maps.Clone(cfg.Labels)
+		cfg := *o.Config
+		cfg.Labels = maps.Clone(cfg.Labels)
+		cfg.Labels[composeapi.HookLabel] = ""
+		cfg.Labels[composeapi.HookIndexLabel] = ""
+		if deps := v.dependsOn[cfg.Labels[LabelService]]; deps != "" {
 			cfg.Labels[LabelDependsOn] = deps
-			o.Config = &cfg
 		}
+		o.Config = &cfg
 	}
 	return v.APIClient.ContainerCreate(ctx, o)
 }

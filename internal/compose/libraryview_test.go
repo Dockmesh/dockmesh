@@ -2,6 +2,7 @@ package compose
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"runtime"
@@ -101,6 +102,28 @@ func TestHookLabelOfImageIsHidden(t *testing.T) {
 	got := v.containers([]container.Summary{replica("a", "s-web-1", map[string]string{composeapi.HookLabel: "pre_start"})})
 	if len(got) != 1 || got[0].Labels[composeapi.HookLabel] != "" {
 		t.Errorf("the library sees %+v", got)
+	}
+}
+
+func TestCreateOverridesHookLabelsOfImage(t *testing.T) {
+	for _, hook := range []string{"", "pre_start"} {
+		rec := &createRecorder{}
+		v := &stackView{APIClient: rec, dependsOn: map[string]string{"web": "db:service_started:false"}}
+		in := map[string]string{LabelService: "web"}
+		if hook != "" {
+			in[composeapi.HookLabel] = hook
+		}
+		sent := maps.Clone(in)
+		if _, err := v.ContainerCreate(t.Context(), client.ContainerCreateOptions{Config: &container.Config{Labels: in}}); !errors.Is(err, errRecorded) {
+			t.Fatal(err)
+		}
+		want := maps.Clone(sent)
+		if hook == "" {
+			want[composeapi.HookLabel], want[composeapi.HookIndexLabel], want[LabelDependsOn] = "", "", "db:service_started:false"
+		}
+		if got := rec.got.Config.Labels; !maps.Equal(got, want) || !maps.Equal(in, sent) {
+			t.Errorf("hook %q: labels %v, want %v", hook, got, want)
+		}
 	}
 }
 
