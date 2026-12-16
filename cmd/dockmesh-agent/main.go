@@ -1297,6 +1297,16 @@ func handleRequest(ctx context.Context, conn *websocket.Conn, cli *client.Client
 		out, err := cs.Status(ctx, req.Name)
 		respond(conn, f.ID, out, err)
 
+	case agents.FrameReqStackResolveInterrupted:
+		var req agents.StackNameReq
+		_ = json.Unmarshal(f.Payload, &req)
+		if err := stacks.ValidateName(req.Name); err != nil {
+			respond(conn, f.ID, nil, err)
+			return
+		}
+		out, err := cs.ResolveInterrupted(ctx, req.Name)
+		respond(conn, f.ID, out, err)
+
 	case agents.FrameReqStackScale:
 		var req agents.StackScaleReq
 		_ = json.Unmarshal(f.Payload, &req)

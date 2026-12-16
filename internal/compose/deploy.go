@@ -429,6 +429,7 @@ func (s *Service) Status(ctx context.Context, stackName string) ([]StatusEntry, 
 	if err != nil {
 		return nil, err
 	}
+	list = replicasOf(list)
 	completed := completedServices(list)
 	out := make([]StatusEntry, 0, len(list))
 	for _, c := range list {

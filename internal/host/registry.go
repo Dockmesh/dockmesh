@@ -18,6 +18,8 @@ type Registry struct {
 	auth        RegistryAuth
 	stackFiles  StackFilesFunc
 
+	onInterrupted InterruptedHook
+
 	fixed []Host
 }
 
@@ -83,6 +85,7 @@ func (r *Registry) Pick(id string) (Host, error) {
 	rh.afterDeploy = r.afterDeploy
 	rh.auth = r.auth
 	rh.stackFiles = r.stackFiles
+	rh.onInterrupted = r.onInterrupted
 	return rh, nil
 }
 

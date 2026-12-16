@@ -110,15 +110,30 @@ const swapWait = 2 * time.Minute
 // place of the old ones. It is created under a parked name first, so a
 // config Docker refuses leaves the old ones running. The new one exists
 // before the first old one is removed, so their anonymous volumes always
-// belong to a container.
+// belong to a container. LabelSwap lets ResolveInterrupted pick up a swap
+// that a crash cut short.
 func createInPlace(ctx context.Context, cli *client.Client, o client.ContainerCreateOptions, old []string) (string, error) {
 	name := o.Name
+	var mark swapMark
 	if len(old) > 0 {
+		mu := swapLock(name)
+		mu.Lock()
+		defer mu.Unlock()
 		holder, err := cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
 		if err == nil && !slices.Contains(old, holder.Container.ID) {
 			return "", fmt.Errorf("the container name %s is already in use", name)
 		}
 		o.Name = ParkedName(name)
+		mark.parked = o.Name
+		for _, id := range old {
+			before, err := inspectIfThere(ctx, cli, id)
+			if err != nil {
+				return "", err
+			}
+			up := before != nil && before.State != nil && before.State.Running
+			mark.old = append(mark.old, swapOld{id: id, up: up})
+		}
+		o.Config = withSwapMark(o.Config, mark)
 	}
 	resp, err := cli.ContainerCreate(ctx, o)
 	if err != nil {
@@ -127,7 +142,6 @@ func createInPlace(ctx context.Context, cli *client.Client, o client.ContainerCr
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), swapWait)
 	defer cancel()
 	for i, id := range old {
-		before, _ := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 		err := removeContainer(ctx, cli, id)
 		if err == nil {
 			continue
@@ -139,7 +153,7 @@ func createInPlace(ctx context.Context, cli *client.Client, o client.ContainerCr
 		if i > 0 {
 			return "", fmt.Errorf("%w; its replacement is kept as %s", err, o.Name)
 		}
-		if st := before.Container.State; st != nil && st.Running {
+		if mark.old[i].up {
 			_, serr := cli.ContainerStart(ctx, id, client.ContainerStartOptions{})
 			err = errors.Join(err, serr)
 		}

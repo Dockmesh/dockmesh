@@ -1720,18 +1720,55 @@ func (h *Handlers) StopStack(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	tracked, err := h.stackTracked(r.Context(), name)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !tracked {
+		// A compose project Dockmesh doesn't manage has neither, but its
+		// containers can still be stopped.
+		status, err := target.StackStatus(r.Context(), name)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if len(status) == 0 {
+			writeStackError(w, stacks.ErrNotFound)
+			return
+		}
+	}
 	if err := target.StopStack(r.Context(), name); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// Mark as stopped but keep the row so we remember which host it was on.
-	if h.Deployments != nil {
+	// The project may have been adopted while its containers stopped.
+	if !tracked {
+		if tracked, err = h.stackTracked(r.Context(), name); err != nil {
+			slog.Warn("look for the stopped stack", "stack", name, "err", err)
+		}
+	}
+	if tracked && h.Deployments != nil {
 		if err := h.Deployments.Set(r.Context(), name, target.ID(), "stopped"); err != nil {
 			slog.Warn("set stack deployment stopped", "stack", name, "err", err)
 		}
 	}
 	h.audit(r, audit.ActionStackStop, name, map[string]string{"host": target.ID()})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// stackTracked reports whether Dockmesh has files or a deployment record
+// of the stack.
+func (h *Handlers) stackTracked(ctx context.Context, name string) (bool, error) {
+	if h.Stacks.DirExists(name) {
+		return true, nil
+	}
+	if h.Deployments == nil {
+		return false, nil
+	}
+	d, err := h.Deployments.Get(ctx, name)
+	return d != nil, err
 }
 
 func (h *Handlers) StackStatus(w http.ResponseWriter, r *http.Request) {

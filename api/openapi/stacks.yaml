@@ -1203,7 +1203,11 @@ paths:
         "204": {description: Stopped.}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
-        "404": {$ref: "#/components/responses/NotFound"}
+        "404":
+          description: The stack has no files and no deployment record, and no containers on the host carry its project label.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "409":
           description: The stack is on another host (`stack_on_other_host`), another operation is changing it (`stack_busy`), its migration or migration rollback has not finished (`migration_active`), or other stacks depend on it (`force_needed`; repeat with `force=true`).
           content:

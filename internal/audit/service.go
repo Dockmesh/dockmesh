@@ -62,6 +62,9 @@ const (
 	ActionStackDeploy        = "stack.deploy"
 	ActionStackStop          = "stack.stop"
 	ActionStackAdopt         = "stack.adopt"
+	// ActionRedeployResolved: a crash interrupted a redeploy and the server
+	// finished or undid it.
+	ActionRedeployResolved   = "stack.redeploy_resolved"
 	ActionStackKeepLive      = "stack.keep_live"
 	ActionContainerStart     = "container.start"
 	ActionContainerStop      = "container.stop"
