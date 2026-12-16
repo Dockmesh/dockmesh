@@ -33,9 +33,8 @@ func (f *shopHost) ListContainers(context.Context, bool) ([]container.Summary, e
 		Labels: map[string]string{compose.LabelProject: "shop", compose.LabelService: "db"}}}, nil
 }
 
-// Git deploys and image updates treat a stack without a recorded host as
-// the server's, so a stack of an agent must not lose that record or start
-// without it.
+// keepsHostEnv has the server and agent1, both running project shop, and a
+// user limited to agent1. It returns that user's token.
 func keepsHostEnv(t *testing.T) (*authzEnv, string) {
 	t.Helper()
 	e := newScopeEnv(t)

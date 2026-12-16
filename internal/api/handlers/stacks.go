@@ -327,7 +327,8 @@ func (h *Handlers) RecoverStack(w http.ResponseWriter, r *http.Request) {
 // DiscardStack removes a ghost stack record without touching any
 // running containers. Used when the operator wants to forget a stack
 // whose compose file is gone but doesn't want to stop / remove the
-// containers that came from it. Inverse of RecoverStack.
+// containers that came from it. Refused while the stack has a compose
+// file. Its git source goes too. Inverse of RecoverStack.
 func (h *Handlers) DiscardStack(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	scopeReq := h.stackRes(r, name)
@@ -346,8 +347,8 @@ func (h *Handlers) DiscardStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	// A stack without a recorded host counts as the server's, so one that
-	// still has its compose file must keep its record.
+	// The record decides who may reach the stack and where it deploys, so a
+	// stack that still has its compose file must keep it.
 	if d, err := h.Stacks.Get(name); err == nil && d.Status != "needs_recovery" {
 		writeError(w, http.StatusConflict, "this stack still has its compose file; delete it instead")
 		return
@@ -610,10 +611,7 @@ func (h *Handlers) CreateStack(w http.ResponseWriter, r *http.Request) {
 		writeStackError(w, err)
 		return
 	}
-	if !h.recordStackTarget(w, r, req.Name, req.HostID) {
-		if derr := h.Stacks.Delete(context.WithoutCancel(r.Context()), req.Name); derr != nil {
-			slog.Warn("create stack: roll back", "stack", req.Name, "err", derr)
-		}
+	if !h.recordNewStackTarget(w, r, req.Name, req.HostID) {
 		return
 	}
 	var details map[string]any
@@ -728,6 +726,18 @@ func (h *Handlers) recordStackTarget(w http.ResponseWriter, r *http.Request, nam
 		return false
 	}
 	return true
+}
+
+// recordNewStackTarget is recordStackTarget for a stack whose files were
+// just written; it removes them when the host can't be stored.
+func (h *Handlers) recordNewStackTarget(w http.ResponseWriter, r *http.Request, name, hostID string) bool {
+	if h.recordStackTarget(w, r, name, hostID) {
+		return true
+	}
+	if err := h.Stacks.Delete(context.WithoutCancel(r.Context()), name); err != nil {
+		slog.Warn("create stack: roll back", "stack", name, "err", err)
+	}
+	return false
 }
 
 // forgetStackTarget drops the target host of a removed stack.
@@ -1253,10 +1263,7 @@ func (h *Handlers) AdoptStack(w http.ResponseWriter, r *http.Request) {
 		writeAdoptError(w, err)
 		return
 	}
-	if !h.recordStackTarget(w, r, req.Name, cmp.Or(result.HostID, "local")) {
-		if derr := h.Stacks.Delete(context.WithoutCancel(r.Context()), req.Name); derr != nil {
-			slog.Warn("adopt stack: roll back", "stack", req.Name, "err", derr)
-		}
+	if !h.recordNewStackTarget(w, r, req.Name, result.HostID) {
 		return
 	}
 	h.audit(r, audit.ActionStackAdopt, req.Name, map[string]string{

@@ -1,5 +1,5 @@
 kind: Security
-body: A stack of one host can no longer decide what runs on the server. Git auto-deploys and image updates use a stack's compose file there only if the stack is recorded for the server. Before, a stack without a recorded host counted as the server's, and image updates looked stacks up by name alone, so a user with rights on one agent only could get a compose file deployed on the server. A stack that still has its compose file can't be discarded any more, and adopting or deploying from a template always records the host.
+body: 'A stack on an agent can no longer decide what runs on the server. Git auto-deploys and image updates use a stack''s compose file on the server only if the stack is recorded for it; before, a user with rights on one agent only could get a compose file deployed there. Adopting a project or deploying a template now always records the host. Discarding a stack is refused while it has its compose file, and removes its git source.'
 custom:
     Gate: none - only later deploys, updates and requests change
 time: 2026-12-16T08:54:28.873859132Z

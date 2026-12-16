@@ -14,6 +14,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/globalenv"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/migration"
+	"github.com/dockmesh/dockmesh/internal/notifications"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
@@ -153,7 +154,13 @@ func TestGitDeployNeedsARecordedHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	hosts := gitFakeHosts{"local": {id: "local"}}
-	g := &gitDeployer{stacks: mgr, deployments: stacks.NewDeploymentStore(database), hosts: hosts}
+	if _, err := database.Exec(`INSERT INTO users (id, username, password) VALUES ('u1', 'u1', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	notifs := notifications.NewService(database)
+	notifs.SetUserDirectory(allUsers{})
+	notifs.SetAccessChecker(allowAll{})
+	g := &gitDeployer{stacks: mgr, deployments: stacks.NewDeploymentStore(database), hosts: hosts, notifs: notifs}
 	if _, err := g.deploy(t.Context(), "web"); !errors.Is(err, errNoHost) {
 		t.Errorf("deploy: %v", err)
 	}
@@ -162,6 +169,10 @@ func TestGitDeployNeedsARecordedHost(t *testing.T) {
 	}
 	if n := len(hosts["local"].deploys); n != 0 {
 		t.Errorf("%d deploys on the server", n)
+	}
+	var told int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM notifications WHERE body LIKE '%no host%'`).Scan(&told); err != nil || told != 2 {
+		t.Errorf("%d notifications, %v, want one per refused deploy", told, err)
 	}
 }
 

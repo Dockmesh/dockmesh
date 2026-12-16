@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -206,10 +205,7 @@ func (h *Handlers) DeployTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The files stay when the deploy fails, so the host has to as well.
-	if !h.recordStackTarget(w, r, req.StackName, target.ID()) {
-		if derr := h.Stacks.Delete(context.WithoutCancel(r.Context()), req.StackName); derr != nil {
-			slog.Warn("template deploy: roll back", "stack", req.StackName, "err", derr)
-		}
+	if !h.recordNewStackTarget(w, r, req.StackName, target.ID()) {
 		return
 	}
 

@@ -166,7 +166,7 @@ When a stack's `compose.yaml` is missing or empty, the stack page hides the tabs
 
 - **Recover from running containers** (**Recover**): rebuilds a best-effort `compose.yaml` from the live containers' configuration. Review the warnings it shows before you deploy.
 - **Restore from last backup** (**Restore**): restores the compose file and the named volumes from the stack's most recent stack backup, if one exists, replacing the volumes' contents (see [Backups](../operations/backups.md#restore)). Containers are not started; deploy afterwards.
-- **Remove stack record** (**Discard record**): forgets the stack in Dockmesh. Running containers are not touched.
+- **Remove stack record** (**Discard record**): forgets the stack in Dockmesh, including its git source. Running containers are not touched.
 
 ## Deleting a stack
 

@@ -50,7 +50,10 @@ var (
 	ErrAlreadyRolledBack = errors.New("already rolled back")
 	ErrHistoryNotFound   = errors.New("history entry not found")
 	ErrRollbackImageGone = errors.New("rollback image no longer exists (pruned or removed)")
-	ErrBusy              = errors.New("an update of this container or stack is already running")
+	// ErrNoHost refuses to rebuild a container of a stack nobody chose a
+	// host for: its compose.yaml may have been written for another host.
+	ErrNoHost = errors.New("the stack has no recorded host")
+	ErrBusy   = errors.New("an update of this container or stack is already running")
 )
 
 // Steps of an image update, in order, as reported to its operation.
@@ -138,11 +141,13 @@ func (s *Service) localStack(ctx context.Context, cfg *container.Config) (string
 	if err != nil {
 		return "", fmt.Errorf("look up the host of stack %s: %w", stack, err)
 	}
-	// Without a recorded host the stack may have belonged to another one.
-	if t != stacks.HostTarget("local") {
-		return "", nil
+	switch t {
+	case stacks.HostTarget("local"):
+		return stack, nil
+	case stacks.Target{}:
+		return "", fmt.Errorf("%w: deploy stack %s once by hand, then update its containers", ErrNoHost, stack)
 	}
-	return stack, nil
+	return "", nil
 }
 
 // acquire serialises swaps per stack (or per standalone container), so

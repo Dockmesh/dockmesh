@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: 'Deploy two kinds of stacks once by hand, from their page with the host selected: stacks from Git with auto-deploy that were never deployed and have no host, whose next auto-deploy fails with a notification otherwise, and stacks adopted on an agent with an earlier version. Every other stack already has its host recorded.'
+body: 'Deploy every stack without a recorded host once by hand, from its page with the host selected. That is any stack that was adopted, imported or created without a host and not deployed with Dockmesh since. Until then its Git auto-deploys fail with a notification, and image updates of its containers on the server are refused with a hint.'
 time: 2026-12-16T09:09:46.994673286Z
 custom:
     Audience: admins

@@ -47,10 +47,7 @@ const gitDeployLockWait = 2 * time.Minute
 // deploy runs on the stack's deployment host, or the host it was created
 // for, with the same globals and default override as a manual deploy.
 func (g *gitDeployer) deploy(ctx context.Context, stackName string) (any, error) {
-	hostID, err := g.hostOf(ctx, stackName)
-	if errors.Is(err, errNoHost) {
-		g.notify(ctx, stackName, "", "", nil, err)
-	}
+	hostID, err := g.deployHost(ctx, stackName)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +68,7 @@ func (g *gitDeployer) deploy(ctx context.Context, stackName string) (any, error)
 // deployNow deploys a pending commit, or returns the *stacklock.BusyError
 // when the stack is still busy.
 func (g *gitDeployer) deployNow(ctx context.Context, stackName string) (any, error) {
-	hostID, err := g.hostOf(ctx, stackName)
+	hostID, err := g.deployHost(ctx, stackName)
 	if err != nil {
 		return nil, err
 	}
@@ -181,6 +178,15 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 // server is not a safe guess: the stack may have belonged to another host,
 // and whoever controls its repository need not have rights here.
 var errNoHost = errors.New("the stack has no host yet; deploy it once by hand to choose one")
+
+// deployHost is hostOf, with a notification when the stack has no host.
+func (g *gitDeployer) deployHost(ctx context.Context, stackName string) (string, error) {
+	hostID, err := g.hostOf(ctx, stackName)
+	if errors.Is(err, errNoHost) {
+		g.notify(ctx, stackName, "", "", nil, err)
+	}
+	return hostID, err
+}
 
 func (g *gitDeployer) hostOf(ctx context.Context, stackName string) (string, error) {
 	hostID, err := g.deployments.HostOf(ctx, stackName)

@@ -119,26 +119,27 @@ func TestStackTargetTakesConfirmation(t *testing.T) {
 // compose project on the server. Its compose.yaml is not for the server's
 // containers: whoever may edit it there would decide what runs here.
 func TestStackTargetOnlyForStacksOfThisHost(t *testing.T) {
-	lookup := errors.New("database is locked")
+	locked := errors.New("database is locked")
 	tests := []struct {
 		name    string
 		target  stacks.Target
-		err     error
+		lookup  error
+		wantErr error
 		managed string // what ManagedStack's callers check permissions on
 		rebuild bool
 	}{
-		{"on the server", stacks.HostTarget("local"), nil, "app", true},
-		{"no record", stacks.Target{}, nil, "", false},
-		{"on an agent", stacks.HostTarget("agent1"), nil, "", false},
-		{"on a Swarm cluster", stacks.Target{Kind: stacks.TargetCluster, ID: "c1"}, nil, "", false},
-		{"lookup fails", stacks.Target{}, lookup, "app", false},
+		{"on the server", stacks.HostTarget("local"), nil, nil, "app", true},
+		{"no record", stacks.Target{}, nil, ErrNoHost, "app", false},
+		{"on an agent", stacks.HostTarget("agent1"), nil, nil, "", false},
+		{"on a Swarm cluster", stacks.Target{Kind: stacks.TargetCluster, ID: "c1"}, nil, nil, "", false},
+		{"lookup fails", stacks.Target{}, locked, locked, "app", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, s, info, _ := newStackTargetEnv(t)
-			s.SetTargets(func(context.Context, string) (stacks.Target, error) { return tt.target, tt.err })
+			s.SetTargets(func(context.Context, string) (stacks.Target, error) { return tt.target, tt.lookup })
 			st, err := s.stackTarget(t.Context(), info)
-			if !errors.Is(err, tt.err) || (st != nil) != tt.rebuild {
+			if !errors.Is(err, tt.wantErr) || (st != nil) != tt.rebuild {
 				t.Errorf("stackTarget = %+v, %v", st, err)
 			}
 			d := &fakeInspect{info: info}
