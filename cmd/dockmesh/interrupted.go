@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/audit"
@@ -26,25 +28,36 @@ const (
 // stacks that were busy, and after a crash of Docker alone.
 const interruptedInterval = time.Minute
 
-// reportInterrupted writes an audit entry per resolved container swap and
-// keeps the stack's notices up to date. The stack's next successful deploy
-// closes the one about resolved swaps.
+// reportInterrupted writes one audit entry for the container swaps that
+// were resolved and keeps the stack's notices up to date. The stack's next
+// successful deploy closes the one about resolved swaps.
 func reportInterrupted(n *notices.Service, a *audit.Service) host.InterruptedHook {
 	return func(ctx context.Context, hostID, hostName, stack string, swaps []compose.InterruptedSwap) {
 		ctx = context.WithoutCancel(ctx)
 		var done, failed []string
+		byOutcome := map[string][]string{}
+		skipped := false
 		for _, s := range swaps {
+			if s.Outcome == compose.SwapSkipped {
+				skipped = true
+				continue
+			}
 			if s.Error != "" {
 				failed = append(failed, s.Container+" ("+s.Error+")")
 			} else {
 				done = append(done, s.Container)
 			}
-			if s.Outcome == "" {
-				continue
+			if s.Outcome != "" {
+				byOutcome[s.Outcome] = append(byOutcome[s.Outcome], s.Container)
 			}
-			details := map[string]string{"host": hostID, "service": s.Service, "container": s.Container, "outcome": s.Outcome}
-			if s.Error != "" {
-				details["error"] = s.Error
+		}
+		if len(byOutcome) > 0 {
+			details := map[string]any{"host": hostID}
+			for outcome, containers := range byOutcome {
+				details[outcome] = containers
+			}
+			if len(failed) > 0 {
+				details["errors"] = failed
 			}
 			a.Write(ctx, "", audit.ActionRedeployResolved, stack, details)
 		}
@@ -59,6 +72,9 @@ func reportInterrupted(n *notices.Service, a *audit.Service) host.InterruptedHoo
 			if err := n.Raise(ctx, in); err != nil {
 				slog.Warn("interrupted redeploy notice", "stack", stack, "err", err)
 			}
+		}
+		if len(failed) == 0 && skipped {
+			return
 		}
 		in.Key, in.Severity = leftoverNoticePrefix+hostID+"/"+stack, notices.SevWarning
 		in.Body = i18n.Msg("notice.redeploy_cut.body_failed", notices.Bullets(failed))
@@ -86,34 +102,75 @@ func interruptedNoticeKey(hostID, stack string) string {
 	return interruptedNoticePrefix + hostID + "/" + stack
 }
 
-// resolveInterrupted cleans up after redeploys that a crash of the server,
-// the agent or Docker cut short on host id.
-func resolveInterrupted(ctx context.Context, reg *host.Registry, locks *stacklock.Locks, deployments *stacks.DeploymentStore, id string) {
-	err := reg.ResolveInterrupted(ctx, id, lockInterrupted(ctx, locks, deployments, id))
-	if err != nil && !errors.Is(err, host.ErrNoDocker) && !errors.Is(err, host.ErrAgentOffline) {
-		slog.Warn("look for interrupted redeploys", "host", id, "err", err)
+// interruptedSweep cleans up after redeploys that a crash of the server,
+// an agent or Docker cut short.
+type interruptedSweep struct {
+	hosts       *host.Registry
+	locks       *stacklock.Locks
+	deployments *stacks.DeploymentStore
+	notices     *notices.Service
+	running     sync.Map // host IDs being looked at
+}
+
+func (s *interruptedSweep) run(ctx context.Context, id string) {
+	if _, busy := s.running.LoadOrStore(id, true); busy {
+		return
+	}
+	defer s.running.Delete(id)
+	open, err := s.openNotices(ctx, id)
+	if err == nil {
+		err = s.hosts.ResolveInterrupted(ctx, id, open, s.lock(ctx, id))
+	}
+	if err != nil {
+		slog.Debug("look for interrupted redeploys", "host", id, "err", err)
 	}
 }
 
-// lockInterrupted locks a stack for resolveInterrupted unless it isn't
-// host id's to clean up.
-func lockInterrupted(ctx context.Context, locks *stacklock.Locks, deployments *stacks.DeploymentStore, id string) func(stack string) (func(), error) {
-	return func(stack string) (func(), error) {
-		release, err := locks.TryLock(stacklock.HostKey(id, stack), stacklock.OpDeploy)
+// openNotices returns the stacks on host id with a warning about a swap
+// that could not be resolved, and closes the notices of stacks that are
+// gone from the host.
+func (s *interruptedSweep) openNotices(ctx context.Context, id string) ([]string, error) {
+	list, err := s.notices.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, n := range list {
+		stack, failed := strings.CutPrefix(n.Key, leftoverNoticePrefix+id+"/")
+		if !failed {
+			var ok bool
+			if stack, ok = strings.CutPrefix(n.Key, interruptedNoticeKey(id, "")); !ok {
+				continue
+			}
+		}
+		d, err := s.deployments.Get(ctx, stack)
 		if err != nil {
 			return nil, err
 		}
-		// The server and an agent can share one Docker daemon, where the
-		// other side may be in the middle of this very redeploy.
-		d, err := deployments.Get(ctx, stack)
-		switch {
-		case err != nil:
-		case d == nil || d.HostID != id:
-			err = errors.New("the stack is not deployed on this host")
-		case d.Status == stacks.DeploymentDeletePending:
-			err = errors.New("the stack is being deleted")
+		if d == nil || d.HostID != id {
+			if err := s.notices.Resolve(ctx, n.Key); err != nil {
+				return nil, err
+			}
+		} else if failed {
+			out = append(out, stack)
 		}
+	}
+	return out, nil
+}
+
+// lock locks a stack unless it isn't host id's to clean up.
+func (s *interruptedSweep) lock(ctx context.Context, id string) func(stack string) (func(), error) {
+	return func(stack string) (func(), error) {
+		// Before taking the lock too: a pending delete gives up on a busy
+		// stack until the agent connects again.
+		if err := s.owned(ctx, id, stack); err != nil {
+			return nil, err
+		}
+		release, err := s.locks.TryLock(stacklock.HostKey(id, stack), stacklock.OpDeploy)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.owned(ctx, id, stack); err != nil {
 			release()
 			return nil, err
 		}
@@ -121,14 +178,29 @@ func lockInterrupted(ctx context.Context, locks *stacklock.Locks, deployments *s
 	}
 }
 
-// watchInterrupted runs resolve for every host at once and then at each
-// interval.
-func watchInterrupted(ctx context.Context, interval time.Duration, hosts func() []string, resolve func(ctx context.Context, id string)) {
+// owned refuses a stack that is recorded elsewhere or being deleted. The
+// server and an agent can share one Docker daemon, where the other side
+// may be in the middle of this very redeploy.
+func (s *interruptedSweep) owned(ctx context.Context, id, stack string) error {
+	d, err := s.deployments.Get(ctx, stack)
+	switch {
+	case err != nil:
+		return err
+	case d == nil || d.HostID != id:
+		return errors.New("the stack is not deployed on this host")
+	case d.Status == stacks.DeploymentDeletePending:
+		return errors.New("the stack is being deleted")
+	}
+	return nil
+}
+
+// watchInterrupted looks at every host at once and then at each interval.
+func watchInterrupted(ctx context.Context, interval time.Duration, hosts func() []string, look func(ctx context.Context, id string)) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
 		for _, id := range hosts() {
-			resolve(ctx, id)
+			go look(ctx, id)
 		}
 		select {
 		case <-ctx.Done():

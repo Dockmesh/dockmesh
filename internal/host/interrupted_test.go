@@ -90,7 +90,7 @@ func TestRegistryResolvesOnlyInterruptedAndFreeStacks(t *testing.T) {
 		c("fine", "fine-web-1", ""),
 	}}
 	var locked, released []string
-	err := NewFixedRegistry(h).ResolveInterrupted(t.Context(), "a1", func(stack string) (func(), error) {
+	err := NewFixedRegistry(h).ResolveInterrupted(t.Context(), "a1", []string{"asked"}, func(stack string) (func(), error) {
 		if stack == "busy" {
 			return nil, errors.New("deploy is running")
 		}
@@ -100,7 +100,7 @@ func TestRegistryResolvesOnlyInterruptedAndFreeStacks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"demo"}
+	want := []string{"asked", "demo"}
 	if !slices.Equal(h.resolved, want) || !slices.Equal(locked, want) || !slices.Equal(released, want) {
 		t.Errorf("resolved %v, locked %v, released %v, want %v", h.resolved, locked, released, want)
 	}

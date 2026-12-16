@@ -1380,13 +1380,11 @@ func main() {
 	for _, id := range agentsSvc.Connected() {
 		go h.ResumePendingStackDeletes(ctx, id)
 	}
-	resolveOn := func(ctx context.Context, id string) {
-		resolveInterrupted(ctx, hostRegistry, stackLocks, deployStore, id)
-	}
-	agentsSvc.OnConnect(resolveOn)
+	sweep := &interruptedSweep{hosts: hostRegistry, locks: stackLocks, deployments: deployStore, notices: noticesSvc}
+	agentsSvc.OnConnect(sweep.run)
 	go watchInterrupted(ctx, interruptedInterval, func() []string {
 		return append([]string{"local"}, agentsSvc.Connected()...)
-	}, resolveOn)
+	}, sweep.run)
 	router := api.NewRouter(h, authSvc, webFS, cfg.MetricsAuth, setupState)
 
 	// Record local stacks whose containers run without a deployment row;

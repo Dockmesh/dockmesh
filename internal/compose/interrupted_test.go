@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -89,7 +90,7 @@ var swapVolume = strings.Repeat("a", 64)
 // put adds a container as a crash could have left it; mark names the
 // containers it replaces.
 func (e *engine) put(id, name, stack string, state container.ContainerState, volume string, mark ...string) {
-	c := &engineContainer{id: id, name: name, state: state}
+	c := &engineContainer{id: id, name: name, state: state, created: time.Now()}
 	c.Config = container.Config{Image: "app", Labels: map[string]string{LabelProject: stack, LabelService: "web"}}
 	if len(mark) > 0 {
 		c.Config.Labels[LabelSwap] = strings.Join(mark, " ")
@@ -176,7 +177,7 @@ func TestRunningSwapIsNotInterrupted(t *testing.T) {
 	mu := swapLock("demo-web-1")
 	mu.Lock()
 	defer mu.Unlock()
-	if got, err := e.service(t).ResolveInterrupted(t.Context(), "demo"); err != nil || len(got) != 0 {
+	if got, err := e.service(t).ResolveInterrupted(t.Context(), "demo"); err != nil || len(got) != 1 || got[0].Outcome != SwapSkipped {
 		t.Errorf("resolved %+v, %v", got, err)
 	}
 	if n := e.names(); len(n) != 2 {
@@ -240,5 +241,36 @@ func TestUndoneSwapRestartsRunningContainer(t *testing.T) {
 	}
 	if ev := e.take(); !slices.Equal(ev, []string{"restart demo-web-1", "remove demo-web-1 (parked)"}) {
 		t.Errorf("events = %v", ev)
+	}
+}
+
+// Docker refuses to remove the new container: the next looks at the stack
+// report that again without another restart of the old one.
+func TestFailedUndoRestartsOnce(t *testing.T) {
+	e := newEngine(testImages)
+	e.put("old", "demo-web-1", "demo", container.StateRunning, swapVolume)
+	e.put("p", swapParked, "demo", container.StateCreated, swapVolume, swapParked, "old+")
+	e.keep = "p"
+	s := e.service(t)
+	for range 3 {
+		got, err := s.ResolveInterrupted(t.Context(), "demo")
+		if err != nil || len(got) != 1 || got[0].Outcome != "" || !strings.Contains(got[0].Error, "resource busy") {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	}
+	if ev := e.take(); !slices.Equal(ev, []string{"restart demo-web-1"}) {
+		t.Errorf("events = %v", ev)
+	}
+}
+
+// The start failed once; it isn't tried again, and the warning about it
+// must not count as settled.
+func TestFailedStartIsSkipped(t *testing.T) {
+	e := newEngine(testImages)
+	e.put("p", "demo-web-1", "demo", container.StateCreated, swapVolume, swapParked, "gone+")
+	e.find("p").startError = "port is already allocated"
+	got, err := e.service(t).ResolveInterrupted(t.Context(), "demo")
+	if err != nil || len(got) != 1 || got[0].Outcome != SwapSkipped || len(e.take()) != 0 {
+		t.Errorf("got %+v, %v", got, err)
 	}
 }

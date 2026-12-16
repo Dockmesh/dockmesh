@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/dockmesh/dockmesh/internal/docker"
@@ -98,6 +99,9 @@ func Interrupted(c container.Summary) bool {
 const (
 	SwapFinished = "finished" // the new container took over
 	SwapUndone   = "undone"   // the new container was removed
+	// SwapSkipped: someone else works on it, or its start failed before.
+	// Whatever was reported about it still holds.
+	SwapSkipped = "skipped"
 )
 
 // InterruptedSwap is what became of one interrupted swap.
@@ -152,7 +156,7 @@ type presentOld struct {
 func resolveSwap(ctx context.Context, cli *client.Client, id string, m swapMark) (outcome string, err error) {
 	mu := swapLock(m.name())
 	if !mu.TryLock() {
-		return "", nil
+		return SwapSkipped, nil
 	}
 	defer mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), swapWait)
@@ -166,9 +170,12 @@ func resolveSwap(ctx context.Context, cli *client.Client, id string, m swapMark)
 	neverStarted := c.State != nil && c.State.Status == container.StateCreated
 	switch strings.TrimPrefix(c.Name, "/") {
 	case m.name():
-		// Docker keeps the error of a failed start: that one was tried.
-		if !neverStarted || c.State.Error != "" {
+		if !neverStarted {
 			return "", nil
+		}
+		// Docker keeps the error of a failed start: that one was tried.
+		if c.State.Error != "" {
+			return SwapSkipped, nil
 		}
 		return startSwapped(ctx, cli, id, m.name())
 	case m.parked:
@@ -222,7 +229,7 @@ func resolveSwap(ctx context.Context, cli *client.Client, id string, m swapMark)
 func undoSwap(ctx context.Context, cli *client.Client, c *container.InspectResponse, m swapMark, old []presentOld) (string, error) {
 	var errs []error
 	for _, o := range old {
-		if !o.up {
+		if !o.up || startedSince(o.InspectResponse, c) {
 			continue
 		}
 		if !sameService(o.InspectResponse, c) {
@@ -233,10 +240,27 @@ func undoSwap(ctx context.Context, cli *client.Client, c *container.InspectRespo
 			errs = append(errs, fmt.Errorf("start %s: %w", strings.TrimPrefix(o.Name, "/"), err))
 		}
 	}
+	// The restart may have used up the time.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), swapWait)
+	defer cancel()
 	if err := removeContainer(ctx, cli, c.ID); err != nil {
 		return "", errors.Join(append(errs, fmt.Errorf("remove %s: %w", m.parked, err))...)
 	}
 	return SwapUndone, errors.Join(errs...)
+}
+
+// startedSince reports whether old was started after c was created, so an
+// undo whose last step failed doesn't restart it on every try.
+func startedSince(old, c *container.InspectResponse) bool {
+	if old.State == nil || !old.State.Running {
+		return false
+	}
+	started, err := time.Parse(time.RFC3339Nano, old.State.StartedAt)
+	if err != nil {
+		return false
+	}
+	created, err := time.Parse(time.RFC3339Nano, c.Created)
+	return err == nil && started.After(created)
 }
 
 // finishSwap removes what is left of the old containers and puts the new

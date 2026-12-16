@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -32,9 +33,9 @@ type swapResolver interface {
 }
 
 // ResolveInterrupted resolves the interrupted redeploys of every stack on
-// host id. lock takes a stack's lock or refuses the stack, which is then
-// skipped until the next call.
-func (r *Registry) ResolveInterrupted(ctx context.Context, id string, lock func(stack string) (release func(), err error)) error {
+// host id. also names stacks to look at in any case. lock takes a stack's
+// lock or refuses the stack, which is then skipped until the next call.
+func (r *Registry) ResolveInterrupted(ctx context.Context, id string, also []string, lock func(stack string) (release func(), err error)) error {
 	picked, err := r.Pick(id)
 	if err != nil {
 		return err
@@ -47,16 +48,19 @@ func (r *Registry) ResolveInterrupted(ctx context.Context, id string, lock func(
 	if err != nil {
 		return err
 	}
-	done := map[string]bool{}
 	for _, c := range containers {
-		stack := c.Labels[compose.LabelProject]
-		if done[stack] || !compose.Interrupted(c) || stacks.ValidateName(stack) != nil {
+		if compose.Interrupted(c) {
+			also = append(also, c.Labels[compose.LabelProject])
+		}
+	}
+	slices.Sort(also)
+	for _, stack := range slices.Compact(also) {
+		if stacks.ValidateName(stack) != nil {
 			continue
 		}
-		done[stack] = true
 		release, err := lock(stack)
 		if err != nil {
-			slog.Info("interrupted redeploy skipped", "host", h.Name(), "stack", stack, "err", err)
+			slog.Debug("interrupted redeploy skipped", "host", h.Name(), "stack", stack, "err", err)
 			continue
 		}
 		h.resolveInterrupted(ctx, stack)
@@ -96,7 +100,7 @@ func cleanSwaps(in []compose.InterruptedSwap) []compose.InterruptedSwap {
 	out := in[:min(len(in), maxAgentSwaps)]
 	for i := range out {
 		s := &out[i]
-		if s.Outcome != compose.SwapFinished && s.Outcome != compose.SwapUndone {
+		if s.Outcome != compose.SwapFinished && s.Outcome != compose.SwapUndone && s.Outcome != compose.SwapSkipped {
 			s.Outcome = ""
 			s.Error = cmp.Or(s.Error, "unknown outcome")
 		}
@@ -123,7 +127,12 @@ func reportInterrupted(ctx context.Context, h Host, stack string, swaps []compos
 		return
 	}
 	for _, s := range swaps {
-		slog.Warn("interrupted redeploy", "host", h.Name(), "stack", stack, "service", s.Service,
+		// Every look at the stack finds the other ones again.
+		level := slog.LevelDebug
+		if s.Outcome == compose.SwapFinished || s.Outcome == compose.SwapUndone {
+			level = slog.LevelWarn
+		}
+		slog.Log(ctx, level, "interrupted redeploy", "host", h.Name(), "stack", stack, "service", s.Service,
 			"container", s.Container, "outcome", s.Outcome, "err", s.Error)
 	}
 	if hook != nil {

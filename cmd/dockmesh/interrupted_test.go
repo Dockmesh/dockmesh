@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
+	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -95,13 +97,17 @@ func TestFailedSwapNoticeLifecycle(t *testing.T) {
 			t.Errorf("after %q: %s", reason, got)
 		}
 	}
+	hook(t.Context(), "local", "Local", "demo", []compose.InterruptedSwap{{Container: "demo-web-1", Outcome: compose.SwapSkipped}})
+	if got := open(); !strings.Contains(got, "second reason") {
+		t.Errorf("a skipped look closed the notice: %q", got)
+	}
 	hook(t.Context(), "local", "Local", "demo", nil)
 	if got := open(); got != "" {
 		t.Errorf("still open: %s", got)
 	}
 }
 
-func TestLockInterrupted(t *testing.T) {
+func TestSweepOnlyItsOwnStacks(t *testing.T) {
 	database, err := dbtest.Open(filepath.Join(t.TempDir(), "dockmesh.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -117,11 +123,13 @@ func TestLockInterrupted(t *testing.T) {
 		}
 	}
 	locks := stacklock.New()
+	n := notices.NewService(database)
+	sweep := &interruptedSweep{hosts: host.NewFixedRegistry(), locks: locks, deployments: store, notices: n}
 	if _, err := locks.TryLock(stacklock.HostKey("local", "busy"), stacklock.OpDeploy); err != nil {
 		t.Fatal(err)
 	}
 	for stack, ok := range map[string]bool{"mine": true, "stopped": true, "elsewhere": false, "deleted": false, "unknown": false, "busy": false} {
-		release, err := lockInterrupted(t.Context(), locks, store, "local")(stack)
+		release, err := sweep.lock(t.Context(), "local")(stack)
 		if (err == nil) != ok {
 			t.Errorf("%s: %v, want allowed = %v", stack, err, ok)
 		}
@@ -137,6 +145,18 @@ func TestLockInterrupted(t *testing.T) {
 		}
 		again()
 	}
+
+	hook := reportInterrupted(n, audit.NewService(database, filepath.Join(t.TempDir(), "genesis")))
+	for _, stack := range []string{"mine", "elsewhere", "unknown"} {
+		hook(t.Context(), "local", "Local", stack, []compose.InterruptedSwap{{Container: "c", Error: "x"}, {Container: "d", Outcome: compose.SwapUndone}})
+	}
+	again, err := sweep.openNotices(t.Context(), "local")
+	if err != nil || !slices.Equal(again, []string{"mine"}) {
+		t.Errorf("stacks to look at again = %v, %v", again, err)
+	}
+	if open, err := n.Open(t.Context()); err != nil || len(open) != 2 {
+		t.Errorf("open notices = %+v, %v, want the two of stack mine", open, err)
+	}
 }
 
 func TestWatchInterruptedRepeats(t *testing.T) {
@@ -149,14 +169,13 @@ func TestWatchInterruptedRepeats(t *testing.T) {
 		case <-ctx.Done():
 		}
 	})
-	for _, want := range []string{"local", "a1", "local", "a1"} {
+	seen := map[string]int{}
+	for seen["local"] < 2 || seen["a1"] < 2 {
 		select {
-		case got := <-runs:
-			if got != want {
-				t.Fatalf("looked at %s, want %s", got, want)
-			}
+		case id := <-runs:
+			seen[id]++
 		case <-time.After(5 * time.Second):
-			t.Fatal("stopped looking")
+			t.Fatalf("stopped looking after %v", seen)
 		}
 	}
 }
