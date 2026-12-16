@@ -210,6 +210,9 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 	if len(existing) == 0 {
 		return res, nil
 	}
+	if svc.ContainerName != "" && len(existing) > 1 {
+		return nil, fmt.Errorf("%w: service %s has container_name but runs %d containers; scale it to 1 first", ErrNotDeployable, serviceName, len(existing))
+	}
 	if err := checkBeforeReplace(ctx, cli, proj, svc); err != nil {
 		return nil, err
 	}

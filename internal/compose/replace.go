@@ -113,6 +113,10 @@ const swapWait = 2 * time.Minute
 func createInPlace(ctx context.Context, cli *client.Client, o client.ContainerCreateOptions, old []string) (string, error) {
 	name := o.Name
 	if len(old) > 0 {
+		holder, err := cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+		if err == nil && !slices.Contains(old, holder.Container.ID) {
+			return "", fmt.Errorf("the container name %s is already in use", name)
+		}
 		o.Name = ParkedName(name)
 	}
 	resp, err := cli.ContainerCreate(ctx, o)

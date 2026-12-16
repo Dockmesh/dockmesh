@@ -93,7 +93,12 @@ func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	case r.Method == http.MethodPost && strings.HasSuffix(path, "/rename"):
-		d.find(strings.TrimSuffix(path, "/rename")).name = r.URL.Query().Get("name")
+		name := r.URL.Query().Get("name")
+		if d.find(name) != nil {
+			http.Error(w, `{"message":"name in use"}`, http.StatusConflict)
+			return
+		}
+		d.find(strings.TrimSuffix(path, "/rename")).name = name
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPost && path == "create" && d.refuse:
 		w.WriteHeader(http.StatusBadRequest)
@@ -441,6 +446,34 @@ func TestRollingUpdateKeepsContainerName(t *testing.T) {
 	}
 	if c := d.find("web"); c == nil || c.id == old || len(d.byID) != 1 {
 		t.Errorf("containers = %v, want a new one called web", d.byID)
+	}
+}
+
+// container_name was added to the file but not deployed yet.
+func TestRollingUpdateRefusesTakenName(t *testing.T) {
+	for name, others := range map[string][]string{"other container": {"web"}, "two replicas": {"demo-web-2"}} {
+		t.Run(name, func(t *testing.T) {
+			proj, svc, _ := anonDemo()
+			svc.ContainerName = "web"
+			proj.Services["web"] = svc
+			d := newFakeDaemon()
+			d.add("demo-web-1", demoWeb)
+			for _, n := range others {
+				labels := demoWeb
+				if n == "web" {
+					labels = nil
+				}
+				d.add(n, labels)
+			}
+			s := &Service{docker: docker.Wrap(fakeClient(t, d))}
+			t.Cleanup(func() { _ = s.docker.Close() })
+			if _, err := s.RollingReplace(t.Context(), proj, "web", RollingOptions{}); err == nil {
+				t.Error("no error")
+			}
+			if len(d.removed) != 0 || len(d.byID) != 2 {
+				t.Errorf("removed %v, containers %v", d.removed, d.byID)
+			}
+		})
 	}
 }
 
