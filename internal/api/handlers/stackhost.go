@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -94,4 +95,14 @@ func (h *Handlers) deploymentHost(w http.ResponseWriter, r *http.Request, name s
 		return "", false
 	}
 	return d.HostID, true
+}
+
+// recordedHost is the host whose containers belong to stack name: the one
+// it is deployed on or, if it never was, the one it was created for. "" is
+// the server, for a stack without either.
+func (h *Handlers) recordedHost(ctx context.Context, name, deployHostID string) (string, error) {
+	if deployHostID != "" || h.Deployments == nil {
+		return deployHostID, nil
+	}
+	return h.Deployments.Target(ctx, name)
 }

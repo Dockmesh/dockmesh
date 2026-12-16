@@ -87,6 +87,17 @@ func (h *Handlers) projectHasOwnContainer(ctx context.Context, hostID, project s
 	return false
 }
 
+// refuseOwnProject answers 403 when a non-admin's action on hostID reaches
+// a compose project that runs Dockmesh's own containers. StackScope checks
+// only the host a stack is recorded on, not one the request names.
+func (h *Handlers) refuseOwnProject(w http.ResponseWriter, r *http.Request, hostID, name string) bool {
+	if h.callerIsAdmin(r) || !h.projectHasOwnContainer(r.Context(), hostID, name) {
+		return false
+	}
+	h.denyPerm(w, r, rbac.PermSystemUpdate, "only an admin can change a stack that runs Dockmesh's own containers")
+	return true
+}
+
 // ownContainerGuarded lists what non-admins may not do to an own
 // container. Files are refused for everyone.
 func ownContainerGuarded(perm rbac.Perm) bool {

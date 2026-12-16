@@ -235,23 +235,21 @@ func (h *Handlers) RecoverStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve which host the project's containers live on. Prefer the
-	// deployment row; fall back to local docker.
 	deployHostID, ok := h.deploymentHost(w, r, name)
 	if !ok {
 		return
 	}
-	var target host.Host
-	if h.Hosts != nil {
-		t, err := h.Hosts.Pick(deployHostID)
-		if err == nil {
-			target = t
-		}
+	hostID, err := h.recordedHost(r.Context(), name, deployHostID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
-	if target == nil && h.Docker != nil {
-		target = host.NewLocal(h.Docker)
+	// The file gets the environment of the containers on that host.
+	if !h.requireStackScope(w, r, rbac.PermStacksUpdate, hostID, name) || h.refuseOwnProject(w, r, hostID, name) {
+		return
 	}
-	if target == nil {
+	target, err := h.hostByID(hostID)
+	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "no host available to inspect containers")
 		return
 	}
@@ -630,7 +628,9 @@ func (h *Handlers) CreateStack(w http.ResponseWriter, r *http.Request) {
 // perm is limited to hosts has to name one of them. A name someone holds a
 // stack assignment for is reserved: only a caller whose own assignment
 // names that stack, or who holds perm everywhere, can take it, so nobody
-// stages a stack that another user's assignment then reaches.
+// stages a stack that another user's assignment then reaches. Only admins
+// may take the name of a project that runs Dockmesh's own containers on
+// hostID.
 func (h *Handlers) requireStackCreate(w http.ResponseWriter, r *http.Request, perm rbac.Perm, name, hostID string) bool {
 	if err := stacks.ValidateName(name); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -666,7 +666,8 @@ func (h *Handlers) requireStackCreate(w http.ResponseWriter, r *http.Request, pe
 			}
 		}
 	}
-	return true
+	// AdoptStack refuses own projects itself, with its own message.
+	return perm == rbac.PermStacksAdopt || !h.refuseOwnProject(w, r, hostID, name)
 }
 
 // stackNameTaken reports whether name belongs to an existing stack: files
@@ -962,31 +963,30 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Optional cleanup flags. Containers are stopped iff ?stop=true;
-	// networks / volumes / images are removed per their own flag and
-	// fall through the compose.Cleanup safety filters (external volumes
-	// skipped, shared images skipped). Cleanup runs on the deployment
-	// host, not necessarily the local docker — remote hosts currently
-	// return a clear "not implemented" that we surface as a partial
-	// warning but still delete the compose file.
+	// External volumes and shared images are never removed. Agents can't
+	// clean up networks, volumes and images: that ends up in cleanup_error
+	// and the stack is deleted anyway.
 	qs := r.URL.Query()
 	wantStop := qs.Get("stop") == "true"
 	wantNetworks := qs.Get("networks") == "true"
 	wantVolumes := qs.Get("volumes") == "true"
 	wantImages := qs.Get("images") == "true"
 
-	// Look up which host this stack was deployed to BEFORE deleting,
-	// so we can tell the agent to remove its local copy (and run the
-	// cleanup on the right host).
+	// Read before the delete removes the record; the agent has to remove
+	// its copy too.
 	deployHostID, ok := h.deploymentHost(w, r, name)
 	if !ok {
 		return
 	}
-	lockHost := deployHostID
-	if lockHost == "" && h.Deployments != nil {
-		lockHost, _ = h.Deployments.Target(r.Context(), name)
+	hostID, err := h.recordedHost(r.Context(), name, deployHostID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
-	release, ok := h.lockStack(w, lockHost, name, stacklock.OpDelete)
+	if !h.requireStackScope(w, r, rbac.PermStacksDelete, hostID, name) || h.refuseOwnProject(w, r, hostID, name) {
+		return
+	}
+	release, ok := h.lockStack(w, hostID, name, stacklock.OpDelete)
 	if !ok {
 		return
 	}
@@ -998,13 +998,10 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 	var cleanupResult *compose.CleanupResult
 	var cleanupErr string
 	if wantStop || wantNetworks || wantVolumes || wantImages {
-		var target host.Host
-		if h.Hosts != nil {
-			target, _ = h.Hosts.Pick(deployHostID)
-		} else if h.Docker != nil {
-			target = host.NewLocal(h.Docker)
-		}
-		if target != nil {
+		target, err := h.hostByID(hostID)
+		if err != nil {
+			cleanupErr = err.Error()
+		} else {
 			if wantStop {
 				if err := target.StopStack(r.Context(), name); err != nil {
 					cleanupErr = "stop: " + err.Error()
@@ -1114,13 +1111,13 @@ func (h *Handlers) CleanupPreview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var target host.Host
-	if h.Hosts != nil {
-		target, _ = h.Hosts.Pick(deployHostID)
-	} else if h.Docker != nil {
-		target = host.NewLocal(h.Docker)
+	hostID, err := h.recordedHost(r.Context(), name, deployHostID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
-	if target == nil {
+	target, err := h.hostByID(hostID)
+	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "no host available")
 		return
 	}
@@ -1330,6 +1327,9 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, scopeReq, "stack "+name)
 		return
 	}
+	if h.refuseOwnProject(w, r, target.ID(), name) {
+		return
+	}
 	release, ok := h.lockStack(w, target.ID(), name, stacklock.OpDeploy)
 	if !ok {
 		return
@@ -1392,6 +1392,9 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 			depScope := h.stackScopeReq(target.ID(), depName)
 			if !h.allowedOn(r, depScope) || !h.allowedOn(r, cur) {
 				h.writeScopeDenied(w, r, rbac.PermStacksDeploy, depScope, "dependency stack "+depName)
+				return
+			}
+			if h.refuseOwnProject(w, r, target.ID(), depName) {
 				return
 			}
 			if !h.Stacks.Has(depName) {
@@ -1740,6 +1743,9 @@ func (h *Handlers) StopStack(w http.ResponseWriter, r *http.Request) {
 	scopeReq := h.stackScopeReq(target.ID(), name)
 	if !h.allowedOn(r, scopeReq) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, scopeReq, "stack "+name)
+		return
+	}
+	if h.refuseOwnProject(w, r, target.ID(), name) {
 		return
 	}
 	release, ok := h.guardStackOn(w, r, target.ID(), name, stacklock.OpStop)
