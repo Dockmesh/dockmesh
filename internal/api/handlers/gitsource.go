@@ -88,6 +88,8 @@ func (h *Handlers) ConfigureGitSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// A slow git server must not keep the stack locked.
+	release()
 	// First sync fills the stack FS. Save the config either way (so the
 	// user can fix creds and retry) but surface sync failure with 422 +
 	// clear `sync_ok: false` so the UI can display it loudly instead of

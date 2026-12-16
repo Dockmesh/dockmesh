@@ -494,6 +494,13 @@ func (s *Service) TriggerSync(ctx context.Context, stackName string) {
 	}()
 }
 
+// ErrSourceChanged ends a sync whose source was replaced while it fetched.
+var ErrSourceChanged = errors.New("the git source changed during the sync; sync again")
+
+func sameRepo(a, b *Source) bool {
+	return a.RepoURL == b.RepoURL && a.Branch == b.Branch && a.PathInRepo == b.PathInRepo && a.CreatedAt.Equal(b.CreatedAt)
+}
+
 func (s *Service) sync(ctx context.Context, stackName string, firstSync bool) (*SyncResult, error) {
 	src, err := s.Get(ctx, stackName)
 	if err != nil {
@@ -515,10 +522,16 @@ func (s *Service) sync(ctx context.Context, stackName string, firstSync bool) (*
 		return nil, err
 	}
 	// Fetching can take minutes. A source removed meanwhile, usually with
-	// its stack, must not create the stack again.
-	if _, err := s.Get(ctx, stackName); err != nil {
+	// its stack, must not create the stack again, and what was fetched must
+	// not end up in a new stack of that name.
+	now, err := s.Get(ctx, stackName)
+	if err != nil {
 		return nil, err
 	}
+	if !sameRepo(src, now) {
+		return nil, ErrSourceChanged
+	}
+	src.AutoDeploy = now.AutoDeploy
 	res.NewSHA = newSHA
 	res.Changed = newSHA != src.LastSyncSHA
 
