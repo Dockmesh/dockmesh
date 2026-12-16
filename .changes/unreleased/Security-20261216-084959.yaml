@@ -1,5 +1,0 @@
-kind: Security
-body: Updating or rolling back a container on the server uses a stack's compose.yaml only if that stack belongs to the server. Before, a stack on another host with the same stack and service name decided how the server's container was rebuilt, also when its author had no rights on the server.
-custom:
-    Gate: none - only later image updates and refused requests change
-time: 2026-12-16T08:49:59.908544383Z

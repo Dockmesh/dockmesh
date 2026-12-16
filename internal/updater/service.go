@@ -138,12 +138,11 @@ func (s *Service) localStack(ctx context.Context, cfg *container.Config) (string
 	if err != nil {
 		return "", fmt.Errorf("look up the host of stack %s: %w", stack, err)
 	}
-	// A stack created without a host and never deployed has no target; it
-	// counts as this server's.
-	if t.ID == "" || t == stacks.HostTarget("local") {
-		return stack, nil
+	// Without a recorded host the stack may have belonged to another one.
+	if t != stacks.HostTarget("local") {
+		return "", nil
 	}
-	return "", nil
+	return stack, nil
 }
 
 // acquire serialises swaps per stack (or per standalone container), so

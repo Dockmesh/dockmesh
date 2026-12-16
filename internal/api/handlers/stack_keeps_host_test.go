@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -19,6 +22,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
+	"github.com/dockmesh/dockmesh/internal/templates"
 )
 
 // shopHost runs the compose project shop with one service, db.
@@ -108,4 +112,87 @@ func TestDiscardOnlyWithoutComposeFile(t *testing.T) {
 	if _, err := e.h.GitSource.Get(t.Context(), "shop"); !errors.Is(err, gitsource.ErrNotFound) {
 		t.Errorf("the git source is still there: %v", err)
 	}
+}
+
+// slowBody hands out its data only after between ran.
+type slowBody struct {
+	data    *strings.Reader
+	between func()
+}
+
+func (b *slowBody) Read(p []byte) (int, error) {
+	if b.between != nil {
+		b.between()
+		b.between = nil
+	}
+	return b.data.Read(p)
+}
+
+// The body of a git configure arrives after the stack was deleted: the
+// source must not be saved, or its sync would create the stack again
+// without the host that limited the caller.
+func TestGitConfigureChecksScopeAfterTheBody(t *testing.T) {
+	e, _ := keepsHostEnv(t)
+	e.router.Group(func(r chi.Router) {
+		r.Use(middleware.NewAuth(e.h.Auth))
+		r.Use(e.h.StackScope)
+		r.With(middleware.RequirePerm(rbac.PermStacksGit)).Post("/api/v1/stacks/{name}/git", e.h.ConfigureGitSource)
+	})
+	e.role("git-on-agent", []rbac.Perm{rbac.PermStacksView, rbac.PermStacksGit}, rbac.Scope{Type: rbac.ScopeHost, Host: "agent1"})
+	e.user("git", "git-on-agent")
+	tok := e.login("git").AccessToken
+	if _, err := e.h.Stacks.Create("shop", "services: {db: {image: y}}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.h.Deployments.SetTarget(t.Context(), "shop", "agent1", ""); err != nil {
+		t.Fatal(err)
+	}
+	body := &slowBody{data: strings.NewReader(`{"repo_url":"https://git.example.com/shop.git","branch":"main","auto_deploy":true}`), between: func() {
+		if err := e.h.finishStackDelete(t.Context(), "shop", false); err != nil {
+			t.Error(err)
+		}
+	}}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/stacks/shop/git", body)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	rr := httptest.NewRecorder()
+	e.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Errorf("%d %s, want 403", rr.Code, rr.Body)
+	}
+	if _, err := e.h.GitSource.Get(t.Context(), "shop"); !errors.Is(err, gitsource.ErrNotFound) {
+		t.Errorf("git source saved: %v", err)
+	}
+}
+
+type failingDeployHost struct{ recordingHost }
+
+func (f *failingDeployHost) DeployStack(context.Context, string, string, string) (*compose.DeployResult, error) {
+	return nil, errors.New("port is already allocated")
+}
+
+func (f *failingDeployHost) ListContainers(context.Context, bool) ([]container.Summary, error) {
+	return nil, nil
+}
+
+// The files of a failed template deploy stay for another try.
+func TestFailedTemplateDeployKeepsTheHost(t *testing.T) {
+	e, _ := keepsHostEnv(t)
+	e.h.Hosts = host.NewFixedRegistry(&failingDeployHost{recordingHost{id: "agent1"}})
+	e.h.Templates = templates.New(e.db)
+	tpl, err := e.h.Templates.Create(t.Context(), templates.Input{Slug: "tiny", Name: "Tiny", Compose: "services:\n  db:\n    image: y\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.router.Group(func(r chi.Router) {
+		r.Use(middleware.NewAuth(e.h.Auth))
+		r.With(middleware.RequirePerm(rbac.PermStacksDeploy)).Post("/templates/{id}/deploy", e.h.DeployTemplate)
+	})
+	e.role("deploy-on-agent", []rbac.Perm{rbac.PermStacksView, rbac.PermStacksDeploy}, rbac.Scope{Type: rbac.ScopeHost, Host: "agent1"})
+	e.user("dep", "deploy-on-agent")
+	rr := e.do(http.MethodPost, "/templates/"+strconv.FormatInt(tpl.ID, 10)+"/deploy", e.login("dep").AccessToken,
+		map[string]any{"stack_name": "shop", "host_id": "agent1"})
+	if rr.Code < 400 || !e.h.Stacks.Has("shop") {
+		t.Fatalf("deploy: %d %s, files kept: %v", rr.Code, rr.Body, e.h.Stacks.Has("shop"))
+	}
+	e.wantStackHost(t, "shop", "agent1")
 }

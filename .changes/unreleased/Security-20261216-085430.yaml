@@ -1,5 +1,0 @@
-kind: Security
-body: Adopting a compose project on an agent records the agent as the stack's host. Before, a later deploy without a host and image updates treated the stack as the server's. Deploy stacks adopted on an agent with an earlier version once from their page with that host selected.
-custom:
-    Gate: none - only later adopt and discard requests change
-time: 2026-12-16T08:54:30.375955285Z

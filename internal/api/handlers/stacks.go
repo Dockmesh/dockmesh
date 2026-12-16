@@ -792,7 +792,11 @@ func (h *Handlers) CreateStackFromGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.gitCreateMu.Unlock()
-	if !h.recordStackTarget(w, r, req.Name, req.HostID) {
+	hostID := req.HostID
+	if hostID == "" && req.Git.AutoDeploy {
+		hostID = "local" // auto-deploys need a recorded host
+	}
+	if !h.recordStackTarget(w, r, req.Name, hostID) {
 		h.dropNewGitSource(r, req.Name)
 		return
 	}
@@ -1249,7 +1253,7 @@ func (h *Handlers) AdoptStack(w http.ResponseWriter, r *http.Request) {
 		writeAdoptError(w, err)
 		return
 	}
-	if !h.recordStackTarget(w, r, req.Name, req.HostID) {
+	if !h.recordStackTarget(w, r, req.Name, cmp.Or(result.HostID, "local")) {
 		if derr := h.Stacks.Delete(context.WithoutCancel(r.Context()), req.Name); derr != nil {
 			slog.Warn("adopt stack: roll back", "stack", req.Name, "err", derr)
 		}

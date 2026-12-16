@@ -129,7 +129,7 @@ func (e *pendingEnv) start(t *testing.T) {
 	var svc *gitsource.Service
 	g := &gitDeployer{
 		stacks:      e.mgr,
-		deployments: stacks.NewDeploymentStore(e.db),
+		deployments: createdForServer(t, e.db),
 		history:     stacks.NewHistoryStore(e.db),
 		hosts:       pendingHosts{e.host},
 		notifs:      notifs,

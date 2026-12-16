@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'Deploy two kinds of stacks once by hand, from their page with the host selected: stacks from Git with auto-deploy that were never deployed and have no host, whose next auto-deploy fails with a notification otherwise, and stacks adopted on an agent with an earlier version. Every other stack already has its host recorded.'
+time: 2026-12-16T09:09:46.994673286Z
+custom:
+    Audience: admins
+    Gate: none - the update itself changes no stack and no record
+    Id: stacks-without-host

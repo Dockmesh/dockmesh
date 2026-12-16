@@ -1,5 +1,5 @@
 kind: Security
-body: A stack that still has its compose file can no longer be discarded, and discarding one also removes its git source. Before, a user with rights on one agent only could make a stack lose its host that way, and its next git auto-deploy ran on the server.
+body: A stack of one host can no longer decide what runs on the server. Git auto-deploys and image updates use a stack's compose file there only if the stack is recorded for the server. Before, a stack without a recorded host counted as the server's, and image updates looked stacks up by name alone, so a user with rights on one agent only could get a compose file deployed on the server. A stack that still has its compose file can't be discarded any more, and adopting or deploying from a template always records the host.
 custom:
-    Gate: none - only later adopt and discard requests change
+    Gate: none - only later deploys, updates and requests change
 time: 2026-12-16T08:54:28.873859132Z

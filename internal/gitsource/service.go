@@ -514,6 +514,11 @@ func (s *Service) sync(ctx context.Context, stackName string, firstSync bool) (*
 		s.recordSyncError(ctx, stackName, err)
 		return nil, err
 	}
+	// Fetching can take minutes. A source removed meanwhile, usually with
+	// its stack, must not create the stack again.
+	if _, err := s.Get(ctx, stackName); err != nil {
+		return nil, err
+	}
 	res.NewSHA = newSHA
 	res.Changed = newSHA != src.LastSyncSHA
 

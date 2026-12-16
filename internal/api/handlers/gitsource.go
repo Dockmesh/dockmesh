@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/gitsource"
+	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/go-chi/chi/v5"
 )
@@ -61,6 +63,18 @@ func (h *Handlers) ConfigureGitSource(w http.ResponseWriter, r *http.Request) {
 	var in gitsource.Input
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	// The body can arrive long after the scope check of the route; the
+	// stack may have been deleted since, and the sync below creates it.
+	release, err := h.StackLocks.TryLock(stacklock.TargetKey(name), stacklock.OpSave)
+	if err != nil {
+		writeStackBusy(w, err)
+		return
+	}
+	defer release()
+	if scopeReq := h.stackRes(r, name); !h.allowedOn(r, scopeReq) {
+		h.writeScopeDenied(w, r, rbac.PermStacksGit, scopeReq, "stack "+name)
 		return
 	}
 	src, err := h.GitSource.Configure(r.Context(), name, in)

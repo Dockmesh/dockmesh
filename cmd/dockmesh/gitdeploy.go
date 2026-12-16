@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -47,6 +48,9 @@ const gitDeployLockWait = 2 * time.Minute
 // for, with the same globals and default override as a manual deploy.
 func (g *gitDeployer) deploy(ctx context.Context, stackName string) (any, error) {
 	hostID, err := g.hostOf(ctx, stackName)
+	if errors.Is(err, errNoHost) {
+		g.notify(ctx, stackName, "", "", nil, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -173,13 +177,18 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 	return res, nil
 }
 
+// errNoHost stops an auto-deploy of a stack nobody chose a host for. The
+// server is not a safe guess: the stack may have belonged to another host,
+// and whoever controls its repository need not have rights here.
+var errNoHost = errors.New("the stack has no host yet; deploy it once by hand to choose one")
+
 func (g *gitDeployer) hostOf(ctx context.Context, stackName string) (string, error) {
 	hostID, err := g.deployments.HostOf(ctx, stackName)
 	if err != nil {
 		return "", err
 	}
 	if hostID == "" {
-		hostID = "local"
+		return "", errNoHost
 	}
 	return hostID, nil
 }

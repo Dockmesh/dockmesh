@@ -128,7 +128,7 @@ func TestStackTargetOnlyForStacksOfThisHost(t *testing.T) {
 		rebuild bool
 	}{
 		{"on the server", stacks.HostTarget("local"), nil, "app", true},
-		{"no record", stacks.Target{}, nil, "app", true},
+		{"no record", stacks.Target{}, nil, "", false},
 		{"on an agent", stacks.HostTarget("agent1"), nil, "", false},
 		{"on a Swarm cluster", stacks.Target{Kind: stacks.TargetCluster, ID: "c1"}, nil, "", false},
 		{"lookup fails", stacks.Target{}, lookup, "app", false},
