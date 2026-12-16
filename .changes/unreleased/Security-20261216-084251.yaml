@@ -1,5 +1,5 @@
 kind: Security
-body: Recovering a stack's compose.yaml from running containers reads them on the stack's own host. Before, a stack that was created for an agent but never deployed, or whose agent was offline, got the compose file and environment values of a project of the same name on the server, also for users without rights there.
+body: Recovering a stack's compose.yaml from running containers reads them on the stack's own host. Before, a stack that was created for an agent but never deployed, or whose agent was offline, got the compose file and environment values of a project of the same name on the server, also for users without rights there. Affects 0.6.1 and earlier
 custom:
     Gate: none - only answers to later recover requests change
 time: 2026-12-16T08:42:51.559519024Z

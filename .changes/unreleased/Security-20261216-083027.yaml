@@ -1,5 +1,5 @@
 kind: Security
-body: 'If a compose project on a host runs Dockmesh''s own containers, such as an agent, only admins can create, deploy, stop, scale, update, roll back or delete a stack of that name there, or migrate one to that host. Before, naming another host in the request got around this check.'
+body: 'If a compose project on a host runs Dockmesh''s own containers, such as an agent, only admins can create, deploy, stop, scale, update, roll back or delete a stack of that name there, or migrate one to that host. Before, naming another host in the request got around this check. Affects 0.6.1 and earlier'
 custom:
     Gate: none - only answers to requests without the needed rights change
 time: 2026-12-16T08:30:27.878181233Z
