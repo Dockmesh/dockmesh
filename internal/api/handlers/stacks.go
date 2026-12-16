@@ -349,7 +349,7 @@ func (h *Handlers) DiscardStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer targetRelease()
-	release, ok := h.lockStack(w, h.stackHost(r.Context(), name), name, stacklock.OpDelete)
+	release, ok := h.lockStack(w, r, h.stackHost(r.Context(), name), name, stacklock.OpDelete)
 	if !ok {
 		return
 	}
