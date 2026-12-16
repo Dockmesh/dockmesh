@@ -44,6 +44,7 @@ current `main`.
 | `migrations` | merged migrations stay unchanged and new ones are timestamped |
 | `go test` | `go test -race ./...` in five shards (includes the OpenAPI drift and bundle tests) |
 | `integration` | backup targets against real SMB, SFTP, WebDAV and S3 servers |
+| `compose corpus` | deploys compose files with docker compose and with Dockmesh and compares them (`test/compose-corpus`) |
 | `lint` | golangci-lint (including govet), reporting only issues your change introduces |
 | `govulncheck` | known vulnerabilities in code Dockmesh calls; fails when a fixed version exists |
 | `web` | `svelte-check`, unit tests (Vitest) and the frontend build |

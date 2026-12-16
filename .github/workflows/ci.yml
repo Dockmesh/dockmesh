@@ -34,6 +34,7 @@ jobs:
       web: ${{ github.event_name != 'pull_request' || github.event.pull_request.changed_files >= 3000 || steps.filter.outputs.web == 'true' }}
       docs: ${{ github.event_name != 'pull_request' || github.event.pull_request.changed_files >= 3000 || steps.filter.outputs.docs == 'true' }}
       scripts: ${{ github.event_name != 'pull_request' || github.event.pull_request.changed_files >= 3000 || steps.filter.outputs.scripts == 'true' }}
+      compose: ${{ github.event_name != 'pull_request' || github.event.pull_request.changed_files >= 3000 || steps.filter.outputs.compose == 'true' }}
       deps: ${{ github.event_name != 'pull_request' || github.event.pull_request.changed_files >= 3000 || steps.filter.outputs.deps == 'true' }}
     steps:
       - if: github.event_name == 'pull_request'
@@ -66,6 +67,19 @@ jobs:
             scripts:
               - *ci
               - scripts/**
+            compose:
+              - *ci
+              - go.mod
+              - go.sum
+              - internal/api/handlers/**
+              - internal/compose/**
+              - internal/composekeys/**
+              - internal/docker/**
+              - internal/host/**
+              - internal/secrets/**
+              - internal/stackfiles/**
+              - internal/stacks/**
+              - test/compose-corpus/**
             deps:
               - *ci
               - go.mod
@@ -299,6 +313,33 @@ jobs:
           DOCKMESH_TEST_CADDY="$RUNNER_TEMP/caddy" go test -count=1 -v -run AgainstCaddy ./internal/proxy/
           echo "caddy tests took $(( $(date +%s) - start ))s"
 
+  # Every fixture deployed with docker compose and with Dockmesh. Fails on a
+  # difference known-gaps.yaml doesn't list, and on a listed one that is gone.
+  compose-corpus:
+    name: compose corpus
+    needs: changes
+    if: needs.changes.outputs.compose == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: build
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o dockmesh ./cmd/dockmesh
+          test/compose-corpus/get-compose.sh "$RUNNER_TEMP/docker-compose"
+      - name: docker compose against Dockmesh
+        run: |
+          go run ./test/compose-corpus -dockmesh-bin ./dockmesh -compose "$RUNNER_TEMP/docker-compose" \
+            -parallel 4 -out "$RUNNER_TEMP/corpus"
+      - name: report
+        if: ${{ !cancelled() }}
+        run: if [ -f "$RUNNER_TEMP/corpus/report.md" ]; then cat "$RUNNER_TEMP/corpus/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
   # golangci-lint's govet covers go vet.
   lint:
     name: lint
@@ -496,7 +537,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, checks, go-test, integration, caddy, lint, web, build, build-cross, e2e]
+    needs: [changes, checks, go-test, integration, caddy, compose-corpus, lint, web, build, build-cross, e2e]
     runs-on: ubuntu-24.04
     steps:
       - name: every job passed or was skipped

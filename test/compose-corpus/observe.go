@@ -60,6 +60,7 @@ var notCompared = map[string]string{
 	"HostConfig.Tmpfs":           "read by mounts",
 	"HostConfig.ConsoleSize":     "size of the client's terminal",
 	"HostConfig.ContainerIDFile": "written by the docker CLI only",
+	"Config.MacAddress":          "older engines repeat the mac_address of a network here",
 	"Config.AttachStdin":         "only concerns the client that created the container",
 	"Config.AttachStdout":        "only concerns the client that created the container",
 	"Config.AttachStderr":        "only concerns the client that created the container",

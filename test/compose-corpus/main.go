@@ -177,6 +177,14 @@ func run(ctx context.Context, o options) (bool, error) {
 			r.judge(rules)
 			rep.Cases[i] = r
 			fmt.Printf("%-13s %-28s %4ds  %s\n", r.Status, c.Name, r.Seconds, r.summary())
+			for _, d := range r.Diffs {
+				if d.Class == gap && !d.Known {
+					fmt.Printf("  new gap: %s / %s: docker compose %s, Dockmesh %s\n", d.Object, d.Field, d.Compose, d.Dockmesh)
+				}
+			}
+			for _, s := range r.Stale {
+				fmt.Printf("  no longer different: %s\n", s)
+			}
 		}()
 	}
 	wg.Wait()
