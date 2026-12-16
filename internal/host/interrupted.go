@@ -19,8 +19,9 @@ import (
 // crash interrupted; swaps is empty when there were none.
 type InterruptedHook func(ctx context.Context, hostID, hostName, stack string, swaps []compose.InterruptedSwap)
 
-// SetOnInterrupted installs the hook. It runs after ResolveInterrupted
-// looked at a stack and before every deploy, scale and rolling update.
+// SetOnInterrupted installs the hook. It runs after every successful look
+// at a stack: from ResolveInterrupted and before a deploy, scale or rolling
+// update.
 func (r *Registry) SetOnInterrupted(f InterruptedHook) {
 	r.onInterrupted = f
 	r.local.onInterrupted = f
@@ -90,7 +91,7 @@ func (h *RemoteHost) resolveInterrupted(ctx context.Context, stack string) {
 }
 
 const (
-	maxAgentSwaps    = 100
+	maxAgentSwaps    = 20
 	maxAgentSwapText = 512
 )
 

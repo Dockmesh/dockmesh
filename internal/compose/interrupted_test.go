@@ -27,7 +27,7 @@ func (e *engine) names() []string {
 	return out
 }
 
-// A redeploy dies after each call of the container swap; the next start
+// A redeploy dies after each call of the container swap; resolving it
 // leaves one running container that still has the anonymous volume.
 func TestRedeployKilledHalfWay(t *testing.T) {
 	for dieAfter, want := range map[string]string{
@@ -87,8 +87,8 @@ func TestRedeployKilledHalfWay(t *testing.T) {
 
 var swapVolume = strings.Repeat("a", 64)
 
-// put adds a container as a crash could have left it; mark names the
-// containers it replaces.
+// put adds a container as a crash could have left it. mark is the content
+// of LabelSwap: the parked name, then the containers it replaces.
 func (e *engine) put(id, name, stack string, state container.ContainerState, volume string, mark ...string) {
 	c := &engineContainer{id: id, name: name, state: state, created: time.Now()}
 	c.Config = container.Config{Image: "app", Labels: map[string]string{LabelProject: stack, LabelService: "web"}}

@@ -22,7 +22,8 @@ import (
 // parked name and the containers it replaces. See Interrupted.
 const LabelSwap = "dockmesh.swap"
 
-// swapMark is the content of LabelSwap.
+// swapMark is the content of LabelSwap: "<parked name> <old id>[+] ...",
+// with + for a container that ran when the swap started.
 type swapMark struct {
 	parked string
 	old    []swapOld
@@ -30,7 +31,7 @@ type swapMark struct {
 
 type swapOld struct {
 	id string
-	up bool // ran when the swap started
+	up bool
 }
 
 func (m swapMark) name() string {
@@ -108,7 +109,7 @@ const (
 type InterruptedSwap struct {
 	Service   string `json:"service"`
 	Container string `json:"container"`
-	// Outcome is empty when nothing could be changed; Error says why.
+	// Outcome is empty when the swap is still unresolved; Error says why.
 	Outcome string `json:"outcome,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
@@ -152,7 +153,8 @@ type presentOld struct {
 // resolveSwap undoes the swap that created container id while all old
 // containers are intact or another one has taken over the name and the
 // volumes. Otherwise it finishes the swap, since only the new container
-// still holds the anonymous volumes.
+// still holds the anonymous volumes. An empty outcome without an error
+// means there is nothing left to resolve.
 func resolveSwap(ctx context.Context, cli *client.Client, id string, m swapMark) (outcome string, err error) {
 	mu := swapLock(m.name())
 	if !mu.TryLock() {

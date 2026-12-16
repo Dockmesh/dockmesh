@@ -19,8 +19,9 @@ import (
 
 const (
 	interruptedNoticePrefix = "stacks.interrupted-redeploy:"
-	// leftoverNoticePrefix is for swaps that could not be resolved. It
-	// stays open until a later look at the stack finds none.
+	// leftoverNoticePrefix is for swaps that ended with an error. A deploy
+	// doesn't close it, only a look that finds no failed or skipped swap,
+	// or the stack leaving the host.
 	leftoverNoticePrefix = "stacks.interrupted-redeploy-failed:"
 )
 
@@ -76,7 +77,7 @@ func reportInterrupted(n *notices.Service, a *audit.Service) host.InterruptedHoo
 		if len(failed) == 0 && skipped {
 			return
 		}
-		in.Key, in.Severity = leftoverNoticePrefix+hostID+"/"+stack, notices.SevWarning
+		in.Key, in.Severity = leftoverNoticeKey(hostID, stack), notices.SevWarning
 		in.Body = i18n.Msg("notice.redeploy_cut.body_failed", notices.Bullets(failed))
 		if err := setLeftoverNotice(ctx, n, len(failed) > 0, in); err != nil {
 			slog.Warn("interrupted redeploy notice", "stack", stack, "err", err)
@@ -84,8 +85,8 @@ func reportInterrupted(n *notices.Service, a *audit.Service) host.InterruptedHoo
 	}
 }
 
-// setLeftoverNotice raises the notice again when its list changed, which
-// Raise alone doesn't do for an open notice.
+// setLeftoverNotice closes the notice, or raises it again when its list
+// changed, which Raise alone doesn't do for an open one.
 func setLeftoverNotice(ctx context.Context, n *notices.Service, active bool, in notices.RaiseInput) error {
 	if active {
 		if same, err := n.OpenWithBody(ctx, in.Key, in.Body); err != nil || same {
@@ -100,6 +101,10 @@ func setLeftoverNotice(ctx context.Context, n *notices.Service, active bool, in 
 
 func interruptedNoticeKey(hostID, stack string) string {
 	return interruptedNoticePrefix + hostID + "/" + stack
+}
+
+func leftoverNoticeKey(hostID, stack string) string {
+	return leftoverNoticePrefix + hostID + "/" + stack
 }
 
 // interruptedSweep cleans up after redeploys that a crash of the server,
@@ -126,9 +131,9 @@ func (s *interruptedSweep) run(ctx context.Context, id string) {
 	}
 }
 
-// openNotices returns the stacks on host id with a warning about a swap
-// that could not be resolved, and closes the notices of stacks that are
-// gone from the host.
+// openNotices returns the stacks on host id with an open warning about a
+// failed swap, and closes the notices of stacks that are gone from the
+// host.
 func (s *interruptedSweep) openNotices(ctx context.Context, id string) ([]string, error) {
 	list, err := s.notices.Open(ctx)
 	if err != nil {
@@ -136,7 +141,7 @@ func (s *interruptedSweep) openNotices(ctx context.Context, id string) ([]string
 	}
 	var out []string
 	for _, n := range list {
-		stack, failed := strings.CutPrefix(n.Key, leftoverNoticePrefix+id+"/")
+		stack, failed := strings.CutPrefix(n.Key, leftoverNoticeKey(id, ""))
 		if !failed {
 			var ok bool
 			if stack, ok = strings.CutPrefix(n.Key, interruptedNoticeKey(id, "")); !ok {
@@ -194,7 +199,7 @@ func (s *interruptedSweep) owned(ctx context.Context, id, stack string) error {
 	return nil
 }
 
-// watchInterrupted looks at every host at once and then at each interval.
+// watchInterrupted looks at all hosts right away and then at each interval.
 func watchInterrupted(ctx context.Context, interval time.Duration, hosts func() []string, look func(ctx context.Context, id string)) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
