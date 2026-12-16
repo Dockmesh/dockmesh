@@ -931,10 +931,14 @@ func main() {
 	hostRegistry.SetAfterDeploy(func(ctx context.Context, hostID, stack string, res *compose.DeployResult) {
 		stacksMgr.Deployed(ctx, stack)
 		reportBindCopies(ctx, noticesSvc, hostID, stack, res)
+		if err := noticesSvc.Resolve(ctx, interruptedNoticeKey(hostID, stack)); err != nil {
+			slog.Warn("interrupted redeploy notice", "stack", stack, "err", err)
+		}
 		if err := syncStagedMountNotices(ctx, noticesSvc, hostRegistry); err != nil {
 			slog.Warn("staged bind mount notices", "err", err)
 		}
 	})
+	hostRegistry.SetOnInterrupted(reportInterrupted(noticesSvc, auditSvc))
 	noticesSvc.Register("api-tokens.legacy", apiTokensSvc.SyncLegacyNotice)
 	proxySvc.SetNotices(noticesSvc)
 	proxySvc.SetSettings(settingsStore)
@@ -1377,6 +1381,11 @@ func main() {
 	for _, id := range agentsSvc.Connected() {
 		go h.ResumePendingStackDeletes(ctx, id)
 	}
+	sweep := &interruptedSweep{hosts: hostRegistry, locks: stackLocks, deployments: deployStore, notices: noticesSvc}
+	agentsSvc.OnConnect(sweep.run)
+	go watchInterrupted(ctx, interruptedInterval, func() []string {
+		return append([]string{"local"}, agentsSvc.Connected()...)
+	}, sweep.run)
 	router := api.NewRouter(h, authSvc, webFS, cfg.MetricsAuth, setupState)
 
 	// Record local stacks whose containers run without a deployment row;

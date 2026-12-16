@@ -84,7 +84,7 @@ func (s *Service) CheckScale(ctx context.Context, proj *composetypes.Project, se
 	if err != nil {
 		return nil, err
 	}
-	check.CurrentReplicas = len(containers)
+	check.CurrentReplicas = len(replicasOf(containers))
 
 	// container_name check.
 	check.HasContainerName = svc.ContainerName != ""

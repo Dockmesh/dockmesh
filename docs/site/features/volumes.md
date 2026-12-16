@@ -50,6 +50,23 @@ Dockmesh's own volumes can only be browsed, backed up and restored into by an ad
 
 The volume pages have no restore action. Restore a volume or stack backup from **Backups** instead: the restore dialog asks for the volume (or stack), the host, and whether to **Replace** the volume's contents or **Merge** into them. See [Backups](../operations/backups.md#restore).
 
+## Data from before 0.6.2
+
+Up to 0.6.1, every redeploy of a stack gave its containers new, empty anonymous volumes. If a service such as a database had no named volume, its earlier data is still in an unused anonymous volume until someone prunes it. Dockmesh doesn't mount that volume again by itself.
+
+1. Don't use **Prune anonymous**, **System cleanup…** or `docker volume prune` on that host until you have the data.
+2. On the **Volumes** page, choose the host and the filter **orphan** or **anon**. The names are 64 random characters and don't say which stack they belonged to, so compare the creation time and look into the **Files** tab.
+3. Back up what the stack holds now if you need it; step 5 replaces it.
+4. Give the path a named volume in `compose.yaml`, for example `db-data:/var/lib/postgresql/data` with `db-data:` under the top-level `volumes:`. Deploy once, so that the volume exists, then **Stop** the stack.
+5. On the host, copy the old volume into the new one, which is called `<stack>_db-data`:
+
+   ```bash
+   docker run --rm -v <old volume>:/from:ro -v <stack>_db-data:/to alpine \
+     sh -c 'find /to -mindepth 1 -delete && cp -a /from/. /to/'
+   ```
+
+6. Deploy the stack and check the data before you remove the old volume.
+
 ## Removing and pruning
 
 | Action | Effect |

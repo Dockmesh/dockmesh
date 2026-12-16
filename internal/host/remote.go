@@ -42,6 +42,8 @@ type RemoteHost struct {
 	afterDeploy DeployHook
 	auth        RegistryAuth
 	stackFiles  StackFilesFunc
+
+	onInterrupted InterruptedHook
 }
 
 // StackFilesFunc reads the files next to a stack's compose.yaml on the
@@ -304,6 +306,7 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	if err != nil {
 		return nil, err
 	}
+	h.resolveInterrupted(ctx, name)
 	data, err := h.request(ctx, agents.FrameReqStackDeploy, agents.StackDeployReq{
 		Name:      name,
 		Compose:   composeYAML,
@@ -1009,6 +1012,7 @@ func (h *RemoteHost) ScaleService(ctx context.Context, name, composeYAML, envCon
 	if err := stacks.AcceptConfirmed(ctx, name); err != nil {
 		return nil, err
 	}
+	h.resolveInterrupted(ctx, name)
 	data, err := h.request(ctx, agents.FrameReqStackScale, agents.StackScaleReq{
 		Name: name, Compose: composeYAML, Env: envContent,
 		Service: service, Replicas: replicas,
