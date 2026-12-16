@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { deployedApp, imageReady, type App } from './app';
-import { api, effect, onServer, saw, signIn, uniqueName } from './lab';
+import { api, effect, saw, signIn, uniqueName } from './lab';
 
 const stack = uniqueName('e2e-backup');
 const job = `${stack}-job`;
@@ -43,7 +43,7 @@ test('backup run and restore brings the original back', async ({ page }) => {
   saw('backup run succeeded');
 
   await app.write('changed after the backup');
-  await onServer(`sudo touch "$(sudo docker volume inspect -f '{{.Mountpoint}}' ${stack}_notes)/added-later"`);
+  await app.inVolume('touch added-later');
   expect(await app.notes()).toBe('changed after the backup');
 
   // Replacing a volume needs its containers stopped, as the dialog says.
@@ -64,8 +64,7 @@ test('backup run and restore brings the original back', async ({ page }) => {
   saw('restore succeeded');
 
   expect(await app.noteFile()).toBe(ORIGINAL);
-  const files = await onServer(`sudo ls -A "$(sudo docker volume inspect -f '{{.Mountpoint}}' ${stack}_notes)"`);
-  expect(files).toBe('notes.txt');
+  expect(await app.inVolume('ls -A')).toBe('notes.txt');
 
   await page.goto(`/stacks/${stack}`);
   await page.getByRole('button', { name: /^(Deploy|Redeploy|Start)$/ }).first().click();

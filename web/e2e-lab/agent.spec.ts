@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { IMAGE } from './app';
 import { api, effect, needs, onAgent, saw, signIn, uniqueName } from './lab';
 
 const CONTAINER = 'e2e-on-agent';
@@ -9,6 +10,7 @@ test.describe.configure({ mode: 'serial' });
 
 let host = '';
 let hostId = '';
+let installed = false;
 
 test.beforeAll(async () => {
   await onAgent(cleanContainers);
@@ -20,7 +22,8 @@ test.afterAll(async () => {
     await ctx.delete(`/api/v1/agents/${hostId}`);
     await ctx.dispose();
   }
-  await onAgent(`sudo systemctl disable --now dockmesh-agent >/dev/null 2>&1; ${cleanContainers}`);
+  if (installed) await onAgent('sudo systemctl disable --now dockmesh-agent');
+  await onAgent(cleanContainers);
 });
 
 const hostRow = (page: Page) => page.getByRole('row').filter({ has: page.getByRole('link', { name: host, exact: true }) });
@@ -30,7 +33,7 @@ test('agent add host with the shown command', async ({ page }) => {
     onAgent('sudo docker info >/dev/null && ! systemctl is-active --quiet dockmesh-agent')
   );
   await needs('a container on the agent machine', () =>
-    onAgent(`sudo docker run -d --name ${CONTAINER} busybox:1.37 sleep 86400`, 180_000)
+    onAgent(`sudo docker run -d --name ${CONTAINER} ${IMAGE} sleep 86400`, 180_000)
   );
   host = uniqueName('e2e-host');
   await signIn(page);
@@ -44,6 +47,7 @@ test('agent add host with the shown command', async ({ page }) => {
   await expect(dialog.getByTestId('add-host-waiting')).toBeVisible();
 
   const command = await dialog.getByTestId('install-command').innerText();
+  installed = true;
   await onAgent(command, 240_000);
 
   await expect(dialog).toHaveAttribute('data-step', 'setup', { timeout: 90_000 });
@@ -74,7 +78,7 @@ test('agent disconnect and reconnect', async ({ page }) => {
   await expect(hostRow(page)).not.toContainText('offline');
   saw(`${host} online again`);
 
-  await onAgent(`sudo docker run -d --name ${LATER} busybox:1.37 sleep 86400`);
+  await onAgent(`sudo docker run -d --name ${LATER} ${IMAGE} sleep 86400`);
   await page.goto(`/hosts/${hostId}?tab=containers`);
   await expect(page.getByRole('table').getByText(LATER, { exact: true })).toBeVisible();
   effect(`${LATER}, started on the machine after the reconnect, is listed`);

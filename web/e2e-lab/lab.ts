@@ -5,6 +5,8 @@ import { request as playwrightRequest, test, expect, type APIRequestContext, typ
 export interface Provider {
   kind: 'oidc' | 'saml' | 'ldap';
   slug: string;
+  // The display name on the sign-in page.
+  name: string;
   username: string;
   password: string;
   // What the account page shows for the role the user's group maps to.
@@ -15,7 +17,7 @@ interface Lab {
   baseURL: string;
   admin: { username: string; password: string };
   providers: Provider[];
-  disabledProviders: { kind: string; slug: string }[];
+  disabledProviders: { kind: string; slug: string; name: string }[];
   // Command prefixes that run one shell line on a machine, e.g.
   // ["ssh", "root@192.0.2.10"].
   serverShell: string[];
@@ -62,9 +64,16 @@ export async function needs<T>(what: string, check: () => Promise<T>): Promise<T
   }
 }
 
+// Playwright puts the value of a failed fill() into its error message.
+export async function fillPassword(page: Page, selector: string, password: string) {
+  await page.locator(selector).fill(password).catch(() => {
+    throw new Error(`could not fill ${selector}`);
+  });
+}
+
 export async function submitLogin(page: Page, username: string, password: string) {
   await page.locator('#login-username').fill(username);
-  await page.locator('#login-password').fill(password);
+  await fillPassword(page, '#login-password', password);
   await page.locator('form button[type="submit"]').click();
 }
 
@@ -83,7 +92,7 @@ export async function signIn(page: Page) {
   await signedInAs(page, lab.admin.username);
 }
 
-// api is for preparing and cleaning up, never for the step a journey is about.
+// For preparing, checking and cleaning up; a journey's own steps go through the page.
 export async function api(): Promise<APIRequestContext> {
   const ctx = await playwrightRequest.newContext({ baseURL: lab.baseURL, ignoreHTTPSErrors: true });
   const res = await ctx.post('/api/v1/auth/login', { data: lab.admin });

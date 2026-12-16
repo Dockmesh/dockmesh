@@ -5,7 +5,8 @@ export const IMAGE = 'busybox:1.37';
 
 // A small app in two services: `notes` keeps one text in a volume, `web`
 // passes it on. `web` exits for good when `notes` doesn't answer yet, so it
-// only runs when the deploy waited for the healthcheck. `deploy.placement`
+// only runs when the deploy waited for the healthcheck; `notes` starts late
+// on purpose. `deploy.placement`
 // has no effect on a single host.
 export function composeFile(port: number, greeting: string): string {
   return `services:
@@ -85,6 +86,8 @@ export class App {
   async write(text: string) {
     const res = await fetch(this.url('/cgi-bin/notes'), { method: 'POST', body: text, signal: AbortSignal.timeout(10_000) });
     if (!res.ok) throw new Error(`POST notes: ${res.status}`);
+    // The app answers with the stored text, after the headers.
+    expect((await res.text()).trim(), 'the app stored the note').toBe(text);
   }
 
   async greets(text: string) {
@@ -97,7 +100,11 @@ export class App {
 
   // The file as it lies in the stack's volume, read without the app.
   noteFile(): Promise<string> {
-    return onServer(`sudo cat "$(sudo docker volume inspect -f '{{.Mountpoint}}' ${this.stack}_notes)/notes.txt"`);
+    return this.inVolume('cat notes.txt');
+  }
+
+  inVolume(command: string): Promise<string> {
+    return onServer(`sudo sh -c 'cd "$(docker volume inspect -f "{{.Mountpoint}}" ${this.stack}_notes)" && ${command}'`);
   }
 
   containers(format: string): Promise<string> {

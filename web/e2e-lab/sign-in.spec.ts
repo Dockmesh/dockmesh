@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { api, effect, lab, needs, saw, signedInAs, submitLogin, userMenu, type Provider } from './lab';
+import { api, effect, fillPassword, lab, needs, saw, signedInAs, submitLogin, userMenu, type Provider } from './lab';
 
 function provider(kind: Provider['kind']): Provider {
   const p = lab.providers.find((x) => x.kind === kind);
@@ -9,7 +9,7 @@ function provider(kind: Provider['kind']): Provider {
 
 async function account(username: string) {
   const ctx = await api();
-  const users: { username: string }[] = await (await ctx.get('/api/v1/users')).json();
+  const users: { username: string; assignments?: { role: string; via?: string }[] }[] = await (await ctx.get('/api/v1/users')).json();
   await ctx.dispose();
   return users.find((u) => u.username === username);
 }
@@ -21,16 +21,16 @@ async function showsRole(page: Page, p: Provider) {
   const access = page.locator('.acc-aside-pills');
   await expect(access).toContainText(p.role);
   saw(`signed in as ${p.username}, access "${(await access.innerText()).trim()}"`);
-  expect(await account(p.username), 'the sign-in created the account').toBeTruthy();
-  effect(`account ${p.username} exists`);
+  const via = (await account(p.username))?.assignments?.map((a) => a.via ?? '').join(', ') ?? '';
+  expect(via, 'the role comes from the group, not from the default').toContain(' group ');
+  effect(`the server stores the role with "${via}"`);
 }
 
-// Dockmesh sends the browser to the identity provider's own form.
 async function identityProviderForm(page: Page, p: Provider) {
   await page.waitForURL((u) => u.origin !== new URL(lab.baseURL).origin);
   await needs("the identity provider's sign-in form", () => page.locator('#kc-form-login').waitFor());
   await page.locator('#username').fill(p.username);
-  await page.locator('#password').fill(p.password);
+  await fillPassword(page, '#password', p.password);
   await page.locator('#kc-login').click();
 }
 
@@ -60,20 +60,20 @@ test('sign-in wrong password refused', async ({ page }) => {
   saw(await page.getByRole('alert').innerText());
   await page.goto('/stacks');
   await expect(page).toHaveURL(/\/login/);
-  expect(await page.evaluate(() => localStorage.getItem('dockmesh_auth') ?? '')).not.toContain('accessToken":"');
+  expect(await page.evaluate(() => localStorage.getItem('dockmesh_auth'))).toBeNull();
   effect('no session: /stacks leads back to the sign-in page');
 });
 
 test('sign-in oidc', async ({ page }) => {
   const p = provider('oidc');
-  await page.locator(`[data-provider="oidc:${p.slug}"]`).click();
+  await page.getByRole('button', { name: `Continue with ${p.name}` }).click();
   await identityProviderForm(page, p);
   await showsRole(page, p);
 });
 
 test('sign-in saml', async ({ page }) => {
   const p = provider('saml');
-  await page.locator(`[data-provider="saml:${p.slug}"]`).click();
+  await page.getByRole('button', { name: `Continue with ${p.name}` }).click();
   await identityProviderForm(page, p);
   await showsRole(page, p);
 });
@@ -96,13 +96,16 @@ test('sign-in disabled provider not shown', async ({ page }) => {
   }
   await ctx.dispose();
   const shown = provider('oidc');
-  await expect(page.locator(`[data-provider="oidc:${shown.slug}"]`)).toBeVisible();
-  for (const { kind, slug } of lab.disabledProviders) {
-    await expect(page.locator(`[data-provider="${kind}:${slug}"], #login-method option[value="${kind}:${slug}"]`)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `Continue with ${shown.name}` })).toBeVisible();
+  let refused = 0;
+  for (const { kind, slug, name } of lab.disabledProviders) {
+    await expect(page.locator('form')).not.toContainText(name);
     if (kind === 'ldap') continue;
     const res = await page.request.get(`/api/v1/auth/${kind}/${slug}/login`, { maxRedirects: 0 });
     expect(res.status(), `${kind}:${slug} starts no sign-in`).toBeGreaterThanOrEqual(400);
+    refused++;
   }
   saw(`only enabled providers, without ${lab.disabledProviders.map((p) => `${p.kind}:${p.slug}`).join(', ')}`);
-  effect('their sign-in addresses refuse to start');
+  expect(refused, 'a disabled OIDC or SAML provider to try').toBeGreaterThan(0);
+  effect(`${refused} of their sign-in addresses refuse to start`);
 });
