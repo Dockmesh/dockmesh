@@ -51,6 +51,7 @@ Dockmesh 0.6.2 is a security and bug fix release. The security fixes matter if a
 
 ### Security
 
+- GHSA-cv3g-7pg6-hj5g (high): A user with stack rights on one agent only could get a compose file deployed on the server, stop, delete or read a project of the same name there, or see the image and version of any container on the server. Non-admins with stack rights could also stop or replace Dockmesh's own agent container. Affects 0.6.1 and earlier
 - Deleting a stack that was created for an agent but never deployed no longer touches the server. "Stop and remove containers" now acts on that agent; removing volumes, networks and images isn't available there yet. Before, these options acted on a project of the same name on the server, also for users without rights there. Affects 0.6.1 and earlier
 - If a compose project on a host runs Dockmesh's own containers, such as an agent, a user who isn't an admin can no longer get around the check that protects it by naming that host in a request to deploy, stop, scale, update, roll back or migrate a stack of that name. This concerns every user with stack rights who isn't an admin. Affects 0.6.1 and earlier
 - Recovering a stack's compose.yaml from running containers reads them on the stack's own host. Before, a stack that was created for an agent but never deployed, or whose agent was offline, got the compose file and environment values of a project of the same name on the server, also for users without rights there. Affects 0.6.1 and earlier
