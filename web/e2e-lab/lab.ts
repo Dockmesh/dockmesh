@@ -52,6 +52,11 @@ export function effect(what: string) {
   test.info().annotations.push({ type: 'effect', description: what });
 }
 
+// The server can't do what the test is about and told the user so.
+export function notApplicable(why: string) {
+  test.info().annotations.push({ type: 'not-applicable', description: why });
+}
+
 // Something the journey needs and Dockmesh is not responsible for, such as
 // the identity provider or an image pull: without it the run says nothing
 // about Dockmesh.

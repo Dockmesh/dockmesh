@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { api, effect, fillPassword, lab, needs, saw, signedInAs, submitLogin, userMenu, type Provider } from './lab';
+import { api, effect, fillPassword, lab, needs, notApplicable, saw, signedInAs, submitLogin, userMenu, type Provider } from './lab';
 
 function provider(kind: Provider['kind']): Provider {
   const p = lab.providers.find((x) => x.kind === kind);
@@ -77,9 +77,12 @@ test('sign-in saml', async ({ page }) => {
   await identityProviderForm(page, p);
   if (new URL(lab.baseURL).protocol === 'http:') {
     // Browsers keep the state cookie back from the provider's cross-site POST.
-    await expect(page.getByRole('alert')).toContainText('must be reached over HTTPS');
-    expect(await account(p.username)).toBeUndefined();
-    test.info().annotations.push({ type: 'not-applicable', description: 'SAML needs HTTPS; the page says so' });
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText('must be reached over HTTPS');
+    saw(await alert.innerText());
+    expect(await page.evaluate(() => localStorage.getItem('dockmesh_auth'))).toBeNull();
+    effect('no session');
+    notApplicable('SAML needs HTTPS');
     return;
   }
   await showsRole(page, p);

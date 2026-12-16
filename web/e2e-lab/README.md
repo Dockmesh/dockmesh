@@ -25,8 +25,9 @@ can show what a pass is based on.
 - A shell on both with `sudo` and without a password prompt
 - A Keycloak for OIDC and SAML and an LDAP server, each with a user in a
   group that the provider maps to a role
-- HTTPS on the server for the SAML sign-in. Over plain HTTP the test only
-  checks that the page explains this, and says so in the report.
+- HTTPS on the server for the SAML sign-in. Over plain HTTP, with Keycloak on
+  another host, the test only checks that the page explains this, and marks
+  itself as not applicable in the JSON report.
 - A disabled OIDC or SAML provider whose name is not part of another one's
 
 Don't use a server you care about. The tests create hosts, stacks and
