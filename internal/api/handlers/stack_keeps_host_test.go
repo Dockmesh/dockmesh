@@ -65,10 +65,10 @@ func keepsHostEnv(t *testing.T) (*authzEnv, string) {
 	return e, e.login("on-agent").AccessToken
 }
 
-func (e *authzEnv) wantStackHost(t *testing.T, name, want string) {
+func (e *authzEnv) wantShopHost(t *testing.T, want string) {
 	t.Helper()
-	if got, err := e.h.Deployments.HostOf(t.Context(), name); err != nil || got != want {
-		t.Errorf("stack %s is on %q, %v, want %q", name, got, err, want)
+	if got, err := e.h.Deployments.HostOf(t.Context(), "shop"); err != nil || got != want {
+		t.Errorf("the stack is on %q, %v, want %q", got, err, want)
 	}
 }
 
@@ -79,7 +79,7 @@ func TestAdoptRecordsTheHost(t *testing.T) {
 	if rr := e.do(http.MethodPost, "/api/v1/stacks/adopt", tok, shopOnAgent); rr.Code != http.StatusCreated {
 		t.Fatalf("adopt: %d %s", rr.Code, rr.Body)
 	}
-	e.wantStackHost(t, "shop", "agent1")
+	e.wantShopHost(t, "agent1")
 }
 
 func TestDiscardOnlyWithoutComposeFile(t *testing.T) {
@@ -93,7 +93,7 @@ func TestDiscardOnlyWithoutComposeFile(t *testing.T) {
 	if rr := e.do(http.MethodPost, "/api/v1/stacks/shop/discard", tok, nil); rr.Code != http.StatusConflict {
 		t.Errorf("discard with a compose file: %d %s, want 409", rr.Code, rr.Body)
 	}
-	e.wantStackHost(t, "shop", "agent1")
+	e.wantShopHost(t, "agent1")
 	if _, err := e.h.GitSource.Get(t.Context(), "shop"); err != nil {
 		t.Errorf("git source: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestDiscardOnlyWithoutComposeFile(t *testing.T) {
 	if rr := e.do(http.MethodPost, "/api/v1/stacks/shop/discard", tok, nil); rr.Code != http.StatusNoContent {
 		t.Errorf("discard without one: %d %s, want 204", rr.Code, rr.Body)
 	}
-	e.wantStackHost(t, "shop", "")
+	e.wantShopHost(t, "")
 	if _, err := e.h.GitSource.Get(t.Context(), "shop"); !errors.Is(err, gitsource.ErrNotFound) {
 		t.Errorf("the git source is still there: %v", err)
 	}
@@ -194,5 +194,5 @@ func TestFailedTemplateDeployKeepsTheHost(t *testing.T) {
 	if rr.Code < 400 || !e.h.Stacks.Has("shop") {
 		t.Fatalf("deploy: %d %s, files kept: %v", rr.Code, rr.Body, e.h.Stacks.Has("shop"))
 	}
-	e.wantStackHost(t, "shop", "agent1")
+	e.wantShopHost(t, "agent1")
 }

@@ -73,7 +73,7 @@ func (h *Handlers) ConfigureGitSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if scopeReq := h.stackRes(r, name); !h.allowedOn(r, scopeReq) {
+	if scopeReq := h.stackTargetRes(r.Context(), name); !h.allowedOn(r, scopeReq) {
 		h.writeScopeDenied(w, r, rbac.PermStacksGit, scopeReq, "stack "+name)
 		return
 	}
