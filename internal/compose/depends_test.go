@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 )
 
 func TestMain(m *testing.M) {
@@ -37,6 +39,7 @@ type engineContainer struct {
 	image      string // image ID
 	Config     container.Config
 	HostConfig container.HostConfig
+	mounts     []container.MountPoint
 }
 
 // engine is a Docker daemon whose containers act by their image, and
@@ -50,6 +53,10 @@ type engine struct {
 	goneOnStop string            // container someone else removes while it stops
 	containers []*engineContainer
 	events     []string
+	// dieAfter is the call, as step names it, after which the daemon is
+	// unreachable until revive, like for a process killed at that point.
+	dieAfter string
+	dead     bool
 }
 
 func newEngine(images map[string]behaviour) *engine { return &engine{images: images} }
@@ -106,7 +113,54 @@ func (e *engine) exited(t *testing.T, name string, code int) {
 	c.state, c.exit = container.StateExited, code
 }
 
+// step names a changing container call, such as "remove demo-web-1" or
+// "create demo-web-1 (parked)".
+func (e *engine) step(r *http.Request) string {
+	_, path, _ := strings.Cut(r.URL.Path, "/containers/")
+	ref, action, _ := strings.Cut(path, "/")
+	name := r.URL.Query().Get("name")
+	switch {
+	case r.Method == http.MethodGet:
+		return ""
+	case r.Method == http.MethodDelete:
+		action = "remove"
+	case path == "create":
+		action = "create"
+	}
+	if c := e.find(ref); c != nil {
+		name = c.name
+	}
+	name, _, parked := strings.Cut(name, parkedInfix)
+	if parked {
+		name += " (parked)"
+	}
+	return action + " " + name
+}
+
+func (e *engine) revive() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.dead, e.dieAfter = false, ""
+}
+
 func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	e.mu.Lock()
+	dead, dies := e.dead, e.dieAfter != "" && e.step(r) == e.dieAfter
+	e.mu.Unlock()
+	if !dead {
+		e.serve(w, r)
+	}
+	if dies {
+		e.mu.Lock()
+		e.dead = true
+		e.mu.Unlock()
+	}
+	if dead || dies {
+		panic(http.ErrAbortHandler)
+	}
+}
+
+func (e *engine) serve(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -150,7 +204,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				status = fmt.Sprintf("Exited (%d) 2 minutes ago", c.exit)
 			}
 			out = append(out, map[string]any{"Id": c.id, "Names": []string{"/" + c.name}, "Labels": c.Config.Labels,
-				"Image": c.Config.Image, "State": c.state, "Status": status,
+				"Image": c.Config.Image, "State": c.state, "Status": status, "Mounts": c.mounts,
 				"HostConfig": map[string]any{"NetworkMode": c.HostConfig.NetworkMode}})
 		}
 		reply(http.StatusOK, out)
@@ -191,6 +245,12 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		e.next++
 		c.id = fmt.Sprintf("%064d", e.next)
+		for i, m := range c.HostConfig.Mounts {
+			if m.Type == mount.TypeVolume {
+				name := cmp.Or(m.Source, fmt.Sprintf("%032d%032d", e.next, i))
+				c.mounts = append(c.mounts, container.MountPoint{Type: m.Type, Name: name, Destination: m.Target, RW: !m.ReadOnly})
+			}
+		}
 		e.containers = append(e.containers, c)
 		reply(http.StatusCreated, map[string]string{"Id": c.id})
 		return
@@ -248,7 +308,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c.HostConfig.NetworkMode.IsContainer() {
 			cfg.Hostname = "owner"
 		}
-		reply(http.StatusOK, map[string]any{"Id": c.id, "Name": "/" + c.name, "Image": c.image, "State": st, "Config": cfg, "HostConfig": c.HostConfig})
+		reply(http.StatusOK, map[string]any{"Id": c.id, "Name": "/" + c.name, "Image": c.image, "State": st, "Config": cfg, "HostConfig": c.HostConfig, "Mounts": c.mounts})
 	default:
 		fail(http.StatusNotFound, "not found")
 	}

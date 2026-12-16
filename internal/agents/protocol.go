@@ -117,6 +117,11 @@ const (
 	FrameReqStackDeploy = "req.stack.deploy"
 	FrameReqStackStop   = "req.stack.stop"
 	FrameReqStackStatus = "req.stack.status"
+	// FrameReqStackResolveInterrupted finishes or undoes the redeploys of
+	// a stack that a crash interrupted: StackNameReq →
+	// []compose.InterruptedSwap. Only sent to agents advertising
+	// CapInterruptedSwaps.
+	FrameReqStackResolveInterrupted = "req.stack.resolve_interrupted"
 
 	// Agent self-upgrade (Polish). Server pushes a download URL and
 	// expected version; agent downloads, replaces its own binary, and
@@ -234,6 +239,8 @@ const (
 	// CapComposeDependsOn, agent: deploys in depends_on order, resolves
 	// network_mode: service: and reports DeployResult.ComposeWarnings.
 	CapComposeDependsOn = "compose.depends_on"
+	// CapInterruptedSwaps, agent: answers req.stack.resolve_interrupted.
+	CapInterruptedSwaps = "compose.interrupted_swaps"
 	// CapNetworkTopology, agent: answers req.networks.topology.
 	CapNetworkTopology = "networks.topology"
 	// CapSwarmNodes, agent: answers req.swarm.nodes.

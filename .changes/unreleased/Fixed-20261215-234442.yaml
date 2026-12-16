@@ -1,3 +1,5 @@
 kind: Fixed
 body: A redeploy or stop-first rolling update keeps anonymous volumes (a container path without a name, or a `VOLUME` of the image), so a database without a named volume no longer comes up empty.
+custom:
+    Gate: none - the update replaces no container, only a later redeploy keeps the volumes
 time: 2026-12-15T23:44:42.722107035Z

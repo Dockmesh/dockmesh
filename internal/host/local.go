@@ -41,7 +41,8 @@ type LocalHost struct {
 	tracker  progressTracker
 	stackDir func(name string) (string, error)
 
-	afterDeploy DeployHook
+	afterDeploy   DeployHook
+	onInterrupted InterruptedHook
 }
 
 func NewLocal(cli *docker.Client) *LocalHost { return &LocalHost{cli: cli} }
@@ -201,6 +202,7 @@ func (h *LocalHost) DeployStack(ctx context.Context, name, composeYAML, envConte
 	if err != nil {
 		return nil, err
 	}
+	h.resolveInterrupted(ctx, name)
 	res, err := h.newComposeSvc().DeployProject(ctx, proj)
 	if res != nil {
 		res.Warnings = append(res.Warnings, warnings...)
@@ -548,6 +550,7 @@ func (h *LocalHost) ScaleService(ctx context.Context, name, composeYAML, envCont
 	if err != nil {
 		return nil, err
 	}
+	h.resolveInterrupted(ctx, name)
 	return h.newComposeSvc().ScaleService(ctx, proj, service, replicas)
 }
 
@@ -584,6 +587,7 @@ func (h *LocalHost) RollingReplace(ctx context.Context, name, composeYAML, envCo
 	if err != nil {
 		return nil, err
 	}
+	h.resolveInterrupted(ctx, name)
 	return h.newComposeSvc().RollingReplace(ctx, proj, service, opts)
 }
 

@@ -302,7 +302,7 @@ func requestTimeout(frameType string) time.Duration {
 		return 3 * time.Minute
 	case FrameReqContainerStop, FrameReqContainerRestart, FrameReqContainerRemove,
 		FrameReqStackStop, FrameReqImageRemove, FrameReqImagePrune, FrameReqVolumePrune, FrameReqNetworkPrune,
-		FrameReqStackCheckScale,
+		FrameReqStackCheckScale, FrameReqStackResolveInterrupted,
 		FrameReqContainerFilesList, FrameReqContainerFilesWrite, FrameReqContainerFilesDelete:
 		return 3 * time.Minute
 	default:

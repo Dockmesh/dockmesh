@@ -1,0 +1,106 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/moby/moby/api/types/container"
+)
+
+// A deploy and a scale on an agent first resolve what an earlier crash
+// left, and the hook hears about it. An older agent isn't asked.
+func TestRemoteResolvesInterruptedFirst(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		caps []string
+		want []string
+	}{
+		{"agent with the capability", []string{agents.CapReservedLabels, agents.CapInterruptedSwaps}, []string{
+			agents.FrameReqStackResolveInterrupted, agents.FrameReqStackDeploy, agents.FrameReqStackResolveInterrupted, agents.FrameReqStackScale}},
+		{"older agent", []string{agents.CapReservedLabels}, []string{agents.FrameReqStackDeploy, agents.FrameReqStackScale}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var asked []string
+			ag, stop := agents.NewLoopback("a1", agents.HelloPayload{ProtocolVersion: agents.ProtocolVersion, Capabilities: tt.caps},
+				func(f agents.Frame, reply func(agents.Frame)) {
+					asked = append(asked, f.Type)
+					data := json.RawMessage(`{}`)
+					if f.Type == agents.FrameReqStackResolveInterrupted {
+						data = json.RawMessage(`[{"service":"web","container":"demo-web-1","outcome":"finished"}]`)
+					}
+					payload, _ := json.Marshal(agents.ResponseEnvelope{OK: true, Data: data})
+					reply(agents.Frame{Type: agents.FrameRes, ID: f.ID, Payload: payload})
+				})
+			t.Cleanup(stop)
+			h := NewRemote("a1", "edge-1", &fakeLive{ag: ag})
+			heard := 0
+			h.onInterrupted = func(_ context.Context, hostID, hostName, stack string, swaps []compose.InterruptedSwap) {
+				if hostID != "a1" || hostName != "edge-1" || stack != "demo" || len(swaps) != 1 || swaps[0].Outcome != compose.SwapFinished {
+					t.Errorf("hook got %s %s %s %+v", hostID, hostName, stack, swaps)
+				}
+				heard++
+			}
+			const yaml = "services:\n  web:\n    image: app\n"
+			if _, err := h.DeployStack(t.Context(), "demo", yaml, ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.ScaleService(t.Context(), "demo", yaml, "", "web", 1); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(asked, tt.want) {
+				t.Errorf("frames = %v, want %v", asked, tt.want)
+			}
+			if want := len(tt.want) - 2; heard != want {
+				t.Errorf("hook ran %d times, want %d", heard, want)
+			}
+		})
+	}
+}
+
+type swapHost struct {
+	fakeHost
+	containers []container.Summary
+	resolved   []string
+}
+
+func (h *swapHost) ID() string   { return "a1" }
+func (h *swapHost) Name() string { return "edge-1" }
+func (h *swapHost) ListContainers(context.Context, bool) ([]container.Summary, error) {
+	return h.containers, nil
+}
+func (h *swapHost) resolveInterrupted(_ context.Context, stack string) {
+	h.resolved = append(h.resolved, stack)
+}
+
+func TestRegistryResolvesOnlyInterruptedAndFreeStacks(t *testing.T) {
+	c := func(stack, name, mark string) container.Summary {
+		return container.Summary{Names: []string{"/" + name}, State: container.StateCreated,
+			Labels: map[string]string{compose.LabelProject: stack, compose.LabelSwap: mark}}
+	}
+	h := &swapHost{containers: []container.Summary{
+		c("demo", "demo-web-1-dmold-1", "demo-web-1-dmold-1 gone"),
+		c("demo", "demo-api-1-dmold-1", "demo-api-1-dmold-1 gone"),
+		c("busy", "busy-web-1-dmold-1", "busy-web-1-dmold-1 gone"),
+		c("fine", "fine-web-1", ""),
+	}}
+	var locked, released []string
+	err := NewFixedRegistry(h).ResolveInterrupted(t.Context(), "a1", func(stack string) (func(), error) {
+		if stack == "busy" {
+			return nil, errors.New("deploy is running")
+		}
+		locked = append(locked, stack)
+		return func() { released = append(released, stack) }, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"demo"}
+	if !slices.Equal(h.resolved, want) || !slices.Equal(locked, want) || !slices.Equal(released, want) {
+		t.Errorf("resolved %v, locked %v, released %v, want %v", h.resolved, locked, released, want)
+	}
+}

@@ -931,10 +931,14 @@ func main() {
 	hostRegistry.SetAfterDeploy(func(ctx context.Context, hostID, stack string, res *compose.DeployResult) {
 		stacksMgr.Deployed(ctx, stack)
 		reportBindCopies(ctx, noticesSvc, hostID, stack, res)
+		if err := noticesSvc.Resolve(ctx, interruptedNoticeKey(hostID, stack)); err != nil {
+			slog.Warn("interrupted redeploy notice", "stack", stack, "err", err)
+		}
 		if err := syncStagedMountNotices(ctx, noticesSvc, hostRegistry); err != nil {
 			slog.Warn("staged bind mount notices", "err", err)
 		}
 	})
+	hostRegistry.SetOnInterrupted(reportInterrupted(noticesSvc, auditSvc))
 	noticesSvc.Register("api-tokens.legacy", apiTokensSvc.SyncLegacyNotice)
 	proxySvc.SetNotices(noticesSvc)
 	proxySvc.SetSettings(settingsStore)
@@ -1375,6 +1379,14 @@ func main() {
 	agentsSvc.OnConnect(h.ResumePendingStackDeletes)
 	for _, id := range agentsSvc.Connected() {
 		go h.ResumePendingStackDeletes(ctx, id)
+	}
+	resolveOn := func(ctx context.Context, id string) { resolveInterrupted(ctx, hostRegistry, stackLocks, id) }
+	agentsSvc.OnConnect(resolveOn)
+	for _, id := range agentsSvc.Connected() {
+		go resolveOn(ctx, id)
+	}
+	if dockerCli != nil {
+		go watchInterrupted(ctx, dockerCli.Connected, dockerWatchInterval, func() { resolveOn(ctx, "local") })
 	}
 	router := api.NewRouter(h, authSvc, webFS, cfg.MetricsAuth, setupState)
 
