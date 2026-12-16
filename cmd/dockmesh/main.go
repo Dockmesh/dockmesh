@@ -1008,6 +1008,7 @@ func main() {
 	updaterSvc.SetStacks(stacksMgr, deployHistoryStore)
 
 	deployStore := stacks.NewDeploymentStore(database)
+	updaterSvc.SetTargets(deployStore.TargetOf)
 
 	// The auto-scaler acts on the host a stack is deployed to.
 	scaleController := scaling.NewController(stacksMgr, metricsCol,

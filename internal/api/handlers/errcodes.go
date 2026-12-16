@@ -235,6 +235,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"this invite grants no access any more", "this_invite_grants_no_access_any_more"},
 	{"this operation cannot be cancelled now: it has ended, or its current step must not be interrupted", "operation_not_cancellable"},
 	{"this provider can sign in to accounts with more access than you can grant", "sso_provider_above_own"},
+	{"this stack still has its compose file; delete it instead", "discard_has_compose_file"},
 	{"ticket generation failed", "ticket_generation_failed"},
 	{"token not found", "token_not_found"},
 	{"token reuse detected", "token_reuse_detected"},

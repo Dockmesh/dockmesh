@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/gitsource"
+	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/go-chi/chi/v5"
 )
@@ -63,6 +65,15 @@ func (h *Handlers) ConfigureGitSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
+	release, err := h.StackLocks.TryLock(stacklock.TargetKey(name), stacklock.OpSave)
+	if err != nil {
+		writeStackBusy(w, err)
+		return
+	}
+	defer release()
+	if !h.stillInScope(w, r, rbac.PermStacksGit, name) {
+		return
+	}
 	src, err := h.GitSource.Configure(r.Context(), name, in)
 	if errors.Is(err, gitsource.ErrInvalidAuthKind) || errors.Is(err, gitsource.ErrPollTooShort) ||
 		errors.Is(err, gitsource.ErrStackNameInvalid) || errors.Is(err, gitsource.ErrPathOutsideRepo) ||
@@ -74,6 +85,8 @@ func (h *Handlers) ConfigureGitSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// A slow git server must not keep the stack locked.
+	release()
 	// First sync fills the stack FS. Save the config either way (so the
 	// user can fix creds and retry) but surface sync failure with 422 +
 	// clear `sync_ok: false` so the UI can display it loudly instead of

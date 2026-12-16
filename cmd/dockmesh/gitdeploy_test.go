@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/globalenv"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/migration"
+	"github.com/dockmesh/dockmesh/internal/notifications"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
@@ -26,6 +28,17 @@ func (f *gitFakeHost) ID() string { return f.id }
 func (f *gitFakeHost) DeployStack(_ context.Context, _, composeYAML, env string) (*compose.DeployResult, error) {
 	f.deploys = append(f.deploys, composeYAML+"\n"+env)
 	return &compose.DeployResult{}, nil
+}
+
+// createdForServer is a deployment store with stack web created for the
+// server.
+func createdForServer(t *testing.T, database *sql.DB) *stacks.DeploymentStore {
+	t.Helper()
+	ds := stacks.NewDeploymentStore(database)
+	if err := ds.SetTarget(t.Context(), "web", "local", ""); err != nil {
+		t.Fatal(err)
+	}
+	return ds
 }
 
 type gitFakeHosts map[string]*gitFakeHost
@@ -47,7 +60,7 @@ func TestGitDeployTargetsStackHost(t *testing.T) {
 	}{
 		{name: "deployed on agent", deployed: "agent1", wantHost: "agent1"},
 		{name: "created for agent", target: "agent1", wantHost: "agent1"},
-		{name: "no host recorded", wantHost: "local"},
+		{name: "created for the server", target: "local", wantHost: "local"},
 		{name: "agent offline", deployed: "agent2", wantHost: "agent2", wantErr: true},
 	}
 	for _, tt := range tests {
@@ -124,6 +137,45 @@ func TestGitDeployTargetsStackHost(t *testing.T) {
 	}
 }
 
+// A stack that lost its host, or never had one, must not land on the
+// server by itself.
+func TestGitDeployNeedsARecordedHost(t *testing.T) {
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	mgr, err := stacks.NewManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	if _, err := mgr.Create("web", "services:\n  web:\n    image: nginx\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	hosts := gitFakeHosts{"local": {id: "local"}}
+	if _, err := database.Exec(`INSERT INTO users (id, username, password) VALUES ('u1', 'u1', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	notifs := notifications.NewService(database)
+	notifs.SetUserDirectory(allUsers{})
+	notifs.SetAccessChecker(allowAll{})
+	g := &gitDeployer{stacks: mgr, deployments: stacks.NewDeploymentStore(database), hosts: hosts, notifs: notifs}
+	if _, err := g.deploy(t.Context(), "web"); !errors.Is(err, errNoHost) {
+		t.Errorf("deploy: %v", err)
+	}
+	if _, err := g.deployNow(t.Context(), "web"); !errors.Is(err, errNoHost) {
+		t.Errorf("pending deploy: %v", err)
+	}
+	if n := len(hosts["local"].deploys); n != 0 {
+		t.Errorf("%d deploys on the server", n)
+	}
+	var told int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM notifications WHERE body LIKE '%no host%'`).Scan(&told); err != nil || told != 2 {
+		t.Errorf("%d notifications, %v, want one per refused deploy", told, err)
+	}
+}
+
 func TestGitDeployOverrideFromCheckedFiles(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -168,7 +220,7 @@ func TestGitDeployOverrideFromCheckedFiles(t *testing.T) {
 			}
 			tt.prepare(t, mgr, dir)
 			local := &gitFakeHost{id: "local"}
-			g := &gitDeployer{stacks: mgr, deployments: stacks.NewDeploymentStore(database), hosts: gitFakeHosts{"local": local}}
+			g := &gitDeployer{stacks: mgr, deployments: createdForServer(t, database), hosts: gitFakeHosts{"local": local}}
 			_, err = g.deploy(ctx, "web")
 			if tt.wantErr != nil {
 				if !errors.Is(err, tt.wantErr) || len(local.deploys) != 0 {
@@ -213,7 +265,7 @@ func TestGitDeploySkipsMigratingStack(t *testing.T) {
 	for _, migrating := range []bool{true, false} {
 		local := &gitFakeHost{id: "local"}
 		g := &gitDeployer{
-			stacks: mgr, deployments: stacks.NewDeploymentStore(database), hosts: gitFakeHosts{"local": local},
+			stacks: mgr, deployments: createdForServer(t, database), hosts: gitFakeHosts{"local": local},
 			migrating: func(context.Context, string) (bool, error) { return migrating, nil },
 		}
 		_, err := g.deploy(ctx, "web")

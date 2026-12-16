@@ -52,7 +52,7 @@ func (h *Handlers) UpdateContainer(w http.ResponseWriter, r *http.Request) {
 	if writeMigrationConflict(w, err) {
 		return
 	}
-	if errors.Is(err, updater.ErrBusy) || errors.Is(err, operations.ErrCancelled) || errors.Is(err, stacks.ErrModifiedOutside) ||
+	if errors.Is(err, updater.ErrBusy) || errors.Is(err, updater.ErrNoHost) || errors.Is(err, operations.ErrCancelled) || errors.Is(err, stacks.ErrModifiedOutside) ||
 		errors.Is(err, compose.ErrDependencyNotReady) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -110,7 +110,7 @@ func (h *Handlers) RollbackContainer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "already rolled back")
 		return
 	}
-	if errors.Is(err, updater.ErrRollbackImageGone) || errors.Is(err, updater.ErrBusy) || errors.Is(err, stacks.ErrModifiedOutside) ||
+	if errors.Is(err, updater.ErrRollbackImageGone) || errors.Is(err, updater.ErrBusy) || errors.Is(err, updater.ErrNoHost) || errors.Is(err, stacks.ErrModifiedOutside) ||
 		errors.Is(err, compose.ErrDependencyNotReady) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -129,6 +129,9 @@ func (h *Handlers) PreviewUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
+	if !h.requireContainerScope(w, r, rbac.PermContainersUpgrade, "local", id) {
+		return
+	}
 	preview, err := h.Updater.Preview(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

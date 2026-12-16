@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'Deploy every stack without a recorded host once by hand, from its page with the host selected; check its compose file first. That is any stack that was adopted, imported or created without a host and not deployed with Dockmesh since. Until then its Git auto-deploys fail with a notification, and image updates of its containers on the server are refused with a hint.'
+time: 2026-12-16T09:09:46.994673286Z
+custom:
+    Audience: admins
+    Gate: none - the update itself changes no stack and no record
+    Id: stacks-without-host

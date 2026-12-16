@@ -289,6 +289,15 @@ func (h *Handlers) RecoverStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, ok := h.guardStack(w, r, name, stacklock.OpSave)
+	if !ok {
+		return
+	}
+	defer release()
+	if !h.stillInScope(w, r, rbac.PermStacksUpdate, name) {
+		return
+	}
+
 	// Write the reconstructed compose to disk. Three on-disk shapes can
 	// land here, all of which we want to recover into a clean state:
 	//   1. dir + empty compose.yaml  → Update
@@ -325,7 +334,8 @@ func (h *Handlers) RecoverStack(w http.ResponseWriter, r *http.Request) {
 // DiscardStack removes a ghost stack record without touching any
 // running containers. Used when the operator wants to forget a stack
 // whose compose file is gone but doesn't want to stop / remove the
-// containers that came from it. Inverse of RecoverStack.
+// containers that came from it. Refused while the stack has a compose
+// file. Its git source goes too. Inverse of RecoverStack.
 func (h *Handlers) DiscardStack(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	scopeReq := h.stackRes(r, name)
@@ -333,9 +343,33 @@ func (h *Handlers) DiscardStack(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDelete, scopeReq, "stack "+name)
 		return
 	}
-	// Drop the deployment row + dependency edges. Compose file and
-	// stacks-dir entry are already gone (this endpoint is only valid
-	// in the ghost case), so there's nothing else to clean up.
+	targetRelease, err := h.StackLocks.TryLock(stacklock.TargetKey(name), stacklock.OpDelete)
+	if err != nil {
+		writeStackBusy(w, err)
+		return
+	}
+	defer targetRelease()
+	release, ok := h.lockStack(w, r, h.stackHost(r.Context(), name), name, stacklock.OpDelete)
+	if !ok {
+		return
+	}
+	defer release()
+	// The record decides who may reach the stack and where it deploys, so a
+	// stack that still has its compose file must keep it.
+	if d, err := h.Stacks.Get(name); err == nil && d.Status != "needs_recovery" {
+		writeError(w, http.StatusConflict, "this stack still has its compose file; delete it instead")
+		return
+	} else if err != nil && !errors.Is(err, stacks.ErrNotFound) {
+		writeStackError(w, err)
+		return
+	}
+	// A git source left behind would create the stack again, without a host.
+	if h.GitSource != nil {
+		if err := h.GitSource.Delete(r.Context(), name); err != nil && !errors.Is(err, gitsource.ErrNotFound) {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	if h.Deployments != nil {
 		if err := h.Deployments.Delete(r.Context(), name); err != nil {
 			slog.Warn("discard stack: drop deployment row", "stack", name, "err", err)
@@ -584,10 +618,7 @@ func (h *Handlers) CreateStack(w http.ResponseWriter, r *http.Request) {
 		writeStackError(w, err)
 		return
 	}
-	if !h.recordStackTarget(w, r, req.Name, req.HostID) {
-		if derr := h.Stacks.Delete(context.WithoutCancel(r.Context()), req.Name); derr != nil {
-			slog.Warn("create stack: roll back", "stack", req.Name, "err", derr)
-		}
+	if !h.recordNewStackTarget(w, r, req.Name, req.HostID) {
 		return
 	}
 	var details map[string]any
@@ -707,6 +738,18 @@ func (h *Handlers) recordStackTarget(w http.ResponseWriter, r *http.Request, nam
 	return true
 }
 
+// recordNewStackTarget is recordStackTarget for a stack whose files were
+// just written; it removes them when the host can't be stored.
+func (h *Handlers) recordNewStackTarget(w http.ResponseWriter, r *http.Request, name, hostID string) bool {
+	if h.recordStackTarget(w, r, name, hostID) {
+		return true
+	}
+	if err := h.Stacks.Delete(context.WithoutCancel(r.Context()), name); err != nil {
+		slog.Warn("create stack: roll back", "stack", name, "err", err)
+	}
+	return false
+}
+
 // forgetStackTarget drops the target host of a removed stack.
 func (h *Handlers) forgetStackTarget(r *http.Request, name string) {
 	if h.Deployments == nil {
@@ -769,7 +812,11 @@ func (h *Handlers) CreateStackFromGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.gitCreateMu.Unlock()
-	if !h.recordStackTarget(w, r, req.Name, req.HostID) {
+	hostID := req.HostID
+	if hostID == "" && req.Git.AutoDeploy {
+		hostID = "local" // auto-deploys need a recorded host
+	}
+	if !h.recordStackTarget(w, r, req.Name, hostID) {
 		h.dropNewGitSource(r, req.Name)
 		return
 	}
@@ -846,6 +893,9 @@ func (h *Handlers) UpdateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if !h.stillInScope(w, r, rbac.PermStacksUpdate, name) {
+		return
+	}
 	readEnv := h.canReadStackEnv(r, name)
 	outside, err := h.Stacks.ModifiedOutside(name)
 	if err != nil {
@@ -1220,6 +1270,9 @@ func (h *Handlers) AdoptStack(w http.ResponseWriter, r *http.Request) {
 	result, err := svc.Adopt(r.Context(), adoptReq)
 	if err != nil {
 		writeAdoptError(w, err)
+		return
+	}
+	if !h.recordNewStackTarget(w, r, req.Name, result.HostID) {
 		return
 	}
 	h.audit(r, audit.ActionStackAdopt, req.Name, map[string]string{

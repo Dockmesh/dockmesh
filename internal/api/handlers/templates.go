@@ -204,6 +204,10 @@ func (h *Handlers) DeployTemplate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// The files stay when the deploy fails, so the host has to as well.
+	if !h.recordNewStackTarget(w, r, req.StackName, target.ID()) {
+		return
+	}
 
 	mergedEnv, err := h.mergeGlobalEnv(r.Context(), envContent)
 	if err != nil {
