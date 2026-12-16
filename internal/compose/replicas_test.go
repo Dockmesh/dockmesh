@@ -36,6 +36,9 @@ type fakeDaemon struct {
 	removed []string
 	// imageVolumes are the VOLUME paths of every image.
 	imageVolumes map[string]struct{}
+	// noImage answers image inspects with not found, refuse every create
+	// with an error.
+	noImage, refuse bool
 }
 
 func newFakeDaemon() *fakeDaemon { return &fakeDaemon{byID: map[string]*fakeContainer{}} }
@@ -70,6 +73,11 @@ func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case r.Method == http.MethodGet && strings.Contains(path, "/images/"):
+		if d.noImage {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"no such image"}`))
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"Id": "sha256:1", "Config": map[string]any{"Volumes": d.imageVolumes}})
 	case r.Method == http.MethodGet && path == "json":
 		out := []map[string]any{}
@@ -77,6 +85,12 @@ func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			out = append(out, map[string]any{"Id": c.id, "Names": []string{"/" + c.name}, "Labels": c.labels, "State": "running", "Mounts": c.mounts})
 		}
 		_ = json.NewEncoder(w).Encode(out)
+	case r.Method == http.MethodPost && strings.HasSuffix(path, "/rename"):
+		d.find(strings.TrimSuffix(path, "/rename")).name = r.URL.Query().Get("name")
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && path == "create" && d.refuse:
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":"invalid option"}`))
 	case r.Method == http.MethodPost && path == "create":
 		var body struct {
 			Env        []string
@@ -251,8 +265,8 @@ func TestDeployRefusesNameOfOtherStack(t *testing.T) {
 	}
 }
 
-// Each container gets a volume only where the test's project or image
-// still asks for an anonymous one.
+// An old anonymous volume is kept only where the new config or the image
+// still has an anonymous one.
 func TestReplacedContainerKeepsAnonymousVolumes(t *testing.T) {
 	id := func(c string) string { return strings.Repeat(c, 64) }
 	old := []container.MountPoint{
@@ -313,18 +327,18 @@ func TestReplacedContainerKeepsAnonymousVolumes(t *testing.T) {
 			}
 		}, kept},
 		// Both containers run at the same time and must not share data.
-		{"start-first update", "demo-web-1-new", func(t *testing.T, cli *client.Client) {
-			// The fake daemon has no rename, so the swap ends there.
-			_, _ = startFirstReplace(t.Context(), cli, summary(t, cli), "demo-web-1", project(svc), svc, nil)
+		{"start-first update", "demo-web-1", func(t *testing.T, cli *client.Client) {
+			if _, err := startFirstReplace(t.Context(), cli, summary(t, cli), "demo-web-1", project(svc), svc, nil); err != nil {
+				t.Fatal(err)
+			}
 		}, fresh},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := newFakeDaemon()
 			d.imageVolumes = map[string]struct{}{"/image/": {}, "/now-named": {}}
-			oldName := strings.TrimSuffix(tt.container, "-new")
-			d.add(oldName, map[string]string{LabelProject: "demo", LabelService: "web"})
-			d.find(oldName).mounts = old
+			d.add(tt.container, map[string]string{LabelProject: "demo", LabelService: "web"})
+			d.find(tt.container).mounts = old
 			tt.replace(t, fakeClient(t, d))
 
 			c := d.find(tt.container)
@@ -340,5 +354,92 @@ func TestReplacedContainerKeepsAnonymousVolumes(t *testing.T) {
 				t.Errorf("volumes = %v\nwant %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// anonDemo is a service with an anonymous volume at /data, and the mounts
+// of the container that has it now.
+func anonDemo() (*composetypes.Project, composetypes.ServiceConfig, []container.MountPoint) {
+	svc := composetypes.ServiceConfig{Name: "web", Image: "web:2",
+		HealthCheck: &composetypes.HealthCheckConfig{Test: []string{"CMD", "true"}},
+		Volumes:     []composetypes.ServiceVolumeConfig{{Type: composetypes.VolumeTypeVolume, Target: "/data"}}}
+	proj := &composetypes.Project{Name: "demo", Services: composetypes.Services{"web": svc}}
+	return proj, svc, []container.MountPoint{{Type: mount.TypeVolume, Name: strings.Repeat("a", 64), Destination: "/data", RW: true}}
+}
+
+var demoWeb = map[string]string{LabelProject: "demo", LabelService: "web"}
+
+func TestParkedContainerIsNoReplica(t *testing.T) {
+	proj, svc, mounts := anonDemo()
+	parked := "demo-web-1" + parkedInfix + "1700000000"
+	d := newFakeDaemon()
+	for _, n := range []string{parked, "demo-web-1"} {
+		d.add(n, demoWeb)
+		d.find(n).mounts = mounts
+	}
+	cli := fakeClient(t, d)
+	if _, err := (&Service{}).deployService(t.Context(), cli, proj, svc, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.byID) != 2 || d.find("demo-web-2") != nil {
+		t.Errorf("containers = %v, want the parked one and demo-web-1", d.replicas())
+	}
+	if !slices.Equal(d.removed, []string{"demo-web-1"}) {
+		t.Errorf("removed = %v", d.removed)
+	}
+}
+
+func TestVolumesOfUnrelatedContainerAreNotTaken(t *testing.T) {
+	proj, svc, mounts := anonDemo()
+	svc.ContainerName = "vault"
+	d := newFakeDaemon()
+	d.add("vault", nil)
+	d.find("vault").mounts = mounts
+	if _, err := (&Service{}).deployService(t.Context(), fakeClient(t, d), proj, svc, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.find("vault").asked; len(got) != 1 || got[0].Source != "" {
+		t.Errorf("mounts = %v, want a fresh volume", got)
+	}
+}
+
+func TestRefusedCreateKeepsOldContainer(t *testing.T) {
+	proj, svc, mounts := anonDemo()
+	d := newFakeDaemon()
+	d.refuse = true
+	d.add("demo-web-1", demoWeb)
+	d.find("demo-web-1").mounts = mounts
+	_, err := (&Service{}).deployService(t.Context(), fakeClient(t, d), proj, svc, nil, 1)
+	if err == nil || !strings.Contains(err.Error(), "invalid option") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(d.removed) != 0 {
+		t.Errorf("removed %v", d.removed)
+	}
+}
+
+func TestRollbackWithoutPreviousImageKeepsContainer(t *testing.T) {
+	proj, svc, mounts := anonDemo()
+	d := newFakeDaemon()
+	d.noImage = true
+	d.add("demo-web-1", demoWeb)
+	d.find("demo-web-1").mounts = mounts
+	done := []replacedReplica{{replicaIndex: 1, newID: d.find("demo-web-1").id}}
+	if n := doRollback(t.Context(), fakeClient(t, d), proj, svc, nil, done, "web:1"); n != 0 || len(d.removed) != 0 {
+		t.Fatalf("rolled back %d, removed %v", n, d.removed)
+	}
+}
+
+func TestRollbackAfterContainerIsGone(t *testing.T) {
+	d := newFakeDaemon()
+	svc := composetypes.ServiceConfig{Name: "web", Image: "web:2",
+		HealthCheck: &composetypes.HealthCheckConfig{Test: []string{"CMD", "true"}}}
+	proj := &composetypes.Project{Name: "demo", Services: composetypes.Services{"web": svc}}
+	done := []replacedReplica{{replicaIndex: 1, newID: strings.Repeat("f", 64)}}
+	if n := doRollback(t.Context(), fakeClient(t, d), proj, svc, nil, done, "web:1"); n != 1 {
+		t.Fatalf("rolled back %d, want 1", n)
+	}
+	if d.find("demo-web-1") == nil {
+		t.Error("the replica was not created again")
 	}
 }

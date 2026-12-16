@@ -2,14 +2,15 @@ package compose
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
+	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
@@ -66,17 +67,15 @@ func CarryVolumes(old []container.MountPoint, cfg *container.Config, hostCfg *co
 	}
 }
 
-// anonymousVolume matches the name Docker gives a volume without one.
-var anonymousVolume = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
 // keepAnonymousVolumes mounts the anonymous volumes of the container being
 // replaced in the new one, where it still has an anonymous volume: a
 // compose path without a source, or a VOLUME of its image. Named volumes
 // are left out, so removing one from the compose file takes effect.
-// Call it before the old container is removed.
+// Call it before removing the old container, so an error leaves that one
+// running.
 func keepAnonymousVolumes(ctx context.Context, cli *client.Client, old []container.MountPoint, image string, hostCfg *container.HostConfig) error {
 	old = slices.DeleteFunc(slices.Clone(old), func(m container.MountPoint) bool {
-		return m.Type != mount.TypeVolume || !anonymousVolume.MatchString(m.Name)
+		return m.Type != mount.TypeVolume || !docker.IsAnonymousVolume(m.Name)
 	})
 	if len(old) == 0 {
 		return nil
@@ -93,12 +92,46 @@ func keepAnonymousVolumes(ctx context.Context, cli *client.Client, old []contain
 	}
 	for _, m := range hostCfg.Mounts {
 		if m.Type == mount.TypeVolume && m.Source == "" {
-			wanted[path.Clean(m.Target)] = true
+			wanted[m.Target] = true
 		}
 	}
 	old = slices.DeleteFunc(old, func(m container.MountPoint) bool { return !wanted[path.Clean(m.Destination)] })
 	CarryVolumes(old, &container.Config{}, hostCfg)
 	return nil
+}
+
+// createInPlace creates the container o describes, without starting it, in
+// place of the old ones. It is created under a parked name first, so a
+// config Docker refuses leaves the old ones running and their anonymous
+// volumes in use.
+func createInPlace(ctx context.Context, cli *client.Client, o client.ContainerCreateOptions, old []string) (string, error) {
+	name := o.Name
+	if len(old) > 0 {
+		o.Name = ParkedName(name)
+	}
+	resp, err := cli.ContainerCreate(ctx, o)
+	if err != nil {
+		return "", fmt.Errorf("container create %s: %w", name, err)
+	}
+	if len(old) == 0 {
+		return resp.ID, nil
+	}
+	for _, id := range old {
+		if err := removeContainer(ctx, cli, id); err != nil {
+			err = fmt.Errorf("remove existing %s: %w", name, err)
+			return "", errors.Join(err, removeContainer(context.WithoutCancel(ctx), cli, resp.ID))
+		}
+	}
+	if _, err := cli.ContainerRename(context.WithoutCancel(ctx), resp.ID, client.ContainerRenameOptions{NewName: name}); err != nil {
+		return "", fmt.Errorf("rename to %s: %w", name, err)
+	}
+	return resp.ID, nil
+}
+
+// withoutParked drops containers that were set aside for a replacement:
+// they are no replicas, and share their volumes with the one that is.
+func withoutParked(cs []container.Summary) []container.Summary {
+	return slices.DeleteFunc(cs, IsParked)
 }
 
 // bindTarget returns the container path of a `src:dst[:opts]` bind.
