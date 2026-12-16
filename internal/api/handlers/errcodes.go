@@ -108,6 +108,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"host and upstream required", "host_and_upstream_required"},
 	{"host not found", "host_not_found"},
 	{"host tags unavailable", "host_tags_unavailable"},
+	{"compose engine settings unavailable", "compose_engine_unavailable"},
 	{"host_tag can't be combined with host or stack", "host_tag_exclusive"},
 	{"image required", "image_required"},
 	{"install runner not wired", "install_runner_not_wired"},

@@ -1,5 +1,5 @@
-// Command composekeys writes the table of ignored compose keys in the user
-// documentation from compose.IgnoredKeys.
+// Command composekeys writes the tables of ignored and refused compose keys
+// in the user documentation from compose.IgnoredKeys and RefusedKeys.
 //
 //	go run ./scripts/composekeys          rewrite the table
 //	go run ./scripts/composekeys -check   fail if the table is out of date
@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	page    = "docs/site/concepts/stacks.md"
-	heading = "### Compose fields that are ignored\n"
-	header  = "| Field | What happens |\n|---|---|\n"
+	page           = "docs/site/concepts/stacks.md"
+	ignoredHeading = "### Compose fields that are ignored\n"
+	refusedHeading = "### Compose fields the compose engine refuses\n"
+	header         = "| Field | What happens |\n|---|---|\n"
 )
 
 func main() {
@@ -35,8 +36,15 @@ func run(file string, check bool) error {
 	if err != nil {
 		return err
 	}
-	want, err := replaceTable(string(raw), table(compose.IgnoredKeys))
+	want, err := replaceTable(string(raw), ignoredHeading, table(compose.IgnoredKeys))
 	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	refused := make([]compose.IgnoredKey, len(compose.RefusedKeys))
+	for i, k := range compose.RefusedKeys {
+		refused[i] = compose.IgnoredKey(k)
+	}
+	if want, err = replaceTable(want, refusedHeading, table(refused)); err != nil {
 		return fmt.Errorf("%s: %w", file, err)
 	}
 	if want == string(raw) {
@@ -64,14 +72,14 @@ func table(keys []compose.IgnoredKey) string {
 }
 
 // replaceTable swaps the first table below the heading.
-func replaceTable(doc, tbl string) (string, error) {
+func replaceTable(doc, heading, tbl string) (string, error) {
 	_, section, ok := strings.Cut(doc, heading)
 	if !ok {
-		return "", errors.New("heading of the ignored fields not found")
+		return "", fmt.Errorf("heading %q not found", strings.TrimSpace(heading))
 	}
 	start := strings.Index(section, header)
 	if next := strings.Index(section, "\n#"); start < 0 || next >= 0 && next < start {
-		return "", errors.New("table of the ignored fields not found")
+		return "", fmt.Errorf("no table below %q", strings.TrimSpace(heading))
 	}
 	start += len(doc) - len(section)
 	end := start

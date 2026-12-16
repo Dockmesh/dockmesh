@@ -17,6 +17,42 @@ paths:
                 type: array
                 items: {$ref: "#/components/schemas/HostInfo"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /hosts/{id}/compose-engine:
+    put:
+      operationId: hosts.setComposeEngine
+      tags: [hosts]
+      summary: Choose what deploys the stacks of a host
+      description: |
+        Needs `hosts.update` on the host. `compose` deploys with the docker
+        compose library, `classic` with Dockmesh's own engine. Running
+        containers stay as they are until the next deploy, which replaces
+        each container of a stack once after a switch. `active` in the answer
+        stays `classic` while the agent is offline or too old.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+          description: '"local" or an agent UUID.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [engine]
+              properties:
+                engine: {type: string, enum: [classic, compose]}
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HostComposeEngine"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /hosts/{id}/stacks-dir:
     put:
       operationId: hosts.setStacksDir
@@ -184,3 +220,20 @@ components:
         needs_setup:
           type: boolean
           description: The host waits for setup and refuses deploys; host pickers list it disabled.
+        compose_engine: {$ref: "#/components/schemas/HostComposeEngine"}
+    HostComposeEngine:
+      type: object
+      required: [setting, active]
+      properties:
+        setting:
+          type: string
+          enum: [classic, compose]
+          description: What was chosen for the host, or the default of this install.
+        active:
+          type: string
+          enum: [classic, compose]
+          description: What a deploy uses now.
+        issue:
+          type: string
+          enum: [agent_outdated, agent_offline]
+          description: Why `active` differs from `setting`.

@@ -19,7 +19,7 @@
   import { hosts } from '$lib/stores/host.svelte';
   import { pageContext } from '$lib/stores/pageContext.svelte';
   import { EventStream } from '$lib/events';
-  import { Play, Square, Save, Trash2, AlertTriangle, RefreshCw, Maximize2, ArrowRightLeft, CheckCircle2, XCircle, Loader2, GitBranch, Link as LinkIcon, Unlink, History, RotateCcw, User, Plus, X, Layers, Repeat, Pencil, Eye, EyeOff } from 'lucide-svelte';
+  import { Play, Square, Save, Trash2, AlertTriangle, Info, RefreshCw, Maximize2, ArrowRightLeft, CheckCircle2, XCircle, Loader2, GitBranch, Link as LinkIcon, Unlink, History, RotateCcw, User, Plus, X, Layers, Repeat, Pencil, Eye, EyeOff } from 'lucide-svelte';
   import type { ComposeKeyWarning, StackGitSource, StackGitSourceInput } from '$lib/api';
   import { docsUrl } from '$lib/docs';
   import DeleteStackDialog from '../_DeleteStackDialog.svelte';
@@ -72,7 +72,9 @@
   let compose = $state('');
   let env = $state('');
   let envHidden = $state(false);
-  let services = $state<Array<{ service: string; container_id: string; state: string; status: string; image: string }>>([]);
+  let services = $state<Array<{ service: string; container_id: string; state: string; status: string; image: string; adopted?: boolean }>>([]);
+  const composeHost = $derived(!cluster && hosts.available.find((h) => h.id === stackHost)?.compose_engine?.active === 'compose');
+  const notAdopted = $derived(composeHost && services.some((s) => !s.adopted));
   let loading = $state(true);
   // status === 'needs_recovery' when compose.yaml is missing/empty but
   // there's still a deployment row or running containers — UI renders
@@ -1342,7 +1344,7 @@
     return notes.length > maxFileNotes ? shown + ' ' + m.stacks_d_files_more({ count: notes.length - maxFileNotes }) : shown;
   }
 
-  async function deploy() {
+  async function deploy(recreate = false) {
     if (anyBusy) return;
     if (cluster) {
       showSwarmPreview = true;
@@ -1355,10 +1357,10 @@
       if (environment === null) return;
       const res = await stackOps.run(stackHost, name, async () => {
         try {
-          return await api.stacks.deploy(name, stackHost, environment || undefined);
+          return await api.stacks.deploy(name, stackHost, environment || undefined, false, recreate);
         } catch (err) {
           if (!(await confirmExternalChanges(err))) throw err;
-          return api.stacks.deploy(name, stackHost, environment || undefined, true);
+          return api.stacks.deploy(name, stackHost, environment || undefined, true, recreate);
         }
       });
       modifiedOutside = [];
@@ -1584,6 +1586,7 @@
       out.push({ label: m.stacks_d_edit_deps(), icon: Layers, onclick: openDepsEditor });
     }
     out.push({ label: m.stacks_d_reload_disk(), icon: RefreshCw, onclick: load });
+    if (canDeploy && composeHost && services.length) out.push({ label: m.stacks_d_recreate(), icon: RotateCcw, disabled: anyBusy, onclick: () => deploy(true) });
     if (canDeploy) out.push({ label: m.stacks_swp_menu(), icon: Eye, onclick: () => (showSwarmPreview = true) });
     if (canDeploy && cluster) out.push({ label: m.cl_img_check(), icon: RefreshCw, onclick: () => (showImages = true) });
     if (allowed('stacks.delete')) {
@@ -1688,7 +1691,7 @@
     </span>
     <span class="dm-sp"></span>
     {#if stackStatus !== 'needs_recovery' && canDeploy && targetLoaded}
-      <button type="button" class="dm-btn dm-btn-primary" onclick={deploy} disabled={anyBusy}>
+      <button type="button" class="dm-btn dm-btn-primary" onclick={() => deploy()} disabled={anyBusy}>
         <Play size={13} strokeWidth={1.8} /> {cluster ? m.stacks_d_deploy_cluster() : m.common_deploy()}
       </button>
       {#if hosts.available.length > 1 && !cluster}
@@ -1797,6 +1800,16 @@
         <b>{m.stacks_d_mounts_title()}</b>
         <span><code>{formatMounts(writableMounts)}</code></span>
         <span>{m.stacks_d_mounts_a()}<code>./data:/app/data</code>{m.stacks_d_mounts_b()} <code>:ro</code>{m.stacks_d_mounts_c()}</span>
+      </div>
+    </div>
+  {/if}
+
+  {#if notAdopted}
+    <div class="stk-notice stk-notice-row" data-testid="not-adopted">
+      <Info size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_d_not_adopted()}</b>
+        <span>{m.stacks_d_not_adopted_hint()}</span>
       </div>
     </div>
   {/if}

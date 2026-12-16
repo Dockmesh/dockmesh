@@ -108,7 +108,8 @@ func deployStarts(proj *composetypes.Project, svc composetypes.ServiceConfig) bo
 
 // libraryProject is a copy of proj with what the library expects from the
 // Docker CLI: the labels it finds its resources by and the number of
-// replicas. Jobs are left out, see IgnoredKeys.
+// replicas. Jobs are left out, see IgnoredKeys, and so are models, which
+// RefusedKeys keeps services from using.
 func libraryProject(proj *composetypes.Project, replicas map[string]int) (*composetypes.Project, error) {
 	p, err := proj.WithServicesTransform(func(name string, svc composetypes.ServiceConfig) (composetypes.ServiceConfig, error) {
 		svc.CustomLabels = composetypes.Labels{
@@ -133,7 +134,7 @@ func libraryProject(proj *composetypes.Project, replicas map[string]int) (*compo
 	if err != nil {
 		return nil, err
 	}
-	p.Jobs = nil
+	p.Jobs, p.Models = nil, nil
 	for k, n := range p.Networks {
 		n.CustomLabels = n.CustomLabels.Add(LabelManaged, "true")
 		p.Networks[k] = n

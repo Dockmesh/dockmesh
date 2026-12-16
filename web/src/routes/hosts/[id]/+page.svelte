@@ -31,6 +31,7 @@
   import { docsUrl } from '$lib/docs';
   import MountTable from '$lib/components/MountTable.svelte';
   import SetupTab from './_SetupTab.svelte';
+  import ComposeEngine from './_ComposeEngine.svelte';
   import HostMetrics from '$lib/components/HostMetrics.svelte';
   import TopConsumers from '$lib/components/TopConsumers.svelte';
   import { ArrowDownToLine, RefreshCw, Trash2, X, AlertTriangle, Info, Copy, Network } from 'lucide-svelte';
@@ -654,6 +655,7 @@
       <SetupTab {agent} {tags} onedittags={() => selectTab('tags')} onchanged={loadAll} />
     {:else if tab === 'maintenance'}
       <div>
+        <ComposeEngine hostId={id} {hostName} />
         <div class="dm-form-sec">
           <div>
             <h4>{m.hosts_drain_host()}</h4>

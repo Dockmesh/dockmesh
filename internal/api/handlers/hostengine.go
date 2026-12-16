@@ -18,6 +18,10 @@ import (
 //
 //	PUT /api/v1/hosts/{id}/compose-engine
 func (h *Handlers) SetHostComposeEngine(w http.ResponseWriter, r *http.Request) {
+	if h.Hosts == nil || h.Hosts.Engines() == nil {
+		writeError(w, http.StatusServiceUnavailable, "compose engine settings unavailable")
+		return
+	}
 	id := chi.URLParam(r, "id")
 	scopeReq := h.hostScopeReq(id)
 	if !h.allowedOn(r, scopeReq) {
@@ -25,10 +29,6 @@ func (h *Handlers) SetHostComposeEngine(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !h.requireHostAccess(w, r, id) {
-		return
-	}
-	if h.Hosts == nil || h.Hosts.Engines() == nil {
-		writeError(w, http.StatusServiceUnavailable, "compose engine settings unavailable")
 		return
 	}
 	if id != "local" {
