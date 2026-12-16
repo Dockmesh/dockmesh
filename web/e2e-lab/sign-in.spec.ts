@@ -75,6 +75,13 @@ test('sign-in saml', async ({ page }) => {
   const p = provider('saml');
   await page.getByRole('button', { name: `Continue with ${p.name}`, exact: true }).click();
   await identityProviderForm(page, p);
+  if (new URL(lab.baseURL).protocol === 'http:') {
+    // Browsers keep the state cookie back from the provider's cross-site POST.
+    await expect(page.getByRole('alert')).toContainText('must be reached over HTTPS');
+    expect(await account(p.username)).toBeUndefined();
+    test.info().annotations.push({ type: 'not-applicable', description: 'SAML needs HTTPS; the page says so' });
+    return;
+  }
   await showsRole(page, p);
 });
 
