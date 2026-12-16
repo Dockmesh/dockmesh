@@ -48,9 +48,6 @@ func (h *Handlers) ScaleService(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, scopeReq, "stack "+name)
 		return
 	}
-	if h.refuseOwnContainers(w, r, name, target) {
-		return
-	}
 	service := chi.URLParam(r, "service")
 
 	var req scaleRequest
@@ -168,9 +165,6 @@ func (h *Handlers) RollingUpdateService(w http.ResponseWriter, r *http.Request) 
 	scopeReq := h.stackScopeReq(target.ID(), name)
 	if !h.allowedOn(r, scopeReq) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, scopeReq, "stack "+name)
-		return
-	}
-	if h.refuseOwnContainers(w, r, name, target) {
 		return
 	}
 	service := chi.URLParam(r, "service")

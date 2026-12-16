@@ -1,5 +1,0 @@
-kind: Security
-body: On a host named in the request, only admins can stop, deploy, scale, update or roll back a compose project that runs Dockmesh's own containers, such as an agent. Before, a user with deploy or stop rights on all stacks could do it too.
-custom:
-    Gate: none - only requests of non-admins to such a project are answered differently
-time: 2026-12-16T08:23:11.146723382Z

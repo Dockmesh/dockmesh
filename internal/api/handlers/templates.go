@@ -184,10 +184,6 @@ func (h *Handlers) DeployTemplate(w http.ResponseWriter, r *http.Request) {
 	if !h.requireStackCreate(w, r, rbac.PermStacksDeploy, req.StackName, target.ID()) {
 		return
 	}
-	if !h.callerIsAdmin(r) && h.projectHasOwnContainer(r.Context(), target.ID(), req.StackName) {
-		h.denyPerm(w, r, rbac.PermSystemUpdate, "only an admin can change a stack that runs Dockmesh's own containers")
-		return
-	}
 	release, ok := h.lockStack(w, target.ID(), req.StackName, stacklock.OpDeploy)
 	if !ok {
 		return

@@ -1289,9 +1289,6 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, scopeReq, "stack "+name)
 		return
 	}
-	if h.refuseOwnContainers(w, r, name, target) {
-		return
-	}
 	release, ok := h.lockStack(w, target.ID(), name, stacklock.OpDeploy)
 	if !ok {
 		return
@@ -1702,9 +1699,6 @@ func (h *Handlers) StopStack(w http.ResponseWriter, r *http.Request) {
 	scopeReq := h.stackScopeReq(target.ID(), name)
 	if !h.allowedOn(r, scopeReq) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, scopeReq, "stack "+name)
-		return
-	}
-	if h.refuseOwnContainers(w, r, name, target) {
 		return
 	}
 	release, ok := h.guardStackOn(w, r, target.ID(), name, stacklock.OpStop)
