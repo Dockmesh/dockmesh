@@ -1289,6 +1289,9 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, scopeReq, "stack "+name)
 		return
 	}
+	if h.refuseOwnContainers(w, r, name, target) {
+		return
+	}
 	release, ok := h.lockStack(w, target.ID(), name, stacklock.OpDeploy)
 	if !ok {
 		return
@@ -1701,6 +1704,9 @@ func (h *Handlers) StopStack(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, scopeReq, "stack "+name)
 		return
 	}
+	if h.refuseOwnContainers(w, r, name, target) {
+		return
+	}
 	release, ok := h.guardStackOn(w, r, target.ID(), name, stacklock.OpStop)
 	if !ok {
 		return
@@ -1737,6 +1743,12 @@ func (h *Handlers) StopStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Mark as stopped but keep the row so we remember which host it was on.
+	// The project may have been adopted while its containers stopped.
+	if !tracked {
+		if tracked, err = h.stackTracked(r.Context(), name); err != nil {
+			slog.Warn("look for the stopped stack", "stack", name, "err", err)
+		}
+	}
 	if tracked && h.Deployments != nil {
 		if err := h.Deployments.Set(r.Context(), name, target.ID(), "stopped"); err != nil {
 			slog.Warn("set stack deployment stopped", "stack", name, "err", err)
