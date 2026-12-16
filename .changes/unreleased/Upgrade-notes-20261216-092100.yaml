@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: If you have users with rights on some hosts only, check the stacks with a Git source and auto-deploy that are recorded for the server. Up to 0.6.1 a stack without a host was deployed there without anyone choosing the server, and it keeps deploying there. Turn off auto-deploy for those that don't belong there, or delete them
-custom:
-  Gate: none - the note only asks to check existing stacks
-  Audience: admins
-  Id: git-stacks-on-server
-time: 2026-12-16T09:21:00Z

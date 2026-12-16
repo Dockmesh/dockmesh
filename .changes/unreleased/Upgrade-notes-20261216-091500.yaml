@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: Update the agents from the Hosts page right after the server, before you deploy stacks on them. Until then, redeploys on an agent host still start with empty anonymous volumes, and a redeploy interrupted by a crash is not cleaned up there. The security fixes are in the server and work without the agent update
-time: 2026-12-16T08:00:00Z
-custom:
-  Audience: admins
-  Gate: none - the note only asks to update the agents
-  Id: agents-after-server

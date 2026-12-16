@@ -1,5 +1,0 @@
-kind: Security
-body: If a compose project on a host runs Dockmesh's own containers, such as an agent, only admins can deploy, stop, scale, update, roll back or delete a stack of that name on that host, or migrate one to it. Creating one there is refused while the host is online. Before, the check covered only the host a stack was recorded on. This concerns every user with stack rights who isn't an admin. Affects 0.6.1 and earlier
-custom:
-  Gate: none - only answers to requests without the needed rights change
-time: 2026-12-16T08:30:27.878181Z

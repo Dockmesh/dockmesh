@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: 'Up to 0.6.1 every redeploy gave a service without a named volume new, empty anonymous volumes. Redeploys now keep them, but Dockmesh doesn''t mount the earlier volumes again: that data is in an unused anonymous volume on the host, unless it was pruned. If you miss data, don''t use Prune anonymous, System cleanup or `docker volume prune` on that host, and follow "Data from before 0.6.2" in the volumes documentation. Kept volumes also keep their content when the image changes; to start with empty ones on purpose, stop the stack and deploy it again'
-time: 2026-12-16T08:07:50.852719Z
-custom:
-  Audience: admins
-  Gate: none - the update itself touches no volume and no container
-  Id: anonymous-volume-data

@@ -33,6 +33,36 @@ from this file by `scripts/relmanifest`, so it follows a strict format:
 Entries for the next release are the fragments in `.changes/unreleased/`; `changie batch`
 moves them into a release section.
 
+## [0.6.2] - 2026-12-16 [security]
+
+Dockmesh 0.6.2 is a security and bug fix release. The security fixes matter if anyone besides admins can manage stacks: up to 0.6.1 a user with rights on one agent only could get a compose file deployed on the server, or delete or read a project of the same name there. Redeploys now keep a container's anonymous volumes, where a database without a named volume stores its data; if data is missing after an earlier redeploy, read the upgrade notes before you prune volumes. Update the agents right after the server. SAML sign-in is unchanged: with an identity provider on another domain it still needs HTTPS.
+
+
+### Fixed
+
+- A redeploy or stop-first rolling update keeps anonymous volumes (a container path without a name, or a `VOLUME` of the image), so a database without a named volume keeps its data. **Stop** followed by a deploy, and start-first rolling updates, still begin with empty ones; give data that matters a named volume
+- If Docker refuses to create a container during a redeploy or stop-first rolling update, the old container keeps running. Closing the browser during one no longer leaves a service without its container
+- A rolling update keeps the `container_name` of a service instead of renaming the container to `<stack>-<service>-1`
+- The Backups page opens again when the allowed local backup directories list the same folder twice, for example with and without a slash at the end, and the server can't write to it
+- If the server, the agent or Docker crashes during a redeploy, no second container is left behind. Dockmesh keeps the old container if it still exists, otherwise the new one, with the same anonymous volumes, and tells admins with a notice and an audit entry
+- Stopping a stack that doesn't exist, for example one that was already deleted, now fails with "stack not found". This, and stopping a compose project Dockmesh doesn't manage, no longer adds a "needs recovery" entry to the stack list
+- Deleting a stack that was never deployed, or whose agent was removed, says when its containers, networks, volumes and images could not be cleaned up because the host can't be reached
+- **Discard record** is refused while the stack still has its compose file, and also removes the stack's Git source
+
+### Security
+
+- Deleting a stack that was created for an agent but never deployed no longer touches the server. "Stop and remove containers" now acts on that agent; removing volumes, networks and images isn't available there yet. Before, these options acted on a project of the same name on the server, also for users without rights there. Affects 0.6.1 and earlier
+- If a compose project on a host runs Dockmesh's own containers, such as an agent, only admins can deploy, stop, scale, update, roll back or delete a stack of that name on that host, or migrate one to it. Creating one there is refused while the host is online. Before, the check covered only the host a stack was recorded on. This concerns every user with stack rights who isn't an admin. Affects 0.6.1 and earlier
+- Recovering a stack's compose.yaml from running containers reads them on the stack's own host. Before, a stack that was created for an agent but never deployed, or whose agent was offline, got the compose file and environment values of a project of the same name on the server, also for users without rights there. Affects 0.6.1 and earlier
+- The update preview of a container needs rights on that container, like the update itself. Before, a user who may update containers on one host could see the image and version of any container on the server. Affects 0.6.1 and earlier
+- Git auto-deploys and image updates use a stack's compose file on the server only if the server is the stack's recorded host. Before, a user with rights on one agent only could get a compose file deployed on the server. Adopting a project or deploying a template now always records the host. Affects 0.6.1 and earlier
+
+### Upgrade notes
+
+- **Admins:** Update the agents from the Hosts page right after the server, before you deploy stacks on them. Until then, redeploys on an agent host still start with empty anonymous volumes, and a redeploy interrupted by a crash is not cleaned up there. The security fixes are in the server and work without the agent update <!-- agents-after-server -->
+- **Admins:** Up to 0.6.1 every redeploy gave a service without a named volume new, empty anonymous volumes. Redeploys now keep them, but Dockmesh doesn't mount the earlier volumes again: that data is in an unused anonymous volume on the host, unless it was pruned. If you miss data, don't use Prune anonymous, System cleanup or `docker volume prune` on that host, and follow "Data from before 0.6.2" in the volumes documentation. Kept volumes also keep their content when the image changes; to start with empty ones on purpose, stop the stack and deploy it again <!-- anonymous-volume-data -->
+- **Admins:** Deploy every stack without a recorded host once by hand. These are stacks adopted before 0.6.2, and stacks created through the API without a host or before 0.5.0, if Dockmesh has not deployed them since; in `GET /api/v1/stacks` they have neither `deployment` nor `target_host`. If the stack runs on an agent, update that agent first. Check the compose file, choose the host its containers run on in the host picker (with "All hosts" the stack is deployed on the server), then deploy. Until then its Git auto-deploys fail with a notification, and image updates of its containers on the server are refused with a hint <!-- stacks-without-host -->
+- **Admins:** If you have users with rights on some hosts only, check the stacks with a Git source and auto-deploy that are recorded for the server. Up to 0.6.1 a stack without a host was deployed there without anyone choosing the server, and it keeps deploying there. Turn off auto-deploy for those that don't belong there, or delete them <!-- git-stacks-on-server -->
 ## [0.6.1] - 2026-12-15 [recommended]
 
 Dockmesh 0.6.1 is a patch release for stacks on Docker hosts. Services start in the order set by depends_on and wait for its conditions, a service can share another service's network with network_mode, restart: on-failure keeps its retry limit, and compose settings that a deploy does not apply are listed instead of being ignored silently. A deploy can now stop at a dependency that fails, so read the upgrade notes, and update the agents after the server.

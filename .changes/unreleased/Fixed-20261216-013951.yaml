@@ -1,5 +1,0 @@
-kind: Fixed
-body: The Backups page opens again when the allowed local backup directories list the same folder twice, for example with and without a slash at the end, and the server can't write to it
-custom:
-  Gate: v06-backup-dirs-numbered v06-backup-dirs-srv v06-backup-dirs-mnt v06-backup-dirs-data
-time: 2026-12-16T01:39:51.050584Z

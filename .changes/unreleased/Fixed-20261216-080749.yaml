@@ -1,5 +1,0 @@
-kind: Fixed
-body: If the server, the agent or Docker crashes during a redeploy, no second container is left behind. Dockmesh keeps the old container if it still exists, otherwise the new one, with the same anonymous volumes, and tells admins with a notice and an audit entry
-custom:
-  Gate: oc-redeploy-swap-mark-server oc-redeploy-swap-mark-agent
-time: 2026-12-16T08:07:49.359424Z
