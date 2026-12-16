@@ -22,8 +22,8 @@ test.afterAll(async () => {
     await ctx.delete(`/api/v1/agents/${hostId}`);
     await ctx.dispose();
   }
-  if (installed) await onAgent('sudo systemctl disable --now dockmesh-agent');
   await onAgent(cleanContainers);
+  if (installed) await onAgent('sudo systemctl disable --now dockmesh-agent');
 });
 
 const hostRow = (page: Page) => page.getByRole('row').filter({ has: page.getByRole('link', { name: host, exact: true }) });

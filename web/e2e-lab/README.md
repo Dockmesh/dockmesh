@@ -13,8 +13,8 @@ The specs in `web/tests` cover single pages against a throwaway server.
 
 Every test checks the page and what happened outside of it: the app's HTTP
 answer, a file in a volume, the state of a container, or for sign-in what the
-Dockmesh API answers. It records both with
-`saw()` and `effect()`, so a report can show what a pass is based on.
+Dockmesh API answers. It records both with `saw()` and `effect()`, so a report
+can show what a pass is based on.
 
 ## What it needs
 

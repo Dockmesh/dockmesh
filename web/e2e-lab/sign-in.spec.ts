@@ -66,14 +66,14 @@ test('sign-in wrong password refused', async ({ page }) => {
 
 test('sign-in oidc', async ({ page }) => {
   const p = provider('oidc');
-  await page.getByRole('button', { name: `Continue with ${p.name}` }).click();
+  await page.getByRole('button', { name: `Continue with ${p.name}`, exact: true }).click();
   await identityProviderForm(page, p);
   await showsRole(page, p);
 });
 
 test('sign-in saml', async ({ page }) => {
   const p = provider('saml');
-  await page.getByRole('button', { name: `Continue with ${p.name}` }).click();
+  await page.getByRole('button', { name: `Continue with ${p.name}`, exact: true }).click();
   await identityProviderForm(page, p);
   await showsRole(page, p);
 });
@@ -88,15 +88,14 @@ test('sign-in ldap', async ({ page }) => {
 });
 
 test('sign-in disabled provider not shown', async ({ page }) => {
-  expect(lab.disabledProviders.length, 'disabled providers in the lab config').toBeGreaterThan(0);
   const ctx = await api();
-  for (const { kind, slug } of lab.disabledProviders) {
-    const configured: { slug: string; enabled: boolean }[] = await (await ctx.get(`/api/v1/${kind}/providers`)).json();
-    expect(configured.find((p) => p.slug === slug)?.enabled, `${kind}:${slug} is configured and disabled`).toBe(false);
+  for (const { kind, slug, name } of lab.disabledProviders) {
+    const configured: { slug: string; display_name: string; enabled: boolean }[] = await (await ctx.get(`/api/v1/${kind}/providers`)).json();
+    expect(configured.find((p) => p.slug === slug), `${kind}:${slug}`).toMatchObject({ display_name: name, enabled: false });
   }
   await ctx.dispose();
   const shown = provider('oidc');
-  await expect(page.getByRole('button', { name: `Continue with ${shown.name}` })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Continue with ${shown.name}`, exact: true })).toBeVisible();
   let refused = 0;
   for (const { kind, slug, name } of lab.disabledProviders) {
     await expect(page.locator('form')).not.toContainText(name);

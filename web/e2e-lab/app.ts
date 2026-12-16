@@ -6,8 +6,7 @@ export const IMAGE = 'busybox:1.37';
 // A small app in two services: `notes` keeps one text in a volume, `web`
 // passes it on. `web` exits for good when `notes` doesn't answer yet, so it
 // only runs when the deploy waited for the healthcheck; `notes` starts late
-// on purpose. `deploy.placement`
-// has no effect on a single host.
+// on purpose. `deploy.placement` has no effect on a single host.
 export function composeFile(port: number, greeting: string): string {
   return `services:
   web:
@@ -104,7 +103,7 @@ export class App {
   }
 
   inVolume(command: string): Promise<string> {
-    return onServer(`sudo sh -c 'cd "$(docker volume inspect -f "{{.Mountpoint}}" ${this.stack}_notes)" && ${command}'`);
+    return onServer(`sudo sh -c 'dir=$(docker volume inspect -f "{{.Mountpoint}}" ${this.stack}_notes) && cd "$dir" && ${command}'`);
   }
 
   containers(format: string): Promise<string> {
