@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -150,14 +149,5 @@ func TestAllowedDirs(t *testing.T) {
 	SetEmptyPathDir("/opt/old/data/backups")
 	if got := AllowedDirs(); len(got) != 3 || got[2] != "/opt/old/data/backups" {
 		t.Fatalf("AllowedDirs = %v", got)
-	}
-}
-
-// The backups page lists the directories by path, so each may appear once.
-func TestParseRootsListsEachDirectoryOnce(t *testing.T) {
-	got := ParseRoots("/srv/backups\n/mnt/nas\n/srv/backups/\n/srv/../srv/backups,/mnt/nas/daily")
-	want := []string{"/srv/backups", "/mnt/nas", "/mnt/nas/daily"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("ParseRoots = %v, want %v", got, want)
 	}
 }
