@@ -985,6 +985,13 @@ func main() {
 	updaterSvc.SetAuthResolver(localAuth)
 	updateWatcher.SetAuthResolver(localAuth)
 	hostRegistry.Local().SetAuthResolver(localAuth)
+	hostEngines, err := host.LoadEngines(ctx, database)
+	if err != nil {
+		slog.Error("load compose engine settings", "err", err)
+		os.Exit(1)
+	}
+	hostRegistry.SetEngines(hostEngines)
+	updaterSvc.SetEngine(func() compose.Engine { return hostEngines.Get("local") })
 	hostRegistry.SetRegistryAuth(registriesSvc)
 	hostRegistry.Local().SetStackDirResolver(stacksMgr.Dir)
 	hostRegistry.SetStackFiles(func(name string) (*stackfiles.Set, []stackfiles.Note, error) {

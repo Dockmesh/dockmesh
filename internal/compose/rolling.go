@@ -310,6 +310,7 @@ func stopFirstReplace(ctx context.Context, cli *client.Client, oldC container.Su
 	if err != nil {
 		return "", fmt.Errorf("config: %w", err)
 	}
+	NumberReplica(cfg, containerName)
 	if err := keepAnonymousVolumes(ctx, cli, oldC.Mounts, svc.Image, hostCfg); err != nil {
 		return "", err
 	}
@@ -342,6 +343,7 @@ func startFirstReplace(ctx context.Context, cli *client.Client, oldC container.S
 	if err != nil {
 		return "", fmt.Errorf("config: %w", err)
 	}
+	NumberReplica(cfg, containerName)
 	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: tempName})
 	if err != nil {
 		return "", fmt.Errorf("create sibling: %w", err)
@@ -399,6 +401,8 @@ func doRollback(ctx context.Context, cli *client.Client, proj *composetypes.Proj
 			slog.Error("rollback config", "error", err, "replica", d.replicaIndex)
 			continue
 		}
+		NumberReplica(cfg, name)
+		MarkOutdated(cfg)
 		var old []string
 		replaced, err := cli.ContainerInspect(ctx, d.newID, client.ContainerInspectOptions{})
 		switch {

@@ -29,7 +29,21 @@ func ParkedName(name string) string {
 // IsParked reports whether c has a parked name: the old or the new
 // container of a swap. One left behind still carries the service labels.
 func IsParked(c container.Summary) bool {
-	return slices.ContainsFunc(c.Names, func(n string) bool { return strings.Contains(n, parkedInfix) })
+	_, ok := parkedFor(c)
+	return ok
+}
+
+// parkedFor returns the name a container with a parked name is meant for.
+func parkedFor(c container.Summary) (string, bool) {
+	for _, n := range c.Names {
+		if name, _, ok := strings.Cut(n, parkedInfix); ok {
+			return name, true
+		}
+		if name, _, ok := libraryReplacement(n, c.Labels); ok {
+			return "/" + name, true
+		}
+	}
+	return "", false
 }
 
 // CarryVolumes makes the new container reuse the old one's volumes at
@@ -185,7 +199,7 @@ func replicasOf(cs []container.Summary) []container.Summary {
 	}
 	slices.SortFunc(parked, func(a, b container.Summary) int { return cmp.Compare(b.Created, a.Created) })
 	for _, c := range parked {
-		name, _, _ := strings.Cut(c.Names[0], parkedInfix)
+		name, _ := parkedFor(c)
 		if !taken[name] {
 			taken[name] = true
 			c.Names = []string{name}

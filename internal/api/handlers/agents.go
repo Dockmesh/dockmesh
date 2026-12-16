@@ -170,6 +170,11 @@ func (h *Handlers) DeleteAgent(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("host tags cleanup after agent delete", "id", id, "err", err)
 		}
 	}
+	if h.Hosts != nil && h.Hosts.Engines() != nil {
+		if err := h.Hosts.Engines().Forget(r.Context(), id); err != nil {
+			slog.Warn("compose engine cleanup after agent delete", "id", id, "err", err)
+		}
+	}
 	h.audit(r, audit.ActionAgentDelete, "agent:"+id, nil)
 	w.WriteHeader(http.StatusNoContent)
 }

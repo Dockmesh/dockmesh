@@ -49,8 +49,14 @@ func serviceTrackingLabels(proj *composetypes.Project, svc string) map[string]st
 // is created. Labels of external networks and volumes are never applied.
 func CheckReservedLabels(proj *composetypes.Project) error {
 	for _, name := range slices.Sorted(maps.Keys(proj.Services)) {
-		if _, err := withTrackingLabels("service", name, serviceTrackingLabels(proj, name), proj.Services[name].Labels); err != nil {
+		svc := proj.Services[name]
+		if _, err := withTrackingLabels("service", name, serviceTrackingLabels(proj, name), svc.Labels); err != nil {
 			return err
+		}
+		for i := range svc.PreStart {
+			if _, err := withTrackingLabels("pre_start hook of service", name, serviceTrackingLabels(proj, name), svc.PreStart[i].Labels); err != nil {
+				return err
+			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(proj.Networks)) {

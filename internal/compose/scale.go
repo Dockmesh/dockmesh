@@ -128,6 +128,12 @@ func (s *Service) ScaleService(ctx context.Context, proj *composetypes.Project, 
 	}
 	cli := s.docker.Raw()
 
+	if EngineOf(ctx) == EngineCompose {
+		if err := checkRefused(proj); err != nil {
+			return nil, err
+		}
+	}
+
 	// Hard blocks.
 	if replicas > 1 && svc.ContainerName != "" {
 		return nil, fmt.Errorf("service %s has container_name set — remove it to allow scaling", serviceName)
@@ -173,6 +179,9 @@ func (s *Service) ScaleService(ctx context.Context, proj *composetypes.Project, 
 	}
 	if err := stacks.AcceptConfirmed(ctx, proj.Name); err != nil {
 		return nil, err
+	}
+	if EngineOf(ctx) == EngineCompose {
+		return s.scaleWithLibrary(ctx, cli, proj, serviceName, len(existing), replicas, dependents)
 	}
 	for _, c := range stale {
 		_, _ = cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: true})
@@ -246,6 +255,24 @@ func (s *Service) ScaleService(ctx context.Context, proj *composetypes.Project, 
 	return result, nil
 }
 
+func (s *Service) scaleWithLibrary(ctx context.Context, cli *client.Client, proj *composetypes.Project, service string, current, replicas int, dependents *Dependents) (*ScaleResult, error) {
+	release, err := lockStack(ctx, proj.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if err := s.libraryScale(ctx, cli, proj, service, current, replicas); err != nil {
+		return nil, err
+	}
+	if err := dependents.RenewDetached(ctx, cli); err != nil {
+		return nil, err
+	}
+	return &ScaleResult{
+		Service: service, Previous: current, Current: replicas,
+		Created: max(replicas-current, 0), Removed: max(current-replicas, 0),
+	}, nil
+}
+
 // listServiceContainers returns containers belonging to a specific
 // service within a stack project.
 func listServiceContainers(ctx context.Context, cli *client.Client, stackName, serviceName string) ([]container.Summary, error) {
@@ -255,7 +282,7 @@ func listServiceContainers(ctx context.Context, cli *client.Client, stackName, s
 	}
 	var out []container.Summary
 	for _, c := range all {
-		if c.Labels[LabelService] == serviceName {
+		if c.Labels[LabelService] == serviceName && !isHook(c) {
 			out = append(out, c)
 		}
 	}
@@ -271,6 +298,10 @@ func sortByReplicaIndex(cs []container.Summary, stack, service string) {
 	})
 }
 
+// unknownReplica is the index of a container whose name has none; it sorts
+// last.
+const unknownReplica = 999
+
 func replicaIndex(c container.Summary, prefix string) int {
 	for _, name := range c.Names {
 		name = strings.TrimPrefix(name, "/")
@@ -280,5 +311,5 @@ func replicaIndex(c container.Summary, prefix string) int {
 			}
 		}
 	}
-	return 999 // unknown → sort last
+	return unknownReplica
 }

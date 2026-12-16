@@ -19,6 +19,7 @@ type Registry struct {
 	stackFiles  StackFilesFunc
 
 	onInterrupted InterruptedHook
+	engines       *EngineStore
 
 	fixed []Host
 }
@@ -86,12 +87,24 @@ func (r *Registry) Pick(id string) (Host, error) {
 	rh.auth = r.auth
 	rh.stackFiles = r.stackFiles
 	rh.onInterrupted = r.onInterrupted
+	rh.engines = r.engines
 	return rh, nil
 }
 
 // List returns all known hosts (local + every registered agent, online or
 // not) as compact metadata for the host switcher.
 func (r *Registry) List(ctx context.Context) ([]Info, error) {
+	list, err := r.list(ctx)
+	if r.engines != nil {
+		for i := range list {
+			info := r.Engine(list[i].ID)
+			list[i].ComposeEngine = &info
+		}
+	}
+	return list, err
+}
+
+func (r *Registry) list(ctx context.Context) ([]Info, error) {
 	out := []Info{
 		{ID: "local", Name: "Local", Kind: "local", Status: "online"},
 	}

@@ -13,6 +13,7 @@ import (
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	cerrdefs "github.com/containerd/errdefs"
+	composeapi "github.com/docker/compose/v5/pkg/api"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
@@ -193,6 +194,10 @@ type StatusEntry struct {
 	// Completed: the container finished with exit code 0 and other
 	// services only wait for that (service_completed_successfully).
 	Completed bool `json:"completed,omitempty"`
+	// Adopted: docker compose or the compose engine created the container.
+	// One of the classic engine is replaced on the first deploy with the
+	// compose engine.
+	Adopted bool `json:"adopted,omitempty"`
 }
 
 // Deploy is the filesystem entry point: looks the stack up via the stacks
@@ -240,16 +245,19 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 	if err := CheckReservedLabels(proj); err != nil {
 		return nil, err
 	}
-	names, err := checkProject(proj)
+	engine := EngineOf(ctx)
+	names, err := checkProject(proj, engine)
 	if err != nil {
 		return nil, err
 	}
 	cli := s.docker.Raw()
 	result := &DeployResult{
 		Stack:           proj.Name,
-		ReplicasIgnored: ignoredReplicas(proj),
 		Warnings:        missingOptional(proj),
-		ComposeWarnings: ComposeWarnings(proj),
+		ComposeWarnings: ComposeWarnings(proj, engine),
+	}
+	if engine == EngineClassic {
+		result.ReplicasIgnored = ignoredReplicas(proj)
 	}
 
 	// Live progress for the UI — Begin once, Finish after the loop or
@@ -282,6 +290,15 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 		span.SetStatus(codes.Error, "dependencies")
 		span.RecordError(err)
 		return nil, err
+	}
+
+	if engine == EngineCompose {
+		if err := s.deployWithLibrary(ctx, cli, proj, names, result); err != nil {
+			span.SetStatus(codes.Error, "compose library")
+			span.RecordError(err)
+			return nil, err
+		}
+		return result, nil
 	}
 
 	netNames, err := s.reconcileNetworks(ctx, cli, proj, result)
@@ -331,6 +348,20 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 	}
 	res = result
 	return result, nil
+}
+
+func (s *Service) deployWithLibrary(ctx context.Context, cli *client.Client, proj *composetypes.Project, order []string, res *DeployResult) error {
+	release, err := lockStack(ctx, proj.Name)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if res.BindCopies, err = s.adoptStagedBindData(ctx, cli, proj); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, deployLimit)
+	defer cancel()
+	return s.libraryDeploy(ctx, cli, proj, order, res)
 }
 
 func ignoredReplicas(proj *composetypes.Project) []string {
@@ -407,6 +438,9 @@ func (s *Service) Stop(ctx context.Context, stackName string) error {
 		return errors.New("docker unavailable")
 	}
 	cli := s.docker.Raw()
+	if EngineOf(ctx) == EngineCompose {
+		return libraryDown(ctx, cli, stackName)
+	}
 	list, err := listProjectContainers(ctx, cli, stackName)
 	if err != nil {
 		return err
@@ -429,7 +463,7 @@ func (s *Service) Status(ctx context.Context, stackName string) ([]StatusEntry, 
 	if err != nil {
 		return nil, err
 	}
-	list = replicasOf(list)
+	list = replicasOf(slices.DeleteFunc(list, isHook))
 	completed := completedServices(list)
 	out := make([]StatusEntry, 0, len(list))
 	for _, c := range list {
@@ -440,6 +474,7 @@ func (s *Service) Status(ctx context.Context, stackName string) ([]StatusEntry, 
 			Status:      c.Status,
 			Image:       c.Image,
 			Completed:   completed[c.Labels[LabelService]],
+			Adopted:     !notAdopted(c),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Service < out[j].Service })
@@ -706,6 +741,13 @@ func replicaContainerConfig(ctx context.Context, cli *client.Client, proj *compo
 // joinedContainerConfig is serviceToContainerConfig with a
 // `network_mode: service:` resolved to the container that runs now.
 func joinedContainerConfig(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string) (*container.Config, *container.HostConfig, *dnetwork.NetworkingConfig, error) {
+	if EngineOf(ctx) == EngineCompose {
+		o, err := libraryContainerConfig(ctx, cli, proj, svc)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return o.Config, o.HostConfig, o.NetworkingConfig, nil
+	}
 	svc, err := joinNetworkOwner(ctx, cli, proj.Name, svc)
 	if err != nil {
 		return nil, nil, nil, err
@@ -876,6 +918,10 @@ func restartPolicy(restart string) (container.RestartPolicy, error) {
 	}
 	return p, nil
 }
+
+// isHook reports whether c runs a pre_start hook. It has the labels of the
+// service but is none of its replicas.
+func isHook(c container.Summary) bool { return c.Labels[composeapi.HookLabel] != "" }
 
 func listProjectContainers(ctx context.Context, cli *client.Client, stackName string) ([]container.Summary, error) {
 	list, err := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", LabelProject+"="+stackName)})
