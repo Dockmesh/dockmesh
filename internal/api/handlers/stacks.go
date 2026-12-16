@@ -289,6 +289,15 @@ func (h *Handlers) RecoverStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, ok := h.guardStack(w, r, name, stacklock.OpSave)
+	if !ok {
+		return
+	}
+	defer release()
+	if !h.stillInScope(w, r, rbac.PermStacksUpdate, name) {
+		return
+	}
+
 	// Write the reconstructed compose to disk. Three on-disk shapes can
 	// land here, all of which we want to recover into a clean state:
 	//   1. dir + empty compose.yaml  → Update
@@ -884,6 +893,9 @@ func (h *Handlers) UpdateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if !h.stillInScope(w, r, rbac.PermStacksUpdate, name) {
+		return
+	}
 	readEnv := h.canReadStackEnv(r, name)
 	outside, err := h.Stacks.ModifiedOutside(name)
 	if err != nil {

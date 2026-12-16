@@ -127,39 +127,52 @@ func (b *slowBody) Read(p []byte) (int, error) {
 	return b.data.Read(p)
 }
 
-// The body of a git configure arrives after the stack was deleted: the
-// source must not be saved, or its sync would create the stack again
-// without the host that limited the caller.
-func TestGitConfigureChecksScopeAfterTheBody(t *testing.T) {
-	e, _ := keepsHostEnv(t)
-	e.router.Group(func(r chi.Router) {
-		r.Use(middleware.NewAuth(e.h.Auth))
-		r.Use(e.h.StackScope)
-		r.With(middleware.RequirePerm(rbac.PermStacksGit)).Post("/api/v1/stacks/{name}/git", e.h.ConfigureGitSource)
-	})
-	e.role("git-on-agent", []rbac.Perm{rbac.PermStacksView, rbac.PermStacksGit}, rbac.Scope{Type: rbac.ScopeHost, Host: "agent1"})
-	e.user("git", "git-on-agent")
-	tok := e.login("git").AccessToken
-	if _, err := e.h.Stacks.Create("shop", "services: {db: {image: y}}\n", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.h.Deployments.SetTarget(t.Context(), "shop", "agent1", ""); err != nil {
-		t.Fatal(err)
-	}
-	body := &slowBody{data: strings.NewReader(`{"repo_url":"https://git.example.com/shop.git","branch":"main","auto_deploy":true}`), between: func() {
-		if err := e.h.finishStackDelete(t.Context(), "shop", false); err != nil {
-			t.Error(err)
-		}
-	}}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/stacks/shop/git", body)
-	req.Header.Set("Authorization", "Bearer "+tok)
-	rr := httptest.NewRecorder()
-	e.router.ServeHTTP(rr, req)
-	if rr.Code != http.StatusForbidden {
-		t.Errorf("%d %s, want 403", rr.Code, rr.Body)
-	}
-	if _, err := e.h.GitSource.Get(t.Context(), "shop"); !errors.Is(err, gitsource.ErrNotFound) {
-		t.Errorf("git source saved: %v", err)
+// The body of a request arrives after the stack was deleted or discarded:
+// it must not create the stack again without the host that limited the
+// caller.
+func TestLateBodyIsCheckedAgain(t *testing.T) {
+	for _, tt := range []struct {
+		name, method, path, body string
+	}{
+		{"git configure", http.MethodPost, "/git", `{"repo_url":"https://git.example.com/shop.git","branch":"main","auto_deploy":true}`},
+		{"save", http.MethodPut, "", `{"compose":"services: {db: {image: z}}"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e, _ := keepsHostEnv(t)
+			e.router.Group(func(r chi.Router) {
+				r.Use(middleware.NewAuth(e.h.Auth))
+				r.Use(e.h.StackScope)
+				r.With(middleware.RequirePerm(rbac.PermStacksGit)).Post("/api/v1/stacks/{name}/git", e.h.ConfigureGitSource)
+				r.With(middleware.RequirePerm(rbac.PermStacksUpdate)).Put("/api/v1/stacks/{name}", e.h.UpdateStack)
+			})
+			e.role("edit-on-agent", []rbac.Perm{rbac.PermStacksView, rbac.PermStacksGit, rbac.PermStacksUpdate}, rbac.Scope{Type: rbac.ScopeHost, Host: "agent1"})
+			e.user("edit", "edit-on-agent")
+			tok := e.login("edit").AccessToken
+			if _, err := e.h.Stacks.Create("shop", "services: {db: {image: y}}\n", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.h.Deployments.SetTarget(t.Context(), "shop", "agent1", ""); err != nil {
+				t.Fatal(err)
+			}
+			body := &slowBody{data: strings.NewReader(tt.body), between: func() {
+				if err := e.h.finishStackDelete(t.Context(), "shop", false); err != nil {
+					t.Error(err)
+				}
+			}}
+			req := httptest.NewRequest(tt.method, "/api/v1/stacks/shop"+tt.path, body)
+			req.Header.Set("Authorization", "Bearer "+tok)
+			rr := httptest.NewRecorder()
+			e.router.ServeHTTP(rr, req)
+			if rr.Code != http.StatusForbidden {
+				t.Errorf("%d %s, want 403", rr.Code, rr.Body)
+			}
+			if _, err := e.h.GitSource.Get(t.Context(), "shop"); !errors.Is(err, gitsource.ErrNotFound) {
+				t.Errorf("git source saved: %v", err)
+			}
+			if e.h.Stacks.Has("shop") {
+				t.Error("the stack is there again")
+			}
+		})
 	}
 }
 

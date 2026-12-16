@@ -65,16 +65,13 @@ func (h *Handlers) ConfigureGitSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	// The body can arrive long after the scope check of the route; the
-	// stack may have been deleted since, and the sync below creates it.
 	release, err := h.StackLocks.TryLock(stacklock.TargetKey(name), stacklock.OpSave)
 	if err != nil {
 		writeStackBusy(w, err)
 		return
 	}
 	defer release()
-	if scopeReq := h.stackTargetRes(r.Context(), name); !h.allowedOn(r, scopeReq) {
-		h.writeScopeDenied(w, r, rbac.PermStacksGit, scopeReq, "stack "+name)
+	if !h.stillInScope(w, r, rbac.PermStacksGit, name) {
 		return
 	}
 	src, err := h.GitSource.Configure(r.Context(), name, in)

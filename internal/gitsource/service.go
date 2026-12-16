@@ -443,6 +443,10 @@ func (s *Service) FirstSync(ctx context.Context, stackName string, undo func(cre
 	if src, gerr := s.Get(context.WithoutCancel(ctx), stackName); gerr == nil && src.LastSyncSHA != "" {
 		return nil, err
 	}
+	// The source is another one by now; what it created is not this sync's.
+	if errors.Is(err, ErrSourceChanged) || errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
 	var created stackCreatedError
 	undo(errors.As(err, &created))
 	return nil, err

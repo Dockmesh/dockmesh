@@ -145,7 +145,7 @@ func (s *Service) localStack(ctx context.Context, cfg *container.Config) (string
 	case stacks.HostTarget("local"):
 		return stack, nil
 	case stacks.Target{}:
-		return "", fmt.Errorf("%w: deploy stack %s once by hand, then update its containers", ErrNoHost, stack)
+		return "", fmt.Errorf("%w: check the compose file of stack %s, deploy it once by hand on its host, then update its containers", ErrNoHost, stack)
 	}
 	return "", nil
 }

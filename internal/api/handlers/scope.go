@@ -497,6 +497,19 @@ func (h *Handlers) hostVisible(r *http.Request, id string) bool {
 	return h.allowedOn(r, h.hostScopeReq(id))
 }
 
+// stillInScope checks the caller's scope again before a write that can
+// create a stack's files. The body of a request can arrive long after the
+// route's check; a stack deleted since has lost the host that check used.
+// Callers hold a lock that a delete needs.
+func (h *Handlers) stillInScope(w http.ResponseWriter, r *http.Request, perm rbac.Perm, name string) bool {
+	res := h.stackTargetRes(r.Context(), name)
+	if !h.allowedOn(r, res, perm) {
+		h.writeScopeDenied(w, r, perm, res, "stack "+name)
+		return false
+	}
+	return true
+}
+
 // stackRes is the resource of stack name: the one StackScope resolved for
 // this request, or the stack on the target TargetOf names.
 func (h *Handlers) stackRes(r *http.Request, name string) rbac.Resource {
