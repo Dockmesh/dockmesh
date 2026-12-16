@@ -235,23 +235,21 @@ func (h *Handlers) RecoverStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve which host the project's containers live on. Prefer the
-	// deployment row; fall back to local docker.
 	deployHostID, ok := h.deploymentHost(w, r, name)
 	if !ok {
 		return
 	}
-	var target host.Host
-	if h.Hosts != nil {
-		t, err := h.Hosts.Pick(deployHostID)
-		if err == nil {
-			target = t
-		}
+	hostID, err := h.recordedHost(r.Context(), name, deployHostID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
-	if target == nil && h.Docker != nil {
-		target = host.NewLocal(h.Docker)
+	// The file gets the environment of the containers on that host.
+	if !h.requireStackScope(w, r, rbac.PermStacksUpdate, hostID, name) || h.refuseOwnProject(w, r, hostID, name) {
+		return
 	}
-	if target == nil {
+	target, err := h.hostByID(hostID)
+	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "no host available to inspect containers")
 		return
 	}
@@ -942,7 +940,7 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	hostID, err := h.cleanupHost(r.Context(), name, deployHostID)
+	hostID, err := h.recordedHost(r.Context(), name, deployHostID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -962,13 +960,10 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 	var cleanupResult *compose.CleanupResult
 	var cleanupErr string
 	if wantStop || wantNetworks || wantVolumes || wantImages {
-		var target host.Host
-		if h.Hosts != nil {
-			target, _ = h.Hosts.Pick(hostID)
-		} else if h.Docker != nil {
-			target = host.NewLocal(h.Docker)
-		}
-		if target != nil {
+		target, err := h.hostByID(hostID)
+		if err != nil {
+			cleanupErr = err.Error()
+		} else {
 			if wantStop {
 				if err := target.StopStack(r.Context(), name); err != nil {
 					cleanupErr = "stop: " + err.Error()
@@ -1078,18 +1073,13 @@ func (h *Handlers) CleanupPreview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	hostID, err := h.cleanupHost(r.Context(), name, deployHostID)
+	hostID, err := h.recordedHost(r.Context(), name, deployHostID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	var target host.Host
-	if h.Hosts != nil {
-		target, _ = h.Hosts.Pick(hostID)
-	} else if h.Docker != nil {
-		target = host.NewLocal(h.Docker)
-	}
-	if target == nil {
+	target, err := h.hostByID(hostID)
+	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "no host available")
 		return
 	}

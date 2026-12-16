@@ -292,6 +292,9 @@ paths:
         inspect data can't represent (comments, x-* extensions, build:,
         secrets:, configs:) shows up as a warning rather than a silent
         loss.
+
+        The containers are read from the host the stack is deployed on or,
+        if it never was, the host it was created for.
       parameters:
         - $ref: "#/components/parameters/StackNamePath"
       responses:

@@ -46,6 +46,11 @@ func (f *projectHost) CleanupPreview(_ context.Context, name string) (*compose.C
 	return &compose.CleanupPlan{}, nil
 }
 
+func (f *projectHost) InspectContainer(_ context.Context, id string) (container.InspectResponse, error) {
+	return container.InspectResponse{ID: id, Name: "/" + f.project + "-db-1", HostConfig: &container.HostConfig{}, Config: &container.Config{Image: f.image,
+		Env: []string{"WHERE=" + f.id}, Labels: map[string]string{compose.LabelProject: f.project, compose.LabelService: "db"}}}, nil
+}
+
 func targetHostEnv(t *testing.T, local, agent *projectHost, names ...string) *authzEnv {
 	t.Helper()
 	e := newScopeEnv(t)
@@ -73,6 +78,7 @@ func targetHostEnv(t *testing.T, local, agent *projectHost, names ...string) *au
 		r.With(middleware.RequirePerm(rbac.PermStacksDeploy)).Post("/api/v1/stacks/{name}/deployments/{id}/rollback", e.h.RollbackToDeployment)
 		r.With(middleware.RequirePerm(rbac.PermStacksMigrate)).Post("/api/v1/stacks/{name}/migrate", e.h.InitiateMigration)
 		r.With(middleware.RequirePerm(rbac.PermStacksCreate)).Post("/api/v1/stacks", e.h.CreateStack)
+		r.With(middleware.RequirePerm(rbac.PermStacksUpdate)).Post("/api/v1/stacks/{name}/recover", e.h.RecoverStack)
 	})
 	for _, n := range names {
 		if _, err := mgr.Create(n, "services: {web: {image: x}}\n", ""); err != nil {
@@ -104,6 +110,41 @@ func TestDeleteCleansUpOnTheStacksHost(t *testing.T) {
 	}
 	if calls := agent.took(); !slices.Equal(calls, []string{"preview shop", "stop shop", "cleanup shop"}) {
 		t.Errorf("agent calls = %v", calls)
+	}
+}
+
+// Recover writes the environment of running containers into the stack, so
+// it must read them from the stack's host only, also when that is offline.
+func TestRecoverReadsTheStacksHost(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		deployed string
+		onAgent  string
+		want     int
+	}{
+		{"created for the agent, runs there", "", "shop", http.StatusOK},
+		{"created for the agent, runs nowhere", "", "", http.StatusNotFound},
+		{"deployed on an offline agent", "agent2", "", http.StatusServiceUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := targetHostEnv(t, &projectHost{project: "shop", image: "postgres"}, &projectHost{project: tt.onAgent, image: "postgres"}, "shop")
+			if err := e.h.Deployments.SetTarget(t.Context(), "shop", "agent1", ""); err != nil {
+				t.Fatal(err)
+			}
+			scope := "agent1"
+			if tt.deployed != "" {
+				scope = tt.deployed
+				if err := e.h.Deployments.Set(t.Context(), "shop", tt.deployed, "deployed"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.role("up", []rbac.Perm{rbac.PermStacksView, rbac.PermStacksUpdate}, rbac.Scope{Type: rbac.ScopeHost, Host: scope})
+			e.user("up", "up")
+			rr := e.do(http.MethodPost, "/api/v1/stacks/shop/recover", e.login("up").AccessToken, nil)
+			if rr.Code != tt.want || strings.Contains(rr.Body.String(), "WHERE=local") || strings.Contains(rr.Body.String(), "WHERE: local") {
+				t.Errorf("%d %s, want %d without the server's environment", rr.Code, rr.Body, tt.want)
+			}
+		})
 	}
 }
 
