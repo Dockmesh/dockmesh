@@ -182,8 +182,16 @@ jobs:
         if: ${{ !cancelled() && env.DEPS_CHANGED == 'true' }}
         run: |
           go install github.com/google/go-licenses/v2@v2.0.1
+          # Both are Apache-2.0, but go-licenses doesn't recognise their
+          # LICENSE file. The versions are pinned here so that a new one is
+          # looked at again.
+          go list -m github.com/in-toto/attestation github.com/in-toto/in-toto-golang gotest.tools/v3 |
+            diff - scripts/reviewed-licenses.txt
           go-licenses check ./cmd/dockmesh ./cmd/dockmesh-agent ./cmd/dmctl \
             --ignore github.com/dockmesh/dockmesh \
+            --ignore github.com/in-toto/attestation \
+            --ignore github.com/in-toto/in-toto-golang \
+            --ignore gotest.tools/v3 \
             --allowed_licenses="${ALLOWED//;/,},LGPL-3.0"
       - name: licenses of npm production dependencies
         if: ${{ !cancelled() && env.DEPS_CHANGED == 'true' }}
@@ -316,11 +324,15 @@ jobs:
   # Every fixture deployed with docker compose and with Dockmesh. Fails on a
   # difference known-gaps.yaml doesn't list, and on a listed one that is gone.
   compose-corpus:
-    name: compose corpus
+    name: compose corpus (${{ matrix.engine }})
     needs: changes
     if: needs.changes.outputs.compose == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [compose, classic]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -334,11 +346,28 @@ jobs:
           test/compose-corpus/get-compose.sh "$RUNNER_TEMP/docker-compose"
       - name: docker compose against Dockmesh
         run: |
-          go run ./test/compose-corpus -dockmesh-bin ./dockmesh -compose "$RUNNER_TEMP/docker-compose" \
-            -parallel 4 -out "$RUNNER_TEMP/corpus"
+          go run ./test/compose-corpus -engine ${{ matrix.engine }} -dockmesh-bin ./dockmesh \
+            -compose "$RUNNER_TEMP/docker-compose" -parallel 4 -out "$RUNNER_TEMP/corpus"
       - name: report
         if: ${{ !cancelled() }}
         run: if [ -f "$RUNNER_TEMP/corpus/report.md" ]; then cat "$RUNNER_TEMP/corpus/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+  # Adoption, replicas one by one, repair after a crash and switching back,
+  # against a real Docker.
+  compose-engine:
+    name: compose engine
+    needs: changes
+    if: needs.changes.outputs.compose == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -tags dockertest -count=1 -timeout 18m -v -run '^TestDocker' ./internal/compose/
 
   # golangci-lint's govet covers go vet.
   lint:
@@ -537,7 +566,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, checks, go-test, integration, caddy, compose-corpus, lint, web, build, build-cross, e2e]
+    needs: [changes, checks, go-test, integration, caddy, compose-corpus, compose-engine, lint, web, build, build-cross, e2e]
     runs-on: ubuntu-24.04
     steps:
       - name: every job passed or was skipped

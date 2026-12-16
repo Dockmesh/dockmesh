@@ -23,8 +23,8 @@ Things to know:
 - Scaling does not pull images. The image must already be on the host.
 - Replicas after the first get the restart policy `unless-stopped` when the service sets none.
 - Replicas are built from the base `compose.yaml` and the stack's `.env`, without the stack's environment override and without global environment variables.
-- The replica count is the number of containers that exist for the service. A stack **Deploy** keeps it and replaces every replica with the new configuration, one after the other, waiting for each to become healthy, so the others keep serving meanwhile. A service that has no containers starts with one.
-- `deploy.replicas` in `compose.yaml` is not applied on host stacks yet. After a deploy, a warning names the services that set it to something other than 1.
+- The replica count is the number of containers that exist for the service. A stack **Deploy** keeps it and replaces the replicas one after the other, waiting for each to become healthy, so the others keep serving meanwhile. With the Compose [engine](../concepts/stacks.md#compose-engine) it leaves them alone when the service didn't change.
+- A service without containers starts with one, or on a host with the Compose engine with `scale` or `deploy.replicas` from `compose.yaml`. These have no effect on a service that already has containers.
 - Before it adds a container, scaling up checks the service's `depends_on` conditions and is refused when a dependency isn't running, healthy or finished as asked. See [Start order and depends_on](../concepts/stacks.md#start-order-and-depends_on).
 - A service whose network other services share (`network_mode: service:<name>`) can't be scaled to 0 while they run.
 - Scaling up waits for each new replica to pass its health check (or, without one, to keep running for a short grace period) before it creates the next one, as a deploy does.

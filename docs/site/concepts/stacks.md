@@ -63,10 +63,38 @@ Before a deploy, Dockmesh puts the global environment variables in front of the 
 1. Write `compose.yaml` and the environment into a temporary staging directory and parse them with the Compose library (compose-go). The environment is used for `${VAR}` interpolation.
 2. Check the start order and the `depends_on` conditions. A file that can't be deployed as written is refused here, before anything changes.
 3. Pull images for all services. An image is pulled when it is missing locally, when the service sets `pull_policy: always`, or when a git auto-deploy forces it. If a pull fails for an image that is not cached, the deploy stops here and the running containers are not touched.
-4. Create missing project networks and volumes. Existing ones are left alone.
-5. For each service, dependencies first: create the new container, stop and remove the old one, then start the new one and wait for it to become healthy. If Docker refuses to create it, the old container keeps running. Services that don't depend on each other go in alphabetical order.
+4. Hand over to the host's [compose engine](#compose-engine), which creates missing networks and volumes and replaces containers, dependencies first. A new container is created before the old one is stopped; if Docker refuses to create it, the old container keeps running.
+5. Wait for the new containers to become healthy.
 
-Every deploy recreates every container in the stack, even when nothing changed. There is no config-hash comparison. Expect a short restart of each service on each deploy.
+### Compose engine
+
+Each host deploys with one of two engines. Choose it on the host's page, **Maintenance** tab, with the **Hosts: Manage** level on that host:
+
+| | Compose | Classic |
+|---|---|---|
+| What it is | The library behind `docker compose` | Dockmesh's earlier engine |
+| Default for | Installations that start with 0.7.0 or newer | Installations upgraded from an earlier version |
+| Compose fields | All that `docker compose` applies, except [the refused ones](#compose-fields-the-compose-engine-refuses) | [These](#compose-fields-that-are-honoured); the others are [ignored](#compose-fields-that-are-ignored) |
+| A deploy replaces | Containers of services that changed | Every container |
+| **Stop** removes | Containers and the stack's networks | Containers |
+| Networks whose definition changed | Created again | Left alone |
+
+Classic will be removed in 0.8.0. An agent older than 0.7.0 always uses Classic; the host page says so until you upgrade it.
+
+**Switching to Compose.** Nothing happens to running containers until a stack's next deploy. That deploy replaces each container once; names, networks, volumes and the number of replicas stay. Until then the stack page says **Not adopted by the Compose engine yet**. Two things to know before you deploy:
+
+- Settings that had no effect so far start to apply, for example memory limits, `security_opt`, `devices` or `logging`. The stack page lists them while the host is still on Classic.
+- A network that Classic created keeps its settings. To apply new ones, such as an `ipam` section, stop the stack and deploy it again. The deploy says so in a warning.
+
+You can switch back at any time. The next deploy then replaces every container, as Classic always does.
+
+**Several replicas** are replaced one by one, each once the one before is healthy, so a broken version stops at the first. The others keep running the old one. When the definition of a network they use changed, they are replaced at once, because the network has to be created again.
+
+**Deploy and recreate all containers** in the stack's menu also replaces containers whose service didn't change.
+
+**When a deploy fails** or is cancelled halfway, containers that were only stopped are started again, and a half-finished replacement is undone or completed. With Compose, one failing service doesn't keep services that don't depend on it from being replaced.
+
+A rolling update or an image update of a service with hooks, or with secrets or configs that have no `file:`, is refused on a Compose host. Deploy the stack instead.
 
 The new container gets the named volumes of `compose.yaml` and keeps the old container's anonymous volumes: a path under `volumes:` without a name, or a `VOLUME` of the image. **Stop** removes the containers, so the next deploy starts with empty anonymous volumes; give data that matters a named volume. Before 0.6.2 every redeploy started with empty anonymous volumes; the earlier data may still be in an unused volume, see [Data from before 0.6.2](../features/volumes.md#data-from-before-062).
 
@@ -74,11 +102,11 @@ The new container gets the named volumes of `compose.yaml` and keeps the old con
 
 Containers are named `container_name` if set, otherwise `<stack>-<service>-1`. Networks and volumes without an explicit `name` become `<stack>_<key>`.
 
-**Health gate.** If the service has a `healthcheck`, Dockmesh waits up to `start_period + interval × retries + 10s` (retries defaults to 3; 70 s if neither is set) for `healthy`. Without a healthcheck it waits 5 seconds and fails only if the container exited with a non-zero code. A failed health gate aborts the deploy at that service. Services earlier in the start order are already replaced, later ones still run the old version, and there is no automatic rollback.
+**Health gate.** With Compose, only containers the deploy started and services with a healthcheck in the compose file are waited for. If the service has a `healthcheck`, Dockmesh waits up to `start_period + interval × retries + 10s` (retries defaults to 3; 70 s if neither is set) for `healthy`. Without a healthcheck it waits 5 seconds and fails only if the container exited with a non-zero code. A failed health gate fails the deploy, and there is no automatic rollback. With Classic, the deploy stops at that service and later ones still run the old version.
 
 **Removed services.** Services you delete from `compose.yaml` are not removed; their containers keep running. Remove them by hand.
 
-**Stop** removes all of the stack's containers, dependents before what they depend on. Networks and volumes stay. Containers deployed before 0.6.1 don't record their dependencies and are removed in no particular order.
+**Stop** removes all of the stack's containers, dependents before what they depend on. Volumes stay, and with Classic the networks too. Containers deployed before 0.6.1 don't record their dependencies and are removed in no particular order.
 
 ### Start order and depends_on
 
@@ -107,6 +135,8 @@ A service with either form can't have `ports`, `networks` or `hostname`; the dep
 Restarting the container that owns the network on its own, outside a deploy or update, cuts off the containers that share it, as with plain Docker. Restart those too, or deploy the stack.
 
 ### Compose fields that are honoured
+
+This table and the next one are about hosts with the Classic engine. The Compose engine applies every field that `docker compose` does, apart from the refused ones below and the fields that only work on a Swarm. `COMPOSE_PROFILES` in the stack's environment activates profiles there. The number of replicas in the file counts for a service that has no containers yet; after that, use **Scale**.
 
 | Area | Fields |
 |---|---|
@@ -207,6 +237,18 @@ These fields have no effect on the container. A deploy goes ahead without them a
 `pull_policy`, `scale`, `deploy.mode` and `deploy.replicas` are only listed when they ask for something a deploy doesn't do anyway. `attach`, `develop`, port names and `x-` extensions don't change a container in `docker compose` either and are not listed.
 
 A service without `image:` is refused.
+
+### Compose fields the compose engine refuses
+
+A host with the Compose engine refuses a deploy with one of these fields before anything changes, also when a `pre_start` hook sets it. They would make Dockmesh run programs on the host, read its files or hand out credentials, or they need an image build.
+
+| Field | What happens |
+|---|---|
+| `build` | Dockmesh doesn't build images. Build the image elsewhere, push it to a registry and use image: without build:. |
+| `provider` | It runs a program on the host. |
+| `models` | It runs a Docker plugin on the host. |
+| `use_api_socket` | It gives the container the Docker socket and Dockmesh's registry credentials. Mount the socket under volumes if the container needs it. |
+| `security_opt: seccomp=<file>` | It reads a file of the host. Use seccomp=unconfined or leave it out for Docker's default profile. |
 
 ### Relative paths and the staging directory
 

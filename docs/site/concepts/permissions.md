@@ -45,6 +45,8 @@ On top of the levels, a role can hold **extras**. No level includes them:
 
 Built-in roles can't be changed. **Duplicate** one, or click **New role**, to make a custom role.
 
+**Stacks: Deploy is as powerful as root on the host.** A compose file can mount any host directory, run `privileged`, and on hosts with the [Compose engine](./stacks.md#compose-engine) also use `devices`, `pid: host`, `network_mode: host` or `gpus`. Give this level, and write access to a git repository that deploys on its own, only to people you would give a root shell there.
+
 ### Permission keys
 
 Other pages, API error messages and `dmctl whoami -o json` name single permissions by key. Each key belongs to the lowest level or extra that grants it:

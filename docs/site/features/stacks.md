@@ -81,7 +81,7 @@ Variables are used for `${VAR}` substitution in `compose.yaml` at deploy time. H
 
 ## Deploying and stopping
 
-**Deploy** runs the stack on the host selected in the host switcher (with **All hosts** selected, on the host it is deployed on or was created for). Every deploy pulls missing images and recreates every container; the details are in [How a deploy reconciles](../concepts/stacks.md#how-a-deploy-reconciles).
+**Deploy** runs the stack on the host selected in the host switcher (with **All hosts** selected, on the host it is deployed on or was created for). A deploy pulls missing images and replaces the containers of changed services, or every container on a host with the Classic [compose engine](../concepts/stacks.md#compose-engine); the details are in [How a deploy reconciles](../concepts/stacks.md#how-a-deploy-reconciles).
 
 If `compose.yaml`, `.env`, `.env.age`, `.dockmesh.meta.json` or a `compose.<env>.yaml` override file changed since Dockmesh last wrote them, the deploy first asks **Stack files changed outside Dockmesh** and lists the files. **Deploy anyway** deploys them as they are and records them as reviewed.
 

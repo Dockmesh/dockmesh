@@ -50,6 +50,7 @@ func TestStackView(t *testing.T) {
 		{"classic, adopting", stackView{adopt: true}, []container.Summary{replica("b", "s-web-2", nil), replica("a", "s-web-1", nil)}, "a:1! b:2!"},
 		{"classic, not adopting", stackView{}, []container.Summary{replica("a", "s-web-1", nil)}, ""},
 		{"not from Dockmesh", stackView{adopt: true}, []container.Summary{replica("a", "s-web-1", map[string]string{LabelManaged: ""})}, ""},
+		{"created with docker compose", stackView{}, []container.Summary{replica("a", "s-web-1", map[string]string{LabelManaged: "", composeapi.ConfigHashLabel: "h", composeapi.ContainerNumberLabel: "1"})}, "a:1!"},
 		{"container_name", stackView{adopt: true}, []container.Summary{replica("a", "own", nil)}, "a:1!"},
 		{"same number", stackView{}, []container.Summary{replica("a", "s-web-1", hashed("1")), replica("b", "s-web-2", hashed("1")), replica("c", "s-web-3", hashed("1"))}, "a:1 b:2! c:3!"},
 		{"two without a usable name", stackView{}, []container.Summary{replica("a", "own", hashed("1")), replica("b", "other", hashed("1"))}, "a:1 b:2!"},

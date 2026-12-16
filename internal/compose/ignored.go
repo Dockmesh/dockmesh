@@ -189,7 +189,8 @@ func ComposeWarnings(proj *composetypes.Project, engine Engine) []KeyWarning {
 	if engine == EngineCompose {
 		return slices.DeleteFunc(ComposeWarnings(proj, EngineClassic), func(w KeyWarning) bool {
 			key, _, _ := strings.Cut(w.Key, ".")
-			return !ignoredByCompose[w.Key] && !(key == "jobs" && w.Service == "")
+			job := key == "jobs" && w.Service == ""
+			return !ignoredByCompose[w.Key] && !job
 		})
 	}
 	var out []KeyWarning

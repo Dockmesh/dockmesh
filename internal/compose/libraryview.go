@@ -83,7 +83,9 @@ func (v *stackView) containers(all []container.Summary) []container.Summary {
 			cs = cs[:n]
 		}
 		for i := range cs {
-			if v.renew[cs[i].ID] {
+			// One of docker compose's command line lacks Dockmesh's label,
+			// which only a new container can get.
+			if v.renew[cs[i].ID] || cs[i].Labels[LabelManaged] == "" {
 				cs[i].Labels[composeapi.ConfigHashLabel] = outdatedHash
 			}
 		}

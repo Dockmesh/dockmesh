@@ -44,7 +44,7 @@ type RemoteHost struct {
 	stackFiles  StackFilesFunc
 
 	onInterrupted InterruptedHook
-	engines *EngineStore
+	engines       *EngineStore
 }
 
 // StackFilesFunc reads the files next to a stack's compose.yaml on the

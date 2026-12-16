@@ -176,14 +176,15 @@ func (s *realStack) exec(name string, cmd ...string) string {
 	}
 }
 
-func (s *realStack) scale(e Engine, service string, n int) {
+// scale changes the service web.
+func (s *realStack) scale(e Engine, n int) {
 	s.t.Helper()
 	ctx := WithEngine(s.ctx, e)
 	proj, err := LoadProject(ctx, s.dir, s.name, "")
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	if _, err := s.svc.ScaleService(ctx, proj, service, n); err != nil {
+	if _, err := s.svc.ScaleService(ctx, proj, "web", n); err != nil {
 		s.t.Fatalf("%s scale: %v", e, err)
 	}
 }
@@ -213,11 +214,11 @@ volumes: {named: {}}
 networks: {back: {}, front: {}}
 `
 
-func TestAdoptAndBack(t *testing.T) {
+func TestDockerAdoptAndBack(t *testing.T) {
 	s := newRealStack(t)
 	file := fiveContainers
 	s.mustDeploy(EngineClassic, file)
-	s.scale(EngineClassic, "web", 3)
+	s.scale(EngineClassic, 3)
 	names := []string{"db-1", "dmtest-own-name", "web-1", "web-2", "web-3"}
 	s.wantNames(names...)
 	s.exec("db-1", "sh", "-c", "echo a > /named/f; echo b > /anon/f")
@@ -312,13 +313,13 @@ services:
     healthcheck: {test: ["CMD", "test", "-f", "/ok"], interval: 1s, retries: 2, start_period: 1s}
 `
 
-func TestReplicasOneByOne(t *testing.T) {
+func TestDockerReplicasOneByOne(t *testing.T) {
 	for _, from := range []Engine{EngineClassic, EngineCompose} {
 		t.Run(string(from), func(t *testing.T) {
 			s := newRealStack(t)
 			good := strings.ReplaceAll(scaled, "COMMAND", "touch /ok; sleep 1000")
 			s.mustDeploy(from, good)
-			s.scale(from, "web", 3)
+			s.scale(from, 3)
 			s.wantNames("web-1", "web-2", "web-3")
 			before := s.ids()
 
@@ -344,13 +345,13 @@ func TestReplicasOneByOne(t *testing.T) {
 	}
 }
 
-func TestScaleWithLibrary(t *testing.T) {
+func TestDockerScaleWithLibrary(t *testing.T) {
 	s := newRealStack(t)
 	file := strings.ReplaceAll(strings.ReplaceAll(scaled, "COMMAND", "touch /ok; sleep 1000"), "scale: 3", "scale: 2")
 	s.mustDeploy(EngineCompose, file)
 	s.wantNames("web-1", "web-2")
 	before := s.ids()
-	s.scale(EngineCompose, "web", 4)
+	s.scale(EngineCompose, 4)
 	s.wantNames("web-1", "web-2", "web-3", "web-4")
 	s.wantLabels()
 	if got := s.ids(); got["web-1"] != before["web-1"] || got["web-2"] != before["web-2"] {
@@ -361,13 +362,13 @@ func TestScaleWithLibrary(t *testing.T) {
 	if !slices.Equal(res.ReplicasIgnored, []string{"web"}) {
 		t.Errorf("replicas ignored: %v", res.ReplicasIgnored)
 	}
-	s.scale(EngineCompose, "web", 1)
+	s.scale(EngineCompose, 1)
 	s.wantNames("web-1")
 }
 
 // A deploy that died halfway leaves wrong numbers, replacements under their
 // temporary name and stopped containers behind.
-func TestRepairHalfReplaced(t *testing.T) {
+func TestDockerRepairHalfReplaced(t *testing.T) {
 	file := strings.ReplaceAll(scaled, "COMMAND", "touch /ok; sleep 1000")
 	recreate := func(s *realStack, name string, change func(*container.Config), newName string) string {
 		s.t.Helper()
@@ -452,7 +453,7 @@ func TestRepairHalfReplaced(t *testing.T) {
 
 // A deploy that fails or is cancelled while it replaces containers must not
 // leave a service down.
-func TestFailedRunKeepsServicesUp(t *testing.T) {
+func TestDockerFailedRunKeepsServicesUp(t *testing.T) {
 	file := `
 services:
   a:
@@ -495,7 +496,7 @@ services:
 	})
 }
 
-func TestChangedNetworkOfScaledService(t *testing.T) {
+func TestDockerChangedNetworkOfScaledService(t *testing.T) {
 	s := newRealStack(t)
 	file := strings.ReplaceAll(scaled, "COMMAND", "touch /ok; sleep 1000") + "networks: {default: {driver_opts: {com.docker.network.bridge.enable_icc: \"ICC\"}}}\n"
 	s.mustDeploy(EngineCompose, strings.ReplaceAll(file, "ICC", "true"))
@@ -510,7 +511,7 @@ func TestChangedNetworkOfScaledService(t *testing.T) {
 	}
 }
 
-func TestRollingUpdateThenDeploy(t *testing.T) {
+func TestDockerRollingUpdateThenDeploy(t *testing.T) {
 	for _, order := range []UpdateOrder{OrderStopFirst, OrderStartFirst} {
 		t.Run(string(order), func(t *testing.T) {
 			s := newRealStack(t)
