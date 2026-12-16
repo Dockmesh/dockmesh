@@ -2,6 +2,7 @@ package compose
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -163,6 +164,13 @@ func withoutHash(labels map[string]string) map[string]string {
 	out := maps.Clone(labels)
 	delete(out, composeapi.ConfigHashLabel)
 	return out
+}
+
+// ImagePull refuses: the library would look for registry credentials in the
+// environment and the Docker login of the account Dockmesh runs as. Images
+// are pulled before, see prePullImages.
+func (v *stackView) ImagePull(_ context.Context, ref string, _ client.ImagePullOptions) (client.ImagePullResponse, error) {
+	return nil, fmt.Errorf("image %s is not on this host for the platform of the service; deploy the stack to pull it", ref)
 }
 
 func (v *stackView) ContainerCreate(ctx context.Context, o client.ContainerCreateOptions) (client.ContainerCreateResult, error) {

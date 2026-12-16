@@ -13,6 +13,7 @@ import (
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/containerd/platforms"
 	composeapi "github.com/docker/compose/v5/pkg/api"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/operations"
@@ -22,6 +23,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	dnetwork "github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -374,62 +376,111 @@ func ignoredReplicas(proj *composetypes.Project) []string {
 	return out
 }
 
-// prePullImages walks every service in deploy order and pulls the image
-// when needed (svc.PullPolicy=always, WithForcePull(ctx), or no cached
-// copy). A pull failure is fatal ONLY when the image isn't cached
-// locally — otherwise we log and keep the cached copy. Runs before any
-// container is stopped, so an abort here leaves the existing deployment
-// intact.
-func (s *Service) prePullImages(ctx context.Context, cli *client.Client, proj *composetypes.Project, names []string) error {
+// neededImage is an image a deploy needs on the host, with the step of the
+// service it is for.
+type neededImage struct {
+	service  string
+	ref      string
+	platform string
+	always   bool
+	step     int
+}
+
+// neededImages lists the images of the services in deploy order. Only the
+// compose engine runs hooks, mounts images and honours platform:.
+func neededImages(proj *composetypes.Project, names []string, engine Engine) []neededImage {
+	var out []neededImage
+	add := func(img neededImage) {
+		if img.ref != "" && !slices.ContainsFunc(out, func(o neededImage) bool { return o.ref == img.ref && o.platform == img.platform }) {
+			out = append(out, img)
+		}
+	}
 	for i, name := range names {
 		svc := proj.Services[name]
-		_, localErr := cli.ImageInspect(ctx, svc.Image)
+		always := strings.EqualFold(svc.PullPolicy, "always")
+		if engine == EngineClassic {
+			out = append(out, neededImage{service: name, ref: svc.Image, always: always, step: i + 1})
+			continue
+		}
+		spec := func(spec *composetypes.ContainerSpec) {
+			add(neededImage{service: name, ref: spec.Image, platform: spec.Platform, always: always, step: i + 1})
+			for _, v := range spec.Volumes {
+				if v.Type == composetypes.VolumeTypeImage {
+					add(neededImage{service: name, ref: v.Source, always: always, step: i + 1})
+				}
+			}
+		}
+		spec(&svc.ContainerSpec)
+		for k := range svc.PreStart {
+			spec(&svc.PreStart[k].ContainerSpec)
+		}
+	}
+	return out
+}
+
+// isPlatform reports whether a local image is for the platform.
+func isPlatform(img client.ImageInspectResult, p ocispec.Platform) bool {
+	return img.Os == p.OS && img.Architecture == p.Architecture && (p.Variant == "" || img.Variant == p.Variant)
+}
+
+// prePullImages pulls every image that is missing, or that pull_policy:
+// always or WithForcePull(ctx) asks for. A pull failure is fatal ONLY when the
+// image isn't cached locally — otherwise we log and keep the cached copy.
+// Runs before any container is stopped, so an abort here leaves the existing
+// deployment intact.
+func (s *Service) prePullImages(ctx context.Context, cli *client.Client, proj *composetypes.Project, names []string) error {
+	for _, img := range neededImages(proj, names, EngineOf(ctx)) {
+		opts := client.ImagePullOptions{}
+		local, localErr := cli.ImageInspect(ctx, img.ref)
 		localMissing := cerrdefs.IsNotFound(localErr)
 		if localErr != nil && !localMissing {
-			return fmt.Errorf("image inspect %s: %w", svc.Image, localErr)
+			return fmt.Errorf("image inspect %s: %w", img.ref, localErr)
 		}
-		needsPull := localMissing || ForcePullRequested(ctx) ||
-			strings.EqualFold(svc.PullPolicy, "always")
-		if !needsPull {
+		otherPlatform := false
+		if img.platform != "" {
+			p, err := platforms.Parse(img.platform)
+			if err != nil {
+				return fmt.Errorf("%w: service %s: platform: %w", ErrNotDeployable, img.service, err)
+			}
+			opts.Platforms = []ocispec.Platform{p}
+			otherPlatform = !localMissing && !isPlatform(local, p)
+		}
+		if !localMissing && !otherPlatform && !ForcePullRequested(ctx) && !img.always {
 			continue
 		}
 		if s.tracker != nil {
-			s.tracker.SetPhase(proj.Name, progressPulling, svc.Name, svc.Image, i+1)
+			s.tracker.SetPhase(proj.Name, progressPulling, img.service, img.ref, img.step)
 		}
-		pullCtx, pullSpan := composeTracer.Start(ctx, "compose.pull_image",
-			trace.WithAttributes(
-				attribute.String("stack", proj.Name),
-				attribute.String("service", svc.Name),
-				attribute.String("image", svc.Image),
-				attribute.Bool("forced", !localMissing),
-			))
-		auth := s.resolveImageAuth(pullCtx, svc.Image)
-		rc, err := cli.ImagePull(pullCtx, svc.Image, client.ImagePullOptions{RegistryAuth: auth})
-		if err != nil {
-			pullSpan.SetStatus(codes.Error, err.Error())
-			pullSpan.End()
+		if err := s.pullImage(ctx, cli, proj.Name, img, opts, !localMissing); err != nil {
 			if !localMissing {
-				slog.Warn("image pull failed, using cached copy",
-					"image", svc.Image, "err", err)
+				slog.Warn("image pull failed, using cached copy", "image", img.ref, "err", err)
 				continue
 			}
-			return fmt.Errorf("image pull %s: %w", svc.Image, err)
+			return fmt.Errorf("image pull %s: %w", img.ref, err)
 		}
-		err = docker.ReadPullStream(rc, operations.RegistryAuthSecrets(auth))
-		rc.Close()
-		if err != nil {
-			pullSpan.SetStatus(codes.Error, err.Error())
-			pullSpan.End()
-			if !localMissing {
-				slog.Warn("image pull failed, using cached copy",
-					"image", svc.Image, "err", err)
-				continue
-			}
-			return fmt.Errorf("image pull %s: %w", svc.Image, err)
-		}
-		pullSpan.End()
 	}
 	return nil
+}
+
+func (s *Service) pullImage(ctx context.Context, cli *client.Client, stack string, img neededImage, opts client.ImagePullOptions, forced bool) error {
+	ctx, span := composeTracer.Start(ctx, "compose.pull_image",
+		trace.WithAttributes(
+			attribute.String("stack", stack),
+			attribute.String("service", img.service),
+			attribute.String("image", img.ref),
+			attribute.Bool("forced", forced),
+		))
+	defer span.End()
+	opts.RegistryAuth = s.resolveImageAuth(ctx, img.ref)
+	rc, err := cli.ImagePull(ctx, img.ref, opts)
+	if err == nil {
+		err = docker.ReadPullStream(rc, operations.RegistryAuthSecrets(opts.RegistryAuth))
+		_ = rc.Close()
+	}
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+	}
+	return err
 }
 
 func (s *Service) Stop(ctx context.Context, stackName string) error {
