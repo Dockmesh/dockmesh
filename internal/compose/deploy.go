@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -567,12 +568,14 @@ type plannedReplica struct {
 // renews every replica with the new config. A service with
 // container_name or without containers gets one.
 func replicaPlan(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig) ([]plannedReplica, error) {
-	if svc.ContainerName != "" {
-		return []plannedReplica{{name: svc.ContainerName}}, nil
-	}
 	existing, err := listServiceContainers(ctx, cli, proj.Name, svc.Name)
 	if err != nil {
 		return nil, err
+	}
+	existing = replicasOf(existing)
+	if svc.ContainerName != "" {
+		old := slices.DeleteFunc(existing, func(c container.Summary) bool { return !slices.Contains(c.Names, "/"+svc.ContainerName) })
+		return []plannedReplica{{name: svc.ContainerName, old: old}}, nil
 	}
 	sortByReplicaIndex(existing, proj.Name, svc.Name)
 	n := min(max(len(existing), 1), maxReplicas)
@@ -619,27 +622,38 @@ func replicaName(stack, service string, index int) string {
 	return fmt.Sprintf("%s-%s-%d", stack, service, index)
 }
 
-// replaceReplica removes the containers rp replaces and any container
-// holding its name, then creates and starts the replica and waits until
+// replaceReplica creates the replica in place of the containers rp replaces
+// and any container holding its name, then starts it and waits until
 // it is healthy, so the other replicas keep serving meanwhile.
 func (s *Service) replaceReplica(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string, rp plannedReplica, index int, track func(string)) (string, error) {
-	for _, c := range rp.old {
-		if err := removeContainer(ctx, cli, c.ID); err != nil {
-			return "", fmt.Errorf("remove existing %s: %w", rp.name, err)
-		}
-	}
-	if existing, err := cli.ContainerInspect(ctx, rp.name, client.ContainerInspectOptions{}); err == nil {
+	existing, err := cli.ContainerInspect(ctx, rp.name, client.ContainerInspectOptions{})
+	nameTaken := err == nil
+	if nameTaken {
 		if err := ownedBy(existing.Container.Config, proj.Name, svc.Name); err != nil {
 			return "", fmt.Errorf("%s: %w", rp.name, err)
-		}
-		if err := removeContainer(ctx, cli, existing.Container.ID); err != nil {
-			return "", fmt.Errorf("remove existing %s: %w", rp.name, err)
 		}
 	}
 
 	cfg, hostCfg, netCfg, err := replicaContainerConfig(ctx, cli, proj, svc, netNames, index)
 	if err != nil {
 		return "", err
+	}
+	var volumes []container.MountPoint
+	var old []string
+	for _, c := range rp.old {
+		volumes = append(volumes, c.Mounts...)
+		old = append(old, c.ID)
+	}
+	if nameTaken && !slices.Contains(old, existing.Container.ID) {
+		// A container without compose labels gives way, but its data is
+		// not this service's.
+		if len(old) == 0 && existing.Container.Config != nil && existing.Container.Config.Labels[LabelProject] == proj.Name {
+			volumes = existing.Container.Mounts
+		}
+		old = append(old, existing.Container.ID)
+	}
+	if err := keepAnonymousVolumes(ctx, cli, volumes, svc.Image, hostCfg); err != nil {
+		return "", fmt.Errorf("%s: %w", rp.name, err)
 	}
 
 	startCtx, startSpan := composeTracer.Start(ctx, "compose.start_container",
@@ -652,26 +666,26 @@ func (s *Service) replaceReplica(ctx context.Context, cli *client.Client, proj *
 	defer startSpan.End()
 
 	track(progressCreating)
-	resp, err := cli.ContainerCreate(startCtx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: rp.name})
+	id, err := createInPlace(startCtx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: rp.name}, old)
 	if err != nil {
 		startSpan.SetStatus(codes.Error, "create")
 		startSpan.RecordError(err)
-		return "", fmt.Errorf("container create %s: %w", rp.name, err)
+		return "", err
 	}
 	track(progressStarting)
-	startSpan.SetAttributes(attribute.String("container.id", resp.ID))
-	if _, err := cli.ContainerStart(startCtx, resp.ID, client.ContainerStartOptions{}); err != nil {
+	startSpan.SetAttributes(attribute.String("container.id", id))
+	if _, err := cli.ContainerStart(context.WithoutCancel(startCtx), id, client.ContainerStartOptions{}); err != nil {
 		startSpan.SetStatus(codes.Error, "start")
 		startSpan.RecordError(err)
 		return "", fmt.Errorf("container start %s: %w", rp.name, err)
 	}
 	track(progressHealthwait)
-	if err := waitReady(startCtx, cli, proj, svc, resp.ID); err != nil {
+	if err := waitReady(startCtx, cli, proj, svc, id); err != nil {
 		startSpan.SetStatus(codes.Error, "not ready")
 		startSpan.RecordError(err)
 		return "", fmt.Errorf("%s did not become ready: %w", rp.name, err)
 	}
-	return resp.ID, nil
+	return id, nil
 }
 
 // Replicas after the first get unless-stopped when the service sets no

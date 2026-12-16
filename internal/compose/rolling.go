@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -198,6 +199,7 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 		span.RecordError(err)
 		return nil, err
 	}
+	existing = replicasOf(existing)
 	sortByReplicaIndex(existing, proj.Name, serviceName)
 
 	res = &RollingResult{
@@ -207,6 +209,9 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 	}
 	if len(existing) == 0 {
 		return res, nil
+	}
+	if svc.ContainerName != "" && len(existing) > 1 {
+		return nil, fmt.Errorf("%w: service %s has container_name but runs %d containers; scale it to 1 first", ErrNotDeployable, serviceName, len(existing))
 	}
 	if err := checkBeforeReplace(ctx, cli, proj, svc); err != nil {
 		return nil, err
@@ -238,7 +243,7 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 
 	replaceOne := func(oldC container.Summary) error {
 		replicaIdx := replicaIndex(oldC, proj.Name+"-"+serviceName+"-")
-		containerName := fmt.Sprintf("%s-%s-%d", proj.Name, serviceName, replicaIdx)
+		containerName := cmp.Or(svc.ContainerName, replicaName(proj.Name, serviceName, replicaIdx))
 
 		switch opts.Order {
 		case OrderStopFirst:
@@ -299,31 +304,32 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 	return res, nil
 }
 
-// stopFirstReplace: stop + remove old, then create + start + wait-healthy new.
+// stopFirstReplace: create new, stop + remove old, then start + wait-healthy new.
 func stopFirstReplace(ctx context.Context, cli *client.Client, oldC container.Summary, containerName string, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string) (string, error) {
-	_, _ = cli.ContainerStop(ctx, oldC.ID, client.ContainerStopOptions{})
-	if _, err := cli.ContainerRemove(ctx, oldC.ID, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
-		return "", fmt.Errorf("remove old: %w", err)
-	}
 	cfg, hostCfg, netCfg, err := joinedContainerConfig(ctx, cli, proj, svc, netNames)
 	if err != nil {
 		return "", fmt.Errorf("config: %w", err)
 	}
-	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: containerName})
+	if err := keepAnonymousVolumes(ctx, cli, oldC.Mounts, svc.Image, hostCfg); err != nil {
+		return "", err
+	}
+	id, err := createInPlace(ctx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: containerName}, []string{oldC.ID})
 	if err != nil {
-		return "", fmt.Errorf("create: %w", err)
+		return "", err
 	}
-	if _, err := cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
-		return resp.ID, fmt.Errorf("start: %w", err)
+	if _, err := cli.ContainerStart(context.WithoutCancel(ctx), id, client.ContainerStartOptions{}); err != nil {
+		return id, fmt.Errorf("start: %w", err)
 	}
-	if err := waitReady(ctx, cli, proj, svc, resp.ID); err != nil {
-		return resp.ID, fmt.Errorf("did not become ready: %w", err)
+	if err := waitReady(ctx, cli, proj, svc, id); err != nil {
+		return id, fmt.Errorf("did not become ready: %w", err)
 	}
-	return resp.ID, nil
+	return id, nil
 }
 
 // startFirstReplace: create sibling with a temp name, wait healthy,
-// then stop+remove old and rename new into the original slot.
+// then stop+remove old and rename new into the original slot. The sibling
+// gets its own anonymous volumes: both containers run at the same time, and
+// two databases on one directory can corrupt it.
 func startFirstReplace(ctx context.Context, cli *client.Client, oldC container.Summary, containerName string, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string) (string, error) {
 	tempName := containerName + "-new"
 	// Cleanup any leftover from a prior aborted run.
@@ -387,27 +393,37 @@ func doRollback(ctx context.Context, cli *client.Client, proj *composetypes.Proj
 	rolled := 0
 	for i := len(done) - 1; i >= 0; i-- {
 		d := done[i]
-		name := fmt.Sprintf("%s-%s-%d", proj.Name, svc.Name, d.replicaIndex)
-		// Stop + remove the freshly-replaced container.
-		_, _ = cli.ContainerStop(ctx, d.newID, client.ContainerStopOptions{})
-		_, _ = cli.ContainerRemove(ctx, d.newID, client.ContainerRemoveOptions{Force: true})
+		name := cmp.Or(svc.ContainerName, replicaName(proj.Name, svc.Name, d.replicaIndex))
 		cfg, hostCfg, netCfg, err := joinedContainerConfig(ctx, cli, proj, rbSvc, netNames)
 		if err != nil {
 			slog.Error("rollback config", "error", err, "replica", d.replicaIndex)
 			continue
 		}
-		resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: name})
+		var old []string
+		replaced, err := cli.ContainerInspect(ctx, d.newID, client.ContainerInspectOptions{})
+		switch {
+		case err == nil:
+			old = []string{d.newID}
+			err = keepAnonymousVolumes(ctx, cli, replaced.Container.Mounts, rbSvc.Image, hostCfg)
+		case cerrdefs.IsNotFound(err):
+			err = nil
+		}
+		if err != nil {
+			slog.Error("rollback volumes", "error", err, "replica", d.replicaIndex)
+			continue
+		}
+		id, err := createInPlace(ctx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg, Name: name}, old)
 		if err != nil {
 			slog.Error("rollback create", "error", err, "replica", d.replicaIndex)
 			continue
 		}
-		if _, err := cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
+		if _, err := cli.ContainerStart(context.WithoutCancel(ctx), id, client.ContainerStartOptions{}); err != nil {
 			slog.Error("rollback start", "error", err, "replica", d.replicaIndex)
 			continue
 		}
 		// Best effort: a replica that doesn't become ready still counts as
 		// rolled back.
-		_ = waitReady(ctx, cli, proj, rbSvc, resp.ID)
+		_ = waitReady(ctx, cli, proj, rbSvc, id)
 		rolled++
 	}
 	return rolled

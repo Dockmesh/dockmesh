@@ -1,0 +1,3 @@
+kind: Fixed
+body: A rolling update keeps the `container_name` of a service instead of renaming the container to `<stack>-<service>-1`.
+time: 2026-12-16T00:26:27.455894505Z

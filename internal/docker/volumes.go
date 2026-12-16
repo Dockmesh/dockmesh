@@ -98,6 +98,9 @@ const anonymousPruneAPI = "1.42"
 
 var anonymousVolumeName = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// IsAnonymousVolume reports whether name is one Docker generated.
+func IsAnonymousVolume(name string) bool { return anonymousVolumeName.MatchString(name) }
+
 // volumePruner is the part of the Docker client PruneUnusedVolumes uses.
 type volumePruner interface {
 	ServerVersion(ctx context.Context, opts client.ServerVersionOptions) (client.ServerVersionResult, error)
@@ -133,7 +136,7 @@ func pruneAnonymousByName(ctx context.Context, cli volumePruner) (volume.PruneRe
 		return report, err
 	}
 	for _, v := range list.Items {
-		if !anonymousVolumeName.MatchString(v.Name) || v.Labels[LabelManaged] == "true" {
+		if !IsAnonymousVolume(v.Name) || v.Labels[LabelManaged] == "true" {
 			continue
 		}
 		// Docker's own prune doesn't touch plugin-backed volumes either.
