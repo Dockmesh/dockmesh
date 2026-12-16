@@ -496,6 +496,21 @@ services:
 	})
 }
 
+func TestDockerWarningOfLibraryIsReported(t *testing.T) {
+	s := newRealStack(t)
+	res, err := s.deploy(EngineCompose, `
+services:
+  web: {image: IMAGE, command: sleep 1000, stop_signal: KILL, secrets: [{source: s, uid: "1"}]}
+secrets: {s: {file: /etc/hostname}}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(res.Warnings, func(w string) bool { return strings.Contains(w, "uid") }) {
+		t.Errorf("warnings %q", res.Warnings)
+	}
+}
+
 func TestDockerChangedNetworkOfScaledService(t *testing.T) {
 	s := newRealStack(t)
 	file := strings.ReplaceAll(scaled, "COMMAND", "touch /ok; sleep 1000") + "networks: {default: {driver_opts: {com.docker.network.bridge.enable_icc: \"ICC\"}}}\n"

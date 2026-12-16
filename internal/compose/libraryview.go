@@ -109,6 +109,8 @@ func numberReplicas(cs []container.Summary, stack, service string) []container.S
 		number := strconv.Itoa(n)
 		right := c.Labels[composeapi.ContainerNumberLabel] == number
 		c.Labels = maps.Clone(c.Labels)
+		// From the image; the library would take the replica for a hook.
+		delete(c.Labels, composeapi.HookLabel)
 		if c.Labels[composeapi.ConfigHashLabel] == "" || !right {
 			c.Labels[composeapi.ConfigHashLabel] = outdatedHash
 		}

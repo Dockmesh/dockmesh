@@ -60,7 +60,7 @@ func TestStackView(t *testing.T) {
 		{"first replicas only", stackView{shown: map[string]int{"web": 1}}, []container.Summary{replica("b", "s-web-2", hashed("2")), replica("a", "s-web-1", hashed("1"))}, "a:1"},
 		{"none shown", stackView{shown: map[string]int{"web": 0}}, []container.Summary{replica("a", "s-web-1", hashed("1"))}, ""},
 		{"renew", stackView{renew: map[string]bool{"b": true}}, []container.Summary{replica("a", "s-web-1", hashed("1")), replica("b", "s-web-2", hashed("2"))}, "a:1 b:2!"},
-		{"hook", stackView{adopt: true}, []container.Summary{replica("a", "s-web-1", hashed("1")), replica("h", "s-web-hook", map[string]string{composeapi.HookLabel: "pre_start", LabelManaged: ""})}, "a:1"},
+		{"hook", stackView{adopt: true}, []container.Summary{replica("a", "s-web-1", hashed("1")), replica("h", "s-web-hook", map[string]string{composeapi.HookLabel: "pre_start", composeapi.HookIndexLabel: "0"})}, "a:1"},
 		{"image with a hook label", stackView{adopt: true}, []container.Summary{replica("a", "s-web-1", map[string]string{composeapi.HookLabel: "x"})}, "a:1!"},
 		{"replacement beside the old one", stackView{}, []container.Summary{replica("a", "s-web-2", hashed("2")), replica("b", "0123456789ab_s-web-2", swapped)}, "a:2"},
 		{"replacement whose old one is gone", stackView{}, []container.Summary{replica("b", "0123456789ab_s-web-2", swapped)}, "b:2"},
@@ -93,6 +93,15 @@ type listClient struct {
 func (c *listClient) ContainerList(_ context.Context, o client.ContainerListOptions) (client.ContainerListResult, error) {
 	c.asked = append(c.asked, o)
 	return client.ContainerListResult{Items: slices.Clone(c.items)}, nil
+}
+
+// The library takes every container with this label for a hook.
+func TestHookLabelOfImageIsHidden(t *testing.T) {
+	v := stackView{stack: "s", adopt: true}
+	got := v.containers([]container.Summary{replica("a", "s-web-1", map[string]string{composeapi.HookLabel: "pre_start"})})
+	if len(got) != 1 || got[0].Labels[composeapi.HookLabel] != "" {
+		t.Errorf("the library sees %+v", got)
+	}
 }
 
 func TestStackViewFilters(t *testing.T) {

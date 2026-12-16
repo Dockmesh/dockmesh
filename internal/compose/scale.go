@@ -261,6 +261,8 @@ func (s *Service) scaleWithLibrary(ctx context.Context, cli *client.Client, proj
 		return nil, err
 	}
 	defer release()
+	ctx, cancel := context.WithTimeout(ctx, deployLimit)
+	defer cancel()
 	if err := s.libraryScale(ctx, cli, proj, service, current, replicas); err != nil {
 		return nil, err
 	}

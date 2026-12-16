@@ -391,9 +391,14 @@ type neededImage struct {
 func neededImages(proj *composetypes.Project, names []string, engine Engine) []neededImage {
 	var out []neededImage
 	add := func(img neededImage) {
-		if img.ref != "" && !slices.ContainsFunc(out, func(o neededImage) bool { return o.ref == img.ref && o.platform == img.platform }) {
-			out = append(out, img)
+		if img.ref == "" {
+			return
 		}
+		if i := slices.IndexFunc(out, func(o neededImage) bool { return o.ref == img.ref && o.platform == img.platform }); i >= 0 {
+			out[i].always = out[i].always || img.always
+			return
+		}
+		out = append(out, img)
 	}
 	for i, name := range names {
 		svc := proj.Services[name]
@@ -970,11 +975,9 @@ func restartPolicy(restart string) (container.RestartPolicy, error) {
 }
 
 // isHook reports whether c runs a pre_start hook. It has the labels of the
-// service but is none of its replicas. Every replica has Dockmesh's label or
-// a config hash, also one whose image brings a hook label along.
-func isHook(c container.Summary) bool {
-	return c.Labels[composeapi.HookLabel] != "" && c.Labels[composeapi.ConfigHashLabel] == "" && c.Labels[LabelManaged] == ""
-}
+// service but is none of its replicas. The hook label alone doesn't tell:
+// an image can bring one along.
+func isHook(c container.Summary) bool { return c.Labels[composeapi.HookIndexLabel] != "" }
 
 func listProjectContainers(ctx context.Context, cli *client.Client, stackName string) ([]container.Summary, error) {
 	list, err := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", LabelProject+"="+stackName)})

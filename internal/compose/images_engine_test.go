@@ -34,6 +34,14 @@ func TestNeededImages(t *testing.T) {
 	}
 }
 
+func TestSharedImageIsPulledAlwaysWhenOneServiceAsks(t *testing.T) {
+	proj := project(t, "services: {a: {image: x}, b: {image: x, pull_policy: always}}\n")
+	got := neededImages(proj, []string{"a", "b"}, EngineCompose)
+	if len(got) != 1 || !got[0].always {
+		t.Errorf("needed images %+v", got)
+	}
+}
+
 // The agent gets the credentials for exactly these images.
 func TestImagesOfHooksAndMounts(t *testing.T) {
 	got := ImagesOf(imagesFile, "REG=reg")

@@ -3,5 +3,5 @@ body: 'Existing hosts keep deploying with the Classic engine, which will be remo
 time: 2026-12-16T19:20:05.000000000Z
 custom:
     Audience: admins
-    Gate: hosts-compose-engine
+    Gate: none - GET /hosts gains a field, which the general rule for new fields covers
     Id: compose-engine

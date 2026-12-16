@@ -28,6 +28,7 @@ var RefusedKeys = []RefusedKey{
 	{"models", "It runs a Docker plugin on the host."},
 	{"use_api_socket", "It gives the container the Docker socket and Dockmesh's registry credentials. Mount the socket under volumes if the container needs it."},
 	{"labels: " + composeapi.HookLabel, "Docker compose marks its own containers with it."},
+	{"labels: " + composeapi.HookIndexLabel, "Docker compose marks its own containers with it."},
 	{"labels: " + composeapi.ContainerReplaceLabel, "Docker compose marks its own containers with it."},
 	{"security_opt: seccomp=<file>", "It reads a file of the host. Use seccomp=unconfined or leave it out for Docker's default profile."},
 }
@@ -61,7 +62,7 @@ func checkRefused(proj *composetypes.Project) error {
 }
 
 func refusedInSpec(spec *composetypes.ContainerSpec) string {
-	for _, l := range []string{composeapi.HookLabel, composeapi.ContainerReplaceLabel} {
+	for _, l := range []string{composeapi.HookLabel, composeapi.HookIndexLabel, composeapi.ContainerReplaceLabel} {
 		if _, ok := spec.Labels[l]; ok {
 			return "labels: " + l
 		}

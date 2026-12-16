@@ -248,7 +248,7 @@ A host with the Compose engine refuses a deploy with one of these fields before 
 | `provider` | It runs a program on the host. |
 | `models` | It runs a Docker plugin on the host. |
 | `use_api_socket` | It gives the container the Docker socket and Dockmesh's registry credentials. Mount the socket under volumes if the container needs it. |
-| `labels: com.docker.compose.hook`, `labels: com.docker.compose.replace` | Docker compose marks its own containers with it. |
+| `labels: com.docker.compose.hook`, `labels: com.docker.compose.hook-index`, `labels: com.docker.compose.replace` | Docker compose marks its own containers with it. |
 | `security_opt: seccomp=<file>` | It reads a file of the host. Use seccomp=unconfined or leave it out for Docker's default profile. |
 
 ### Relative paths and the staging directory
