@@ -644,7 +644,8 @@ func (h *Handlers) requireStackCreate(w http.ResponseWriter, r *http.Request, pe
 			}
 		}
 	}
-	return true
+	// AdoptStack has its own answer for these.
+	return perm == rbac.PermStacksAdopt || !h.refuseOwnProject(w, r, hostID, name)
 }
 
 // stackNameTaken reports whether name belongs to an existing stack: files
@@ -944,11 +945,15 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	lockHost := deployHostID
-	if lockHost == "" && h.Deployments != nil {
-		lockHost, _ = h.Deployments.Target(r.Context(), name)
+	cleanupHost, err := h.cleanupHost(r.Context(), name, deployHostID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
-	release, ok := h.lockStack(w, lockHost, name, stacklock.OpDelete)
+	if !h.requireStackScope(w, r, rbac.PermStacksDelete, cleanupHost, name) || h.refuseOwnProject(w, r, cleanupHost, name) {
+		return
+	}
+	release, ok := h.lockStack(w, cleanupHost, name, stacklock.OpDelete)
 	if !ok {
 		return
 	}
@@ -962,7 +967,7 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 	if wantStop || wantNetworks || wantVolumes || wantImages {
 		var target host.Host
 		if h.Hosts != nil {
-			target, _ = h.Hosts.Pick(deployHostID)
+			target, _ = h.Hosts.Pick(cleanupHost)
 		} else if h.Docker != nil {
 			target = host.NewLocal(h.Docker)
 		}
@@ -1076,9 +1081,14 @@ func (h *Handlers) CleanupPreview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	cleanupHost, err := h.cleanupHost(r.Context(), name, deployHostID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	var target host.Host
 	if h.Hosts != nil {
-		target, _ = h.Hosts.Pick(deployHostID)
+		target, _ = h.Hosts.Pick(cleanupHost)
 	} else if h.Docker != nil {
 		target = host.NewLocal(h.Docker)
 	}
@@ -1289,6 +1299,9 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, scopeReq, "stack "+name)
 		return
 	}
+	if h.refuseOwnProject(w, r, target.ID(), name) {
+		return
+	}
 	release, ok := h.lockStack(w, target.ID(), name, stacklock.OpDeploy)
 	if !ok {
 		return
@@ -1351,6 +1364,9 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 			depScope := h.stackScopeReq(target.ID(), depName)
 			if !h.allowedOn(r, depScope) || !h.allowedOn(r, cur) {
 				h.writeScopeDenied(w, r, rbac.PermStacksDeploy, depScope, "dependency stack "+depName)
+				return
+			}
+			if h.refuseOwnProject(w, r, target.ID(), depName) {
 				return
 			}
 			if !h.Stacks.Has(depName) {
@@ -1699,6 +1715,9 @@ func (h *Handlers) StopStack(w http.ResponseWriter, r *http.Request) {
 	scopeReq := h.stackScopeReq(target.ID(), name)
 	if !h.allowedOn(r, scopeReq) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, scopeReq, "stack "+name)
+		return
+	}
+	if h.refuseOwnProject(w, r, target.ID(), name) {
 		return
 	}
 	release, ok := h.guardStackOn(w, r, target.ID(), name, stacklock.OpStop)
