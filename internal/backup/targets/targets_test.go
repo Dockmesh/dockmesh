@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,6 +95,15 @@ func TestParseRoots(t *testing.T) {
 	got := ParseRoots(" /srv/backups \n\n/var/lib/dockmesh/data/backups,/mnt/nas ")
 	if len(got) != 3 {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// The backups page lists the directories by path, so each may appear once.
+func TestParseRootsListsEachDirectoryOnce(t *testing.T) {
+	got := ParseRoots("/srv/backups\n/mnt/nas\n/srv/backups/\n/srv/../srv/backups,/mnt/nas/daily")
+	want := []string{"/srv/backups", "/mnt/nas", "/mnt/nas/daily"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ParseRoots = %v, want %v", got, want)
 	}
 }
 

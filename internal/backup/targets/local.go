@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/redact"
@@ -71,11 +72,12 @@ func SplitRoots(v string) []string {
 	return out
 }
 
-// ParseRoots splits the setting value into absolute, cleaned paths.
+// ParseRoots splits the setting value into absolute, cleaned paths, each
+// of them once.
 func ParseRoots(v string) []string {
 	var out []string
 	for _, line := range SplitRoots(v) {
-		if abs, err := filepath.Abs(line); err == nil {
+		if abs, err := filepath.Abs(line); err == nil && !slices.Contains(out, abs) {
 			out = append(out, abs)
 		}
 	}
