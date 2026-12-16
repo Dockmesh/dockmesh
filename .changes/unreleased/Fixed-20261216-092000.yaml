@@ -1,0 +1,5 @@
+kind: Fixed
+body: '**Discard record** is refused while the stack still has its compose file, and also removes the stack''s Git source'
+custom:
+  Gate: none - only answers to later discard requests change
+time: 2026-12-16T09:20:00Z

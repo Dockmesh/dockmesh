@@ -1,0 +1,5 @@
+kind: Fixed
+body: If Docker refuses to create a container during a redeploy or stop-first rolling update, the old container keeps running. Closing the browser during one no longer leaves a service without its container
+custom:
+  Gate: none - the update itself replaces no container
+time: 2026-12-16T00:06:38.680823Z

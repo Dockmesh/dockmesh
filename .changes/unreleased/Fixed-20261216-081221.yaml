@@ -1,0 +1,5 @@
+kind: Fixed
+body: Stopping a stack that doesn't exist, for example one that was already deleted, now fails with "stack not found". This, and stopping a compose project Dockmesh doesn't manage, no longer adds a "needs recovery" entry to the stack list
+custom:
+  Gate: none - only the answer to a stop request and the record it writes change
+time: 2026-12-16T08:12:21.113067Z

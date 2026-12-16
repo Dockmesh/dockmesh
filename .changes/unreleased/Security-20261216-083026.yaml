@@ -1,0 +1,5 @@
+kind: Security
+body: Deleting a stack that was created for an agent but never deployed no longer touches the server. "Stop and remove containers" now acts on that agent; removing volumes, networks and images isn't available there yet. Before, these options acted on a project of the same name on the server, also for users without rights there. Affects 0.6.1 and earlier
+custom:
+  Gate: none - only where a later delete cleans up changes
+time: 2026-12-16T08:30:26.395819Z

@@ -1,0 +1,5 @@
+kind: Fixed
+body: Deleting a stack that was never deployed, or whose agent was removed, says when its containers, networks, volumes and images could not be cleaned up because the host can't be reached
+custom:
+  Gate: none - only answers to later delete requests change
+time: 2026-12-16T08:55:43.976735Z

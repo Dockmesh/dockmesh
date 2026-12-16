@@ -1,0 +1,5 @@
+kind: Security
+body: The update preview of a container needs rights on that container, like the update itself. Before, a user who may update containers on one host could see the image and version of any container on the server. Affects 0.6.1 and earlier
+custom:
+  Gate: none - only answers to requests without the needed rights change
+time: 2026-12-16T08:50:01.397503Z

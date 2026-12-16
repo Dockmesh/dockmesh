@@ -1,0 +1,5 @@
+kind: Security
+body: Git auto-deploys and image updates use a stack's compose file on the server only if the server is the stack's recorded host. Before, a user with rights on one agent only could get a compose file deployed on the server. Adopting a project or deploying a template now always records the host. Affects 0.6.1 and earlier
+custom:
+  Gate: none - only later deploys, updates and requests change
+time: 2026-12-16T08:54:28.873859Z

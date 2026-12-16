@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: Deploy every stack without a recorded host once by hand. These are stacks adopted before 0.6.2, and stacks created through the API without a host or before 0.5.0, if Dockmesh has not deployed them since; in `GET /api/v1/stacks` they have neither `deployment` nor `target_host`. If the stack runs on an agent, update that agent first. Check the compose file, choose the host its containers run on in the host picker (with "All hosts" the stack is deployed on the server), then deploy. Until then its Git auto-deploys fail with a notification, and image updates of its containers on the server are refused with a hint
+time: 2026-12-16T09:09:46.994673Z
+custom:
+  Audience: admins
+  Gate: none - the update itself changes no stack and no record
+  Id: stacks-without-host
