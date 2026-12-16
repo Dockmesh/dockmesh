@@ -1196,7 +1196,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404":
-          description: No stack, deployment record or container with this name.
+          description: The stack has no files and no deployment record, and no containers on the host carry its project label.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}

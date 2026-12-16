@@ -17,7 +17,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
-// stopHost runs the containers of one compose project.
+// stopHost has containers only for the compose project named project.
 type stopHost struct {
 	writeOpsHost
 	project string
@@ -49,7 +49,6 @@ func TestStopStack(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = mgr.Close() })
-			mgr.SetSumStore(stacks.NewSumStore(e.db))
 			local := &stopHost{writeOpsHost: writeOpsHost{deployHost{recordingHost{id: "local"}}}, project: "foreign"}
 			e.h.Stacks = mgr
 			e.h.Hosts = host.NewFixedRegistry(local)

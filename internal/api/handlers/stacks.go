@@ -1720,8 +1720,8 @@ func (h *Handlers) StopStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !tracked {
-		// Containers of a compose project Dockmesh doesn't manage can be
-		// stopped too.
+		// A compose project Dockmesh doesn't manage has neither, but its
+		// containers can still be stopped.
 		status, err := target.StackStatus(r.Context(), name)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
