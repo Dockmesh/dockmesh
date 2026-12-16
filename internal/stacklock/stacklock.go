@@ -181,20 +181,35 @@ func (l *Locks) tryLocked(key Key, op string) (func(), error) {
 	}, nil
 }
 
-// cleanupWait is longer than a stop and a start usually take.
+// cleanupWait is longer than the stop and start of a cleanup usually take.
 const cleanupWait = time.Minute
 
-// TryLockAfterCleanup is TryLock, but waits for an OpCleanup to finish: it
-// is short, and nobody started it who could be told to come back later.
-func (l *Locks) TryLockAfterCleanup(key Key, op string) (func(), error) {
-	release, err := l.TryLock(key, op)
-	var busy *BusyError
-	if !errors.As(err, &busy) || busy.Operation != OpCleanup {
-		return release, err
+// TryLockAfterCleanup is TryLock, but waits up to cleanupWait while an
+// OpCleanup holds key: nobody started it who could be told to come back
+// later. Whoever else holds key, also right after the cleanup, refuses it
+// at once, because the caller's checks may no longer hold after that
+// operation.
+func (l *Locks) TryLockAfterCleanup(ctx context.Context, key Key, op string) (func(), error) {
+	if l == nil {
+		return noop, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cleanupWait)
+	ctx, cancel := context.WithTimeout(ctx, cleanupWait)
 	defer cancel()
-	return l.Lock(ctx, key, op)
+	for {
+		l.mu.Lock()
+		release, err := l.tryLocked(key, op)
+		wait := l.changed
+		l.mu.Unlock()
+		var busy *BusyError
+		if !errors.As(err, &busy) || busy.Operation != OpCleanup {
+			return release, err
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil, err
+		}
+	}
 }
 
 // Lock waits until key is free and takes it. When ctx ends first it returns

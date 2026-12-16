@@ -63,7 +63,7 @@ func (h *Handlers) ScaleService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	release, ok := h.lockStack(w, target.ID(), name, stacklock.OpScale)
+	release, ok := h.lockStack(w, r, target.ID(), name, stacklock.OpScale)
 	if !ok {
 		return
 	}
@@ -204,7 +204,7 @@ func (h *Handlers) RollingUpdateService(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "delay_seconds must be >= 0")
 		return
 	}
-	release, ok := h.lockStack(w, target.ID(), name, stacklock.OpRolling)
+	release, ok := h.lockStack(w, r, target.ID(), name, stacklock.OpRolling)
 	if !ok {
 		return
 	}
