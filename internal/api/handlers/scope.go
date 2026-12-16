@@ -392,8 +392,7 @@ func (h *Handlers) StackScope(next http.Handler) http.Handler {
 			h.writeScopeDenied(w, r, rbac.PermStacksView, res, "")
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && !h.callerIsAdmin(r) && target.Kind != stacks.TargetCluster && h.projectHasOwnContainer(r.Context(), target.ID, name) {
-			h.denyPerm(w, r, rbac.PermSystemUpdate, "only an admin can change a stack that runs Dockmesh's own containers")
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && target.Kind != stacks.TargetCluster && h.refuseOwnProject(w, r, target.ID, name) {
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(middleware.WithResource(r.Context(), res)))

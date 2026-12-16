@@ -8279,8 +8279,9 @@ paths:
         Safety: external volumes are never removed; images still used by
         containers outside this project are skipped.
 
-        Cleanup runs on the stack's host: where it is deployed or, if it
-        never was, the host it was created for.
+        The cleanup flags act on the stack's host: where it is deployed or, if it
+        never was, the host it was created for. On an agent only stopping
+        works; the others are reported in `cleanup_error`.
 
         A stack deployed on an agent is removed there first and the call
         waits for the agent's answer (up to 30 minutes).

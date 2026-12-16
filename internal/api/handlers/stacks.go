@@ -608,7 +608,9 @@ func (h *Handlers) CreateStack(w http.ResponseWriter, r *http.Request) {
 // perm is limited to hosts has to name one of them. A name someone holds a
 // stack assignment for is reserved: only a caller whose own assignment
 // names that stack, or who holds perm everywhere, can take it, so nobody
-// stages a stack that another user's assignment then reaches.
+// stages a stack that another user's assignment then reaches. Only admins
+// may take the name of a project that runs Dockmesh's own containers on
+// hostID.
 func (h *Handlers) requireStackCreate(w http.ResponseWriter, r *http.Request, perm rbac.Perm, name, hostID string) bool {
 	if err := stacks.ValidateName(name); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -644,7 +646,7 @@ func (h *Handlers) requireStackCreate(w http.ResponseWriter, r *http.Request, pe
 			}
 		}
 	}
-	// AdoptStack has its own answer for these.
+	// AdoptStack refuses own projects itself, with its own message.
 	return perm == rbac.PermStacksAdopt || !h.refuseOwnProject(w, r, hostID, name)
 }
 
@@ -925,35 +927,30 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Optional cleanup flags. Containers are stopped iff ?stop=true;
-	// networks / volumes / images are removed per their own flag and
-	// fall through the compose.Cleanup safety filters (external volumes
-	// skipped, shared images skipped). Cleanup runs on the deployment
-	// host, not necessarily the local docker — remote hosts currently
-	// return a clear "not implemented" that we surface as a partial
-	// warning but still delete the compose file.
+	// External volumes and shared images are never removed. Agents can't
+	// clean up networks, volumes and images: that ends up in cleanup_error
+	// and the stack is deleted anyway.
 	qs := r.URL.Query()
 	wantStop := qs.Get("stop") == "true"
 	wantNetworks := qs.Get("networks") == "true"
 	wantVolumes := qs.Get("volumes") == "true"
 	wantImages := qs.Get("images") == "true"
 
-	// Look up which host this stack was deployed to BEFORE deleting,
-	// so we can tell the agent to remove its local copy (and run the
-	// cleanup on the right host).
+	// Read before the delete removes the record; the agent has to remove
+	// its copy too.
 	deployHostID, ok := h.deploymentHost(w, r, name)
 	if !ok {
 		return
 	}
-	cleanupHost, err := h.cleanupHost(r.Context(), name, deployHostID)
+	hostID, err := h.cleanupHost(r.Context(), name, deployHostID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if !h.requireStackScope(w, r, rbac.PermStacksDelete, cleanupHost, name) || h.refuseOwnProject(w, r, cleanupHost, name) {
+	if !h.requireStackScope(w, r, rbac.PermStacksDelete, hostID, name) || h.refuseOwnProject(w, r, hostID, name) {
 		return
 	}
-	release, ok := h.lockStack(w, cleanupHost, name, stacklock.OpDelete)
+	release, ok := h.lockStack(w, hostID, name, stacklock.OpDelete)
 	if !ok {
 		return
 	}
@@ -967,7 +964,7 @@ func (h *Handlers) DeleteStack(w http.ResponseWriter, r *http.Request) {
 	if wantStop || wantNetworks || wantVolumes || wantImages {
 		var target host.Host
 		if h.Hosts != nil {
-			target, _ = h.Hosts.Pick(cleanupHost)
+			target, _ = h.Hosts.Pick(hostID)
 		} else if h.Docker != nil {
 			target = host.NewLocal(h.Docker)
 		}
@@ -1081,14 +1078,14 @@ func (h *Handlers) CleanupPreview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	cleanupHost, err := h.cleanupHost(r.Context(), name, deployHostID)
+	hostID, err := h.cleanupHost(r.Context(), name, deployHostID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	var target host.Host
 	if h.Hosts != nil {
-		target, _ = h.Hosts.Pick(cleanupHost)
+		target, _ = h.Hosts.Pick(hostID)
 	} else if h.Docker != nil {
 		target = host.NewLocal(h.Docker)
 	}
