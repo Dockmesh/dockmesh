@@ -19,9 +19,10 @@ type stackBusyResponse struct {
 }
 
 // lockStack takes the stack lock for a user action. On a busy stack it
-// answers 409 with the operation that holds it and returns ok=false.
+// answers 409 with the operation that holds it and returns ok=false. A
+// cleanup after a crash it waits for.
 func (h *Handlers) lockStack(w http.ResponseWriter, hostID, stack, op string) (release func(), ok bool) {
-	release, err := h.StackLocks.TryLock(stacklock.HostKey(hostID, stack), op)
+	release, err := h.StackLocks.TryLockAfterCleanup(stacklock.HostKey(hostID, stack), op)
 	if err != nil {
 		writeStackBusy(w, err)
 		return nil, false

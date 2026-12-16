@@ -78,6 +78,8 @@ const (
 	OpSave        = "file save"
 	OpEnvironment = "environment change"
 	OpContainer   = "container action"
+	// OpCleanup finishes or undoes a redeploy that a crash interrupted.
+	OpCleanup = "cleanup after an interrupted deploy"
 	// OpMigration holds a stack on both hosts of a migration while it
 	// stops, copies, starts or restores it.
 	OpMigration = "migration"
@@ -177,6 +179,22 @@ func (l *Locks) tryLocked(key Key, op string) (func(), error) {
 			l.mu.Unlock()
 		})
 	}, nil
+}
+
+// cleanupWait is longer than a stop and a start usually take.
+const cleanupWait = time.Minute
+
+// TryLockAfterCleanup is TryLock, but waits for an OpCleanup to finish: it
+// is short, and nobody started it who could be told to come back later.
+func (l *Locks) TryLockAfterCleanup(key Key, op string) (func(), error) {
+	release, err := l.TryLock(key, op)
+	var busy *BusyError
+	if !errors.As(err, &busy) || busy.Operation != OpCleanup {
+		return release, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupWait)
+	defer cancel()
+	return l.Lock(ctx, key, op)
 }
 
 // Lock waits until key is free and takes it. When ctx ends first it returns
