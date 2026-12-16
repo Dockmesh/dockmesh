@@ -13,6 +13,7 @@
     "test": "vitest run",
     "test:unit": "node --test unit/*.test.ts",
     "test:e2e": "playwright test -c e2e.config.ts",
+    "test:e2e-lab": "playwright test -c e2e-lab.config.ts",
     "test:e2e:headed": "playwright test -c e2e.config.ts --headed",
     "test:e2e:report": "playwright show-report"
   },

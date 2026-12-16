@@ -125,7 +125,8 @@ govulncheck ./...
 `make test` and `make lint` wrap the same commands. The Playwright suite
 (`make test-e2e`) builds Dockmesh, starts a throwaway instance and runs
 every flow in English and German; run `npx playwright install chromium`
-in `web/` once first. It is not part of the required checks.
+in `web/` once first. It is not part of the required checks. The journeys
+in `web/e2e-lab` run against real machines; see the README there.
 
 ## Translations
 
