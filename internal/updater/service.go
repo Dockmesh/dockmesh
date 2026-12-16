@@ -92,6 +92,7 @@ type Service struct {
 
 	locks     *stacklock.Locks
 	migrating func(ctx context.Context, stack string) (bool, error)
+	target    func(ctx context.Context, stack string) (stacks.Target, error)
 
 	mu   sync.Mutex
 	busy map[string]bool
@@ -109,6 +110,38 @@ func (s *Service) SetLocks(l *stacklock.Locks) { s.locks = l }
 // stack with an unfinished migration: its rollback would undo the swap.
 func (s *Service) SetMigrating(f func(ctx context.Context, stack string) (bool, error)) {
 	s.migrating = f
+}
+
+// SetTargets tells which host or cluster a stack belongs to
+// (DeploymentStore.TargetOf).
+func (s *Service) SetTargets(f func(ctx context.Context, stack string) (stacks.Target, error)) {
+	s.target = f
+}
+
+// localStack returns the stack a container on this host belongs to, or ""
+// when Dockmesh doesn't manage it. A stack of another host can share its
+// name with a compose project here; its compose.yaml must not be used for
+// these containers.
+func (s *Service) localStack(ctx context.Context, cfg *container.Config) (string, error) {
+	if s.stacks == nil || cfg == nil {
+		return "", nil
+	}
+	stack := cfg.Labels[compose.LabelProject]
+	if stack == "" || cfg.Labels[compose.LabelService] == "" || !s.stacks.Has(stack) {
+		return "", nil
+	}
+	if s.target == nil {
+		return stack, nil
+	}
+	t, err := s.target(ctx, stack)
+	if err != nil {
+		return "", fmt.Errorf("look up the host of stack %s: %w", stack, err)
+	}
+	// No target: a stack from before deployments were recorded.
+	if t.ID == "" || t == stacks.HostTarget("local") {
+		return stack, nil
+	}
+	return "", nil
 }
 
 // acquire serialises swaps per stack (or per standalone container), so
@@ -162,9 +195,10 @@ func (s *Service) ManagedStack(ctx context.Context, containerID string) string {
 	if err != nil || info.Config == nil {
 		return ""
 	}
-	stack := info.Config.Labels[compose.LabelProject]
-	if stack == "" || info.Config.Labels[compose.LabelService] == "" || !s.stacks.Has(stack) {
-		return ""
+	stack, err := s.localStack(ctx, info.Config)
+	if err != nil {
+		// Callers check permissions on the result; the update itself fails.
+		return info.Config.Labels[compose.LabelProject]
 	}
 	return stack
 }
@@ -518,16 +552,14 @@ func (t *stackTarget) accept(ctx context.Context) error {
 }
 
 // stackTarget returns nil for containers outside any managed stack
-// (plain `docker run`, compose projects Dockmesh doesn't own).
+// (plain `docker run`, compose projects Dockmesh doesn't own, a stack of
+// another host with the same name).
 func (s *Service) stackTarget(ctx context.Context, info *container.InspectResponse) (*stackTarget, error) {
-	if s.stacks == nil || info.Config == nil {
-		return nil, nil
+	stack, err := s.localStack(ctx, info.Config)
+	if err != nil || stack == "" {
+		return nil, err
 	}
-	stack := info.Config.Labels[compose.LabelProject]
 	service := info.Config.Labels[compose.LabelService]
-	if stack == "" || service == "" || !s.stacks.Has(stack) {
-		return nil, nil
-	}
 	snap, err := s.stacks.Snapshot(stack)
 	if err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)

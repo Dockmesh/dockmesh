@@ -129,6 +129,9 @@ func (h *Handlers) PreviewUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
+	if !h.requireContainerScope(w, r, rbac.PermContainersUpgrade, "local", id) {
+		return
+	}
 	preview, err := h.Updater.Preview(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

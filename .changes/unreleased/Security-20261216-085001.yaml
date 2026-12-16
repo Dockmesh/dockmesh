@@ -1,0 +1,5 @@
+kind: Security
+body: The update preview of a container needs rights on that container, like the update itself.
+custom:
+    Gate: none - only later image updates and refused requests change
+time: 2026-12-16T08:50:01.397503103Z
