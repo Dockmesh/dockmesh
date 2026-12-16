@@ -171,7 +171,7 @@ func (s *interruptedSweep) lock(ctx context.Context, id string) func(stack strin
 		if err := s.owned(ctx, id, stack); err != nil {
 			return nil, err
 		}
-		release, err := s.locks.TryLock(stacklock.HostKey(id, stack), stacklock.OpDeploy)
+		release, err := s.locks.TryLock(stacklock.HostKey(id, stack), stacklock.OpCleanup)
 		if err != nil {
 			return nil, err
 		}

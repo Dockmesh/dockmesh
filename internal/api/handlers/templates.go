@@ -184,7 +184,7 @@ func (h *Handlers) DeployTemplate(w http.ResponseWriter, r *http.Request) {
 	if !h.requireStackCreate(w, r, rbac.PermStacksDeploy, req.StackName, target.ID()) {
 		return
 	}
-	release, ok := h.lockStack(w, target.ID(), req.StackName, stacklock.OpDeploy)
+	release, ok := h.lockStack(w, r, target.ID(), req.StackName, stacklock.OpDeploy)
 	if !ok {
 		return
 	}

@@ -29,6 +29,7 @@ func TestSyncPendingOnlyWhenHolderMissesCommit(t *testing.T) {
 		{"image update", stacklock.OpImageUpdate, time.Millisecond, true},
 		{"deploy started before the copy", stacklock.OpDeploy, -time.Hour, true},
 		{"deploy started after the copy", stacklock.OpDeploy, 0, false},
+		{"cleanup after a crash", stacklock.OpCleanup, 0, true},
 		{"dependency deploy after the copy", stacklock.OpDependency, 0, false},
 		{"scale after the copy", stacklock.OpScale, 0, true},
 	}
