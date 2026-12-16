@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: 'Up to 0.6.1 every redeploy gave a service without a named volume new, empty anonymous volumes. From now on a redeploy keeps them, but data from before is not mounted again: it is still in an unused anonymous volume of that host. If you miss data, don''t use Prune anonymous or System cleanup, and follow "Data from before 0.6.2" in the volumes documentation to find and restore it.'
-time: 2026-12-16T08:07:50.852719733Z
-custom:
-    Audience: admins
-    Gate: none - the update itself touches no volume and no container
-    Id: anonymous-volume-data
