@@ -1,0 +1,5 @@
+kind: Security
+body: A stack that still has its compose file can no longer be discarded, and discarding one also removes its git source. Before, a user with rights on one agent only could make a stack lose its host that way, and its next git auto-deploy ran on the server.
+custom:
+    Gate: none - only later adopt and discard requests change
+time: 2026-12-16T08:54:28.873859132Z

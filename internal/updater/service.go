@@ -112,8 +112,9 @@ func (s *Service) SetMigrating(f func(ctx context.Context, stack string) (bool, 
 	s.migrating = f
 }
 
-// SetTargets tells which host or cluster a stack belongs to
-// (DeploymentStore.TargetOf).
+// SetTargets wires in the lookup of the host or cluster a stack belongs to
+// (DeploymentStore.TargetOf). Without it every stack counts as this
+// server's.
 func (s *Service) SetTargets(f func(ctx context.Context, stack string) (stacks.Target, error)) {
 	s.target = f
 }
@@ -137,7 +138,8 @@ func (s *Service) localStack(ctx context.Context, cfg *container.Config) (string
 	if err != nil {
 		return "", fmt.Errorf("look up the host of stack %s: %w", stack, err)
 	}
-	// No target: a stack from before deployments were recorded.
+	// A stack created without a host and never deployed has no target; it
+	// counts as this server's.
 	if t.ID == "" || t == stacks.HostTarget("local") {
 		return stack, nil
 	}
@@ -184,8 +186,9 @@ func (s *Service) refuseMigrating(ctx context.Context, st *stackTarget) error {
 }
 
 // ManagedStack returns the stack a container belongs to when that stack
-// is managed here (and an update would rebuild it from compose.yaml),
-// or "" otherwise.
+// is managed here (and an update would rebuild it from compose.yaml), or
+// "" otherwise. If the stack's host can't be looked up it returns the
+// stack anyway, so callers still check permissions on it.
 func (s *Service) ManagedStack(ctx context.Context, containerID string) string {
 	if s.docker == nil || s.stacks == nil {
 		return ""
@@ -197,7 +200,6 @@ func (s *Service) ManagedStack(ctx context.Context, containerID string) string {
 	}
 	stack, err := s.localStack(ctx, info.Config)
 	if err != nil {
-		// Callers check permissions on the result; the update itself fails.
 		return info.Config.Labels[compose.LabelProject]
 	}
 	return stack

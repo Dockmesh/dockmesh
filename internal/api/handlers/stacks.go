@@ -335,9 +335,33 @@ func (h *Handlers) DiscardStack(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDelete, scopeReq, "stack "+name)
 		return
 	}
-	// Drop the deployment row + dependency edges. Compose file and
-	// stacks-dir entry are already gone (this endpoint is only valid
-	// in the ghost case), so there's nothing else to clean up.
+	targetRelease, err := h.StackLocks.TryLock(stacklock.TargetKey(name), stacklock.OpDelete)
+	if err != nil {
+		writeStackBusy(w, err)
+		return
+	}
+	defer targetRelease()
+	release, ok := h.lockStack(w, h.stackHost(r.Context(), name), name, stacklock.OpDelete)
+	if !ok {
+		return
+	}
+	defer release()
+	// A stack without a recorded host counts as the server's, so one that
+	// still has its compose file must keep its record.
+	if d, err := h.Stacks.Get(name); err == nil && d.Status != "needs_recovery" {
+		writeError(w, http.StatusConflict, "this stack still has its compose file; delete it instead")
+		return
+	} else if err != nil && !errors.Is(err, stacks.ErrNotFound) {
+		writeStackError(w, err)
+		return
+	}
+	// A git source left behind would create the stack again, without a host.
+	if h.GitSource != nil {
+		if err := h.GitSource.Delete(r.Context(), name); err != nil && !errors.Is(err, gitsource.ErrNotFound) {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	if h.Deployments != nil {
 		if err := h.Deployments.Delete(r.Context(), name); err != nil {
 			slog.Warn("discard stack: drop deployment row", "stack", name, "err", err)
@@ -1223,6 +1247,12 @@ func (h *Handlers) AdoptStack(w http.ResponseWriter, r *http.Request) {
 	result, err := svc.Adopt(r.Context(), adoptReq)
 	if err != nil {
 		writeAdoptError(w, err)
+		return
+	}
+	if !h.recordStackTarget(w, r, req.Name, req.HostID) {
+		if derr := h.Stacks.Delete(context.WithoutCancel(r.Context()), req.Name); derr != nil {
+			slog.Warn("adopt stack: roll back", "stack", req.Name, "err", derr)
+		}
 		return
 	}
 	h.audit(r, audit.ActionStackAdopt, req.Name, map[string]string{

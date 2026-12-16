@@ -6847,6 +6847,7 @@
   "apierr_stack_name_check_failed": "Checking the stack name failed",
   "apierr_swarm_adopt_nothing": "No service of the stack can be adopted",
   "apierr_swarm_adopt_files_failed": "The services were marked as Dockmesh's, but writing the stack files failed; adopt the stack again",
+  "apierr_discard_has_compose_file": "this stack still has its compose file; delete it instead",
   "apierr_swarm_adopt_record_failed": "Recording the stack's cluster failed; adopt the stack again",
   "apierr_swarm_service_name_invalid": "Invalid service name",
   "cl_svc_scale": "Scale",

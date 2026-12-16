@@ -3708,6 +3708,7 @@ paths:
                     type: array
                     items: {type: string}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
   /containers/{id}/update-history:
     get:
@@ -8413,8 +8414,8 @@ paths:
       tags: [stacks]
       summary: Drop a ghost stack record without touching containers
       description: |
-        Removes the deployment row + dependency edges for a stack whose
-        compose file is gone from disk. Running containers are not
+        Removes the deployment row, dependency edges and git source of a
+        stack whose compose file is gone from disk or empty. Running containers are not
         touched — use this when the operator decides the stack should
         be forgotten by dockmesh but the workload should keep running
         (or will be cleaned up via `docker` directly).
@@ -8424,6 +8425,11 @@ paths:
         "204": {description: Discarded.}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: The stack still has its compose file (delete it instead), or another operation is changing it (`stack_busy`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /stacks/{name}/cleanup-preview:
     get:
       operationId: stacks.cleanup_preview

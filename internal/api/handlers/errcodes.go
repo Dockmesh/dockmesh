@@ -209,6 +209,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"setup code required", "setup_code_required"},
 	{"source must be manual or sso", "source_must_be_manual_or_sso"},
 	{"stack already exists", "stack_already_exists"},
+	{"this stack still has its compose file; delete it instead", "discard_has_compose_file"},
 	{"stack_name is required", "stack_name_is_required"},
 	{"stacks manager not configured", "stacks_manager_not_configured"},
 	{"stacks or hosts not configured", "stacks_or_hosts_not_configured"},
