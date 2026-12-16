@@ -32,8 +32,11 @@ func (f *projectHost) ListContainers(context.Context, bool) ([]container.Summary
 	return []container.Summary{{ID: "c", Image: f.image, Labels: map[string]string{compose.LabelProject: f.project}}}, nil
 }
 
-func (f *projectHost) StackStatus(context.Context, string) ([]compose.StatusEntry, error) {
-	return []compose.StatusEntry{}, nil
+func (f *projectHost) StackStatus(_ context.Context, name string) ([]compose.StatusEntry, error) {
+	if name != f.project {
+		return []compose.StatusEntry{}, nil
+	}
+	return []compose.StatusEntry{{Service: "db"}}, nil
 }
 
 func (f *projectHost) CleanupStack(_ context.Context, name string, _ compose.CleanupOpts) (*compose.CleanupResult, error) {
