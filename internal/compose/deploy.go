@@ -568,14 +568,15 @@ type plannedReplica struct {
 // renews every replica with the new config. A service with
 // container_name or without containers gets one.
 func replicaPlan(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig) ([]plannedReplica, error) {
-	if svc.ContainerName != "" {
-		return []plannedReplica{{name: svc.ContainerName}}, nil
-	}
 	existing, err := listServiceContainers(ctx, cli, proj.Name, svc.Name)
 	if err != nil {
 		return nil, err
 	}
-	existing = withoutParked(existing)
+	existing = replicasOf(existing)
+	if svc.ContainerName != "" {
+		old := slices.DeleteFunc(existing, func(c container.Summary) bool { return !slices.Contains(c.Names, "/"+svc.ContainerName) })
+		return []plannedReplica{{name: svc.ContainerName, old: old}}, nil
+	}
 	sortByReplicaIndex(existing, proj.Name, svc.Name)
 	n := min(max(len(existing), 1), maxReplicas)
 	plan := make([]plannedReplica, n)
@@ -673,7 +674,7 @@ func (s *Service) replaceReplica(ctx context.Context, cli *client.Client, proj *
 	}
 	track(progressStarting)
 	startSpan.SetAttributes(attribute.String("container.id", id))
-	if _, err := cli.ContainerStart(startCtx, id, client.ContainerStartOptions{}); err != nil {
+	if _, err := cli.ContainerStart(context.WithoutCancel(startCtx), id, client.ContainerStartOptions{}); err != nil {
 		startSpan.SetStatus(codes.Error, "start")
 		startSpan.RecordError(err)
 		return "", fmt.Errorf("container start %s: %w", rp.name, err)

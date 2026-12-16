@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
+	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
@@ -24,7 +26,8 @@ type fakeContainer struct {
 	restart  string
 	mounts   []container.MountPoint
 	// asked are the mounts of the create request.
-	asked []mount.Mount
+	asked   []mount.Mount
+	started bool
 }
 
 // fakeDaemon answers the container calls a deploy makes, enough to watch
@@ -39,6 +42,10 @@ type fakeDaemon struct {
 	// noImage answers image inspects with not found, refuse every create
 	// with an error.
 	noImage, refuse bool
+	// keep is a container that can't be removed.
+	keep string
+	// onStop runs when a container is stopped.
+	onStop func()
 }
 
 func newFakeDaemon() *fakeDaemon { return &fakeDaemon{byID: map[string]*fakeContainer{}} }
@@ -122,10 +129,19 @@ func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"message":"no such container"}`))
 			return
 		}
+		if c.id == d.keep {
+			http.Error(w, `{"message":"device or resource busy"}`, http.StatusInternalServerError)
+			return
+		}
 		d.removed = append(d.removed, c.name)
 		delete(d.byID, c.id)
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPost && (strings.HasSuffix(path, "/stop") || strings.HasSuffix(path, "/start")):
+		if c := d.find(strings.TrimSuffix(path, "/start")); c != nil {
+			c.started = true
+		} else if d.onStop != nil {
+			d.onStop()
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/json"):
 		c := d.find(strings.TrimSuffix(path, "/json"))
@@ -386,6 +402,78 @@ func TestParkedContainerIsNoReplica(t *testing.T) {
 	}
 	if !slices.Equal(d.removed, []string{"demo-web-1"}) {
 		t.Errorf("removed = %v", d.removed)
+	}
+}
+
+// After an interrupted swap the parked container is the only one left.
+func TestParkedContainerAloneIsReplaced(t *testing.T) {
+	for _, name := range []string{"demo-web-1", "web"} {
+		proj, svc, mounts := anonDemo()
+		if name == "web" {
+			svc.ContainerName = name
+		}
+		parked := name + parkedInfix + "1700000000"
+		d := newFakeDaemon()
+		d.add(parked, demoWeb)
+		d.find(parked).mounts = mounts
+		if _, err := (&Service{}).deployService(t.Context(), fakeClient(t, d), proj, svc, nil, 1); err != nil {
+			t.Fatal(err)
+		}
+		c := d.find(name)
+		if c == nil || len(d.byID) != 1 || len(c.asked) != 1 || c.asked[0].Source != mounts[0].Name {
+			t.Errorf("%s: containers = %v, want one with the old volume", name, d.byID)
+		}
+	}
+}
+
+func TestRollingUpdateKeepsContainerName(t *testing.T) {
+	proj, svc, mounts := anonDemo()
+	svc.ContainerName = "web"
+	proj.Services["web"] = svc
+	d := newFakeDaemon()
+	d.add("web", demoWeb)
+	d.find("web").mounts = mounts
+	old := d.find("web").id
+	s := &Service{docker: docker.Wrap(fakeClient(t, d))}
+	t.Cleanup(func() { _ = s.docker.Close() })
+	if _, err := s.RollingReplace(t.Context(), proj, "web", RollingOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if c := d.find("web"); c == nil || c.id == old || len(d.byID) != 1 {
+		t.Errorf("containers = %v, want a new one called web", d.byID)
+	}
+}
+
+// The client going away in the middle of a swap must not lose a container.
+func TestSwapOutlivesRequest(t *testing.T) {
+	proj, svc, mounts := anonDemo()
+	d := newFakeDaemon()
+	d.add("demo-web-1", demoWeb)
+	d.find("demo-web-1").mounts = mounts
+	old := d.find("demo-web-1").id
+	ctx, cancel := context.WithCancel(t.Context())
+	d.onStop = cancel
+	_, err := (&Service{}).deployService(ctx, fakeClient(t, d), proj, svc, nil, 1)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	if c := d.find("demo-web-1"); c == nil || c.id == old || c.asked[0].Source != mounts[0].Name || !c.started {
+		t.Errorf("containers = %v, want the new one started", d.byID)
+	}
+}
+
+func TestFailedRemoveKeepsOldContainer(t *testing.T) {
+	proj, svc, mounts := anonDemo()
+	d := newFakeDaemon()
+	d.add("demo-web-1", demoWeb)
+	d.find("demo-web-1").mounts = mounts
+	old := d.find("demo-web-1").id
+	d.keep = old
+	if _, err := (&Service{}).deployService(t.Context(), fakeClient(t, d), proj, svc, nil, 1); err == nil {
+		t.Fatal("no error")
+	}
+	if c := d.find("demo-web-1"); c == nil || c.id != old || !c.started || len(d.byID) != 1 {
+		t.Errorf("containers = %v, want only the old one, started again", d.byID)
 	}
 }
 

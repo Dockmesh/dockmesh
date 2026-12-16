@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -100,10 +102,14 @@ func keepAnonymousVolumes(ctx context.Context, cli *client.Client, old []contain
 	return nil
 }
 
+// swapWait limits a swap, which goes on when the request is cancelled.
+const swapWait = 2 * time.Minute
+
 // createInPlace creates the container o describes, without starting it, in
 // place of the old ones. It is created under a parked name first, so a
-// config Docker refuses leaves the old ones running and their anonymous
-// volumes in use.
+// config Docker refuses leaves the old ones running. At any time one of
+// them or the new container exists, or their anonymous volumes would be
+// left without a container.
 func createInPlace(ctx context.Context, cli *client.Client, o client.ContainerCreateOptions, old []string) (string, error) {
 	name := o.Name
 	if len(old) > 0 {
@@ -113,25 +119,61 @@ func createInPlace(ctx context.Context, cli *client.Client, o client.ContainerCr
 	if err != nil {
 		return "", fmt.Errorf("container create %s: %w", name, err)
 	}
-	if len(old) == 0 {
-		return resp.ID, nil
-	}
-	for _, id := range old {
-		if err := removeContainer(ctx, cli, id); err != nil {
-			err = fmt.Errorf("remove existing %s: %w", name, err)
-			return "", errors.Join(err, removeContainer(context.WithoutCancel(ctx), cli, resp.ID))
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), swapWait)
+	defer cancel()
+	for i, id := range old {
+		before, _ := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+		err := removeContainer(ctx, cli, id)
+		if err == nil {
+			continue
 		}
+		if _, gone := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{}); cerrdefs.IsNotFound(gone) {
+			continue
+		}
+		err = fmt.Errorf("remove existing %s: %w", name, err)
+		if i > 0 {
+			return "", fmt.Errorf("%w; its replacement is kept as %s", err, o.Name)
+		}
+		if st := before.Container.State; st != nil && st.Running {
+			_, serr := cli.ContainerStart(ctx, id, client.ContainerStartOptions{})
+			err = errors.Join(err, serr)
+		}
+		return "", errors.Join(err, removeContainer(ctx, cli, resp.ID))
 	}
-	if _, err := cli.ContainerRename(context.WithoutCancel(ctx), resp.ID, client.ContainerRenameOptions{NewName: name}); err != nil {
-		return "", fmt.Errorf("rename to %s: %w", name, err)
+	if len(old) > 0 {
+		if _, err := cli.ContainerRename(ctx, resp.ID, client.ContainerRenameOptions{NewName: name}); err != nil {
+			return "", fmt.Errorf("rename %s to %s: %w", o.Name, name, err)
+		}
 	}
 	return resp.ID, nil
 }
 
-// withoutParked drops containers that were set aside for a replacement:
-// they are no replicas, and share their volumes with the one that is.
-func withoutParked(cs []container.Summary) []container.Summary {
-	return slices.DeleteFunc(cs, IsParked)
+// replicasOf drops containers that were set aside for a replacement: they
+// share their volumes with the container that took their place. One whose
+// place is empty, after an interrupted swap, counts under its own name.
+func replicasOf(cs []container.Summary) []container.Summary {
+	taken := map[string]bool{}
+	var out, parked []container.Summary
+	for _, c := range cs {
+		if IsParked(c) {
+			parked = append(parked, c)
+			continue
+		}
+		out = append(out, c)
+		for _, n := range c.Names {
+			taken[n] = true
+		}
+	}
+	slices.SortFunc(parked, func(a, b container.Summary) int { return cmp.Compare(b.Created, a.Created) })
+	for _, c := range parked {
+		name, _, _ := strings.Cut(c.Names[0], parkedInfix)
+		if !taken[name] {
+			taken[name] = true
+			c.Names = []string{name}
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // bindTarget returns the container path of a `src:dst[:opts]` bind.

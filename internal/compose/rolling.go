@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -198,7 +199,7 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 		span.RecordError(err)
 		return nil, err
 	}
-	existing = withoutParked(existing)
+	existing = replicasOf(existing)
 	sortByReplicaIndex(existing, proj.Name, serviceName)
 
 	res = &RollingResult{
@@ -239,7 +240,7 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 
 	replaceOne := func(oldC container.Summary) error {
 		replicaIdx := replicaIndex(oldC, proj.Name+"-"+serviceName+"-")
-		containerName := fmt.Sprintf("%s-%s-%d", proj.Name, serviceName, replicaIdx)
+		containerName := cmp.Or(svc.ContainerName, replicaName(proj.Name, serviceName, replicaIdx))
 
 		switch opts.Order {
 		case OrderStopFirst:
@@ -313,7 +314,7 @@ func stopFirstReplace(ctx context.Context, cli *client.Client, oldC container.Su
 	if err != nil {
 		return "", err
 	}
-	if _, err := cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+	if _, err := cli.ContainerStart(context.WithoutCancel(ctx), id, client.ContainerStartOptions{}); err != nil {
 		return id, fmt.Errorf("start: %w", err)
 	}
 	if err := waitReady(ctx, cli, proj, svc, id); err != nil {
@@ -389,7 +390,7 @@ func doRollback(ctx context.Context, cli *client.Client, proj *composetypes.Proj
 	rolled := 0
 	for i := len(done) - 1; i >= 0; i-- {
 		d := done[i]
-		name := fmt.Sprintf("%s-%s-%d", proj.Name, svc.Name, d.replicaIndex)
+		name := cmp.Or(svc.ContainerName, replicaName(proj.Name, svc.Name, d.replicaIndex))
 		cfg, hostCfg, netCfg, err := joinedContainerConfig(ctx, cli, proj, rbSvc, netNames)
 		if err != nil {
 			slog.Error("rollback config", "error", err, "replica", d.replicaIndex)
