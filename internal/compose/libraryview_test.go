@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 func replica(id, name string, labels map[string]string) container.Summary {
 	l := map[string]string{LabelProject: "s", LabelService: "web", LabelManaged: "true"}
 	maps.Copy(l, labels)
+	maps.DeleteFunc(l, func(_, v string) bool { return v == "" })
 	return container.Summary{ID: id, Names: []string{"/" + name}, Labels: l, State: container.StateRunning}
 }
 
@@ -58,7 +60,8 @@ func TestStackView(t *testing.T) {
 		{"first replicas only", stackView{shown: map[string]int{"web": 1}}, []container.Summary{replica("b", "s-web-2", hashed("2")), replica("a", "s-web-1", hashed("1"))}, "a:1"},
 		{"none shown", stackView{shown: map[string]int{"web": 0}}, []container.Summary{replica("a", "s-web-1", hashed("1"))}, ""},
 		{"renew", stackView{renew: map[string]bool{"b": true}}, []container.Summary{replica("a", "s-web-1", hashed("1")), replica("b", "s-web-2", hashed("2"))}, "a:1 b:2!"},
-		{"hook", stackView{adopt: true}, []container.Summary{replica("a", "s-web-1", hashed("1")), replica("h", "s-web-hook", map[string]string{composeapi.HookLabel: "pre_start"})}, "a:1"},
+		{"hook", stackView{adopt: true}, []container.Summary{replica("a", "s-web-1", hashed("1")), replica("h", "s-web-hook", map[string]string{composeapi.HookLabel: "pre_start", LabelManaged: ""})}, "a:1"},
+		{"image with a hook label", stackView{adopt: true}, []container.Summary{replica("a", "s-web-1", map[string]string{composeapi.HookLabel: "x"})}, "a:1!"},
 		{"replacement beside the old one", stackView{}, []container.Summary{replica("a", "s-web-2", hashed("2")), replica("b", "0123456789ab_s-web-2", swapped)}, "a:2"},
 		{"replacement whose old one is gone", stackView{}, []container.Summary{replica("b", "0123456789ab_s-web-2", swapped)}, "b:2"},
 	}
@@ -160,19 +163,37 @@ func TestInterruptedLibrarySwap(t *testing.T) {
 }
 
 func TestLibraryLogGoesToOneRunOnly(t *testing.T) {
+	logged := func(text, function string) {
+		if err := libraryLog.Fire(&logrus.Entry{Message: text, Caller: &runtime.Frame{Function: function}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const library = libraryModule + "pkg/compose.warn"
 	a, b := &libraryEvents{stack: "a"}, &libraryEvents{stack: "b"}
 	doneA := libraryLog.attach(a)
-	logrus.Warn("about a")
+	logged("about a", library)
+	logged("from another module", "github.com/compose-spec/compose-go/v2/template.Substitute")
 	doneB := libraryLog.attach(b)
-	logrus.Warn("about one of them")
+	logged("about one of them", library)
 	doneA()
-	logrus.Warn("about b")
+	logged("about b", library)
 	doneB()
 	if got := a.warnings(); !slices.Equal(got, []string{"about a"}) {
 		t.Errorf("a got %v", got)
 	}
 	if got := b.warnings(); !slices.Equal(got, []string{"about b"}) {
 		t.Errorf("b got %v", got)
+	}
+}
+
+// Loading a stack logs the names of unset variables. In a password with a
+// bare $ they are a part of it, which no other stack's deploy may show.
+func TestLoadOfOtherStackIsNotReported(t *testing.T) {
+	run := &libraryEvents{stack: "a"}
+	defer libraryLog.attach(run)()
+	project(t, "services: {db: {image: x, environment: {PASSWORD: 'pre$uperSecret99'}}}\n")
+	if got := run.warnings(); len(got) != 0 {
+		t.Errorf("the deploy of a shows %v", got)
 	}
 }
 

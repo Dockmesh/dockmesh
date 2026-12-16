@@ -92,7 +92,7 @@ You can switch back at any time. The next deploy then replaces every container, 
 
 **Deploy and recreate all containers** in the stack's menu also replaces containers whose service didn't change.
 
-**When a deploy fails** or is cancelled halfway, containers that were only stopped are started again, and a half-finished replacement is undone or completed. With Compose, one failing service doesn't keep services that don't depend on it from being replaced.
+**When a deploy fails** or is cancelled halfway, containers that were only stopped are started again, and a half-finished replacement is undone or completed. With Compose, services are replaced side by side where their dependencies allow it. When one fails, some others may run the new version already and others still the old one. Fix the cause and deploy again.
 
 A rolling update or an image update of a service with hooks, or with secrets or configs that have no `file:`, is refused on a Compose host. Deploy the stack instead.
 
@@ -136,7 +136,7 @@ Restarting the container that owns the network on its own, outside a deploy or u
 
 ### Compose fields that are honoured
 
-This table and the next one are about hosts with the Classic engine. The Compose engine applies every field that `docker compose` does, apart from the refused ones below and the fields that only work on a Swarm. `COMPOSE_PROFILES` in the stack's environment activates profiles there. The number of replicas in the file counts for a service that has no containers yet; after that, use **Scale**.
+This table and the next one are about hosts with the Classic engine. The Compose engine applies every field that `docker compose` does, apart from the refused ones below, the fields that only work on a Swarm, `jobs`, and values of `pull_policy` other than `always` and `missing`. `COMPOSE_PROFILES` in the stack's environment activates profiles there. The number of replicas in the file counts for a service that has no containers yet; after that, use **Scale**.
 
 | Area | Fields |
 |---|---|
@@ -240,7 +240,7 @@ A service without `image:` is refused.
 
 ### Compose fields the compose engine refuses
 
-A host with the Compose engine refuses a deploy with one of these fields before anything changes, also when a `pre_start` hook sets it. They would make Dockmesh run programs on the host, read its files or hand out credentials, or they need an image build.
+A host with the Compose engine refuses a deploy with one of these fields before anything changes, also when a `pre_start` hook sets it. Most of them would make Dockmesh run programs on the host, read its files or hand out credentials, or need an image build.
 
 | Field | What happens |
 |---|---|
@@ -248,6 +248,7 @@ A host with the Compose engine refuses a deploy with one of these fields before 
 | `provider` | It runs a program on the host. |
 | `models` | It runs a Docker plugin on the host. |
 | `use_api_socket` | It gives the container the Docker socket and Dockmesh's registry credentials. Mount the socket under volumes if the container needs it. |
+| `labels: com.docker.compose.hook`, `labels: com.docker.compose.replace` | Docker compose marks its own containers with it. |
 | `security_opt: seccomp=<file>` | It reads a file of the host. Use seccomp=unconfined or leave it out for Docker's default profile. |
 
 ### Relative paths and the staging directory

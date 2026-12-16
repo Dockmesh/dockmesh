@@ -4448,6 +4448,11 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "503":
+          description: The engine settings are not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /hosts/{id}/stacks-dir:
     put:
       operationId: hosts.setStacksDir
@@ -9391,7 +9396,7 @@ paths:
                       description: The container finished with exit code 0 and other services only wait for that (`service_completed_successfully`).
                     adopted:
                       type: boolean
-                      description: Docker compose or the compose engine created the container. Otherwise the first deploy with the compose engine replaces it once.
+                      description: The compose engine created the container. Otherwise the first deploy with that engine replaces it once.
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
   /stacks/{name}/scale:
@@ -13807,9 +13812,10 @@ components:
           type: array
           items: {type: string}
           description: |
-            Services whose `deploy.replicas` asks for a count other than 1.
-            Host stacks don't apply it; each service keeps the number of
-            containers it runs.
+            Services whose replica count in the compose file was not applied,
+            because the service keeps the number of containers it runs.
+            Classic engine: `deploy.replicas` other than 1. Compose engine:
+            `scale` or `deploy.replicas` other than the running number.
         stack_files:
           $ref: '#/components/schemas/StackFilesReport'
     ComposeKeyWarning:

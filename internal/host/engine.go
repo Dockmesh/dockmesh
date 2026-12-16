@@ -119,13 +119,22 @@ func (r *Registry) Engine(hostID string) EngineInfo {
 	if set != compose.EngineCompose || hostID == "local" || r.agents == nil {
 		return info
 	}
-	switch ag := r.agents.GetConnected(hostID); {
-	case ag == nil:
-		info.Active, info.Issue = compose.EngineClassic, EngineIssueAgentOffline
-	case !ag.Hello.Has(agents.CapComposeEngine):
-		info.Active, info.Issue = compose.EngineClassic, EngineIssueAgentOutdated
+	if info.Issue = engineIssue(r.agents.GetConnected(hostID)); info.Issue != "" {
+		info.Active = compose.EngineClassic
 	}
 	return info
+}
+
+// engineIssue says why an agent can't deploy with the compose engine, empty
+// when it can.
+func engineIssue(ag *agents.ConnectedAgent) string {
+	switch {
+	case ag == nil:
+		return EngineIssueAgentOffline
+	case !ag.Hello.Has(agents.CapComposeEngine):
+		return EngineIssueAgentOutdated
+	}
+	return ""
 }
 
 // WithEngine selects the engine h uses, for a caller that loads or merges
@@ -159,7 +168,7 @@ func (h *RemoteHost) engine() string {
 	if h.engines == nil || h.engines.Get(h.id) != compose.EngineCompose {
 		return ""
 	}
-	if ag, err := h.live(); err != nil || !ag.Hello.Has(agents.CapComposeEngine) {
+	if ag, err := h.live(); err != nil || engineIssue(ag) != "" {
 		return ""
 	}
 	return string(compose.EngineCompose)

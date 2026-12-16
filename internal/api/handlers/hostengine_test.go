@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -93,9 +94,11 @@ func TestSetHostComposeEngine(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range list {
-		if h.ID == "agent-dev" && (h.ComposeEngine == nil || h.ComposeEngine.Setting != "compose" || h.ComposeEngine.Active != "classic" || h.ComposeEngine.Issue != host.EngineIssueAgentOffline) {
-			t.Errorf("agent-dev: %+v", h.ComposeEngine)
-		}
+	i := slices.IndexFunc(list, func(h host.Info) bool { return h.ID == "agent-dev" })
+	if i < 0 {
+		t.Fatal("agent-dev is not listed")
+	}
+	if h := list[i]; h.ComposeEngine == nil || h.ComposeEngine.Setting != "compose" || h.ComposeEngine.Active != "classic" || h.ComposeEngine.Issue != host.EngineIssueAgentOffline {
+		t.Errorf("agent-dev: %+v", h.ComposeEngine)
 	}
 }

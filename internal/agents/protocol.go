@@ -243,7 +243,7 @@ const (
 	CapInterruptedSwaps = "compose.interrupted_swaps"
 	// CapNetworkTopology, agent: answers req.networks.topology.
 	CapNetworkTopology = "networks.topology"
-	// agent: deploys with the compose engine when a request asks for it.
+	// CapComposeEngine, agent: deploys with the compose engine when a request asks for it.
 	CapComposeEngine = "compose.engine"
 	// CapSwarmNodes, agent: answers req.swarm.nodes.
 	CapSwarmNodes = "swarm.nodes"
@@ -438,6 +438,7 @@ type StackCheckScaleReq struct {
 	Env     string            `json:"env,omitempty"`
 	Service string            `json:"service"`
 	Auth    map[string]string `json:"auth,omitempty"`
+	Engine  string            `json:"engine,omitempty"`
 }
 
 // VolumeTarReq identifies the volume for tar export/import.

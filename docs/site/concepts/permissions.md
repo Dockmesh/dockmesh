@@ -16,7 +16,7 @@ A role picks one level per area. Levels are cumulative: Deploy includes Operate 
 | Stacks | None, View, Operate, Deploy, Manage | View: stacks, services and compose, logs, templates. Operate: stop stacks, start, stop and restart their containers. Deploy: deploy and redeploy, edit compose and `.env`, roll back to an earlier deploy, deploy from a template. Manage: create and delete stacks, migrate to another host, adopt existing containers, connect git repositories, create, edit and delete templates |
 | Containers | None, View, Operate, Manage | View: containers and their metrics, logs. Operate: start, stop, restart, pause. Manage: remove containers, update and roll back images |
 | Images, volumes, networks & registries | None, View, Manage | View: images, volumes, networks, the registry list. Manage: pull, remove and prune, create volumes and networks, vulnerability scans, add, edit and remove registries |
-| Hosts | None, View, Manage | View: hosts and host metrics. Manage: add and revoke hosts, edit host tags, drain hosts (needs Hosts: Manage on everything, and Stacks: Manage on the stacks and their targets) and upgrade agents |
+| Hosts | None, View, Manage | View: hosts and host metrics. Manage: add and revoke hosts, edit host tags, choose the compose engine, drain hosts (needs Hosts: Manage on everything, and Stacks: Manage on the stacks and their targets) and upgrade agents |
 | Proxy | None, View, Manage | View: routes and certificates. Manage: add, edit and delete routes, start and stop the proxy |
 | Backups | None, View, Operate, Manage | View: jobs, runs and targets. Operate: run jobs now, restore a run. Manage: create and edit jobs and targets |
 | Alerts | None, View, Manage | View: rules and alert history. Manage: rules and notification channels |
@@ -45,7 +45,7 @@ On top of the levels, a role can hold **extras**. No level includes them:
 
 Built-in roles can't be changed. **Duplicate** one, or click **New role**, to make a custom role.
 
-**Stacks: Deploy is as powerful as root on the host.** A compose file can mount any host directory, run `privileged`, and on hosts with the [Compose engine](./stacks.md#compose-engine) also use `devices`, `pid: host`, `network_mode: host` or `gpus`. Give this level, and write access to a git repository that deploys on its own, only to people you would give a root shell there.
+**Stacks: Deploy is as powerful as root on the host.** A compose file can mount any host directory, run `privileged` or use `network_mode: host`, and on hosts with the [Compose engine](./stacks.md#compose-engine) also `devices`, `pid: host` or `gpus`. Give this level, and write access to a git repository that deploys on its own, only to people you would give a root shell there.
 
 ### Permission keys
 

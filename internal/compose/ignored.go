@@ -161,7 +161,8 @@ var hostNetworkKeys = composekeys.Table{
 }
 
 // ignoredByCompose are the keys the compose engine leaves out too: those
-// that only mean something on a Swarm, and what Dockmesh decides itself.
+// that only mean something on a Swarm, what Dockmesh decides itself, and
+// services without an active profile.
 var ignoredByCompose = composekeys.Set(
 	"profiles", "deploy.mode", "deploy.placement", "deploy.endpoint_mode", "deploy.labels", "deploy.rollback_config",
 	"deploy.update_config.monitor", "deploy.update_config.max_failure_ratio", "pull_policy", "pull_refresh_after",
@@ -187,11 +188,17 @@ func keyWarning(service, key, tableKey string) KeyWarning {
 // does not apply, by service and key, the top-level ones first.
 func ComposeWarnings(proj *composetypes.Project, engine Engine) []KeyWarning {
 	if engine == EngineCompose {
-		return slices.DeleteFunc(ComposeWarnings(proj, EngineClassic), func(w KeyWarning) bool {
+		out := slices.DeleteFunc(ComposeWarnings(proj, EngineClassic), func(w KeyWarning) bool {
 			key, _, _ := strings.Cut(w.Key, ".")
 			job := key == "jobs" && w.Service == ""
 			return !ignoredByCompose[w.Key] && !job
 		})
+		for i := range out {
+			if out[i].Key == "profiles" {
+				out[i].Message = "The service is not deployed, because none of its profiles is in COMPOSE_PROFILES."
+			}
+		}
+		return out
 	}
 	var out []KeyWarning
 	for _, name := range slices.Sorted(maps.Keys(proj.Networks)) {

@@ -60,7 +60,7 @@ func main() {
 	flag.StringVar(&o.stackDirs, "stack-dirs", "", "with -url: the directory on this host that holds the stack directories")
 	flag.StringVar(&o.prefix, "prefix", "corpus-dm-", "start of the stack names in Dockmesh, corpus-<word>-; runs on several hosts of one server need different ones")
 	flag.BoolVar(&o.dropImages, "drop-images", false, "remove the images a case pulled once no later case needs them (needs -parallel 1)")
-	flag.BoolVar(&o.updateKnown, "update-known", false, "rewrite the entries of the compared cases in known-gaps.yaml with the result of this run")
+	flag.BoolVar(&o.updateKnown, "update-known", false, "rewrite the entries of the compared cases in the engine's known-gaps file with the result of this run")
 	flag.StringVar(&o.engine, "engine", "classic", "compose engine the Dockmesh host uses: classic or compose; with -url it has to be set already")
 	flag.Parse()
 

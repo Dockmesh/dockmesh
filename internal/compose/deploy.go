@@ -161,8 +161,8 @@ type DeployResult struct {
 	Volumes  []ResourceResult `json:"volumes,omitempty"`
 	// BindCopies lists data moved out of old staging bind mounts.
 	BindCopies []BindCopy `json:"bind_copies,omitempty"`
-	// ReplicasIgnored lists services whose deploy.replicas asks for a
-	// count other than 1; a host stack keeps the count it runs instead.
+	// ReplicasIgnored lists services whose replica count in the file was not
+	// applied, because a host stack keeps the count it runs.
 	ReplicasIgnored []string `json:"replicas_ignored,omitempty"`
 	// StackFiles is what an agent deploy did with the files next to
 	// compose.yaml.
@@ -194,9 +194,8 @@ type StatusEntry struct {
 	// Completed: the container finished with exit code 0 and other
 	// services only wait for that (service_completed_successfully).
 	Completed bool `json:"completed,omitempty"`
-	// Adopted: docker compose or the compose engine created the container.
-	// One of the classic engine is replaced on the first deploy with the
-	// compose engine.
+	// Adopted: the compose engine created the container. Any other one is
+	// replaced on the first deploy with the compose engine.
 	Adopted bool `json:"adopted,omitempty"`
 }
 
@@ -474,7 +473,7 @@ func (s *Service) Status(ctx context.Context, stackName string) ([]StatusEntry, 
 			Status:      c.Status,
 			Image:       c.Image,
 			Completed:   completed[c.Labels[LabelService]],
-			Adopted:     !notAdopted(c),
+			Adopted:     c.Labels[composeapi.ConfigHashLabel] != "" && c.Labels[LabelManaged] != "",
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Service < out[j].Service })
@@ -920,8 +919,11 @@ func restartPolicy(restart string) (container.RestartPolicy, error) {
 }
 
 // isHook reports whether c runs a pre_start hook. It has the labels of the
-// service but is none of its replicas.
-func isHook(c container.Summary) bool { return c.Labels[composeapi.HookLabel] != "" }
+// service but is none of its replicas. Every replica has Dockmesh's label or
+// a config hash, also one whose image brings a hook label along.
+func isHook(c container.Summary) bool {
+	return c.Labels[composeapi.HookLabel] != "" && c.Labels[composeapi.ConfigHashLabel] == "" && c.Labels[LabelManaged] == ""
+}
 
 func listProjectContainers(ctx context.Context, cli *client.Client, stackName string) ([]container.Summary, error) {
 	list, err := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", LabelProject+"="+stackName)})

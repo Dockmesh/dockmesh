@@ -66,7 +66,7 @@ func (r *report) verdict() string {
 	}
 	v := strings.Join(parts, ", ")
 	if r.OK {
-		return v + ": as listed in known-gaps.yaml"
+		return v + ": as listed in the known-gaps file"
 	}
 	return v + ": not as listed or not every case was compared, see the report"
 }

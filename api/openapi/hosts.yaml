@@ -53,6 +53,11 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "503":
+          description: The engine settings are not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /hosts/{id}/stacks-dir:
     put:
       operationId: hosts.setStacksDir

@@ -27,9 +27,9 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// LabelDeployStarts marks a container that only a deploy can start: secrets
-// and configs without a file are copied in, and hooks run, right before and
-// after the start.
+// LabelDeployStarts marks a container that a plain start would leave
+// incomplete: only a deploy runs its hooks and copies in its secrets and
+// configs without a file.
 const LabelDeployStarts = "dockmesh.deploy-starts"
 
 // libraryCLI is the part of the Docker CLI the library needs. The embedded
@@ -74,6 +74,10 @@ func newLibrary(api client.APIClient, ev *libraryEvents) (composeapi.Compose, er
 // deploy goes on after its connection broke, while the server already lets
 // the next one in.
 var stackLocks sync.Map
+
+// deployLimit bounds one deploy or stop, so a hook that hangs doesn't hold
+// the lock forever.
+const deployLimit = time.Hour
 
 func stackLock(stack string) *sync.Mutex {
 	mu, _ := stackLocks.LoadOrStore(stack, new(sync.Mutex))
@@ -185,7 +189,7 @@ func (s *Service) newLibraryRun(ctx context.Context, cli *client.Client, proj *c
 func (r *libraryRun) existing(service string) []container.Summary {
 	var out []container.Summary
 	for _, c := range r.before {
-		if c.Labels[LabelService] == service && c.Labels[composeapi.HookLabel] == "" {
+		if c.Labels[LabelService] == service && !isHook(c) {
 			out = append(out, c)
 		}
 	}
@@ -266,17 +270,15 @@ func (r *libraryRun) repair(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// gate waits until the containers of the services are ready. During a run
-// only those it started count. At the end the others do too, except that
-// there is nothing to wait for in one that ran before and has no
-// healthcheck.
+// gate waits until the containers of the services are ready. It skips those
+// that ran before the deploy; with all, only if they have no healthcheck.
 func (r *libraryRun) gate(ctx context.Context, services []string, all bool, res *DeployResult) error {
 	var mu sync.Mutex
 	eg, ctx := errgroup.WithContext(ctx)
 	for _, name := range services {
 		cs, err := ServiceContainers(ctx, r.cli, r.proj.Name, name)
 		if err != nil {
-			return err
+			return errors.Join(err, eg.Wait())
 		}
 		svc := r.proj.Services[name]
 		if hc := svc.HealthCheck; hc != nil && len(hc.Test) > 0 && hc.Test[0] == "NONE" {
@@ -415,6 +417,8 @@ func libraryDown(ctx context.Context, cli *client.Client, stack string) error {
 		return err
 	}
 	defer release()
+	ctx, cancel := context.WithTimeout(ctx, deployLimit)
+	defer cancel()
 	ev := &libraryEvents{stack: stack}
 	lib, err := newLibrary(&stackView{APIClient: cli, stack: stack, adopt: true}, ev)
 	if err != nil {
@@ -462,7 +466,10 @@ func (r *libraryRun) checkNetworks(ctx context.Context, res *DeployResult) (map[
 	if len(nets) == 0 {
 		return nil, nil
 	}
-	if err := lib.Create(ctx, &composetypes.Project{Name: p.Name, Networks: nets}, composeapi.CreateOptions{IgnoreOrphans: true}); err != nil {
+	release := libraryLog.attach(&libraryEvents{stack: p.Name})
+	err = lib.Create(ctx, &composetypes.Project{Name: p.Name, Networks: nets}, composeapi.CreateOptions{IgnoreOrphans: true})
+	release()
+	if err != nil {
 		return nil, fmt.Errorf("check networks: %w", err)
 	}
 	live, err := r.cli.NetworkList(ctx, client.NetworkListOptions{Filters: client.Filters{}.Add("label", LabelProject+"="+p.Name)})
@@ -606,11 +613,14 @@ func (e *libraryEvents) resources(p *composetypes.Project) (nets, vols []Resourc
 	return nets, vols
 }
 
+// maxNotes limits the warnings of one run.
+const maxNotes = 50
+
 func (e *libraryEvents) warn(text string) {
 	text = strings.Join(strings.Fields(text), " ")
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if text != "" && !slices.Contains(e.notes, text) {
+	if text != "" && len(e.notes) < maxNotes && !slices.Contains(e.notes, text) {
 		e.notes = append(e.notes, text)
 	}
 }
@@ -624,13 +634,18 @@ func (e *libraryEvents) warnings() []string {
 // libraryLog receives what the library logs, which goes to one logger for
 // the whole process and doesn't say which stack it is about. With a single
 // run at a time a warning belongs to that one; with several it only goes to
-// Dockmesh's log, because each deploy result has its own readers.
+// Dockmesh's log, because each deploy result has its own readers. compose-go
+// shares the logger and uses it whenever any stack is loaded, naming unset
+// variables that can be parts of a password, so only the library counts.
 var libraryLog = &logRouter{runs: map[*libraryEvents]bool{}}
 
 func init() {
 	logrus.SetOutput(io.Discard)
+	logrus.SetReportCaller(true)
 	logrus.AddHook(libraryLog)
 }
+
+const libraryModule = "github.com/docker/compose/v5/"
 
 type logRouter struct {
 	mu   sync.Mutex
@@ -653,6 +668,9 @@ func (l *logRouter) Levels() []logrus.Level {
 }
 
 func (l *logRouter) Fire(entry *logrus.Entry) error {
+	if entry.Caller == nil || !strings.HasPrefix(entry.Caller.Function, libraryModule) {
+		return nil
+	}
 	slog.Warn("compose", "detail", entry.Message)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -722,6 +740,7 @@ func libraryContainerConfig(ctx context.Context, cli *client.Client, proj *compo
 	if err != nil {
 		return nil, err
 	}
+	defer libraryLog.attach(&libraryEvents{stack: proj.Name})()
 	err = lib.Create(ctx, p, composeapi.CreateOptions{Recreate: composeapi.RecreateDiverged, RecreateDependencies: composeapi.RecreateDiverged, IgnoreOrphans: true, Inherit: true, QuietPull: true})
 	if rec.got == nil {
 		return nil, fmt.Errorf("container config of %s: %w", svc.Name, cmp.Or(err, errors.New("nothing to create")))
@@ -749,7 +768,3 @@ func MarkOutdated(cfg *container.Config) {
 		cfg.Labels[composeapi.ConfigHashLabel] = outdatedHash
 	}
 }
-
-// deployLimit bounds one deploy, so a hook that hangs doesn't hold the
-// stack's lock forever.
-const deployLimit = time.Hour

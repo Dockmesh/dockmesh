@@ -22,7 +22,7 @@ type diff struct {
 	Dockmesh string `json:"dockmesh"`
 	// Class is gap or intended.
 	Class string `json:"class"`
-	// Known: the gap is listed in known-gaps.yaml.
+	// Known: the gap is listed in the engine's file of knownFiles.
 	Known bool `json:"known,omitempty"`
 	// Announced: the deploy told the user, by its error or its list of
 	// ignored keys.

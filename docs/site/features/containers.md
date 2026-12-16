@@ -36,7 +36,7 @@ Click a container to open it. The header shows state, image, uptime, restart cou
 
 **Kill** sends `SIGKILL` after a confirmation. **Remove** force-removes the container; its volumes and the image stay.
 
-If the container belongs to a stack, changes made here are temporary: the next stack deploy recreates the container from `compose.yaml`. Stopping a stack's container does not stop the stack.
+If the container belongs to a stack, changes made here are temporary: a later stack deploy can replace the container with one built from `compose.yaml`. Stopping a stack's container does not stop the stack.
 
 The tabs:
 

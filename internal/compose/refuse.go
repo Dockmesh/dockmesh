@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
+	composeapi "github.com/docker/compose/v5/pkg/api"
 )
 
 // RefusedKey is a compose key a deploy with the compose engine refuses.
@@ -16,7 +17,8 @@ type RefusedKey struct {
 }
 
 // RefusedKeys would make the process that deploys run programs of its host,
-// read files there or hand out its credentials, or need a builder. The
+// read files there or hand out its credentials, need a builder, or hide
+// containers from the library. The
 // list in docs/site/concepts/stacks.md is generated from it.
 // TestHostAccessIsReviewed fails when a new version of the library reaches
 // the host in a place nobody looked at.
@@ -25,6 +27,8 @@ var RefusedKeys = []RefusedKey{
 	{"provider", "It runs a program on the host."},
 	{"models", "It runs a Docker plugin on the host."},
 	{"use_api_socket", "It gives the container the Docker socket and Dockmesh's registry credentials. Mount the socket under volumes if the container needs it."},
+	{"labels: " + composeapi.HookLabel, "Docker compose marks its own containers with it."},
+	{"labels: " + composeapi.ContainerReplaceLabel, "Docker compose marks its own containers with it."},
 	{"security_opt: seccomp=<file>", "It reads a file of the host. Use seccomp=unconfined or leave it out for Docker's default profile."},
 }
 
@@ -57,6 +61,11 @@ func checkRefused(proj *composetypes.Project) error {
 }
 
 func refusedInSpec(spec *composetypes.ContainerSpec) string {
+	for _, l := range []string{composeapi.HookLabel, composeapi.ContainerReplaceLabel} {
+		if _, ok := spec.Labels[l]; ok {
+			return "labels: " + l
+		}
+	}
 	if spec.UseAPISocket {
 		return "use_api_socket"
 	}

@@ -182,7 +182,7 @@ jobs:
         if: ${{ !cancelled() && env.DEPS_CHANGED == 'true' }}
         run: |
           go install github.com/google/go-licenses/v2@v2.0.1
-          # Both are Apache-2.0, but go-licenses doesn't recognise their
+          # All three are Apache-2.0, but go-licenses doesn't recognise their
           # LICENSE file. The versions are pinned here so that a new one is
           # looked at again.
           go list -m github.com/in-toto/attestation github.com/in-toto/in-toto-golang gotest.tools/v3 |
@@ -322,7 +322,7 @@ jobs:
           echo "caddy tests took $(( $(date +%s) - start ))s"
 
   # Every fixture deployed with docker compose and with Dockmesh. Fails on a
-  # difference known-gaps.yaml doesn't list, and on a listed one that is gone.
+  # difference the engine's known-gaps file doesn't list, and on a listed one that is gone.
   compose-corpus:
     name: compose corpus (${{ matrix.engine }})
     needs: changes

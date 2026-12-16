@@ -69,7 +69,7 @@ func (v *stackView) containers(all []container.Summary) []container.Summary {
 	for _, c := range all {
 		hash := c.Labels[composeapi.ConfigHashLabel]
 		switch {
-		case c.Labels[composeapi.HookLabel] != "" && hash == "":
+		case isHook(c):
 		case hash == "" && (!v.adopt || c.Labels[LabelManaged] == ""):
 		case c.Labels[composeapi.OneoffLabel] == "True":
 			out = append(out, c)
@@ -179,7 +179,7 @@ func (v *stackView) ContainerCreate(ctx context.Context, o client.ContainerCreat
 
 // notAdopted reports whether c comes from the classic engine.
 func notAdopted(c container.Summary) bool {
-	return c.Labels[composeapi.ConfigHashLabel] == "" && c.Labels[composeapi.HookLabel] == "" && c.Labels[LabelManaged] != ""
+	return c.Labels[composeapi.ConfigHashLabel] == "" && c.Labels[LabelManaged] != ""
 }
 
 // libraryTempName is the name the library gives a replacement until the old

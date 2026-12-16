@@ -243,9 +243,9 @@ A scheduled backup of an agent host that isn't connected waits up to 5 minutes f
 
 ### Compose options are ignored
 
-**Cause:** Dockmesh doesn't run `docker compose`. It reads the file with compose-go and creates containers through the Docker API, and supports only a subset of service fields. Fields such as `devices`, `extra_hosts`, `dns`, `ulimits`, `logging`, `secrets` and `configs` are left out. The stack page and every deploy list them by service.
+**Cause:** The host deploys with the Classic [compose engine](../concepts/stacks.md#compose-engine), which supports only a subset of service fields. Fields such as `devices`, `extra_hosts`, `dns`, `ulimits`, `logging`, `secrets` and `configs` are left out. The stack page and every deploy list them by service.
 
-**Fix:** see what each one means in [Compose fields that are ignored](../concepts/stacks.md#compose-fields-that-are-ignored) and move the setting into the image or a different construct.
+**Fix:** switch the host to the Compose engine, or see what each one means in [Compose fields that are ignored](../concepts/stacks.md#compose-fields-that-are-ignored) and move the setting into the image or a different construct.
 
 ### "compose file can't be deployed"
 

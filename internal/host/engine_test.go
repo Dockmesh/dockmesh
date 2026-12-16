@@ -78,6 +78,10 @@ func TestRemoteEngineNeedsCapability(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLocalEngine(t *testing.T) {
+	s, _ := newEngines(t)
 	h := NewLocal(nil)
 	if got := compose.EngineOf(WithEngine(t.Context(), h)); got != compose.EngineClassic {
 		t.Errorf("a host without settings uses %s", got)

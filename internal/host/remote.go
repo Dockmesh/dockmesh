@@ -1039,7 +1039,7 @@ func (h *RemoteHost) CheckScale(ctx context.Context, name, composeYAML, envConte
 		return nil, err
 	}
 	data, err := h.request(ctx, agents.FrameReqStackCheckScale, agents.StackCheckScaleReq{
-		Name: name, Compose: composeYAML, Env: envContent, Service: service,
+		Name: name, Compose: composeYAML, Env: envContent, Service: service, Engine: h.engine(),
 		Auth: h.registryAuth(ctx, name, composeYAML, envContent),
 	})
 	if err != nil {

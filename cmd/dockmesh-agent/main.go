@@ -1539,6 +1539,10 @@ func agentCheckScale(ctx context.Context, cs *compose.Service, req agents.StackC
 	if err := stacks.ValidateName(req.Name); err != nil {
 		return nil, err
 	}
+	ctx, err := withEngine(ctx, req.Engine)
+	if err != nil {
+		return nil, err
+	}
 	dir, cleanup, err := host.WriteStagingDir(req.Name, req.Compose, req.Env)
 	if err != nil {
 		return nil, err

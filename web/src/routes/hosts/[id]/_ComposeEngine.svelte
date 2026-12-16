@@ -35,8 +35,8 @@
     saving = true;
     try {
       engine = await api.hosts.setComposeEngine(hostId, choice);
-      hosts.setAvailable(await api.hosts.list());
       toast.success(m.hosts_engine_saved(), m.hosts_engine_saved_hint());
+      api.hosts.list().then((list) => hosts.setAvailable(list)).catch(() => {});
     } catch (err) {
       toast.error(m.hosts_engine_save_failed(), err instanceof ApiError ? err.message : undefined);
     } finally {

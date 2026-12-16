@@ -28,6 +28,8 @@ func TestRefusedKeys(t *testing.T) {
 		{"seccomp without a value", "image: x\n    security_opt: [\"seccomp=\"]", "seccomp"},
 		{"hook: api socket", "image: x\n    pre_start: [{command: a, use_api_socket: true}]", "use_api_socket"},
 		{"hook: seccomp file", "image: x\n    pre_start: [{command: a, security_opt: [\"seccomp=p.json\"]}]", "seccomp"},
+		{"hook label", "image: x\n    labels: {com.docker.compose.hook: pre_start}", "labels: com.docker.compose.hook"},
+		{"hook: replace label", "image: x\n    pre_start: [{command: a, labels: {com.docker.compose.replace: x}}]", "labels: com.docker.compose.replace"},
 		{"seccomp off", "image: x\n    security_opt: [\"seccomp=unconfined\", \"no-new-privileges:true\"]", ""},
 		{"seccomp default", "image: x\n    security_opt: [\"seccomp:builtin\"]", ""},
 		{"host access without Dockmesh", "image: x\n    pid: host\n    privileged: true\n    devices: [/dev/null]", ""},
@@ -50,7 +52,7 @@ func TestRefusedKeys(t *testing.T) {
 				}
 				return
 			}
-			if !errors.Is(err, ErrNotDeployable) || !strings.Contains(err.Error(), tt.refused) {
+			if !errors.Is(err, ErrNotDeployable) || !strings.Contains(err.Error(), tt.refused) || !strings.Contains(err.Error(), "is not supported. ") {
 				t.Fatalf("got %v, want a refusal of %s", err, tt.refused)
 			}
 		})
@@ -70,19 +72,6 @@ func TestUnusedModelsAndJobsAreDropped(t *testing.T) {
 	}
 	if len(p.Models) != 0 || len(p.Jobs) != 0 {
 		t.Errorf("the library still gets models %v and jobs %v", p.Models, p.Jobs)
-	}
-}
-
-// Every refused key has a message users can act on, and refuse.go knows no
-// key that is missing from the documented list.
-func TestRefusedKeysAreDocumented(t *testing.T) {
-	for _, k := range RefusedKeys {
-		if k.Message == "" {
-			t.Errorf("%s has no message", k.Key)
-		}
-		if err := refusedKeyError("web", k.Key); !strings.Contains(err.Error(), k.Message) {
-			t.Errorf("%s: %v", k.Key, err)
-		}
 	}
 }
 

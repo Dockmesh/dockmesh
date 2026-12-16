@@ -68,7 +68,7 @@ Instead of pasting YAML you can use **Import from docker run** to convert a `doc
 
 ## Deploy
 
-On the stack's page, click **Deploy**. Dockmesh first pulls every image that is not on the host yet, plus images of services with `pull_policy: always`. If a pull fails for an image that isn't cached, it aborts before touching any container; if a cached copy exists, it logs a warning and uses that. It then recreates every service's container, dependencies (`depends_on`) first and otherwise in alphabetical order, and waits for each to become healthy (or, without a healthcheck, to stay up for a few seconds). Every deploy recreates all containers of the stack, even when nothing changed.
+On the stack's page, click **Deploy**. Dockmesh first pulls every image that is not on the host yet, plus images of services with `pull_policy: always`. If a pull fails for an image that isn't cached, it aborts before touching any container; if a cached copy exists, it logs a warning and uses that. It then creates the containers, dependencies (`depends_on`) first, and waits for each to become healthy (or, without a healthcheck, to stay up for a few seconds). Later deploys only replace the containers of services that changed; hosts with the Classic [compose engine](../concepts/stacks.md#compose-engine) replace all of them.
 
 With the example above, `http://<host>:8081` now shows the nginx welcome page. If the host port is already taken, the deploy fails with a "port already in use" error.
 

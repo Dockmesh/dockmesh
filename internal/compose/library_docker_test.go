@@ -189,7 +189,7 @@ func (s *realStack) scale(e Engine, n int) {
 	}
 }
 
-const fiveContainers = `
+const threeServices = `
 services:
   db:
     image: IMAGE
@@ -216,7 +216,7 @@ networks: {back: {}, front: {}}
 
 func TestDockerAdoptAndBack(t *testing.T) {
 	s := newRealStack(t)
-	file := fiveContainers
+	file := threeServices
 	s.mustDeploy(EngineClassic, file)
 	s.scale(EngineClassic, 3)
 	names := []string{"db-1", "dmtest-own-name", "web-1", "web-2", "web-3"}
