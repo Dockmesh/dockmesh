@@ -1,0 +1,5 @@
+kind: Fixed
+body: Stopping a stack that doesn't exist, for example one that was already deleted, answers "not found" instead of listing it as "needs recovery" from then on.
+custom:
+    Gate: none - only the answer to a stop of an unknown stack changes
+time: 2026-12-16T08:12:21.113067779Z
