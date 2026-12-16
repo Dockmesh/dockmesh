@@ -68,6 +68,7 @@ test('backup run and restore brings the original back', async ({ page }) => {
 
   await page.goto(`/stacks/${stack}`);
   await page.getByRole('button', { name: /^(Deploy|Redeploy|Start)$/ }).first().click();
+  await expect(page.getByText('Deployed', { exact: true })).toBeVisible({ timeout: 180_000 });
   await app.greets('backed up');
   expect(await app.notes()).toBe(ORIGINAL);
   effect('the app shows the original note again and the file added later is gone');
