@@ -46,6 +46,9 @@ func (h *Handlers) InitiateMigration(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, target, "stack "+name+" on the target host")
 		return
 	}
+	if h.refuseOwnProject(w, r, req.TargetHostID, name) {
+		return
+	}
 	snap, ok := h.checkStack(w, r, name)
 	if !ok {
 		return
@@ -253,6 +256,9 @@ func (h *Handlers) PreflightMigration(w http.ResponseWriter, r *http.Request) {
 	// there as the migration itself.
 	if target := h.stackScopeReq(req.TargetHostID, name); !h.allowedOn(r, target, rbac.PermStacksDeploy) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, target, "stack "+name+" on the target host")
+		return
+	}
+	if h.refuseOwnProject(w, r, req.TargetHostID, name) {
 		return
 	}
 	result, err := h.Migrations.Preflight(r.Context(), name, req.TargetHostID)

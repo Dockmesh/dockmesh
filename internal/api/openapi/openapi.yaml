@@ -8279,6 +8279,10 @@ paths:
         Safety: external volumes are never removed; images still used by
         containers outside this project are skipped.
 
+        The cleanup flags act on the stack's host: where it is deployed or, if it
+        never was, the host it was created for. On an agent only stopping
+        works; the others are reported in `cleanup_error`.
+
         A stack deployed on an agent is removed there first and the call
         waits for the agent's answer (up to 30 minutes).
 
@@ -8374,6 +8378,9 @@ paths:
         inspect data can't represent (comments, x-* extensions, build:,
         secrets:, configs:) shows up as a warning rather than a silent
         loss.
+
+        The containers are read from the host the stack is deployed on or,
+        if it never was, the host it was created for.
       parameters:
         - $ref: "#/components/parameters/StackNamePath"
       responses:
@@ -8397,6 +8404,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/HostUnavailable"}
         "404":
           description: No running containers carry the project label.
           content:
