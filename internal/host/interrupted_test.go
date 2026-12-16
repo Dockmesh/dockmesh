@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
@@ -40,10 +41,10 @@ func TestRemoteResolvesInterruptedFirst(t *testing.T) {
 			h := NewRemote("a1", "edge-1", &fakeLive{ag: ag})
 			heard := 0
 			h.onInterrupted = func(_ context.Context, hostID, hostName, stack string, swaps []compose.InterruptedSwap) {
+				heard++
 				if hostID != "a1" || hostName != "edge-1" || stack != "demo" || len(swaps) != 1 || swaps[0].Outcome != compose.SwapFinished {
 					t.Errorf("hook got %s %s %s %+v", hostID, hostName, stack, swaps)
 				}
-				heard++
 			}
 			const yaml = "services:\n  web:\n    image: app\n"
 			if _, err := h.DeployStack(t.Context(), "demo", yaml, ""); err != nil {
@@ -102,5 +103,24 @@ func TestRegistryResolvesOnlyInterruptedAndFreeStacks(t *testing.T) {
 	want := []string{"demo"}
 	if !slices.Equal(h.resolved, want) || !slices.Equal(locked, want) || !slices.Equal(released, want) {
 		t.Errorf("resolved %v, locked %v, released %v, want %v", h.resolved, locked, released, want)
+	}
+}
+
+func TestCleanSwapsBoundsAgentAnswer(t *testing.T) {
+	in := make([]compose.InterruptedSwap, maxAgentSwaps+50)
+	in[0] = compose.InterruptedSwap{Service: "web", Container: "web\n\nClick here", Outcome: "owned", Error: strings.Repeat("x\r\n", 1000)}
+	in[1] = compose.InterruptedSwap{Container: "demo-web-1", Outcome: compose.SwapUndone}
+	out := cleanSwaps(in)
+	if len(out) != maxAgentSwaps {
+		t.Errorf("%d swaps", len(out))
+	}
+	if s := out[0]; s.Outcome != "" || strings.ContainsAny(s.Container+s.Error, "\r\n") || len(s.Error) > maxAgentSwapText+len("…") {
+		t.Errorf("not cleaned: %+v", s)
+	}
+	if out[1].Outcome != compose.SwapUndone || out[1].Error != "" {
+		t.Errorf("changed: %+v", out[1])
+	}
+	if out[2].Error == "" {
+		t.Error("a missing outcome without an error passes as resolved")
 	}
 }

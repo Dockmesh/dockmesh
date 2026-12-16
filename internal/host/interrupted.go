@@ -1,21 +1,25 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
+	"unicode"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
-// InterruptedHook is told about redeploys a crash interrupted and what
-// became of their containers.
+// InterruptedHook is told what became of the redeploys of a stack that a
+// crash interrupted; swaps is empty when there were none.
 type InterruptedHook func(ctx context.Context, hostID, hostName, stack string, swaps []compose.InterruptedSwap)
 
-// SetOnInterrupted installs the hook for interrupted redeploys, found by
-// ResolveInterrupted or before the next deploy, scale or rolling update.
+// SetOnInterrupted installs the hook. It runs after ResolveInterrupted
+// looked at a stack and before every deploy, scale and rolling update.
 func (r *Registry) SetOnInterrupted(f InterruptedHook) {
 	r.onInterrupted = f
 	r.local.onInterrupted = f
@@ -28,8 +32,8 @@ type swapResolver interface {
 }
 
 // ResolveInterrupted resolves the interrupted redeploys of every stack on
-// host id. lock takes a stack's lock; a busy stack is left to whoever
-// holds it, since a deploy does the same first.
+// host id. lock takes a stack's lock or refuses the stack, which is then
+// skipped until the next call.
 func (r *Registry) ResolveInterrupted(ctx context.Context, id string, lock func(stack string) (release func(), err error)) error {
 	picked, err := r.Pick(id)
 	if err != nil {
@@ -46,13 +50,13 @@ func (r *Registry) ResolveInterrupted(ctx context.Context, id string, lock func(
 	done := map[string]bool{}
 	for _, c := range containers {
 		stack := c.Labels[compose.LabelProject]
-		if stack == "" || done[stack] || !compose.Interrupted(c) {
+		if done[stack] || !compose.Interrupted(c) || stacks.ValidateName(stack) != nil {
 			continue
 		}
 		done[stack] = true
 		release, err := lock(stack)
 		if err != nil {
-			slog.Info("interrupted redeploy left to the running operation", "host", h.Name(), "stack", stack, "err", err)
+			slog.Info("interrupted redeploy skipped", "host", h.Name(), "stack", stack, "err", err)
 			continue
 		}
 		h.resolveInterrupted(ctx, stack)
@@ -78,18 +82,51 @@ func (h *RemoteHost) resolveInterrupted(ctx context.Context, stack string) {
 			err = fmt.Errorf("decode interrupted swaps: %w", err)
 		}
 	}
-	reportInterrupted(ctx, h, stack, swaps, err, h.onInterrupted)
+	reportInterrupted(ctx, h, stack, cleanSwaps(swaps), err, h.onInterrupted)
+}
+
+const (
+	maxAgentSwaps    = 100
+	maxAgentSwapText = 512
+)
+
+// cleanSwaps bounds what an agent can put into the notice and the audit
+// log.
+func cleanSwaps(in []compose.InterruptedSwap) []compose.InterruptedSwap {
+	out := in[:min(len(in), maxAgentSwaps)]
+	for i := range out {
+		s := &out[i]
+		if s.Outcome != compose.SwapFinished && s.Outcome != compose.SwapUndone {
+			s.Outcome = ""
+			s.Error = cmp.Or(s.Error, "unknown outcome")
+		}
+		s.Service, s.Container, s.Error = oneLine(s.Service), oneLine(s.Container), oneLine(s.Error)
+	}
+	return out
+}
+
+func oneLine(s string) string {
+	if len(s) > maxAgentSwapText {
+		s = s[:maxAgentSwapText] + "…"
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
 }
 
 func reportInterrupted(ctx context.Context, h Host, stack string, swaps []compose.InterruptedSwap, err error, hook InterruptedHook) {
 	if err != nil {
 		slog.Warn("resolve interrupted redeploy", "host", h.Name(), "stack", stack, "err", err)
+		return
 	}
 	for _, s := range swaps {
 		slog.Warn("interrupted redeploy", "host", h.Name(), "stack", stack, "service", s.Service,
 			"container", s.Container, "outcome", s.Outcome, "err", s.Error)
 	}
-	if len(swaps) > 0 && hook != nil {
+	if hook != nil {
 		hook(ctx, h.ID(), h.Name(), stack, swaps)
 	}
 }

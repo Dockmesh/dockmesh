@@ -17,9 +17,8 @@ import (
 	"github.com/moby/moby/client"
 )
 
-// LabelSwap is on every container that was created to replace another
-// one: its parked name and the containers it replaces. A container still
-// called by that parked name belongs to a swap that never finished.
+// LabelSwap marks a container createInPlace made to replace others: its
+// parked name and the containers it replaces. See Interrupted.
 const LabelSwap = "dockmesh.swap"
 
 // swapMark is the content of LabelSwap.
@@ -30,8 +29,7 @@ type swapMark struct {
 
 type swapOld struct {
 	id string
-	// up: the container ran when the swap started.
-	up bool
+	up bool // ran when the swap started
 }
 
 func (m swapMark) name() string {
@@ -63,7 +61,7 @@ func parseSwapMark(labels map[string]string) (swapMark, bool) {
 	return m, true
 }
 
-// withSwapMark returns cfg with its LabelSwap set to m.
+// withSwapMark returns a copy of cfg that carries m.
 func withSwapMark(cfg *container.Config, m swapMark) *container.Config {
 	out := *cfg
 	out.Labels = maps.Clone(cfg.Labels)
@@ -74,9 +72,15 @@ func withSwapMark(cfg *container.Config, m swapMark) *container.Config {
 	return &out
 }
 
-// runningSwaps holds the parked names of the swaps this process is
-// working on, which are not interrupted.
-var runningSwaps sync.Map
+// swapLocks has a mutex per container name. Whoever swaps or resolves the
+// container of that name holds it: on an agent a deploy goes on after its
+// connection broke, while the server already lets the next one in.
+var swapLocks sync.Map
+
+func swapLock(name string) *sync.Mutex {
+	mu, _ := swapLocks.LoadOrStore(name, new(sync.Mutex))
+	return mu.(*sync.Mutex)
+}
 
 // Interrupted reports whether c looks like the new container of a swap
 // that never finished: it has its parked name, or its final name without
@@ -93,7 +97,7 @@ func Interrupted(c container.Summary) bool {
 // Outcomes of an interrupted swap.
 const (
 	SwapFinished = "finished" // the new container took over
-	SwapUndone   = "undone"   // the old container stays
+	SwapUndone   = "undone"   // the new container was removed
 )
 
 // InterruptedSwap is what became of one interrupted swap.
@@ -117,17 +121,15 @@ func (s *Service) ResolveInterrupted(ctx context.Context, stack string) ([]Inter
 		return nil, err
 	}
 	list = slices.DeleteFunc(list, func(c container.Summary) bool { return !Interrupted(c) })
-	// The next swap after an interrupted one may replace its container.
+	// Oldest first: a later swap may replace the container of an earlier one.
 	slices.SortFunc(list, func(a, b container.Summary) int { return cmp.Compare(a.Created, b.Created) })
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), swapWait)
-	defer cancel()
 	var out []InterruptedSwap
 	for _, c := range list {
-		outcome, err := resolveSwap(ctx, cli, c.ID)
+		m, _ := parseSwapMark(c.Labels)
+		outcome, err := resolveSwap(ctx, cli, c.ID, m)
 		if outcome == "" && err == nil {
 			continue
 		}
-		m, _ := parseSwapMark(c.Labels)
 		r := InterruptedSwap{Service: c.Labels[LabelService], Container: m.name(), Outcome: outcome}
 		if err != nil {
 			r.Error = err.Error()
@@ -137,17 +139,29 @@ func (s *Service) ResolveInterrupted(ctx context.Context, stack string) ([]Inter
 	return out, nil
 }
 
+// presentOld is a replaced container that still exists.
+type presentOld struct {
+	*container.InspectResponse
+	up bool
+}
+
 // resolveSwap undoes the swap that created container id while all old
-// containers are still there, and finishes it once one is gone: then the
-// new container is the one that holds their anonymous volumes.
-func resolveSwap(ctx context.Context, cli *client.Client, id string) (outcome string, err error) {
+// containers are intact or another one has taken over the name and the
+// volumes. Otherwise it finishes the swap, since only the new container
+// still holds the anonymous volumes.
+func resolveSwap(ctx context.Context, cli *client.Client, id string, m swapMark) (outcome string, err error) {
+	mu := swapLock(m.name())
+	if !mu.TryLock() {
+		return "", nil
+	}
+	defer mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), swapWait)
+	defer cancel()
+
+	// Only now: the swap may have finished since the container was listed.
 	c, err := inspectIfThere(ctx, cli, id)
 	if c == nil {
 		return "", err
-	}
-	m, ok := parseSwapMark(c.Config.Labels)
-	if !ok {
-		return "", nil
 	}
 	neverStarted := c.State != nil && c.State.Status == container.StateCreated
 	switch strings.TrimPrefix(c.Name, "/") {
@@ -158,14 +172,11 @@ func resolveSwap(ctx context.Context, cli *client.Client, id string) (outcome st
 		}
 		return startSwapped(ctx, cli, id, m.name())
 	case m.parked:
-		if _, running := runningSwaps.Load(m.parked); running {
-			return "", nil
-		}
 	default:
 		return "", nil
 	}
 
-	var present []*container.InspectResponse
+	var present []presentOld
 	lost := false
 	for _, o := range m.old {
 		old, err := inspectIfThere(ctx, cli, o.id)
@@ -176,60 +187,76 @@ func resolveSwap(ctx context.Context, cli *client.Client, id string) (outcome st
 			lost = true
 			continue
 		}
-		present = append(present, old)
+		present = append(present, presentOld{old, o.up})
 		// Docker died while it removed this one; it can't be started again.
 		if old.State != nil && (old.State.Dead || old.State.Status == container.StateRemoving) {
 			lost = true
 		}
 	}
-
 	if !lost {
 		if !neverStarted {
 			return "", fmt.Errorf("%s was started by hand; stop the one you don't need and remove it", m.parked)
 		}
-		var errs []error
-		for i, old := range present {
-			if !m.old[i].up || !sameService(old, c) || (old.State != nil && old.State.Running) {
-				continue
-			}
-			if _, err := cli.ContainerStart(ctx, old.ID, client.ContainerStartOptions{}); err != nil {
-				errs = append(errs, fmt.Errorf("start %s: %w", strings.TrimPrefix(old.Name, "/"), err))
-			}
-		}
-		if err := removeContainer(ctx, cli, id); err != nil {
-			return "", errors.Join(append(errs, fmt.Errorf("remove %s: %w", m.parked, err))...)
-		}
-		return SwapUndone, errors.Join(errs...)
+		return undoSwap(ctx, cli, c, m, present)
 	}
 
 	holder, err := inspectIfThere(ctx, cli, m.name())
 	if err != nil {
 		return "", err
 	}
-	if holder != nil && !slices.ContainsFunc(present, func(p *container.InspectResponse) bool { return p.ID == holder.ID }) {
-		if !neverStarted || !sameService(holder, c) || !holdsVolumes(holder, c) {
-			return "", fmt.Errorf("%s is kept: another container is called %s and doesn't have its volumes", m.parked, m.name())
+	if holder != nil && !slices.ContainsFunc(present, func(p presentOld) bool { return p.ID == holder.ID }) {
+		if holder.ID == c.ID || !neverStarted || !sameService(holder, c) || !holdsVolumes(holder, c) {
+			return "", fmt.Errorf("%s is kept: another container is called %s and can't be confirmed as its replacement", m.parked, m.name())
 		}
 		if err := removeContainer(ctx, cli, id); err != nil {
 			return "", fmt.Errorf("remove %s: %w", m.parked, err)
 		}
 		return SwapUndone, nil
 	}
-	for _, old := range present {
+	return finishSwap(ctx, cli, c, m, present)
+}
+
+// undoSwap brings the old containers back up and removes the new one. One
+// that is running may still be about to exit from the stop that came
+// before the crash; a restart waits for that.
+func undoSwap(ctx context.Context, cli *client.Client, c *container.InspectResponse, m swapMark, old []presentOld) (string, error) {
+	var errs []error
+	for _, o := range old {
+		if !o.up {
+			continue
+		}
+		if !sameService(o.InspectResponse, c) {
+			errs = append(errs, errors.New("a container it was to replace doesn't belong to this service and may be stopped"))
+			continue
+		}
+		if _, err := cli.ContainerRestart(ctx, o.ID, client.ContainerRestartOptions{}); err != nil {
+			errs = append(errs, fmt.Errorf("start %s: %w", strings.TrimPrefix(o.Name, "/"), err))
+		}
+	}
+	if err := removeContainer(ctx, cli, c.ID); err != nil {
+		return "", errors.Join(append(errs, fmt.Errorf("remove %s: %w", m.parked, err))...)
+	}
+	return SwapUndone, errors.Join(errs...)
+}
+
+// finishSwap removes what is left of the old containers and puts the new
+// one in their place.
+func finishSwap(ctx context.Context, cli *client.Client, c *container.InspectResponse, m swapMark, old []presentOld) (string, error) {
+	for _, o := range old {
 		// The label is not proof enough to remove what another stack owns.
-		if !sameService(old, c) {
-			return "", fmt.Errorf("%s is kept: %s doesn't belong to this service", m.parked, strings.TrimPrefix(old.Name, "/"))
+		if !sameService(o.InspectResponse, c) {
+			return "", fmt.Errorf("%s is kept: a container it was to replace doesn't belong to this service", m.parked)
 		}
 	}
-	for _, old := range present {
-		if err := removeContainer(ctx, cli, old.ID); err != nil {
-			return "", fmt.Errorf("remove %s: %w", strings.TrimPrefix(old.Name, "/"), err)
+	for _, o := range old {
+		if err := removeContainer(ctx, cli, o.ID); err != nil {
+			return "", fmt.Errorf("remove %s: %w", strings.TrimPrefix(o.Name, "/"), err)
 		}
 	}
-	if _, err := cli.ContainerRename(ctx, id, client.ContainerRenameOptions{NewName: m.name()}); err != nil {
+	if _, err := cli.ContainerRename(ctx, c.ID, client.ContainerRenameOptions{NewName: m.name()}); err != nil {
 		return "", fmt.Errorf("rename %s to %s: %w", m.parked, m.name(), err)
 	}
-	return startSwapped(ctx, cli, id, m.name())
+	return startSwapped(ctx, cli, c.ID, m.name())
 }
 
 func startSwapped(ctx context.Context, cli *client.Client, id, name string) (string, error) {

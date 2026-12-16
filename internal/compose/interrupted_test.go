@@ -3,6 +3,7 @@ package compose
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/moby/moby/api/types/container"
@@ -122,7 +123,7 @@ func TestInterruptedSwapIsLeftAlone(t *testing.T) {
 		{"the name went to a container without the volume", func(e *engine) {
 			e.put("other", "demo-web-1", "demo", container.StateRunning, "")
 			e.put("p", swapParked, "demo", container.StateCreated, swapVolume, swapParked, "gone")
-		}, "doesn't have its volumes"},
+		}, "can't be confirmed"},
 		{"it names a container of another stack", func(e *engine) {
 			e.put("victim", "shop-web-1", "shop", container.StateRunning, "")
 			e.put("p", swapParked, "demo", container.StateCreated, swapVolume, swapParked, "gone", "victim")
@@ -154,14 +155,13 @@ func TestInterruptedSwapIsLeftAlone(t *testing.T) {
 	}
 }
 
-// The marker of a container that belongs to another stack's name must not
-// start that one either.
+// A marker that names another stack's container must not start it.
 func TestUndoneSwapStartsOnlyItsOwn(t *testing.T) {
 	e := newEngine(testImages)
 	e.put("victim", "shop-web-1", "shop", container.StateExited, "")
 	e.put("p", swapParked, "demo", container.StateCreated, "", swapParked, "victim+")
 	got, err := e.service(t).ResolveInterrupted(t.Context(), "demo")
-	if err != nil || len(got) != 1 || got[0].Outcome != SwapUndone {
+	if err != nil || len(got) != 1 || got[0].Outcome != SwapUndone || got[0].Error == "" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	if c := e.get(t, "shop-web-1"); c.state != container.StateExited {
@@ -173,8 +173,9 @@ func TestRunningSwapIsNotInterrupted(t *testing.T) {
 	e := newEngine(testImages)
 	e.put("old", "demo-web-1", "demo", container.StateRunning, swapVolume)
 	e.put("p", swapParked, "demo", container.StateCreated, swapVolume, swapParked, "old+")
-	runningSwaps.Store(swapParked, true)
-	defer runningSwaps.Delete(swapParked)
+	mu := swapLock("demo-web-1")
+	mu.Lock()
+	defer mu.Unlock()
 	if got, err := e.service(t).ResolveInterrupted(t.Context(), "demo"); err != nil || len(got) != 0 {
 		t.Errorf("resolved %+v, %v", got, err)
 	}
@@ -194,5 +195,50 @@ func TestInterruptedWhileRemoving(t *testing.T) {
 	}
 	if c := e.get(t, "demo-web-1"); c.id != "p" || c.state != container.StateRunning || len(e.names()) != 1 {
 		t.Errorf("container %s is %s, all: %v", c.id, c.state, e.names())
+	}
+}
+
+// The swap goes on between the list and the look at the container, like a
+// deploy on an agent whose connection broke.
+func TestSwapFinishedMeanwhile(t *testing.T) {
+	e := newEngine(testImages)
+	e.put("p", "demo-web-1", "demo", container.StateRunning, swapVolume, swapParked, "gone+")
+	m, _ := parseSwapMark(map[string]string{LabelSwap: swapParked + " gone+"})
+	outcome, err := resolveSwap(t.Context(), e.service(t).docker.Raw(), "p", m)
+	if outcome != "" || err != nil || len(e.names()) != 1 || len(e.take()) != 0 {
+		t.Errorf("outcome %q, %v, containers %v", outcome, err, e.names())
+	}
+}
+
+// Several resolvers for one leftover: one resolves it, and the container
+// with the volume stays.
+func TestConcurrentResolvers(t *testing.T) {
+	e := newEngine(testImages)
+	e.put("p", swapParked, "demo", container.StateCreated, swapVolume, swapParked, "gone+")
+	s := e.service(t)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if got, err := s.ResolveInterrupted(t.Context(), "demo"); err != nil || len(got) > 1 || (len(got) == 1 && got[0].Error != "") {
+				t.Errorf("got %+v, %v", got, err)
+			}
+		})
+	}
+	wg.Wait()
+	if c := e.get(t, "demo-web-1"); c.id != "p" || c.state != container.StateRunning {
+		t.Errorf("container %s is %s", c.id, c.state)
+	}
+}
+
+// The old container still runs but got the stop signal before the crash.
+func TestUndoneSwapRestartsRunningContainer(t *testing.T) {
+	e := newEngine(testImages)
+	e.put("old", "demo-web-1", "demo", container.StateRunning, swapVolume)
+	e.put("p", swapParked, "demo", container.StateCreated, swapVolume, swapParked, "old+")
+	if got, err := e.service(t).ResolveInterrupted(t.Context(), "demo"); err != nil || len(got) != 1 || got[0].Outcome != SwapUndone {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if ev := e.take(); !slices.Equal(ev, []string{"restart demo-web-1", "remove demo-web-1 (parked)"}) {
+		t.Errorf("events = %v", ev)
 	}
 }

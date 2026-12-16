@@ -1,5 +1,5 @@
 kind: Fixed
 body: A redeploy that a crash of the server, the agent or Docker interrupted no longer leaves a second container behind. Dockmesh keeps the container that should run, with its anonymous volumes, removes the other one and tells admins with a notice and an audit entry.
 custom:
-    Gate: none - the update itself changes nothing, the marker label comes with the next redeploy
+    Gate: oc-redeploy-swap-mark-server oc-redeploy-swap-mark-agent
 time: 2026-12-16T08:07:49.35942444Z

@@ -203,7 +203,7 @@ func recreateInNetwork(ctx context.Context, cli *client.Client, proj *composetyp
 	// Docker fills these in from the network's owner and the image and
 	// refuses them on create.
 	cfg.Hostname, cfg.Domainname, cfg.ExposedPorts = "", "", nil
-	// Names the containers the old one replaced.
+	// The old container's swap mark doesn't apply to this one.
 	cfg.Labels = maps.Clone(cfg.Labels)
 	delete(cfg.Labels, LabelSwap)
 	hostCfg.NetworkMode = container.NetworkMode(composetypes.ContainerPrefix + ownerID)

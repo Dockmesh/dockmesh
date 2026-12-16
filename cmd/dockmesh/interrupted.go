@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -11,29 +12,32 @@ import (
 	"github.com/dockmesh/dockmesh/internal/i18n"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
-const interruptedNoticePrefix = "stacks.interrupted-redeploy:"
+const (
+	interruptedNoticePrefix = "stacks.interrupted-redeploy:"
+	// leftoverNoticePrefix is for swaps that could not be resolved. It
+	// stays open until a later look at the stack finds none.
+	leftoverNoticePrefix = "stacks.interrupted-redeploy-failed:"
+)
 
-// dockerWatchInterval is how often watchInterrupted looks whether the
-// local Docker daemon is back.
-const dockerWatchInterval = 10 * time.Second
+// interruptedInterval is how often all hosts are looked at again: for
+// stacks that were busy, and after a crash of Docker alone.
+const interruptedInterval = time.Minute
 
 // reportInterrupted writes an audit entry per resolved container swap and
-// raises one notice per stack; the stack's next successful deploy resolves
-// it.
+// keeps the stack's notices up to date. The stack's next successful deploy
+// closes the one about resolved swaps.
 func reportInterrupted(n *notices.Service, a *audit.Service) host.InterruptedHook {
 	return func(ctx context.Context, hostID, hostName, stack string, swaps []compose.InterruptedSwap) {
 		ctx = context.WithoutCancel(ctx)
-		var finished, undone, failed []string
+		var done, failed []string
 		for _, s := range swaps {
-			switch {
-			case s.Error != "":
+			if s.Error != "" {
 				failed = append(failed, s.Container+" ("+s.Error+")")
-			case s.Outcome == compose.SwapFinished:
-				finished = append(finished, s.Container)
-			default:
-				undone = append(undone, s.Container)
+			} else {
+				done = append(done, s.Container)
 			}
 			if s.Outcome == "" {
 				continue
@@ -44,21 +48,38 @@ func reportInterrupted(n *notices.Service, a *audit.Service) host.InterruptedHoo
 			}
 			a.Write(ctx, "", audit.ActionRedeployResolved, stack, details)
 		}
-		body, severity := i18n.Msg("notice.redeploy_cut.body", notices.Bullets(append(finished, undone...))), notices.SevInfo
-		if len(failed) > 0 {
-			body, severity = i18n.Msg("notice.redeploy_cut.body_failed", notices.Bullets(failed)), notices.SevWarning
-		}
-		if err := n.Raise(ctx, notices.RaiseInput{
-			Key:      interruptedNoticeKey(hostID, stack),
+		in := notices.RaiseInput{
 			Audience: notices.Admins(),
-			Severity: severity,
 			Title:    i18n.Msg("notice.redeploy_cut.title", stack, hostName),
-			Body:     body,
 			Link:     "/stacks/" + stack,
-		}); err != nil {
+		}
+		if len(done) > 0 {
+			in.Key, in.Severity = interruptedNoticeKey(hostID, stack), notices.SevInfo
+			in.Body = i18n.Msg("notice.redeploy_cut.body", notices.Bullets(done))
+			if err := n.Raise(ctx, in); err != nil {
+				slog.Warn("interrupted redeploy notice", "stack", stack, "err", err)
+			}
+		}
+		in.Key, in.Severity = leftoverNoticePrefix+hostID+"/"+stack, notices.SevWarning
+		in.Body = i18n.Msg("notice.redeploy_cut.body_failed", notices.Bullets(failed))
+		if err := setLeftoverNotice(ctx, n, len(failed) > 0, in); err != nil {
 			slog.Warn("interrupted redeploy notice", "stack", stack, "err", err)
 		}
 	}
+}
+
+// setLeftoverNotice raises the notice again when its list changed, which
+// Raise alone doesn't do for an open notice.
+func setLeftoverNotice(ctx context.Context, n *notices.Service, active bool, in notices.RaiseInput) error {
+	if active {
+		if same, err := n.OpenWithBody(ctx, in.Key, in.Body); err != nil || same {
+			return err
+		}
+	}
+	if err := n.Resolve(ctx, in.Key); err != nil || !active {
+		return err
+	}
+	return n.Raise(ctx, in)
 }
 
 func interruptedNoticeKey(hostID, stack string) string {
@@ -67,27 +88,48 @@ func interruptedNoticeKey(hostID, stack string) string {
 
 // resolveInterrupted cleans up after redeploys that a crash of the server,
 // the agent or Docker cut short on host id.
-func resolveInterrupted(ctx context.Context, reg *host.Registry, locks *stacklock.Locks, id string) {
-	err := reg.ResolveInterrupted(ctx, id, func(stack string) (func(), error) {
-		return locks.TryLock(stacklock.HostKey(id, stack), stacklock.OpDeploy)
-	})
-	if err != nil {
+func resolveInterrupted(ctx context.Context, reg *host.Registry, locks *stacklock.Locks, deployments *stacks.DeploymentStore, id string) {
+	err := reg.ResolveInterrupted(ctx, id, lockInterrupted(ctx, locks, deployments, id))
+	if err != nil && !errors.Is(err, host.ErrNoDocker) && !errors.Is(err, host.ErrAgentOffline) {
 		slog.Warn("look for interrupted redeploys", "host", id, "err", err)
 	}
 }
 
-// watchInterrupted runs resolve at the start and each time the local
-// Docker daemon is reachable again.
-func watchInterrupted(ctx context.Context, connected func() bool, interval time.Duration, resolve func()) {
+// lockInterrupted locks a stack for resolveInterrupted unless it isn't
+// host id's to clean up.
+func lockInterrupted(ctx context.Context, locks *stacklock.Locks, deployments *stacks.DeploymentStore, id string) func(stack string) (func(), error) {
+	return func(stack string) (func(), error) {
+		release, err := locks.TryLock(stacklock.HostKey(id, stack), stacklock.OpDeploy)
+		if err != nil {
+			return nil, err
+		}
+		// The server and an agent can share one Docker daemon, where the
+		// other side may be in the middle of this very redeploy.
+		d, err := deployments.Get(ctx, stack)
+		switch {
+		case err != nil:
+		case d == nil || d.HostID != id:
+			err = errors.New("the stack is not deployed on this host")
+		case d.Status == stacks.DeploymentDeletePending:
+			err = errors.New("the stack is being deleted")
+		}
+		if err != nil {
+			release()
+			return nil, err
+		}
+		return release, nil
+	}
+}
+
+// watchInterrupted runs resolve for every host at once and then at each
+// interval.
+func watchInterrupted(ctx context.Context, interval time.Duration, hosts func() []string, resolve func(ctx context.Context, id string)) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	was := false
 	for {
-		now := connected()
-		if now && !was {
-			resolve()
+		for _, id := range hosts() {
+			resolve(ctx, id)
 		}
-		was = now
 		select {
 		case <-ctx.Done():
 			return

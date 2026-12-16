@@ -114,22 +114,26 @@ const swapWait = 2 * time.Minute
 // that a crash cut short.
 func createInPlace(ctx context.Context, cli *client.Client, o client.ContainerCreateOptions, old []string) (string, error) {
 	name := o.Name
-	wasUp := map[string]bool{}
+	var mark swapMark
 	if len(old) > 0 {
+		mu := swapLock(name)
+		mu.Lock()
+		defer mu.Unlock()
 		holder, err := cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
 		if err == nil && !slices.Contains(old, holder.Container.ID) {
 			return "", fmt.Errorf("the container name %s is already in use", name)
 		}
 		o.Name = ParkedName(name)
-		mark := swapMark{parked: o.Name}
+		mark.parked = o.Name
 		for _, id := range old {
-			before, _ := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
-			wasUp[id] = before.Container.State != nil && before.Container.State.Running
-			mark.old = append(mark.old, swapOld{id: id, up: wasUp[id]})
+			before, err := inspectIfThere(ctx, cli, id)
+			if err != nil {
+				return "", err
+			}
+			up := before != nil && before.State != nil && before.State.Running
+			mark.old = append(mark.old, swapOld{id: id, up: up})
 		}
 		o.Config = withSwapMark(o.Config, mark)
-		runningSwaps.Store(o.Name, true)
-		defer runningSwaps.Delete(o.Name)
 	}
 	resp, err := cli.ContainerCreate(ctx, o)
 	if err != nil {
@@ -149,7 +153,7 @@ func createInPlace(ctx context.Context, cli *client.Client, o client.ContainerCr
 		if i > 0 {
 			return "", fmt.Errorf("%w; its replacement is kept as %s", err, o.Name)
 		}
-		if wasUp[id] {
+		if mark.old[i].up {
 			_, serr := cli.ContainerStart(ctx, id, client.ContainerStartOptions{})
 			err = errors.Join(err, serr)
 		}
