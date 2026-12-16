@@ -290,7 +290,7 @@ func requestTimeout(frameType string) time.Duration {
 	switch frameType {
 	case FrameReqContainerExecRun, FrameReqStackDelete:
 		return 30 * time.Minute
-	case FrameReqStackDeploy, FrameReqStackScale:
+	case FrameReqStackDeploy, FrameReqStackScale, FrameReqStackResolveInterrupted:
 		return 15 * time.Minute
 	case FrameReqAgentUpgrade:
 		return 11 * time.Minute
