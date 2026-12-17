@@ -805,6 +805,20 @@ export interface StackDetail {
 // literal reading upgraded stacks keep until someone switches.
 export type EnvReading = 'compose' | 'legacy';
 
+export interface EnvImportRow {
+  key: string;
+  status: 'new' | 'same' | 'changed';
+  secret?: boolean;
+  value?: string;
+  current?: string;
+}
+
+export interface EnvImportPreview {
+  rows: EnvImportRow[];
+  env_version: string;
+  env_reading: EnvReading;
+}
+
 // A compose key a deploy to a host does not apply.
 export interface ComposeKeyWarning {
   service?: string;
@@ -2546,7 +2560,19 @@ export const api = {
       request<{ stack_name: string; env_reading: EnvReading }>(
         `/stacks/${encodeURIComponent(name)}/env-reading`,
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reading }) }
-      )
+      ),
+    importEnvPreview: (name: string, content: string) =>
+      request<EnvImportPreview>(`/stacks/${encodeURIComponent(name)}/env-import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content })
+      }),
+    importEnv: (name: string, content: string, replace: string[], envVersion: string) =>
+      request<{ written: string[] }>(`/stacks/${encodeURIComponent(name)}/env-import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, apply: true, replace, env_version: envVersion })
+      })
   },
 
   migrations: {

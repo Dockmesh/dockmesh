@@ -125,9 +125,39 @@ func ParseLegacy(s string) []string {
 	return out
 }
 
+// maxVarsPerLine bounds the ${ on one line: compose-go scans the rest of
+// the line again for each of them, so many cost time quadratic in its
+// length, nested or side by side.
+const maxVarsPerLine = 64
+
+func tooManyVars(s string) bool {
+	for line := range strings.Lines(s) {
+		if strings.Count(line, "${") > maxVarsPerLine {
+			return true
+		}
+	}
+	return false
+}
+
+// Values reads a .env the way the reading r does.
+func Values(s string, r Reading) (map[string]string, error) {
+	if r == Compose {
+		return ReadCompose(s, nil)
+	}
+	out := map[string]string{}
+	for _, kv := range ParseLegacy(s) {
+		k, v, _ := strings.Cut(kv, "=")
+		out[k] = v
+	}
+	return out, nil
+}
+
 // ReadCompose reads a .env as docker compose does; ${VAR} in a value may
 // name an earlier line or one of known.
 func ReadCompose(s string, known map[string]string) (map[string]string, error) {
+	if tooManyVars(s) {
+		return nil, ErrUnreadable
+	}
 	vars, err := dotenv.UnmarshalWithLookup(s, func(k string) (string, bool) {
 		v, ok := known[k]
 		return v, ok
@@ -143,11 +173,7 @@ func ReadCompose(s string, known map[string]string) (map[string]string, error) {
 // set when compose's rules can't read the file at all; keys then lists
 // every key of the legacy reading.
 func Diff(stackEnv string) (keys []string, unreadable bool) {
-	legacy := map[string]string{}
-	for _, kv := range ParseLegacy(stackEnv) {
-		k, v, _ := strings.Cut(kv, "=")
-		legacy[k] = v
-	}
+	legacy, _ := Values(stackEnv, Legacy)
 	composed, err := ReadCompose(stackEnv, nil)
 	if err != nil {
 		return slices.Sorted(maps.Keys(legacy)), true

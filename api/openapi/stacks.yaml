@@ -393,6 +393,83 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /stacks/{name}/env-import:
+    post:
+      operationId: stacks.importEnv
+      tags: [stacks]
+      summary: Import a pasted or uploaded .env into the stack's .env
+      description: |
+        Reads `content` with docker compose's rules (comments and empty
+        lines ignored, quotes, escapes, `export` and `${VAR}` as compose
+        reads them) and compares every key with the stack's `.env`, read
+        the stack's own way. Without `apply` the answer is the preview:
+        each key is `new`, `same` or `changed`; keys that look like secrets
+        have `secret` set and no values. With `apply`, new keys are added,
+        changed keys take the pasted value only when named in `replace`,
+        and every other line stays as it is. The written file is read back
+        and refused (422) unless it holds exactly the intended values.
+        `env_version` from the preview refuses the write (409) when the
+        `.env` changed meanwhile. Needs `stacks.update` and a permission
+        that shows the stack's `.env` (`stacks.deploy` or `containers.env`);
+        audited as `stack.update` with the keys written, never values.
+      parameters:
+        - $ref: "#/components/parameters/StackNamePath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: {type: string, description: "The .env text, at most 1 MiB."}
+                apply: {type: boolean}
+                replace:
+                  type: array
+                  items: {type: string}
+                env_version: {type: string}
+      responses:
+        "200":
+          description: The preview, or the keys written.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: {type: string}
+                        status: {type: string, enum: [new, same, changed]}
+                        secret: {type: boolean}
+                        value: {type: string}
+                        current: {type: string}
+                  env_version: {type: string}
+                  env_reading: {type: string, enum: [compose, legacy]}
+                  written:
+                    type: array
+                    items: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: The stack is busy, or its .env changed since the preview.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "413":
+          description: The content is larger than 1 MiB.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Compose's rules can't read the content, or a value can't be written so it reads back unchanged.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /stacks/{name}/discard:
     post:
       operationId: stacks.discard
