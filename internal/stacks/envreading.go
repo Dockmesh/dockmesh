@@ -58,8 +58,7 @@ func (m *Manager) EnvReading(ctx context.Context, name string) envfile.Reading {
 	return envfile.Compose
 }
 
-// ErrEnvReadingsUnchecked refuses a switch while the start-up marking
-// failed: every stack is read the legacy way until a start succeeds.
+// ErrEnvReadingsUnchecked refuses a switch while the start-up marking failed.
 var ErrEnvReadingsUnchecked = errors.New("the .env readings could not be checked at start")
 
 // EnvReadingsUnchecked is set while the last start-up marking failed.
@@ -82,10 +81,13 @@ func (m *Manager) SetEnvReading(ctx context.Context, name string, r envfile.Read
 // MarkLegacyEnvs marks, once, every stack whose .env reads differently
 // under compose's rules, or can't be read at all, as legacy. The scan row and the
 // marks are written in one transaction, so a later start never scans
-// again and a stack created after the upgrade is never marked.
+// again and a stack created after the first successful start is never
+// marked.
 //
 // When it fails, every stack reads the legacy way until a later start
-// succeeds: an unmarked stack would otherwise get compose's values.
+// succeeds: an unmarked stack would otherwise get compose's values. A
+// stack created in between was deployed the legacy way, so that start
+// marks it like the older ones.
 func (m *Manager) MarkLegacyEnvs(ctx context.Context) error {
 	if m.envReadings == nil {
 		return nil

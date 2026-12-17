@@ -65,11 +65,11 @@ const (
 	ActionStackAdopt         = "stack.adopt"
 	// ActionRedeployResolved: a crash interrupted a redeploy and the server
 	// finished or undid it.
-	ActionRedeployResolved   = "stack.redeploy_resolved"
-	ActionStackKeepLive      = "stack.keep_live"
+	ActionRedeployResolved = "stack.redeploy_resolved"
+	ActionStackKeepLive    = "stack.keep_live"
 	// ActionStackEnvUnchecked: the start-up check of the .env readings
 	// failed, so every stack keeps the legacy reading.
-	ActionStackEnvUnchecked = "stack.env_readings_unchecked"
+	ActionStackEnvUnchecked  = "stack.env_readings_unchecked"
 	ActionContainerStart     = "container.start"
 	ActionContainerStop      = "container.stop"
 	ActionContainerKill      = "container.restart"

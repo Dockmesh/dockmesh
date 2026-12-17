@@ -138,6 +138,12 @@ func TestMarkLegacyEnvsFailureKeepsLegacy(t *testing.T) {
 	if err := m.SetEnvReading(ctx, "quoted", envfile.Compose); !errors.Is(err, ErrEnvReadingsUnchecked) {
 		t.Errorf("switch while unchecked: %v", err)
 	}
+	if _, err := m.Create("between", "services: {}\n", "PW=\"x\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.EnvReading(ctx, "between"); got != envfile.Legacy {
+		t.Errorf("a stack created while unchecked reads %s, want legacy", got)
+	}
 	m.Close()
 
 	if _, err := database.ExecContext(ctx, `DROP TRIGGER fail_mark`); err != nil {
@@ -155,7 +161,7 @@ func TestMarkLegacyEnvsFailureKeepsLegacy(t *testing.T) {
 	if m.EnvReadingsUnchecked() {
 		t.Error("readings still unchecked after a start that succeeded")
 	}
-	for name, want := range map[string]envfile.Reading{"same": envfile.Compose, "quoted": envfile.Legacy} {
+	for name, want := range map[string]envfile.Reading{"same": envfile.Compose, "quoted": envfile.Legacy, "between": envfile.Legacy} {
 		if got := m.EnvReading(ctx, name); got != want {
 			t.Errorf("after the retry %s reads %s, want %s", name, got, want)
 		}
