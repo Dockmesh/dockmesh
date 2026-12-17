@@ -170,3 +170,35 @@ func TestReferencedFilesOfOverride(t *testing.T) {
 		t.Errorf("ReferencedFiles = %q, want %q", slices.Sorted(maps.Keys(got)), want)
 	}
 }
+
+// The .env of an included project is read, listed and staged like the other
+// files.
+func TestReferencedFilesIncludeEnv(t *testing.T) {
+	dir := t.TempDir()
+	compose := "include: [sub/inc.yaml]\n"
+	writeTree(t, dir, map[string]string{
+		"compose.yaml": compose,
+		"sub/inc.yaml": "services:\n  app:\n    image: busybox:${TAG:-latest}\n",
+		"sub/.env":     "TAG=pinned\n",
+	})
+	files, err := ReferencedFiles(context.Background(), dir, "refs", "", "", []byte(compose), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"sub/.env", "sub/inc.yaml"}; !slices.Equal(slices.Sorted(maps.Keys(files)), want) {
+		t.Fatalf("ReferencedFiles = %q, want %q", slices.Sorted(maps.Keys(files)), want)
+	}
+	staged := t.TempDir()
+	writeTree(t, staged, map[string]string{"compose.yaml": compose})
+	ctx := WithStackFiles(context.Background(), files)
+	if err := StageStackFiles(ctx, staged); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := LoadProject(ctx, staged, "refs", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img := proj.Services["app"].Image; img != "busybox:pinned" {
+		t.Errorf("image = %s, want the included project's .env applied", img)
+	}
+}

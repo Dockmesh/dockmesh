@@ -2,13 +2,18 @@ package stacks
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // Snapshot is the stack files read once. Detail and Meta hold the bytes
@@ -187,15 +192,39 @@ func (m *Manager) OverrideContent(snap *Snapshot, override string) ([]byte, erro
 		return nil, err
 	}
 	f := "compose." + override + ".yaml"
-	b, sum, err := readTracked(filepath.Join(dir, f))
+	b, err := readInFolder(dir, f)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	if b == nil {
-		return nil, nil
-	}
-	if want, ok := snap.sums[f]; !ok || want != sum {
+	h := sha256.Sum256(b)
+	if want, ok := snap.sums[f]; !ok || want != hex.EncodeToString(h[:]) {
 		return nil, fmt.Errorf("%w: %s", ErrModifiedOutside, f)
 	}
 	return b, nil
+}
+
+// readInFolder reads the regular file name directly in dir through an
+// os.Root, so a symlink can't lead it out of the folder.
+func readInFolder(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > maxTrackedSize {
+		return nil, fmt.Errorf("%s is not a regular file or too large", name)
+	}
+	return io.ReadAll(io.LimitReader(f, maxTrackedSize))
 }

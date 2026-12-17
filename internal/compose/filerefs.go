@@ -386,8 +386,15 @@ func (w *refWalker) includeEnv(file, projectDir, loaderDir string, envFiles []st
 		dotEnv := filepath.Join(projectDir, ".env")
 		// compose-go reads the .env of an included project when it exists
 		// and is not a directory; a symlink leaving the folder is refused
-		// by check below.
-		if fi, err := os.Stat(dotEnv); err == nil && !fi.IsDir() {
+		// by check below. A staging copy is filled from the stack folder,
+		// so that is where it has to exist.
+		fi, err := os.Stat(dotEnv)
+		if w.files.from != nil {
+			if rel, relErr := w.files.rel(dotEnv); relErr == nil {
+				fi, err = w.files.from.root.Stat(rel)
+			}
+		}
+		if err == nil && !fi.IsDir() {
 			files = append(files, dotEnv)
 		}
 	}
