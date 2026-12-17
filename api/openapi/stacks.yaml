@@ -2383,7 +2383,7 @@ components:
     StackAdoptPreview:
       type: object
       properties:
-        dir: {type: string, description: The project folder, symlinks resolved.}
+        dir: {type: string, description: "The project folder, symlinks resolved."}
         compose:
           type: string
           description: |
@@ -2392,7 +2392,7 @@ components:
         compose_files:
           type: array
           items: {$ref: "#/components/schemas/StackProjectFile"}
-        has_env: {type: boolean, description: The project has a .env, read or not.}
+        has_env: {type: boolean, description: "The project has a .env, read or not."}
         env:
           type: array
           description: |

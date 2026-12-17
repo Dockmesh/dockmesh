@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/projectfiles"
@@ -128,15 +129,7 @@ func previewEnv(content string) ([]adoptEnvVar, bool) {
 		}
 		out = append(out, e)
 	}
-	slices.SortFunc(out, func(a, b adoptEnvVar) int {
-		if a.Key < b.Key {
-			return -1
-		}
-		if a.Key > b.Key {
-			return 1
-		}
-		return 0
-	})
+	slices.SortFunc(out, func(a, b adoptEnvVar) int { return strings.Compare(a.Key, b.Key) })
 	return out, false
 }
 

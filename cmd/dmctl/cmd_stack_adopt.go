@@ -250,7 +250,7 @@ type adoptResult struct {
 // findComposeFile returns the path of the first compose file that
 // exists in dir, in docker-compose's conventional lookup order.
 func findComposeFile(dir string) (string, error) {
-	candidates := []string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"}
+	candidates := projectfiles.DefaultComposeNames
 	for _, c := range candidates {
 		p := filepath.Join(dir, c)
 		if _, err := os.Stat(p); err == nil {

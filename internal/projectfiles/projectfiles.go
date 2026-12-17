@@ -339,9 +339,6 @@ func (r *reader) read(rel string) (File, error) {
 	native := filepath.FromSlash(rel)
 	fi, err := r.root.Stat(native)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return File{}, err
-		}
 		return File{}, fmt.Errorf("%s: %w", rel, err)
 	}
 	if !fi.Mode().IsRegular() {

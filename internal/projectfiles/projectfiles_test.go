@@ -180,6 +180,10 @@ func TestReadRefusals(t *testing.T) {
 	write(t, dir, map[string]string{"compose.yaml": "services: {}\n", "big.yaml": strings.Repeat("#", maxFileSize+1)})
 	outside := t.TempDir()
 	write(t, outside, map[string]string{"compose.yaml": "services: {}\n", "x.env": "A=1\n"})
+	empty := filepath.Join(outside, "none")
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, tt := range []struct {
 		name string
@@ -194,15 +198,9 @@ func TestReadRefusals(t *testing.T) {
 		{"compose file outside", dir, Options{ConfigFiles: []string{filepath.Join(outside, "compose.yaml")}}, nil},
 		{"compose file not YAML", dir, Options{ConfigFiles: []string{filepath.Join(dir, ".env")}}, nil},
 		{"too large", dir, Options{ConfigFiles: []string{"big.yaml"}}, nil},
-		{"no compose file", outside + "/none", Options{}, nil},
+		{"no compose file", empty, Options{}, ErrNoComposeFile},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.name == "no compose file" {
-				if err := os.MkdirAll(tt.dir, 0o755); err != nil {
-					t.Fatal(err)
-				}
-				tt.want = ErrNoComposeFile
-			}
 			_, err := Read(tt.dir, tt.opts)
 			if err == nil {
 				t.Fatal("read")

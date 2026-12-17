@@ -8268,9 +8268,7 @@ paths:
         refused and size limits; files outside are listed in `skipped` and
         not read. The server's own folders and system folders are refused.
         Only on the server's host; agent hosts answer 422
-        `project_files_agent_host`. Needs what `POST /stacks/adopt` needs,
-        and with `with_env` also `stacks.deploy` or `containers.env` for the
-        stack.
+        `project_files_agent_host`. Needs what `POST /stacks/adopt` needs.
       requestBody:
         required: true
         content:
@@ -13896,10 +13894,8 @@ components:
             references from the project folder, re-read on the server. `sum`
             is the one `POST /stacks/adopt/preview` returned; when the files
             differ the adopt is refused with 409 `project_files_changed`.
-            Can't be combined with `env` or `bundle`. With `with_env` the
-            caller also needs `stacks.deploy` or `containers.env` for the
-            stack. The referenced files count as confirmed for the first
-            deploy.
+            Can't be combined with `env` or `bundle`. The referenced files
+            count as confirmed for the first deploy.
           required: [sum]
           properties:
             with_env: {type: boolean}
@@ -13920,7 +13916,7 @@ components:
     StackAdoptPreview:
       type: object
       properties:
-        dir: {type: string, description: The project folder, symlinks resolved.: ''}
+        dir: {type: string, description: "The project folder, symlinks resolved."}
         compose:
           type: string
           description: |
@@ -13929,7 +13925,7 @@ components:
         compose_files:
           type: array
           items: {$ref: "#/components/schemas/StackProjectFile"}
-        has_env: {type: boolean, description: The project has a .env, read or not.: ''}
+        has_env: {type: boolean, description: "The project has a .env, read or not."}
         env:
           type: array
           description: |
