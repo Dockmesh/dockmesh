@@ -38,20 +38,21 @@ func TestPlanImport(t *testing.T) {
 	}
 }
 
-// Deeply nested defaults are refused before compose-go reads them, which
-// takes quadratic time: 5000 levels took about 5 s before.
-func TestReadComposeRefusesDeepNesting(t *testing.T) {
-	deep := "A=" + strings.Repeat("${a:-", 5000) + "x" + strings.Repeat("}", 5000) + "\n"
-	start := time.Now()
-	if _, err := ReadCompose(deep, nil); !errors.Is(err, ErrUnreadable) {
-		t.Errorf("deep nesting: %v", err)
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("refusing took %s", d)
-	}
-	acrossLines := "A=\"" + strings.Repeat("${a:-\n", 20) + "x" + strings.Repeat("}", 20) + "\"\n"
-	if _, err := ReadCompose(acrossLines, nil); !errors.Is(err, ErrUnreadable) {
-		t.Errorf("nesting across the lines of a quoted value: %v", err)
+// Lines with many ${ are refused before compose-go reads them, which takes
+// quadratic time: 5000 nested levels or 8000 side by side took seconds.
+func TestReadComposeRefusesManyVarsOnALine(t *testing.T) {
+	for name, line := range map[string]string{
+		"nested":       strings.Repeat("${a:-", 5000) + "x" + strings.Repeat("}", 5000),
+		"side by side": strings.Repeat("${a:-x}", 20000),
+		"bare braces":  strings.Repeat("${a:-{}", 8000),
+	} {
+		start := time.Now()
+		if _, err := ReadCompose("A="+line+"\n", nil); !errors.Is(err, ErrUnreadable) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("%s: refusing took %s", name, d)
+		}
 	}
 	got, err := ReadCompose("A=${a:-${b:-x}}\nB=${A}}\n", nil)
 	if err != nil || got["A"] != "x" || got["B"] != "x}" {

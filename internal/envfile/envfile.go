@@ -125,23 +125,18 @@ func ParseLegacy(s string) []string {
 	return out
 }
 
-// maxNesting bounds ${...} inside ${...}: compose-go reads every level
-// again, so deep nesting costs time quadratic in the length of the file.
-const maxNesting = 8
+// maxVarsPerLine bounds the ${ on one line: compose-go scans the rest of
+// the line again for each of them, so many cost time quadratic in its
+// length, nested or side by side.
+const maxVarsPerLine = 64
 
-func nestingDepth(s string) int {
-	depth, deepest := 0, 0
-	for i := 0; i < len(s); i++ {
-		switch {
-		case s[i] == '$' && i+1 < len(s) && s[i+1] == '{':
-			depth++
-			deepest = max(deepest, depth)
-			i++
-		case s[i] == '}' && depth > 0:
-			depth--
+func tooManyVars(s string) bool {
+	for line := range strings.Lines(s) {
+		if strings.Count(line, "${") > maxVarsPerLine {
+			return true
 		}
 	}
-	return deepest
+	return false
 }
 
 // Values reads a .env the way the reading r does.
@@ -160,7 +155,7 @@ func Values(s string, r Reading) (map[string]string, error) {
 // ReadCompose reads a .env as docker compose does; ${VAR} in a value may
 // name an earlier line or one of known.
 func ReadCompose(s string, known map[string]string) (map[string]string, error) {
-	if nestingDepth(s) > maxNesting {
+	if tooManyVars(s) {
 		return nil, ErrUnreadable
 	}
 	vars, err := dotenv.UnmarshalWithLookup(s, func(k string) (string, bool) {
