@@ -112,6 +112,12 @@ type Detail struct {
 	// ComposeWarnings lists the compose keys a deploy to a host would not
 	// apply.
 	ComposeWarnings []composekeys.Warning `json:"compose_warnings,omitempty"`
+	// EnvReading is how .env is read for ${VAR}: compose or legacy.
+	EnvReading string `json:"env_reading,omitempty"`
+	// EnvReadingKeys are the keys of a legacy .env that compose's rules
+	// read differently; EnvUnreadable is set when they can't read it.
+	EnvReadingKeys []string `json:"env_reading_keys,omitempty"`
+	EnvUnreadable  bool     `json:"env_unreadable,omitempty"`
 	// Status is "ok" when compose.yaml exists and is non-empty.
 	// "needs_recovery" means the stack record exists (filesystem entry
 	// or deployment row) but the compose file is empty / missing — the

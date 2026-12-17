@@ -595,6 +595,8 @@
   "apierr_issuer_url_required": "issuer_url required",
   "apierr_key_export_needs_extra": "exporting the backup key needs the key export extra on everything",
   "apierr_language_save_failed": "could not save the language",
+  "apierr_env_reading_save_failed": "could not save the .env reading",
+  "apierr_env_unreadable": "the stack's .env can't be read with docker compose's rules; check the quotes and ${...} on every line",
   "apierr_ldap_not_configured": "ldap not configured",
   "apierr_legacy_token_cannot_create_tokens": "legacy API tokens can't create tokens; sign in, or use a token created after the upgrade",
   "apierr_login_failed": "login failed",

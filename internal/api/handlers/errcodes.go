@@ -85,6 +85,8 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"could not check for existing accounts", "could_not_check_for_existing_accounts"},
 	{"could not inspect any of the project's containers", "project_inspect_failed"},
 	{"could not save the language", "language_save_failed"},
+	{"could not save the .env reading", "env_reading_save_failed"},
+	{"the stack's .env can't be read with docker compose's rules; check the quotes and ${...} on every line", "env_unreadable"},
 	{"current password is incorrect", "current_password_is_incorrect"},
 	{"current_password required", "current_password_required"},
 	{"delay_seconds must be >= 0", "delay_seconds_negative"},
