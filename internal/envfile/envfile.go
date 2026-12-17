@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
@@ -37,12 +38,13 @@ func ParseReading(s string) (Reading, error) {
 var ErrUnreadable = errors.New("the stack's .env can't be read with docker compose's rules; check the quotes and ${...} on every line")
 
 // The text a deploy hands to a host puts the global variables in front of
-// the stack's .env, between these comment lines, so the host can keep them
-// out of env_file: .env. Hosts that don't know the lines skip them as
+// the stack's .env, after a line with their length in bytes and before a
+// line of its own, so the host can keep them out of env_file: .env
+// whatever the values hold. Hosts that don't know the lines skip them as
 // comments and read the whole text as before.
 const (
-	globalsStart = "#dockmesh:globals"
-	stackStart   = "#dockmesh:stack"
+	globalsStart = "#dockmesh:globals "
+	stackStart   = "#dockmesh:stack\n"
 )
 
 // WithGlobals puts globals, in KEY=VALUE form, in front of stackEnv.
@@ -50,29 +52,29 @@ func WithGlobals(globals []string, stackEnv string) string {
 	if len(globals) == 0 {
 		return stackEnv
 	}
-	var b strings.Builder
-	b.WriteString(globalsStart + "\n")
+	var block strings.Builder
 	for _, kv := range globals {
-		b.WriteString(kv + "\n")
+		block.WriteString(kv + "\n")
 	}
-	b.WriteString(stackStart + "\n")
-	b.WriteString(stackEnv)
-	return b.String()
+	return globalsStart + strconv.Itoa(block.Len()) + "\n" + block.String() + stackStart + stackEnv
 }
 
 // split undoes WithGlobals. Text without the lines is the stack's own .env.
 func split(s string) (globals, stackEnv string) {
-	rest, ok := strings.CutPrefix(s, globalsStart+"\n")
+	rest, ok := strings.CutPrefix(s, globalsStart)
 	if !ok {
 		return "", s
 	}
-	if g, stack, ok := strings.Cut(rest, "\n"+stackStart+"\n"); ok {
-		return g, stack
+	size, rest, ok := strings.Cut(rest, "\n")
+	n, err := strconv.Atoi(size)
+	if !ok || err != nil || n < 0 || n > len(rest) {
+		return "", s
 	}
-	if g, ok := strings.CutSuffix(rest, "\n"+stackStart); ok {
-		return g, ""
+	stack, ok := strings.CutPrefix(rest[n:], stackStart)
+	if !ok {
+		return "", s
 	}
-	return "", s
+	return rest[:n], stack
 }
 
 // StackOnly is the stack's own .env out of a text from WithGlobals; it is

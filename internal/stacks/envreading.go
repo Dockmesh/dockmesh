@@ -3,9 +3,10 @@ package stacks
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 
 	"github.com/dockmesh/dockmesh/internal/envfile"
 )
@@ -87,21 +88,27 @@ func (m *Manager) MarkLegacyEnvs(ctx context.Context) error {
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return err
 	}
+	// Every directory counts, also one without compose.yaml that is
+	// recovered later.
+	entries, err := os.ReadDir(m.rootAbs)
+	if err != nil {
+		return err
+	}
 	var marked []string
-	for _, s := range m.List() {
-		d, err := m.Get(s.Name)
-		if errors.Is(err, ErrNotFound) {
+	for _, e := range entries {
+		if !e.IsDir() || ValidateName(e.Name()) != nil {
 			continue
 		}
+		env, err := m.readEnv(filepath.Join(m.rootAbs, e.Name()))
 		if err == nil {
-			if keys, unreadable := envfile.Diff(d.Env); len(keys) == 0 && !unreadable {
+			if keys, unreadable := envfile.Diff(env); len(keys) == 0 && !unreadable {
 				continue
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO stack_env_legacy (stack) VALUES (?) ON CONFLICT (stack) DO NOTHING`, s.Name); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO stack_env_legacy (stack) VALUES (?) ON CONFLICT (stack) DO NOTHING`, e.Name()); err != nil {
 			return err
 		}
-		marked = append(marked, s.Name)
+		marked = append(marked, e.Name())
 	}
 	if err := tx.Commit(); err != nil {
 		return err

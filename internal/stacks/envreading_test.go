@@ -2,6 +2,7 @@ package stacks
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -49,8 +50,15 @@ func TestMarkLegacyEnvsOnce(t *testing.T) {
 		}
 	}
 	old.Close()
+	if err := os.Mkdir(filepath.Join(root, "lost"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "lost", ".env"), []byte("PW=\"secret\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	want := map[string]envfile.Reading{
+		"lost": envfile.Legacy,
 		"same": envfile.Compose, "empty": envfile.Compose,
 		"quoted": envfile.Legacy, "dollar": envfile.Legacy, "broken": envfile.Legacy, "exports": envfile.Legacy,
 	}
