@@ -31,6 +31,7 @@ func TestReadProjectFromLabels(t *testing.T) {
 		{"two folders", "local", []container.Summary{member(dir), member(t.TempDir())}, ErrNoWorkingDir},
 		{"no folder", "local", []container.Summary{member("")}, ErrNoWorkingDir},
 		{"not running", "local", nil, ErrNoRunning},
+		{"deployed by Dockmesh", "local", []container.Summary{{Labels: map[string]string{labelProject: "shop", labelWorkingDir: dir, labelManaged: "true"}}}, ErrNoRunning},
 		{"system folder", "local", []container.Summary{member("/etc")}, projectfiles.ErrUnsafeDir},
 		{"around a refused folder", "local", []container.Summary{member(data)}, projectfiles.ErrUnsafeDir},
 	}

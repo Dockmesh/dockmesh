@@ -17,12 +17,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/compose-spec/compose-go/v2/override"
+	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"gopkg.in/yaml.v3"
 )
 
@@ -124,6 +124,10 @@ func Read(dir string, opts Options) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	checked, err := os.Stat(resolved)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkDir(resolved, opts.Refused); err != nil {
 		return nil, err
 	}
@@ -132,6 +136,11 @@ func Read(dir string, opts Options) (*Project, error) {
 		return nil, err
 	}
 	defer root.Close()
+	// The folder that was checked must be the one opened, not a symlink
+	// swapped in since.
+	if opened, err := root.Stat("."); err != nil || !os.SameFile(checked, opened) {
+		return nil, fmt.Errorf("%w: %s changed while it was opened", ErrUnsafeDir, dir)
+	}
 	r := &reader{root: root, dirs: []string{filepath.Clean(dir), resolved}}
 	p := &Project{Dir: resolved}
 
@@ -150,8 +159,17 @@ func Read(dir string, opts Options) (*Project, error) {
 			p.Compose = f.Content
 			break
 		}
+		var node yaml.Node
+		if err := yaml.Unmarshal(f.Content, &node); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		// Written out again after the merge, an alias repeats its anchor's
+		// content; a small file could grow without bound.
+		if hasAlias(&node) {
+			return nil, fmt.Errorf("%s: anchors and aliases can't be used when override files are merged", name)
+		}
 		var doc map[string]any
-		if err := yaml.Unmarshal(f.Content, &doc); err != nil {
+		if err := node.Decode(&doc); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		if merged == nil {
@@ -203,7 +221,12 @@ func Read(dir string, opts Options) (*Project, error) {
 			p.Skipped = append(p.Skipped, Skipped{Path: ref, Reason: err.Error()})
 			continue
 		}
-		if rel == ".env" || slices.ContainsFunc(p.Files, func(f File) bool { return f.Path == rel }) {
+		if slices.ContainsFunc(p.Files, func(f File) bool { return f.Path == rel }) ||
+			slices.ContainsFunc(p.ComposeFiles, func(f File) bool { return f.Path == rel }) {
+			continue
+		}
+		if stackfiles.Skip(rel) {
+			p.Skipped = append(p.Skipped, Skipped{Path: rel, Reason: "a file Dockmesh manages in the stack folder"})
 			continue
 		}
 		f, err := r.read(rel)
@@ -218,6 +241,13 @@ func Read(dir string, opts Options) (*Project, error) {
 	}
 	slices.SortFunc(p.Files, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
 	return p, nil
+}
+
+func hasAlias(n *yaml.Node) bool {
+	if n.Kind == yaml.AliasNode {
+		return true
+	}
+	return slices.ContainsFunc(n.Content, hasAlias)
 }
 
 func checkDir(dir string, refused []string) error {
@@ -433,8 +463,9 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
-// ErrUnsafePath refuses a file to write whose path would leave the folder.
-var ErrUnsafePath = errors.New("the path leaves the stack folder")
+// ErrUnsafePath refuses a file to write whose path would leave the folder
+// or that Dockmesh manages there itself.
+var ErrUnsafePath = errors.New("the path leaves the stack folder or names a file Dockmesh manages")
 
 // WriteFiles writes files below dir, readable by the owner only. A path
 // that would leave dir, also through a symlink, is refused.
@@ -446,7 +477,7 @@ func WriteFiles(dir string, files []File) error {
 	defer root.Close()
 	for _, f := range files {
 		p := filepath.FromSlash(f.Path)
-		if !filepath.IsLocal(p) {
+		if !filepath.IsLocal(p) || stackfiles.Skip(f.Path) {
 			return fmt.Errorf("%w: %s", ErrUnsafePath, f.Path)
 		}
 		if d := filepath.Dir(p); d != "." {
@@ -460,8 +491,3 @@ func WriteFiles(dir string, files []File) error {
 	}
 	return nil
 }
-
-var secretKey = regexp.MustCompile(`(?i)password|passwd|secret|token|api[_-]?key|credential|access[_-]?key|private[_-]?key`)
-
-// LooksSecret reports whether a variable name looks like it holds a secret.
-func LooksSecret(key string) bool { return secretKey.MatchString(key) }

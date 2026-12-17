@@ -5,9 +5,11 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/projectfiles"
 	"github.com/dockmesh/dockmesh/internal/rbac"
@@ -82,6 +84,9 @@ func (h *Handlers) AdoptPreview(w http.ResponseWriter, r *http.Request) {
 	if p.Env != nil {
 		resp.Env, resp.EnvUnreadable = previewEnv(string(p.Env.Content))
 	}
+	h.audit(r, audit.ActionStackAdoptPreview, req.Name, map[string]any{
+		"host_id": req.HostID, "project_dir": p.Dir, "with_env": req.WithEnv,
+	})
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -108,6 +113,11 @@ func (h *Handlers) adoptRefusedDirs() []string {
 	dirs := []string{h.Stacks.Root()}
 	if c := h.RestoreConfig; c != nil {
 		dirs = append(dirs, c.DataDir, c.StacksRoot)
+		for _, f := range []string{c.DBPath, c.SecretsPath, c.SecretsKeyPath} {
+			if f != "" {
+				dirs = append(dirs, filepath.Dir(f))
+			}
+		}
 	}
 	return slices.DeleteFunc(dirs, func(d string) bool { return d == "" })
 }
@@ -119,10 +129,16 @@ func previewEnv(content string) ([]adoptEnvVar, bool) {
 	if err != nil {
 		return nil, true
 	}
+	// A value that uses ${...} can carry another key's secret in it.
+	raw := map[string]string{}
+	for _, kv := range envfile.ParseLegacy(content) {
+		k, v, _ := strings.Cut(strings.TrimPrefix(kv, "export "), "=")
+		raw[strings.TrimSpace(k)] = v
+	}
 	out := make([]adoptEnvVar, 0, len(vars))
 	for k, v := range vars {
 		e := adoptEnvVar{Key: k}
-		if projectfiles.LooksSecret(k) {
+		if envfile.LooksSecret(k, v) || strings.Contains(raw[k], "$") {
 			e.Secret = true
 		} else {
 			e.Value = v

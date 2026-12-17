@@ -2397,7 +2397,9 @@ components:
           type: array
           description: |
             The .env as docker compose reads it, with `with_env` only. Keys
-            that look like secrets have `secret` set and no `value`.
+            whose name or value looks like a secret (a password in a URL),
+            and values that use `${...}`, have `secret` set and no `value`.
+            Every preview is audited as `stack.adopt_preview`.
           items:
             type: object
             properties:

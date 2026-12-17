@@ -71,7 +71,7 @@ func writeProject(t *testing.T, dir string) {
 	for name, content := range map[string]string{
 		"compose.yaml":          "services:\n  web:\n    image: nginx:1\n    env_file: stack.env\n",
 		"compose.override.yaml": "services:\n  web:\n    image: nginx:2\n",
-		".env":                  "DB_PASSWORD=\"hunter2\"\nPORT=8080\n",
+		".env":                  "DB_PASSWORD=\"hunter2\"\nPORT=8080\nDATABASE_URL=postgres://app:${DB_PASSWORD}@db/app\n",
 		"stack.env":             "A=1\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
@@ -131,7 +131,7 @@ func TestAdoptPreviewAndAdoptFromProject(t *testing.T) {
 	for _, v := range p.Env {
 		got[v.Key] = v
 	}
-	if !got["DB_PASSWORD"].Secret || got["PORT"].Value != "8080" {
+	if !got["DB_PASSWORD"].Secret || !got["DATABASE_URL"].Secret || got["PORT"].Value != "8080" {
 		t.Errorf("env preview %+v", p.Env)
 	}
 
@@ -156,7 +156,7 @@ func TestAdoptPreviewAndAdoptFromProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Env != "DB_PASSWORD=\"hunter2\"\nPORT=8080\n" {
+	if d.Env != "DB_PASSWORD=\"hunter2\"\nPORT=8080\nDATABASE_URL=postgres://app:${DB_PASSWORD}@db/app\n" {
 		t.Errorf("stack .env %q", d.Env)
 	}
 	stackDir, _ := mgr.Dir("shop")

@@ -63,6 +63,9 @@ const (
 	ActionStackDeploy        = "stack.deploy"
 	ActionStackStop          = "stack.stop"
 	ActionStackAdopt         = "stack.adopt"
+	// ActionStackAdoptPreview: someone read a running project's files from
+	// its folder on the server's host.
+	ActionStackAdoptPreview = "stack.adopt_preview"
 	// ActionRedeployResolved: a crash interrupted a redeploy and the server
 	// finished or undid it.
 	ActionRedeployResolved   = "stack.redeploy_resolved"

@@ -228,13 +228,42 @@ func TestReadRefusals(t *testing.T) {
 	}
 }
 
-func TestLooksSecret(t *testing.T) {
-	for key, want := range map[string]bool{
-		"DB_PASSWORD": true, "API_KEY": true, "github_token": true, "AWS_ACCESS_KEY_ID": true, "SECRET": true,
-		"PORT": false, "TZ": false, "DB_HOST": false,
-	} {
-		if got := LooksSecret(key); got != want {
-			t.Errorf("%s: %v", key, got)
-		}
+// A project must not bring files Dockmesh manages in the stack folder, and
+// an override merge refuses aliases that the merged output would repeat.
+func TestReadKeepsManagedFilesOut(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, map[string]string{
+		"compose.yaml": `services:
+  web:
+    image: nginx
+    env_file: [.env.age, ok.env]
+    label_file: .dockmesh.meta.json
+    extends: {file: compose.yaml, service: web}
+`,
+		"compose.override.yaml": "services: {}\n",
+		".env.age":              "x\n", ".dockmesh.meta.json": "{}\n", "ok.env": "A=1\n",
+	})
+	p, err := Read(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := paths(p.Files); !slices.Equal(got, []string{"ok.env"}) {
+		t.Errorf("files %v", got)
+	}
+	var skipped []string
+	for _, s := range p.Skipped {
+		skipped = append(skipped, s.Path)
+	}
+	slices.Sort(skipped)
+	if !slices.Equal(skipped, []string{".dockmesh.meta.json", ".env.age"}) {
+		t.Errorf("skipped %v", p.Skipped)
+	}
+	if err := WriteFiles(t.TempDir(), []File{{Path: ".env.age", Content: []byte("x")}}); !errors.Is(err, ErrUnsafePath) {
+		t.Errorf("WriteFiles of a managed file: %v", err)
+	}
+
+	write(t, dir, map[string]string{"compose.override.yaml": "x: &a [1, 2]\nservices:\n  web:\n    labels: *a\n"})
+	if _, err := Read(dir, Options{}); err == nil || !strings.Contains(err.Error(), "aliases") {
+		t.Errorf("an alias in a merged override: %v", err)
 	}
 }

@@ -4,15 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/projectfiles"
+	"github.com/moby/moby/api/types/container"
 )
 
 const (
 	labelWorkingDir  = "com.docker.compose.project.working_dir"
 	labelConfigFiles = "com.docker.compose.project.config_files"
 	labelEnvFile     = "com.docker.compose.project.environment_file"
+	labelManaged     = docker.LabelManaged
 )
 
 var (
@@ -41,7 +45,11 @@ func (s *Service) ReadProject(ctx context.Context, hostID, name string, withEnv 
 	if err != nil {
 		return nil, fmt.Errorf("list containers on host %s: %w", target.ID(), err)
 	}
-	matching := filterByProject(containers, name)
+	// Dockmesh's own deploys don't name a project folder of their own;
+	// their labels came from a compose file and are not trusted here.
+	matching := slices.DeleteFunc(filterByProject(containers, name), func(c container.Summary) bool {
+		return c.Labels[labelManaged] == "true"
+	})
 	if len(matching) == 0 {
 		return nil, ErrNoRunning
 	}

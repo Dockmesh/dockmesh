@@ -1394,8 +1394,8 @@ func (h *Handlers) AdoptStack(w http.ResponseWriter, r *http.Request) {
 		writeAdoptError(w, err)
 		return
 	}
-	// The user reviewed these files in the preview, so a first deploy
-	// doesn't ask about them again.
+	// The user adopted the project with exactly these files, listed in the
+	// preview and bound by its sum, so a first deploy doesn't ask again.
 	if fromProject != nil {
 		for _, f := range fromProject.Files {
 			if err := h.Stacks.RecordEnvFile(req.Name, f.Path, f.Content); err != nil {
