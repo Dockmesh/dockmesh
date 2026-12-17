@@ -357,8 +357,10 @@ paths:
         after the first `=` literally; stacks of an upgraded install whose
         `.env` reads differently keep it until someone switches. Applies
         from the next deploy on. `compose` is refused while compose's rules
-        can't read the file. Needs `stacks.update` on the stack; audited
-        as `stack.update`.
+        can't read the file. Both are refused with 409
+        `env_readings_unchecked` while the start-up check of the readings
+        failed. Needs `stacks.update` on the stack; audited as
+        `stack.update`.
       parameters:
         - $ref: "#/components/parameters/StackNamePath"
       requestBody:
@@ -2220,6 +2222,12 @@ components:
         env_unreadable:
           type: boolean
           description: Set for a `legacy` stack whose .env compose's rules can't read.
+        env_readings_unchecked:
+          type: boolean
+          description: |
+            Set while the start-up check of the readings failed: every stack
+            reads `.env` the `legacy` way until a start succeeds, and
+            switching is refused.
         writable_stack_dir_mounts:
           type: array
           description: |

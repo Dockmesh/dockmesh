@@ -648,9 +648,9 @@ func main() {
 	stacksMgr.SetReplicaStore(stacks.NewReplicaStore(database))
 	compose.SetReplicaRecords(stacksMgr.ReplicasKept, stacksMgr.MarkAdopted)
 	stacksMgr.SetEnvReadingStore(stacks.NewEnvReadingStore(database))
-	if err := stacksMgr.MarkLegacyEnvs(ctx); err != nil {
-		slog.Error("find stacks that keep the legacy .env reading", "err", err)
-		os.Exit(1)
+	envMarkErr := stacksMgr.MarkLegacyEnvs(ctx)
+	if envMarkErr != nil {
+		slog.Error("find stacks that keep the legacy .env reading; every stack keeps it until a start succeeds", "err", envMarkErr)
 	}
 	compose.SetEnvReadings(func(stack string) envfile.Reading {
 		return stacksMgr.EnvReading(context.Background(), stack)
@@ -667,6 +667,9 @@ func main() {
 	if err := auditSvc.EnsureGenesis(ctx); err != nil {
 		slog.Error("audit genesis failed", "err", err)
 		os.Exit(1)
+	}
+	if envMarkErr != nil {
+		auditSvc.Write(ctx, "", audit.ActionStackEnvUnchecked, "", map[string]any{"error": envMarkErr.Error()})
 	}
 
 	// Built whether or not scanning is on: the setting is read per scan and
@@ -937,6 +940,9 @@ func main() {
 	})
 	noticesSvc.Register("stacks.staged-bind-mounts", func(ctx context.Context, n *notices.Service) error {
 		return syncStagedMountNotices(ctx, n, hostRegistry)
+	})
+	noticesSvc.Register(envUncheckedNoticeKey, func(ctx context.Context, n *notices.Service) error {
+		return syncEnvUncheckedNotice(ctx, n, stacksMgr.EnvReadingsUnchecked())
 	})
 	stacksMgr.SetNotices(noticesSvc)
 	hostRegistry.SetAfterDeploy(func(ctx context.Context, hostID, stack string, res *compose.DeployResult) {

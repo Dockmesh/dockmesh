@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/composekeys"
@@ -59,11 +60,12 @@ type Manager struct {
 	selfWritesMu sync.Mutex
 	selfWrites   map[string]time.Time
 
-	sums        *SumStore
-	envReadings *EnvReadingStore
-	replicas    *ReplicaStore
-	notices     *notices.Service
-	files       *stackhelper.Helper
+	sums         *SumStore
+	envReadings  *EnvReadingStore
+	envUnchecked atomic.Bool
+	replicas     *ReplicaStore
+	notices      *notices.Service
+	files        *stackhelper.Helper
 }
 
 // Event is emitted when a stack file changes on disk from outside Dockmesh
@@ -119,6 +121,9 @@ type Detail struct {
 	// read differently; EnvUnreadable is set when they can't read it.
 	EnvReadingKeys []string `json:"env_reading_keys,omitempty"`
 	EnvUnreadable  bool     `json:"env_unreadable,omitempty"`
+	// EnvReadingsUnchecked is set while the start-up check of the readings
+	// failed: every stack reads the legacy way and can't be switched.
+	EnvReadingsUnchecked bool `json:"env_readings_unchecked,omitempty"`
 	// ReplicasKept is set for a stack adopted from the classic engine: a
 	// deploy keeps the number of containers its services run.
 	ReplicasKept bool `json:"replicas_kept,omitempty"`

@@ -92,6 +92,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"the stack's .env changed since the preview; review the import again", "env_import_changed"},
 	{"docker compose's rules can't read this .env; check the quotes and ${...} on every line", "env_import_unreadable"},
 	{"could not import the .env", "env_import_failed"},
+	{"the .env readings could not be checked at start; every stack keeps the old reading until Dockmesh restarts without that error", "env_readings_unchecked"},
 	{"the stack's .env can't be read with docker compose's rules; check the quotes and ${...} on every line", "env_unreadable"},
 	{"current password is incorrect", "current_password_is_incorrect"},
 	{"current_password required", "current_password_required"},
