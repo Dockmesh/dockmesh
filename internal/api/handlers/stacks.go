@@ -1443,7 +1443,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if h.refuseMigrating(w, r, name) {
 		return
 	}
-	snap, ok := h.checkStack(w, r, name)
+	snap, ok := h.checkStackWith(w, r, name, r.URL.Query().Get("environment"))
 	if !ok {
 		return
 	}
@@ -1643,14 +1643,19 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 // confirmation. A caller that builds containers from the files must use
 // the returned ones, not a later read of the directory.
 func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name string) (*stacks.Snapshot, bool) {
+	return h.checkStackWith(w, r, name, "")
+}
+
+// checkStackWith is checkStack for a deploy with the override env. Its
+// files are read too and listed in the same answer, so a confirmation
+// covers only what was shown.
+func (h *Handlers) checkStackWith(w http.ResponseWriter, r *http.Request, name, env string) (*stacks.Snapshot, bool) {
 	snap, err := h.hostSnapshot(r.Context(), name)
 	if err != nil {
 		writeStackError(w, err)
 		return nil, false
 	}
-	// A deploy with another override reads its files too; they are listed
-	// in the same answer, so a confirmation covers only what was shown.
-	if env := r.URL.Query().Get("environment"); env != "" && env != snap.ActiveOverride {
+	if env != "" && env != snap.ActiveOverride {
 		overlay, err := h.Stacks.OverrideContent(snap, env)
 		if err == nil && overlay != nil {
 			err = deploy.AddReferencedFiles(r.Context(), h.globalVars(), h.Stacks, snap, []byte(snap.Detail.Compose), env, overlay)
