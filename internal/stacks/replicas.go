@@ -13,6 +13,22 @@ type ReplicaStore struct{ db *sql.DB }
 
 func NewReplicaStore(db *sql.DB) *ReplicaStore { return &ReplicaStore{db: db} }
 
+func (s *ReplicaStore) kept(stack string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM stack_replicas_kept WHERE stack = ?`, stack).Scan(&n)
+	return n > 0, err
+}
+
+func (s *ReplicaStore) add(stack string) error {
+	_, err := s.db.Exec(`INSERT INTO stack_replicas_kept (stack) VALUES (?) ON CONFLICT (stack) DO NOTHING`, stack)
+	return err
+}
+
+func (s *ReplicaStore) deleteStack(ctx context.Context, stack string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM stack_replicas_kept WHERE stack = ?`, stack)
+	return err
+}
+
 // SetReplicaStore enables the record; without it no stack keeps its counts.
 func (m *Manager) SetReplicaStore(s *ReplicaStore) { m.replicas = s }
 
@@ -22,12 +38,12 @@ func (m *Manager) ReplicasKept(name string) bool {
 	if m.replicas == nil {
 		return false
 	}
-	var n int
-	if err := m.replicas.db.QueryRow(`SELECT COUNT(*) FROM stack_replicas_kept WHERE stack = ?`, name).Scan(&n); err != nil {
+	kept, err := m.replicas.kept(name)
+	if err != nil {
 		slog.Warn("read replica record of stack", "stack", name, "err", err)
 		return true
 	}
-	return n > 0
+	return kept
 }
 
 // MarkAdopted records a stack the compose engine took over from classic.
@@ -35,7 +51,7 @@ func (m *Manager) MarkAdopted(name string) {
 	if m.replicas == nil || ValidateName(name) != nil {
 		return
 	}
-	if _, err := m.replicas.db.Exec(`INSERT INTO stack_replicas_kept (stack) VALUES (?) ON CONFLICT (stack) DO NOTHING`, name); err != nil {
+	if err := m.replicas.add(name); err != nil {
 		slog.Warn("record stack adopted from classic", "stack", name, "err", err)
 	}
 }
@@ -49,6 +65,5 @@ func (m *Manager) FollowFileReplicas(ctx context.Context, name string) error {
 	if err := ValidateName(name); err != nil {
 		return err
 	}
-	_, err := m.replicas.db.ExecContext(ctx, `DELETE FROM stack_replicas_kept WHERE stack = ?`, name)
-	return err
+	return m.replicas.deleteStack(ctx, name)
 }

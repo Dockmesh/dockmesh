@@ -5,11 +5,6 @@ import (
 	"sync"
 )
 
-// A stack adopted from the classic engine keeps the number of containers
-// its services run until someone lets it follow the file; every other
-// stack on the compose engine follows scale and deploy.replicas like
-// docker compose.
-
 type keepReplicasCtxKey struct{}
 
 // WithKeptReplicas makes a deploy keep the number of containers that run.
@@ -21,15 +16,15 @@ func WithKeptReplicas(ctx context.Context, keep bool) context.Context {
 var (
 	replicasMu   sync.RWMutex
 	replicasKept func(stack string) bool
-	adopted      func(stack string)
+	noteAdopted  func(stack string)
 )
 
 // SetReplicaRecords registers the server's record of the stacks adopted
 // from classic: kept answers whether a stack keeps its counts, and
-// noteAdopted records one the library just adopted.
-func SetReplicaRecords(kept func(stack string) bool, noteAdopted func(stack string)) {
+// adopted records one the library just adopted.
+func SetReplicaRecords(kept func(stack string) bool, adopted func(stack string)) {
 	replicasMu.Lock()
-	replicasKept, adopted = kept, noteAdopted
+	replicasKept, noteAdopted = kept, adopted
 	replicasMu.Unlock()
 }
 
@@ -50,7 +45,7 @@ func KeepsReplicas(ctx context.Context, stack string) bool {
 // carries it to the server.
 func NoteAdopted(stack string) {
 	replicasMu.RLock()
-	fn := adopted
+	fn := noteAdopted
 	replicasMu.RUnlock()
 	if fn != nil {
 		fn(stack)

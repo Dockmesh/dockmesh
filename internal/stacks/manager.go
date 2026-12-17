@@ -720,8 +720,10 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 			slog.Warn("forget stack file checksums", "stack", name, "err", err)
 		}
 	}
-	if err := m.FollowFileReplicas(ctx, name); err != nil && m.replicas != nil {
-		slog.Warn("forget replica record of stack", "stack", name, "err", err)
+	if m.replicas != nil {
+		if err := m.replicas.deleteStack(ctx, name); err != nil {
+			slog.Warn("forget replica record of stack", "stack", name, "err", err)
+		}
 	}
 	m.resolveGitDeployHold(ctx, name)
 	return nil
