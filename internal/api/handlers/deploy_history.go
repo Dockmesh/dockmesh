@@ -10,6 +10,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
@@ -189,7 +190,7 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		deployYAML = merged
 	}
 	h.clearGitPending(r.Context(), name)
-	res, err := target.DeployStack(r.Context(), name, deployYAML, mergedEnv)
+	res, err := target.DeployStack(deploy.WithSnapshotFiles(r.Context(), snap), name, deployYAML, mergedEnv)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "redeploy failed: "+err.Error()+
 			". The stack's compose.yaml has already been overwritten with the rollback target; inspect the stack and either retry or roll forward.")

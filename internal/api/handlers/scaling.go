@@ -8,6 +8,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/scaling"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
@@ -78,7 +79,7 @@ func (h *Handlers) ScaleService(w http.ResponseWriter, r *http.Request) {
 	detail := snap.Detail
 
 	// Pre-flight check.
-	check, err := target.CheckScale(r.Context(), name, detail.Compose, detail.Env, service)
+	check, err := target.CheckScale(deploy.WithSnapshotFiles(r.Context(), snap), name, detail.Compose, detail.Env, service)
 	if err != nil {
 		writeError(w, deployErrorStatus(err), err.Error())
 		return
@@ -103,7 +104,7 @@ func (h *Handlers) ScaleService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := scaling.NewHostTarget(target, name, service).Scale(h.withConfirmation(r.Context(), r, snap), detail.Compose, detail.Env, req.Replicas)
+	res, err := scaling.NewHostTarget(target, name, service).Scale(deploy.WithSnapshotFiles(h.withConfirmation(r.Context(), r, snap), snap), detail.Compose, detail.Env, req.Replicas)
 	if err != nil {
 		writeError(w, deployErrorStatus(err), err.Error())
 		return
@@ -229,7 +230,7 @@ func (h *Handlers) RollingUpdateService(w http.ResponseWriter, r *http.Request) 
 	// Zero fields bubble into the engine, which fills them from the
 	// service's compose `deploy.update_config` and then applies defaults.
 
-	res, err := target.RollingReplace(h.withConfirmation(r.Context(), r, snap), name, detail.Compose, detail.Env, service, opts)
+	res, err := target.RollingReplace(deploy.WithSnapshotFiles(h.withConfirmation(r.Context(), r, snap), snap), name, detail.Compose, detail.Env, service, opts)
 	if err != nil {
 		// User-correctable precondition failures are 422, not 500.
 		status := deployErrorStatus(err)
@@ -276,13 +277,14 @@ func (h *Handlers) GetScale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	detail, err := h.Stacks.Get(name)
+	snap, err := h.hostSnapshot(r.Context(), name)
 	if err != nil {
 		writeStackError(w, err)
 		return
 	}
+	detail := snap.Detail
 
-	check, err := target.CheckScale(r.Context(), name, detail.Compose, detail.Env, service)
+	check, err := target.CheckScale(deploy.WithSnapshotFiles(r.Context(), snap), name, detail.Compose, detail.Env, service)
 	if err != nil {
 		writeError(w, deployErrorStatus(err), err.Error())
 		return

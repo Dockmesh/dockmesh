@@ -50,6 +50,9 @@ type stackFiles struct {
 	root  *os.Root
 	files int
 	total int64
+	// used collects the regular files a load checked or read, relative
+	// to dir with forward slashes.
+	used map[string]bool
 }
 
 func openStackFiles(dir string) (*stackFiles, error) {
@@ -61,7 +64,7 @@ func openStackFiles(dir string) (*stackFiles, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &stackFiles{dir: abs, root: root}, nil
+	return &stackFiles{dir: abs, root: root, used: map[string]bool{}}, nil
 }
 
 func (s *stackFiles) Close() { _ = s.root.Close() }
@@ -105,6 +108,7 @@ func (s *stackFiles) stat(p string) (string, fs.FileInfo, error) {
 	if fi.Size() > maxComposeFileSize {
 		return "", nil, refused("%s is larger than %d MiB", p, maxComposeFileSize>>20)
 	}
+	s.used[filepath.ToSlash(rel)] = true
 	return rel, fi, nil
 }
 

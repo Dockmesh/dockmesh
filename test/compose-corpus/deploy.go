@@ -199,7 +199,9 @@ func (d *dockmesh) deploy(ctx context.Context, c *testCase) ([]warning, error) {
 	var out struct {
 		Warnings []warning `json:"compose_warnings"`
 	}
-	err := d.request(ctx, http.MethodPost, "/stacks/"+name+"/deploy", url.Values{"host": {d.host}}, nil, &out)
+	// The case's files were written next to compose.yaml outside Dockmesh;
+	// confirming them is what a user does after reviewing them.
+	err := d.request(ctx, http.MethodPost, "/stacks/"+name+"/deploy", url.Values{"host": {d.host}, "confirm_external": {"1"}}, nil, &out)
 	return out.Warnings, err
 }
 

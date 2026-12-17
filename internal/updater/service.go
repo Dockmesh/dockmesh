@@ -616,6 +616,9 @@ func loadChecked(ctx context.Context, stackDir, stack string, d *stacks.Detail) 
 		return nil, err
 	}
 	defer cleanup()
+	if err := compose.StageStackFiles(ctx, staged); err != nil {
+		return nil, err
+	}
 	proj, err := compose.LoadProject(ctx, staged, stack, d.Env)
 	if err != nil {
 		return nil, err

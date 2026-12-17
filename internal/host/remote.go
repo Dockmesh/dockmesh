@@ -8,6 +8,8 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -300,6 +302,9 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	if err := h.SetupError(ctx); err != nil {
 		return nil, err
 	}
+	if err := refuseStackFiles(ctx); err != nil {
+		return nil, err
+	}
 	if err := h.checkReservedLabels(composeYAML); err != nil {
 		return nil, err
 	}
@@ -334,6 +339,19 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 		h.afterDeploy(ctx, h.id, name, &out)
 	}
 	return &out, nil
+}
+
+// refuseStackFiles refuses a stack whose compose file reads other files
+// of the stack folder: agents load a copy that holds only compose.yaml and
+// .env, and don't check such files for changes yet.
+func refuseStackFiles(ctx context.Context) error {
+	files := compose.StackFilesOf(ctx)
+	if len(files) == 0 {
+		return nil
+	}
+	names := slices.Sorted(maps.Keys(files))
+	return fmt.Errorf("%w: %s: env_file, include, extends and label_file of other files than .env are not supported on agent hosts yet; "+
+		"move the content into compose.yaml and the stack's environment, or run the stack on the server", compose.ErrComposeFileRef, strings.Join(names, ", "))
 }
 
 // mergeFileReports adds what the server left out to the agent's report.
@@ -1010,6 +1028,9 @@ func (h *RemoteHost) ScaleService(ctx context.Context, name, composeYAML, envCon
 	if err := h.SetupError(ctx); err != nil {
 		return nil, err
 	}
+	if err := refuseStackFiles(ctx); err != nil {
+		return nil, err
+	}
 	if err := h.checkReservedLabels(composeYAML); err != nil {
 		return nil, err
 	}
@@ -1035,6 +1056,9 @@ func (h *RemoteHost) ScaleService(ctx context.Context, name, composeYAML, envCon
 
 func (h *RemoteHost) CheckScale(ctx context.Context, name, composeYAML, envContent, service string) (*compose.ScaleCheck, error) {
 	if err := h.SetupError(ctx); err != nil {
+		return nil, err
+	}
+	if err := refuseStackFiles(ctx); err != nil {
 		return nil, err
 	}
 	if err := h.checkReservedLabels(composeYAML); err != nil {

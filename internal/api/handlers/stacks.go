@@ -1527,7 +1527,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if recreate := r.URL.Query().Get("recreate"); recreate == "1" || recreate == "true" {
 		ctx = compose.WithRecreate(ctx)
 	}
-	res, err := target.DeployStack(ctx, name, composeYAML, mergedEnv)
+	res, err := target.DeployStack(deploy.WithSnapshotFiles(ctx, snap), name, composeYAML, mergedEnv)
 	if err != nil {
 		writeError(w, deployErrorStatus(err), friendlyDeployError(err))
 		return
@@ -1598,12 +1598,26 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 // confirmation. A caller that builds containers from the files must use
 // the returned ones, not a later read of the directory.
 func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name string) (*stacks.Snapshot, bool) {
-	snap, err := h.Stacks.Snapshot(name)
+	snap, err := h.hostSnapshot(r.Context(), name)
 	if err != nil {
 		writeStackError(w, err)
 		return nil, false
 	}
 	return snap, h.checkChanged(w, r, snap)
+}
+
+// hostSnapshot is the stack's snapshot with the other files of the stack
+// folder a host deploy reads; deploy.WithSnapshotFiles hands them on.
+func (h *Handlers) hostSnapshot(ctx context.Context, name string) (*stacks.Snapshot, error) {
+	snap, err := h.Stacks.Snapshot(name)
+	if err != nil {
+		return nil, err
+	}
+	var globals deploy.GlobalVars
+	if h.GlobalEnv != nil {
+		globals = h.GlobalEnv.List
+	}
+	return snap, deploy.AddReferencedFiles(ctx, globals, h.Stacks, snap)
 }
 
 // checkChanged answers 409 when snap has outside changes the request
@@ -1778,7 +1792,7 @@ func (h *Handlers) deployStackOnce(r *http.Request, target host.Host, snap *stac
 		}
 	}
 	h.clearGitPending(r.Context(), name)
-	res, err := target.DeployStack(r.Context(), name, detail.Compose, mergedEnv)
+	res, err := target.DeployStack(deploy.WithSnapshotFiles(r.Context(), snap), name, detail.Compose, mergedEnv)
 	if err != nil {
 		return err
 	}

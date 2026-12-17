@@ -26,12 +26,6 @@
 - case: devices
   object: service app
   field: devices
-- case: env-file
-  object: case
-  field: deploy
-- case: extends
-  object: case
-  field: deploy
 - case: freshrss
   object: service freshrss
   field: logging
@@ -68,9 +62,6 @@
 - case: immich
   object: service database
   field: shm_size
-- case: include
-  object: case
-  field: deploy
 - case: init-stop
   object: case
   field: behaviour[an init process is PID 1]
@@ -110,9 +101,6 @@
 - case: kernel-limits
   object: service list
   field: sysctls[net.ipv4.tcp_syncookies]
-- case: label-file
-  object: case
-  field: deploy
 - case: labels-annotations
   object: service map
   field: annotations[corpus.note]
