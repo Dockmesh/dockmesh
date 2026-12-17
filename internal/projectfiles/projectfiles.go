@@ -436,6 +436,34 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
+// ErrUnsafePath refuses a file to write whose path would leave the folder.
+var ErrUnsafePath = errors.New("the path leaves the stack folder")
+
+// WriteFiles writes files below dir, readable by the owner only. A path
+// that would leave dir, also through a symlink, is refused.
+func WriteFiles(dir string, files []File) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, f := range files {
+		p := filepath.FromSlash(f.Path)
+		if !filepath.IsLocal(p) {
+			return fmt.Errorf("%w: %s", ErrUnsafePath, f.Path)
+		}
+		if d := filepath.Dir(p); d != "." {
+			if err := root.MkdirAll(d, 0o755); err != nil {
+				return err
+			}
+		}
+		if err := root.WriteFile(p, f.Content, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 var secretKey = regexp.MustCompile(`(?i)password|passwd|secret|token|api[_-]?key|credential|access[_-]?key|private[_-]?key`)
 
 // LooksSecret reports whether a variable name looks like it holds a secret.
