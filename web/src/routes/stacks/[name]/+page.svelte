@@ -181,6 +181,29 @@
       followingFile = false;
     }
   }
+  let envLegacy = $state(false);
+  let envReadingKeys = $state<string[]>([]);
+  let envUnreadable = $state(false);
+  let switchingEnvReading = $state(false);
+
+  async function switchEnvReading() {
+    const ok = await confirm.ask({
+      title: m.stacks_d_env_reading_switch_title(),
+      message: m.stacks_d_env_reading_switch_message({ keys: envReadingKeys.join(', ') }),
+      confirmLabel: m.stacks_d_env_reading_switch(),
+    });
+    if (!ok) return;
+    switchingEnvReading = true;
+    try {
+      await api.stacks.setEnvReading(name, 'compose');
+      toast.success(m.stacks_d_env_reading_switched());
+      await load();
+    } catch (err) {
+      toast.error(m.stacks_d_env_reading_switch_failed(), err instanceof ApiError ? err.message : undefined);
+    } finally {
+      switchingEnvReading = false;
+    }
+  }
 
   // An action built from stack files changed outside Dockmesh needs an explicit OK.
   async function confirmExternalChanges(err: unknown): Promise<boolean> {
@@ -1256,6 +1279,9 @@
       scalerPaused = detail.scaler_paused ?? null;
       replicasKept = !!detail.replicas_kept;
       replicasFromFile = !!detail.replicas_from_file;
+      envLegacy = detail.env_reading === 'legacy';
+      envReadingKeys = detail.env_reading_keys ?? [];
+      envUnreadable = !!detail.env_unreadable;
       stackStatus = detail.status === 'needs_recovery' ? 'needs_recovery' : 'ok';
       if (stackStatus === 'needs_recovery') {
         latestBackupRun = undefined;
@@ -1807,6 +1833,27 @@
         <b>{m.stacks_d_modified_outside({ files: modifiedOutside.join(', ') })}</b>
         <span>{m.stacks_d_modified_outside_hint()}</span>
       </div>
+    </div>
+  {/if}
+
+  {#if envLegacy && (envReadingKeys.length > 0 || envUnreadable)}
+    <div class="stk-notice warn stk-notice-row" data-testid="env-reading-legacy">
+      <AlertTriangle size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_d_env_reading_legacy_title()}</b>
+        <span>
+          {#if envUnreadable}
+            {m.stacks_d_env_reading_unreadable()}
+          {:else}
+            {m.stacks_d_env_reading_legacy_keys({ keys: envReadingKeys.join(', ') })}
+          {/if}
+        </span>
+      </div>
+      {#if canWrite && !envUnreadable}
+        <Button size="sm" variant="secondary" disabled={switchingEnvReading} onclick={switchEnvReading}>
+          {m.stacks_d_env_reading_switch()}
+        </Button>
+      {/if}
     </div>
   {/if}
 

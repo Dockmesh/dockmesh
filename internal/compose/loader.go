@@ -7,12 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/compose-spec/compose-go/v2/cli"
 	"github.com/compose-spec/compose-go/v2/consts"
 	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
+
+	"github.com/dockmesh/dockmesh/internal/envfile"
 )
 
 // LoadProject parses <stackDir>/compose.yaml with stackName as the project
@@ -64,7 +65,7 @@ func loadChecked(ctx context.Context, stackDir string, composeFiles []string, st
 	if mode == loadRelative {
 		return proj, nil
 	}
-	return resolveSpecs(proj, files.ownEnv(), envContent)
+	return resolveSpecs(proj, files.ownEnv(), envfile.StackOnly(envContent))
 }
 
 // keepOwnEnvOnly points env_file entries for the stack's .env at the .env of
@@ -92,7 +93,8 @@ func keepOwnEnvOnly(files *stackFiles, proj *types.Project) error {
 }
 
 // resolveSpecs reads the env and label files of every service; entries
-// naming ownEnv, the stack's .env, get envContent.
+// naming ownEnv, the stack's .env, get envContent, which holds no global
+// variables.
 func resolveSpecs(proj *types.Project, ownEnv, envContent string) (*types.Project, error) {
 	var own []*types.EnvFile
 	eachSpec(proj, func(spec *types.ContainerSpec) {
@@ -164,7 +166,10 @@ func loadUnresolved(ctx context.Context, files *stackFiles, composeFiles []strin
 		}
 		abs[i] = p
 	}
-	envSlice := parseEnvContent(envContent)
+	envSlice, err := interpolationEnv(envContent, EnvReadingFor(ctx, stackName))
+	if err != nil {
+		return nil, err
+	}
 	opts, err := cli.NewProjectOptions(
 		abs,
 		cli.WithName(stackName),
@@ -228,26 +233,4 @@ func restoreRestart(ctx context.Context, opts *cli.ProjectOptions, proj *types.P
 		proj.Services[name] = svc
 	}
 	return nil
-}
-
-// parseEnvContent turns a .env file string into the KEY=VALUE slice that
-// compose-go expects. Comment lines (#...) and blank lines are skipped.
-// Only simple KEY=VALUE form is supported — no export keyword, no quoting
-// rules beyond what compose-go does with the values.
-func parseEnvContent(s string) []string {
-	if s == "" {
-		return nil
-	}
-	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if !strings.Contains(line, "=") {
-			continue
-		}
-		out = append(out, line)
-	}
-	return out
 }

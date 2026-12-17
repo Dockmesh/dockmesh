@@ -1,0 +1,3 @@
+kind: Added
+body: Stacks that keep the old .env reading show which keys docker compose would read differently (names only) and can switch (stack edit right, audit log).
+time: 2026-12-17T09:19:22.560283353Z

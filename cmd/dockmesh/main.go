@@ -39,6 +39,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/docker"
+	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/gitsource"
 	"github.com/dockmesh/dockmesh/internal/globalenv"
 	"github.com/dockmesh/dockmesh/internal/host"
@@ -646,6 +647,14 @@ func main() {
 	stacksMgr.RecordUntrackedSums()
 	stacksMgr.SetReplicaStore(stacks.NewReplicaStore(database))
 	compose.SetReplicaRecords(stacksMgr.ReplicasKept, stacksMgr.MarkAdopted)
+	stacksMgr.SetEnvReadingStore(stacks.NewEnvReadingStore(database))
+	if err := stacksMgr.MarkLegacyEnvs(ctx); err != nil {
+		slog.Error("find stacks that keep the legacy .env reading", "err", err)
+		os.Exit(1)
+	}
+	compose.SetEnvReadings(func(stack string) envfile.Reading {
+		return stacksMgr.EnvReading(context.Background(), stack)
+	})
 
 	webFS, err := fs.Sub(webDist, "web_dist")
 	if err != nil {

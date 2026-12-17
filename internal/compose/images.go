@@ -5,12 +5,15 @@ import (
 
 	"github.com/compose-spec/compose-go/v2/template"
 	"gopkg.in/yaml.v3"
+
+	"github.com/dockmesh/dockmesh/internal/envfile"
 )
 
 // ImagesOf lists the images a deploy of a compose file pulls, for services,
-// their pre_start hooks and mounts, with ${VAR} taken from envContent only. It reads nothing but the given text, so it is safe
+// their pre_start hooks and mounts, with ${VAR} taken from envContent only,
+// read with reading. It reads nothing but the given text, so it is safe
 // for compose that is not going to run on this machine.
-func ImagesOf(composeYAML, envContent string) []string {
+func ImagesOf(composeYAML, envContent string, reading envfile.Reading) []string {
 	var doc struct {
 		Services map[string]struct {
 			Image    any `yaml:"image"`
@@ -21,8 +24,12 @@ func ImagesOf(composeYAML, envContent string) []string {
 	if yaml.Unmarshal([]byte(composeYAML), &doc) != nil {
 		return nil
 	}
+	vars, err := interpolationEnv(envContent, reading)
+	if err != nil {
+		vars = envfile.ParseLegacy(envContent)
+	}
 	env := map[string]string{}
-	for _, kv := range parseEnvContent(envContent) {
+	for _, kv := range vars {
 		k, v, _ := strings.Cut(kv, "=")
 		env[strings.TrimSpace(k)] = v
 	}
