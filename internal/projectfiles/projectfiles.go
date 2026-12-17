@@ -259,7 +259,7 @@ func openedAt(root *os.Root, want string) bool {
 	return got == want
 }
 
-var errTooLarge =fmt.Errorf("the merged compose file is larger than %d MiB", maxReadTotal>>20)
+var errTooLarge = fmt.Errorf("the merged compose file is larger than %d MiB", maxReadTotal>>20)
 
 // cappedBuffer refuses writes past max.
 type cappedBuffer struct {
@@ -463,8 +463,7 @@ func References(doc map[string]any) []string {
 			}
 		}
 	}
-	switch inc := doc["include"].(type) {
-	case []any:
+	if inc, ok := doc["include"].([]any); ok {
 		for _, e := range inc {
 			switch e := e.(type) {
 			case string:
