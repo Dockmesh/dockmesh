@@ -329,6 +329,34 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /stacks/{name}/replicas-from-file:
+    post:
+      operationId: stacks.followFileReplicas
+      tags: [stacks]
+      summary: Let an adopted stack follow the file's replica counts
+      description: |
+        A stack the compose engine adopted from the classic engine keeps
+        the number of containers its services run. After this call its
+        deploys set the number from `scale` and `deploy.replicas`, as
+        docker compose does; a scale from the stack page then lasts until
+        the next deploy. Needs `stacks.update` on the stack; audited as
+        `stack.update`.
+      parameters:
+        - $ref: "#/components/parameters/StackNamePath"
+      responses:
+        "200":
+          description: The next deploy follows the file.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stack_name: {type: string}
+                  replicas_kept: {type: boolean}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/StackWriteConflict"}
   /stacks/{name}/discard:
     post:
       operationId: stacks.discard
@@ -2056,6 +2084,15 @@ components:
             with the default environment override merged in. Absent for a
             stack on a Swarm, when the file can't be loaded or is larger
             than 64 KiB, while the server is busy with other such files, and for callers who may not read its .env.
+        replicas_kept:
+          type: boolean
+          description: |
+            The compose engine adopted the stack from the classic engine; a
+            deploy keeps the number of containers its services run. See
+            `POST /stacks/{name}/replicas-from-file`.
+        replicas_from_file:
+          type: boolean
+          description: A deploy sets the number of containers from `scale` and `deploy.replicas`, so a scale lasts until then.
         writable_stack_dir_mounts:
           type: array
           description: |

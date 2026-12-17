@@ -160,6 +160,8 @@ type libraryRun struct {
 	want   map[string]int               // replicas per service
 	before map[string]container.Summary // the stack's containers at the start
 	policy string                       // which existing containers are replaced
+	// keep makes services that run keep their number of containers.
+	keep bool
 }
 
 func (s *Service) newLibraryRun(ctx context.Context, cli *client.Client, proj *composetypes.Project, order []string) (*libraryRun, error) {
@@ -178,6 +180,10 @@ func (s *Service) newLibraryRun(ctx context.Context, cli *client.Client, proj *c
 		return nil, err
 	}
 	r.view.adopt = slices.ContainsFunc(list, notAdopted)
+	if r.view.adopt {
+		NoteAdopted(proj.Name)
+	}
+	r.keep = r.view.adopt || KeepsReplicas(ctx, proj.Name)
 	r.before = make(map[string]container.Summary, len(list))
 	for _, c := range list {
 		r.before[c.ID] = c
@@ -196,12 +202,13 @@ func (r *libraryRun) existing(service string) []container.Summary {
 	return replicasOf(out)
 }
 
-// replicas decides how many containers a service gets. One that runs
-// already keeps its number, which Scale and auto-scaling set.
+// replicas decides how many containers a service gets: the file's number,
+// or for a stack that keeps its counts the number that runs, which Scale
+// and auto-scaling set.
 func (r *libraryRun) replicas(svc composetypes.ServiceConfig) int {
-	n := len(r.existing(svc.Name))
-	if n == 0 {
-		n = svc.GetScale()
+	n := svc.GetScale()
+	if have := len(r.existing(svc.Name)); r.keep && have > 0 {
+		n = have
 	}
 	if svc.ContainerName != "" {
 		n = min(n, 1)
@@ -322,6 +329,7 @@ func (s *Service) libraryDeploy(ctx context.Context, cli *client.Client, proj *c
 		return err
 	}
 	defer func() { res.Warnings = append(res.Warnings, r.events.warnings()...) }()
+	res.AdoptedFromClassic = r.view.adopt
 	if RecreateRequested(ctx) {
 		for id := range r.before {
 			r.view.renew[id] = true
@@ -367,6 +375,14 @@ func (s *Service) libraryDeploy(ctx context.Context, cli *client.Client, proj *c
 			}
 			if err := r.gate(ctx, []string{name}, false, res); err != nil {
 				return err
+			}
+		}
+		// The replicas above the wanted number were hidden so far; shown
+		// all, the library removes them.
+		if len(r.existing(name)) > r.want[name] {
+			delete(r.view.shown, name)
+			if err := r.up(ctx, map[string]int{name: r.want[name]}, name); err != nil {
+				return fmt.Errorf("service %s: remove replicas above %d: %w", name, r.want[name], err)
 			}
 		}
 	}

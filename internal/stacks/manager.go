@@ -58,9 +58,10 @@ type Manager struct {
 	selfWritesMu sync.Mutex
 	selfWrites   map[string]time.Time
 
-	sums    *SumStore
-	notices *notices.Service
-	files   *stackhelper.Helper
+	sums     *SumStore
+	replicas *ReplicaStore
+	notices  *notices.Service
+	files    *stackhelper.Helper
 }
 
 // Event is emitted when a stack file changes on disk from outside Dockmesh
@@ -110,6 +111,12 @@ type Detail struct {
 	// ComposeWarnings lists the compose keys a deploy to a host would not
 	// apply.
 	ComposeWarnings []composekeys.Warning `json:"compose_warnings,omitempty"`
+	// ReplicasKept is set for a stack adopted from the classic engine: a
+	// deploy keeps the number of containers its services run.
+	ReplicasKept bool `json:"replicas_kept,omitempty"`
+	// ReplicasFromFile is set when a deploy sets the number of containers
+	// from scale and deploy.replicas, so a scale lasts until then.
+	ReplicasFromFile bool `json:"replicas_from_file,omitempty"`
 	// Status is "ok" when compose.yaml exists and is non-empty.
 	// "needs_recovery" means the stack record exists (filesystem entry
 	// or deployment row) but the compose file is empty / missing — the
@@ -712,6 +719,9 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 		if err := m.sums.deleteStack(name); err != nil {
 			slog.Warn("forget stack file checksums", "stack", name, "err", err)
 		}
+	}
+	if err := m.FollowFileReplicas(ctx, name); err != nil && m.replicas != nil {
+		slog.Warn("forget replica record of stack", "stack", name, "err", err)
 	}
 	m.resolveGitDeployHold(ctx, name)
 	return nil

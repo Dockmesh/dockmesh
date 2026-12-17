@@ -644,6 +644,8 @@ func main() {
 	stacksMgr.SetSumStore(stacks.NewSumStore(database))
 	stacksMgr.SetFileHelper(stackhelper.New(dockerCli.Raw()))
 	stacksMgr.RecordUntrackedSums()
+	stacksMgr.SetReplicaStore(stacks.NewReplicaStore(database))
+	compose.SetReplicaRecords(stacksMgr.ReplicasKept, stacksMgr.MarkAdopted)
 
 	webFS, err := fs.Sub(webDist, "web_dist")
 	if err != nil {

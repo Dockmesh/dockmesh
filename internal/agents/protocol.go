@@ -407,6 +407,9 @@ type StackDeployReq struct {
 	Engine string `json:"engine,omitempty"`
 	// Recreate replaces containers that didn't change, too.
 	Recreate bool `json:"recreate,omitempty"`
+	// KeepReplicas makes services that run keep their number of
+	// containers: the stack was adopted from the classic engine.
+	KeepReplicas bool `json:"keep_replicas,omitempty"`
 }
 
 // StackStopReq is StackNameReq with the engine, as in StackDeployReq.

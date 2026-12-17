@@ -164,8 +164,11 @@ type DeployResult struct {
 	// BindCopies lists data moved out of old staging bind mounts.
 	BindCopies []BindCopy `json:"bind_copies,omitempty"`
 	// ReplicasIgnored lists services whose replica count in the file was not
-	// applied, because a host stack keeps the count it runs.
+	// applied, because the stack keeps the count it runs.
 	ReplicasIgnored []string `json:"replicas_ignored,omitempty"`
+	// AdoptedFromClassic is set when the deploy took over containers of
+	// the classic engine; the stack then keeps its counts.
+	AdoptedFromClassic bool `json:"adopted_from_classic,omitempty"`
 	// StackFiles is what an agent deploy did with the files next to
 	// compose.yaml.
 	StackFiles *stackfiles.Report `json:"stack_files,omitempty"`

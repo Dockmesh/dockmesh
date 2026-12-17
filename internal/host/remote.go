@@ -309,14 +309,15 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	}
 	h.resolveInterrupted(ctx, name)
 	data, err := h.request(ctx, agents.FrameReqStackDeploy, agents.StackDeployReq{
-		Name:      name,
-		Compose:   composeYAML,
-		Env:       envContent,
-		Auth:      h.registryAuth(ctx, name, composeYAML, envContent),
-		ForcePull: compose.ForcePullRequested(ctx),
-		Engine:    h.engine(),
-		Recreate:  compose.RecreateRequested(ctx),
-		Files:     files,
+		Name:         name,
+		Compose:      composeYAML,
+		Env:          envContent,
+		Auth:         h.registryAuth(ctx, name, composeYAML, envContent),
+		ForcePull:    compose.ForcePullRequested(ctx),
+		Engine:       h.engine(),
+		Recreate:     compose.RecreateRequested(ctx),
+		Files:        files,
+		KeepReplicas: compose.KeepsReplicas(ctx, name),
 	})
 	if err != nil {
 		return nil, err
@@ -326,6 +327,9 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 		return nil, fmt.Errorf("decode deploy result: %w", err)
 	}
 	out.StackFiles = mergeFileReports(out.StackFiles, fileReport)
+	if out.AdoptedFromClassic {
+		compose.NoteAdopted(name)
+	}
 	if ag, err := h.live(); err == nil && !ag.Hello.Has(agents.CapComposeDependsOn) {
 		out.ComposeWarnings = outdatedAgentWarnings(ctx, name, composeYAML, envContent)
 	}
