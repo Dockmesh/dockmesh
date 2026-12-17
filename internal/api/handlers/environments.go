@@ -13,17 +13,9 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// resolveEnvOverride picks the environment override for a deploy:
-//   - ?environment=<name> query param wins (explicit deploy-time choice)
-//   - otherwise falls back to .dockmesh.meta.json's active_environment
-//   - empty means no override — the base compose.yaml is used as-is
-//
-// Returns the override name it picked and, when an override was applied,
-// the merged YAML. The merged YAML is non-empty only when an override
-// fired; callers should use detail.Compose untouched otherwise.
-//
-// Errors surface cleanly to the handler: invalid name / missing overlay
-// file / compose merge errors all become 422.
+// resolveEnvOverride picks the override of a deploy (?environment=, else
+// the snapshot's active one) and returns its name and the YAML merged from
+// the snapshot's bytes; both are empty without an override.
 func (h *Handlers) resolveEnvOverride(r *http.Request, target host.Host, snap *stacks.Snapshot, envContent string) (string, string, error) {
 	requested := r.URL.Query().Get("environment")
 	if requested == "" {
@@ -31,9 +23,6 @@ func (h *Handlers) resolveEnvOverride(r *http.Request, target host.Host, snap *s
 	}
 	if requested == "" {
 		return "", "", nil
-	}
-	if err := compose.ValidateEnvironmentName(requested); err != nil {
-		return "", "", err
 	}
 	overlay, err := h.Stacks.OverrideContent(snap, requested)
 	if err != nil {

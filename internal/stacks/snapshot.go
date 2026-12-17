@@ -206,6 +206,19 @@ func (m *Manager) OverrideContent(snap *Snapshot, override string) ([]byte, erro
 	return b, nil
 }
 
+// ReadOverride reads compose.<override>.yaml of the stack directory dir,
+// nil when it doesn't exist.
+func ReadOverride(dir, override string) ([]byte, error) {
+	if !overrideName.MatchString(override) {
+		return nil, fmt.Errorf("invalid environment name %q", override)
+	}
+	b, err := readInFolder(dir, "compose."+override+".yaml")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
+
 // readInFolder reads the regular file name directly in dir through an
 // os.Root, so a symlink can't lead it out of the folder.
 func readInFolder(dir, name string) ([]byte, error) {

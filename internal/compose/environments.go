@@ -189,8 +189,9 @@ func LoadVolumes(ctx context.Context, stackDir, stackName, envContent, overrideN
 
 // MergeEnvironmentContent is MergeEnvironment on file contents already
 // read and checked: the base and the override are merged in a staging
-// directory holding those two files and the referenced files ctx carries. Without keepRelative, relative
-// paths are pointed at stackDir again.
+// directory holding those two files and the referenced files ctx
+// carries. Without keepRelative, relative paths are pointed at stackDir
+// again.
 func MergeEnvironmentContent(ctx context.Context, stackDir, stackName, envContent, overrideName string, base, overlay []byte, keepRelative bool) (string, error) {
 	if err := ValidateEnvironmentName(overrideName); err != nil {
 		return "", err
