@@ -21,6 +21,7 @@ func TestGitDeployNoticesNowApplied(t *testing.T) {
 	n := notices.NewService(database)
 	g := &gitDeployer{notices: n}
 	g.noticeNowApplied(t.Context(), "demo", nil)
+	g.noticeNowApplied(t.Context(), "demo", []compose.KeyWarning{{Service: "db", Key: "devices"}})
 	g.noticeNowApplied(t.Context(), "demo", []compose.KeyWarning{{Service: "db", Key: "mem_limit"}, {Key: "networks.back.ipam"}})
 	list, err := n.Open(t.Context())
 	if err != nil {
@@ -28,6 +29,9 @@ func TestGitDeployNoticesNowApplied(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].Key != SettingsNowApplyNoticeKey("demo") {
 		t.Fatalf("notices = %+v", list)
+	}
+	if strings.Contains(list[0].Body, "devices") {
+		t.Errorf("the notice kept the older list: %s", list[0].Body)
 	}
 	for _, want := range []string{"db: mem_limit", "networks.back.ipam", "demo"} {
 		if !strings.Contains(list[0].Title+list[0].Body, want) {

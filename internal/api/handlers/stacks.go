@@ -1478,7 +1478,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if mergedYAML != "" {
 		composeYAML = mergedYAML
 	}
-	nowApplied, ok := h.confirmNowApplied(w, r, target, name, composeYAML, mergedEnv)
+	nowApplied, ok := h.confirmNowAppliedWithDeps(w, r, target, name, composeYAML, mergedEnv, prereqs)
 	if !ok {
 		return
 	}
@@ -1626,12 +1626,53 @@ func (h *Handlers) withConfirmation(ctx context.Context, r *http.Request, snap *
 
 // confirmStack records the outside changes of snap the request confirmed
 // as reviewed.
+func (h *Handlers) confirmStack(w http.ResponseWriter, r *http.Request, snap *stacks.Snapshot) bool {
+	c := h.confirmation(r, snap)
+	if c == nil {
+		return true
+	}
+	if err := c.Accept(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return false
+	}
+	return true
+}
+
 // confirmNowApplied refuses a deploy that takes over containers of the
 // classic engine until the caller confirmed the settings the compose
 // engine starts to apply (?settings_confirmed=1). It returns them for the
 // audit entry.
 func (h *Handlers) confirmNowApplied(w http.ResponseWriter, r *http.Request, target host.Host, name, composeYAML, env string) ([]compose.KeyWarning, bool) {
 	applied, err := host.NowApplied(r.Context(), target, name, composeYAML, env)
+	if err != nil {
+		slog.Warn("settings a deploy starts to apply", "stack", name, "err", err)
+		writeError(w, http.StatusBadGateway, "could not check which settings the deploy starts to apply")
+		return nil, false
+	}
+	return applied, nowAppliedConfirmed(w, r, applied)
+}
+
+// confirmNowAppliedWithDeps is confirmNowApplied for a deploy that also
+// deploys prereqs first; their settings are named "<stack>/<service>".
+func (h *Handlers) confirmNowAppliedWithDeps(w http.ResponseWriter, r *http.Request, target host.Host, name, composeYAML, env string, prereqs []*stacks.Snapshot) ([]compose.KeyWarning, bool) {
+	applied, err := host.NowApplied(r.Context(), target, name, composeYAML, env)
+	for _, dep := range prereqs {
+		if err != nil {
+			break
+		}
+		var depEnv string
+		if depEnv, err = h.mergeGlobalEnv(r.Context(), dep.Detail.Env); err != nil {
+			break
+		}
+		var depApplied []compose.KeyWarning
+		if depApplied, err = host.NowApplied(r.Context(), target, dep.Name, dep.Detail.Compose, depEnv); err != nil {
+			break
+		}
+		for _, w := range depApplied {
+			w.Service = strings.TrimSuffix(dep.Name+"/"+w.Service, "/")
+			applied = append(applied, w)
+		}
+	}
 	if err != nil {
 		slog.Warn("settings a deploy starts to apply", "stack", name, "err", err)
 		writeError(w, http.StatusBadGateway, "could not check which settings the deploy starts to apply")
@@ -1660,18 +1701,6 @@ func nowAppliedKeys(ws []compose.KeyWarning) []string {
 		out = append(out, strings.TrimPrefix(w.Service+" "+w.Key, " "))
 	}
 	return out
-}
-
-func (h *Handlers) confirmStack(w http.ResponseWriter, r *http.Request, snap *stacks.Snapshot) bool {
-	c := h.confirmation(r, snap)
-	if c == nil {
-		return true
-	}
-	if err := c.Accept(r.Context()); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return false
-	}
-	return true
 }
 
 // deployErrorStatus classifies a deploy failure into the right HTTP

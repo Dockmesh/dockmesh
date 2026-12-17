@@ -141,10 +141,11 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 		if err != nil {
 			return err
 		}
-		g.noticeNowApplied(ctx, stackName, applied)
 		// Force-pull so a new push under the same tag is picked up even
 		// when compose.yaml did not change.
-		res, err = target.DeployStack(compose.WithForcePull(ctx), stackName, spec.Compose, spec.Env)
+		if res, err = target.DeployStack(compose.WithForcePull(ctx), stackName, spec.Compose, spec.Env); err == nil {
+			g.noticeNowApplied(ctx, stackName, applied)
+		}
 		return err
 	}()
 	durationMS := time.Since(start).Milliseconds()
@@ -248,6 +249,11 @@ func (g *gitDeployer) noticeNowApplied(ctx context.Context, stack string, applie
 	items := make([]string, 0, len(applied))
 	for _, w := range applied {
 		items = append(items, strings.TrimPrefix(w.Service+": "+w.Key, ": "))
+	}
+	// An open notice keeps its text when raised again, so an older list is
+	// resolved first.
+	if err := g.notices.Resolve(ctx, SettingsNowApplyNoticeKey(stack)); err != nil {
+		slog.Warn("git auto-deploy: resolve settings now apply notice", "stack", stack, "err", err)
 	}
 	if err := g.notices.Raise(ctx, notices.RaiseInput{
 		Key:      SettingsNowApplyNoticeKey(stack),
