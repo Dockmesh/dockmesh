@@ -49,7 +49,7 @@ const (
 
 // WithGlobals puts globals, in KEY=VALUE form, in front of stackEnv.
 func WithGlobals(globals []string, stackEnv string) string {
-	if len(globals) == 0 {
+	if len(globals) == 0 && !strings.HasPrefix(stackEnv, globalsStart) {
 		return stackEnv
 	}
 	var block strings.Builder

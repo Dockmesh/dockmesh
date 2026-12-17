@@ -111,6 +111,7 @@ func TestStackOnly(t *testing.T) {
 		{"globals", WithGlobals([]string{"G=1"}, "A=1\n"), "A=1\n"},
 		{"globals, empty stack", WithGlobals([]string{"G=1"}, ""), ""},
 		{"a stack that starts like the lines", "#dockmesh:globals 4\nA=1\n", "#dockmesh:globals 4\nA=1\n"},
+		{"no globals, a stack that looks wrapped", WithGlobals(nil, "#dockmesh:globals 4\nA=1\n#dockmesh:stack\nB=2\n"), "#dockmesh:globals 4\nA=1\n#dockmesh:stack\nB=2\n"},
 		{"a global holding the stack line", WithGlobals([]string{"A=x\n#dockmesh:stack\nB=leak", "Z=secret"}, "OWN=1\n"), "OWN=1\n"},
 	}
 	for _, tt := range tests {
