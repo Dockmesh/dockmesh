@@ -134,6 +134,7 @@ var routeGates = []struct {
 	{"POST", "/api/v1/stacks/{name}/recover", rbac.PermStacksUpdate},
 	{"POST", "/api/v1/stacks/{name}/replicas-from-file", rbac.PermStacksUpdate},
 	{"POST", "/api/v1/stacks/{name}/env-reading", rbac.PermStacksUpdate},
+	{"POST", "/api/v1/stacks/{name}/env-import", rbac.PermStacksUpdate},
 	{"DELETE", "/api/v1/stacks/{name}", rbac.PermStacksDelete},
 	{"GET", "/api/v1/stacks/{name}/cleanup-preview", rbac.PermStacksDelete},
 	{"POST", "/api/v1/stacks/{name}/discard", rbac.PermStacksDelete},

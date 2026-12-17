@@ -19,10 +19,11 @@
   import { hosts } from '$lib/stores/host.svelte';
   import { pageContext } from '$lib/stores/pageContext.svelte';
   import { EventStream } from '$lib/events';
-  import { Play, Square, Save, Trash2, AlertTriangle, Info, RefreshCw, Maximize2, ArrowRightLeft, CheckCircle2, XCircle, Loader2, GitBranch, Link as LinkIcon, Unlink, History, RotateCcw, User, Plus, X, Layers, Repeat, Pencil, Eye, EyeOff } from 'lucide-svelte';
+  import { Play, Square, Save, Trash2, AlertTriangle, Info, RefreshCw, Maximize2, ArrowRightLeft, CheckCircle2, XCircle, Loader2, GitBranch, Link as LinkIcon, Unlink, History, RotateCcw, User, Plus, X, Layers, Repeat, Pencil, Eye, EyeOff, Power, PowerOff, Upload } from 'lucide-svelte';
   import type { ComposeKeyWarning, StackGitSource, StackGitSourceInput } from '$lib/api';
   import { docsUrl } from '$lib/docs';
   import DeleteStackDialog from '../_DeleteStackDialog.svelte';
+  import EnvImportDialog from './_EnvImportDialog.svelte';
   import SwarmPreviewDialog from '../_SwarmPreviewDialog.svelte';
   import SwarmKeepLiveDialog from '../_SwarmKeepLiveDialog.svelte';
   import SwarmServices from '../_SwarmServices.svelte';
@@ -36,6 +37,7 @@
   import { parseEndpoints } from '$lib/composePorts';
   import { clusterStackState, taskTotals } from '$lib/cluster';
   import { isSecretKey } from '$lib/envSecrets';
+  import { type EnvLine, envLineText, parseEnvLines, serializeEnvLines, setDisabled } from '$lib/envLines';
   import { confirmNowApplied, confirmOverride, confirmWritableMounts, formatMounts } from '$lib/deployOverride';
   import { summarizeKeyWarnings } from '$lib/composeWarnings';
   import { m } from '$lib/paraglide/messages.js';
@@ -184,6 +186,7 @@
   let envLegacy = $state(false);
   let envReadingKeys = $state<string[]>([]);
   let envUnreadable = $state(false);
+  let envUnchecked = $state(false);
   let switchingEnvReading = $state(false);
 
   async function switchEnvReading() {
@@ -553,35 +556,17 @@
     };
   });
 
-  // ── Environment-tab table state. Parses .env into rows the operator
-  // can edit individually, with auto-detected secret masking and per-key
-  // scope (which compose service references the variable).
-  type EnvRow = { key: string; value: string };
-  let envRows = $state<EnvRow[]>([]);
+  // ── Environment-tab table state: auto-detected secret masking and per-key
+  // scope (which compose service references it).
+  let envLines = $state<EnvLine[]>([]);
+  const envRows = $derived(
+    envLines.flatMap((l, idx) => (l.key === undefined ? [] : [{ ...l, key: l.key, value: l.value ?? '', idx }]))
+  );
+  const envDisabledKeys = $derived(envRows.filter((r) => r.disabled).map((r) => r.key));
   let envLastSerialized = $state('');
   let envEditingIdx = $state<number | null>(null);
   let envShowSecrets = $state(false);
-
-  function parseEnvFile(text: string): EnvRow[] {
-    const out: EnvRow[] = [];
-    for (const raw of text.split('\n')) {
-      const line = raw.replace(/\r$/, '').trim();
-      if (!line || line.startsWith('#')) continue;
-      const eq = line.indexOf('=');
-      if (eq <= 0) continue;
-      const k = line.slice(0, eq).trim();
-      let v = line.slice(eq + 1).trim();
-      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-        v = v.slice(1, -1);
-      }
-      out.push({ key: k, value: v });
-    }
-    return out;
-  }
-
-  function serializeEnvRows(rows: EnvRow[]): string {
-    return rows.map((r) => `${r.key}=${r.value}`).join('\n') + (rows.length > 0 ? '\n' : '');
-  }
+  let showEnvImport = $state(false);
 
   // Map .env keys to the services that actually reference them via
   // ${KEY} or $KEY in compose.yaml. Walks the compose service blocks
@@ -614,33 +599,43 @@
     return [...out];
   }
 
-  // Re-parse env into rows whenever it changes externally (server load,
-  // textarea swap on tab switch). Skip if our own serializeEnvRows
+  // Re-parse env into lines whenever it changes externally (server load,
+  // textarea swap on tab switch). Skip if our own serializeEnvLines
   // produced this string — otherwise we'd thrash on each row edit.
   $effect(() => {
     if (env === envLastSerialized) return;
-    envRows = parseEnvFile(env);
+    envLines = parseEnvLines(env);
     envLastSerialized = env;
   });
 
-  function commitEnvRows() {
-    const s = serializeEnvRows(envRows);
+  function commitEnvLines() {
+    const s = serializeEnvLines(envLines);
     env = s;
     envLastSerialized = s;
     dirty = true;
   }
 
+  // idx is the row's line in envLines.
+  function envSetLine(idx: number, key: string, value: string) {
+    const l = envLines[idx];
+    envLines[idx] = { ...l, key, value, text: envLineText(key, value, l.disabled, l.lead) };
+    commitEnvLines();
+  }
   function envAddRow() {
-    envRows = [...envRows, { key: 'NEW_KEY', value: '' }];
-    envEditingIdx = envRows.length - 1;
-    commitEnvRows();
+    envLines = [...envLines, { key: 'NEW_KEY', value: '', text: envLineText('NEW_KEY', '') }];
+    envEditingIdx = envLines.length - 1;
+    commitEnvLines();
   }
-  function envDeleteRow(i: number) {
-    envRows = envRows.filter((_, x) => x !== i);
-    if (envEditingIdx === i) envEditingIdx = null;
-    commitEnvRows();
+  function envDeleteRow(idx: number) {
+    envLines = envLines.filter((_, x) => x !== idx);
+    if (envEditingIdx === idx) envEditingIdx = null;
+    commitEnvLines();
   }
-  function envSaveEdit() { envEditingIdx = null; commitEnvRows(); }
+  function envToggleDisabled(idx: number) {
+    envLines[idx] = setDisabled(envLines[idx], !envLines[idx].disabled);
+    commitEnvLines();
+  }
+  function envSaveEdit() { envEditingIdx = null; commitEnvLines(); }
 
   // Deploy history
   let historyEntries = $state<DeployHistoryEntry[]>([]);
@@ -1282,6 +1277,7 @@
       envLegacy = detail.env_reading === 'legacy';
       envReadingKeys = detail.env_reading_keys ?? [];
       envUnreadable = !!detail.env_unreadable;
+      envUnchecked = !!detail.env_readings_unchecked;
       stackStatus = detail.status === 'needs_recovery' ? 'needs_recovery' : 'ok';
       if (stackStatus === 'needs_recovery') {
         latestBackupRun = undefined;
@@ -1437,6 +1433,7 @@
       if (files?.kept?.length) toast.warning(m.stacks_d_files_kept({ count: files.kept.length }), fileNotes(files.kept));
       if (files?.skipped?.length) toast.warning(m.stacks_d_files_skipped({ count: files.skipped.length }), fileNotes(files.skipped));
       if (res.warnings?.length) toast.warning(m.stacks_d_deploy_warnings(), res.warnings.join('; '));
+      if (envDisabledKeys.length) toast.info(m.stacks_d_env_disabled_deploy({ count: envDisabledKeys.length }), envDisabledKeys.join(', '));
       await refreshStatus();
       // If the user has opened History at least once, freshen it so
       // this deploy's new row appears without a manual reload.
@@ -1836,7 +1833,15 @@
     </div>
   {/if}
 
-  {#if envLegacy && (envReadingKeys.length > 0 || envUnreadable)}
+  {#if envUnchecked}
+    <div class="stk-notice warn stk-notice-row" data-testid="env-readings-unchecked">
+      <AlertTriangle size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_d_env_unchecked_title()}</b>
+        <span>{m.stacks_d_env_unchecked_hint()}</span>
+      </div>
+    </div>
+  {:else if envLegacy && (envReadingKeys.length > 0 || envUnreadable)}
     <div class="stk-notice warn stk-notice-row" data-testid="env-reading-legacy">
       <AlertTriangle size={15} />
       <div class="stk-notice-t">
@@ -2212,29 +2217,32 @@
         <button type="button" class="dm-btn dm-btn-ghost" onclick={() => (envShowSecrets = !envShowSecrets)}>
           {#if envShowSecrets}<EyeOff size={13} /> {m.stacks_d_hide_secrets()}{:else}<Eye size={13} /> {m.stacks_d_show_secrets()}{/if}
         </button>
-        {#if canWrite}<button type="button" class="dm-btn" onclick={envAddRow}><Plus size={13} /> {m.stacks_d_add_variable()}</button>{/if}
+        {#if canWrite}
+          <button type="button" class="dm-btn" disabled={dirty} title={dirty ? m.stacks_d_env_import_save_first() : undefined} onclick={() => (showEnvImport = true)}><Upload size={13} /> {m.stacks_d_env_import()}</button>
+          <button type="button" class="dm-btn" onclick={envAddRow}><Plus size={13} /> {m.stacks_d_add_variable()}</button>
+        {/if}
         {#if dirty}<button type="button" class="dm-btn dm-btn-primary" onclick={() => save()} disabled={anyBusy}><Save size={13} /> {m.common_save()}</button>{/if}
       </div>
 
       {#if envRows.length === 0}
         <div class="dm-tbl"><div class="dm-empty">{m.stacks_d_no_env_before()} <code>${'{KEY}'}</code> {m.stacks_d_no_env_after()}</div></div>
       {:else}
-        {@const ecols = 'minmax(160px, 0.9fr) minmax(200px, 1.6fr) minmax(120px, 0.8fr) 64px'}
+        {@const ecols = 'minmax(160px, 0.9fr) minmax(200px, 1.6fr) minmax(120px, 0.8fr) 88px'}
         <div class="dm-tbl">
           <div class="dm-tr dm-th" style="grid-template-columns: {ecols}"><span>{m.common_key()}</span><span>{m.common_value()}</span><span>{m.stacks_d_used_by()}</span><span></span></div>
-          {#each envRows as row, i (i)}
-            {@const isSec = isSecretKey(row.key)}
-            {@const scopes = envScopeFor(compose, row.key)}
-            {@const editing = envEditingIdx === i}
-            <div class="dm-tr" style="grid-template-columns: {ecols}">
+          {#each envRows as row (row.idx)}
+            {@const isSec = isSecretKey(row.key) || (!!row.multiline && row.value.split('\n').some((l) => isSecretKey(l.split('=')[0])))}
+            {@const scopes = row.disabled ? [] : envScopeFor(compose, row.key)}
+            {@const editing = envEditingIdx === row.idx}
+            <div class="dm-tr" class:stk-env-off={row.disabled} style="grid-template-columns: {ecols}" data-testid="env-row">
               <span class="dm-mono">
                 {#if editing}
-                  <input class="dm-input stk-cell-input" aria-label={m.common_key()} bind:value={envRows[i].key} oninput={commitEnvRows} onkeydown={(e) => e.key === 'Enter' && envSaveEdit()} />
+                  <input class="dm-input stk-cell-input" aria-label={m.common_key()} value={row.key} oninput={(e) => envSetLine(row.idx, e.currentTarget.value, row.value)} onkeydown={(e) => e.key === 'Enter' && envSaveEdit()} />
                 {:else}{row.key}{/if}
               </span>
               <span class="dm-mono stk-val">
                 {#if editing}
-                  <input class="dm-input stk-cell-input" aria-label={m.common_value()} bind:value={envRows[i].value} oninput={commitEnvRows} onkeydown={(e) => e.key === 'Enter' && envSaveEdit()} />
+                  <input class="dm-input stk-cell-input" aria-label={m.common_value()} value={row.value} oninput={(e) => envSetLine(row.idx, row.key, e.currentTarget.value)} onkeydown={(e) => e.key === 'Enter' && envSaveEdit()} />
                 {:else if isSec && !envShowSecrets}
                   ••••••••••
                 {:else if row.value}
@@ -2243,16 +2251,18 @@
                   <span class="dm-dim">{m.stacks_d_empty()}</span>
                 {/if}
                 {#if isSec && !editing}<span class="stk-tag">{m.stacks_d_secret()}</span>{/if}
+                {#if row.disabled}<span class="stk-tag">{m.stacks_d_env_disabled()}</span>{/if}
               </span>
-              <span class="dm-trunc" title={scopes.join(', ')}>{#if scopes.length === 0}<span class="dm-dim">{m.templates_unused()}</span>{:else}{scopes.join(', ')}{/if}</span>
+              <span class="dm-trunc" title={scopes.join(', ')}>{#if row.disabled}<span class="dm-dim">{m.stacks_d_env_not_passed()}</span>{:else if scopes.length === 0}<span class="dm-dim">{m.templates_unused()}</span>{:else}{scopes.join(', ')}{/if}</span>
               <span class="dm-tr-menu stk-row-btns">
                 {#if canWrite}
                   {#if editing}
                     <button type="button" class="stk-ibtn" onclick={envSaveEdit} title={m.common_done()} aria-label={m.stacks_d_done_editing()}><CheckCircle2 size={13} /></button>
-                  {:else}
-                    <button type="button" class="stk-ibtn" onclick={() => (envEditingIdx = i)} title={m.stacks_d_edit_key({ key: row.key })} aria-label={m.stacks_d_edit_key({ key: row.key })}><Pencil size={12} /></button>
+                  {:else if !row.multiline}
+                    <button type="button" class="stk-ibtn" onclick={() => (envEditingIdx = row.idx)} title={m.stacks_d_edit_key({ key: row.key })} aria-label={m.stacks_d_edit_key({ key: row.key })}><Pencil size={12} /></button>
+                    <button type="button" class="stk-ibtn" onclick={() => envToggleDisabled(row.idx)} title={row.disabled ? m.stacks_d_env_enable({ key: row.key }) : m.stacks_d_env_disable({ key: row.key })} aria-label={row.disabled ? m.stacks_d_env_enable({ key: row.key }) : m.stacks_d_env_disable({ key: row.key })}>{#if row.disabled}<Power size={12} />{:else}<PowerOff size={12} />{/if}</button>
                   {/if}
-                  <button type="button" class="stk-ibtn danger" onclick={() => envDeleteRow(i)} title={m.stacks_d_delete_key({ key: row.key })} aria-label={m.stacks_d_delete_key({ key: row.key })}><Trash2 size={12} /></button>
+                  <button type="button" class="stk-ibtn danger" onclick={() => envDeleteRow(row.idx)} title={m.stacks_d_delete_key({ key: row.key })} aria-label={m.stacks_d_delete_key({ key: row.key })}><Trash2 size={12} /></button>
                 {/if}
               </span>
             </div>
@@ -2943,6 +2953,7 @@
   <ImageUpdateDialog bind:open={showImages} cluster={cluster.id} stack={name} onupdated={loadSwarmServices} />
 {/if}
 <SwarmKeepLiveDialog bind:open={showKeepLive} {name} onkept={load} />
+<EnvImportDialog bind:open={showEnvImport} {name} onimported={() => load()} />
 <DeleteStackDialog bind:open={showDelete} {name} host={stackHost} containers={services.length} cluster={cluster?.name} ondeleted={() => goto('/stacks')} />
 
 <style>
@@ -3060,6 +3071,7 @@
   .stk-yaml-view :global(.y-com) { color: var(--subtle); }
 
   .stk-val { display: flex; align-items: center; gap: 8px; }
+  .stk-env-off > span:not(.stk-row-btns) { opacity: 0.55; }
   .stk-val > span:first-child { overflow: hidden; text-overflow: ellipsis; }
   .stk-cell-input { width: 100%; min-height: 28px; font-family: var(--font-mono); font-size: 12px; }
   .stk-row-btns { display: flex; justify-content: flex-end; gap: 4px; align-items: center; }

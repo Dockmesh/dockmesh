@@ -1,10 +1,15 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/dockmesh/dockmesh/internal/db/dbtest"
 	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/notices"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 func TestStagedMountBody(t *testing.T) {
@@ -27,5 +32,61 @@ func TestStagedMountBody(t *testing.T) {
 				t.Errorf("missing %q: %q", tt.wantRedeploy, got)
 			}
 		})
+	}
+}
+
+// A failed start-up marking raises the notice for admins; the next start
+// that succeeds resolves it.
+func TestEnvUncheckedNotice(t *testing.T) {
+	ctx := t.Context()
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "dockmesh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "web", ".env"), []byte("PW=\"secret\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := notices.NewService(database)
+	start := func() bool {
+		t.Helper()
+		m, err := stacks.NewManager(root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		m.SetEnvReadingStore(stacks.NewEnvReadingStore(database))
+		_ = m.MarkLegacyEnvs(ctx)
+		if err := syncEnvUncheckedNotice(ctx, n, m.EnvReadingsUnchecked()); err != nil {
+			t.Fatal(err)
+		}
+		list, err := n.Open(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range list {
+			if o.Key == envUncheckedNoticeKey {
+				return true
+			}
+		}
+		return false
+	}
+
+	if _, err := database.ExecContext(ctx, `CREATE TRIGGER fail_mark BEFORE INSERT ON stack_env_legacy
+		BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if !start() {
+		t.Error("no notice after the marking failed")
+	}
+	if _, err := database.ExecContext(ctx, `DROP TRIGGER fail_mark`); err != nil {
+		t.Fatal(err)
+	}
+	if start() {
+		t.Error("notice still open after a start that succeeded")
 	}
 }

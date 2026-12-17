@@ -35,7 +35,17 @@ An agent older than the server reads every `.env` the old way, and gives `env_fi
 
 Open a stack and go to the **Environment** tab. Each row is a `KEY=value` line; **Add variable** adds one, **Save** writes the file. The **Used by** column shows which services reference the key. Keys whose name contains `password`, `secret`, `token`, `api_key`, `credential` or `access_key` are masked until you click **Show secrets**.
 
+Values are shown as they are written in the file, quotes included, and editing a row changes only that line: comments and the other lines stay as they are. A quoted value that spans several lines is shown but can't be edited in the table.
+
+To switch a variable off without losing its value, click its power button. A disabled variable is shown greyed, and its value in the stack's `.env` is neither passed to the containers nor used for `${VAR}`. A global variable with the same name still fills in `${VAR}`, and another enabled line for the same key in the file still counts. The value stays in the `.env` (encrypted like the rest of the file) as a comment line starting with `#dockmesh:disabled`. After a deploy, Dockmesh lists the disabled variables. A git sync doesn't add a disabled variable again from the repository, and importing a `.env` that sets it enables it with the imported value.
+
 You can also edit the file on the server, as long as encryption is off (see [Storage and encryption](#storage-and-encryption)). Dockmesh notices the change and asks you to confirm it at the next deploy.
+
+### Importing a .env
+
+**Import .env** on the Environment tab takes a pasted or uploaded `.env` (up to 1 MiB) and reads it like docker compose: comments and empty lines are ignored, and quotes, escapes, `export` and `${VAR}` count as in compose. The preview lists every key as new, changed or unchanged. Values of keys that look like secrets (`password`, `passwd`, `secret`, `token`, `api_key`, `credential`, `access_key`, `private_key`) are not shown. New keys are added; for each changed key you choose whether to keep the current value or replace it. The other lines of the stack's `.env`, comments included, stay as they are.
+
+Dockmesh writes each value so that the stack reads it back exactly as previewed, quoting it if needed. A value it can't write that way, for example a value with a leading space in a stack that keeps the old reading, is refused and named. If the stack's `.env` changed after the preview, the import asks you to review it again. Importing needs the same permissions as editing the `.env` and is audited with the key names, never the values. The new values apply with the next deploy.
 
 ## Global variables
 

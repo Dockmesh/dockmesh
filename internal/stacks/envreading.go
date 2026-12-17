@@ -3,6 +3,7 @@ package stacks
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -43,7 +44,7 @@ func (m *Manager) SetEnvReadingStore(s *EnvReadingStore) { m.envReadings = s }
 
 // EnvReading is how the stack's .env is read for ${VAR}.
 func (m *Manager) EnvReading(ctx context.Context, name string) envfile.Reading {
-	if m.envReadings == nil {
+	if m.envReadings == nil || m.envUnchecked.Load() {
 		return envfile.Legacy
 	}
 	legacy, err := m.envReadings.legacy(ctx, name)
@@ -57,10 +58,19 @@ func (m *Manager) EnvReading(ctx context.Context, name string) envfile.Reading {
 	return envfile.Compose
 }
 
+// ErrEnvReadingsUnchecked refuses a switch while the start-up marking failed.
+var ErrEnvReadingsUnchecked = errors.New("the .env readings could not be checked at start")
+
+// EnvReadingsUnchecked is set while the last start-up marking failed.
+func (m *Manager) EnvReadingsUnchecked() bool { return m.envUnchecked.Load() }
+
 // SetEnvReading changes how the stack's .env is read from the next deploy on.
 func (m *Manager) SetEnvReading(ctx context.Context, name string, r envfile.Reading) error {
 	if m.envReadings == nil {
 		return fmt.Errorf("stack .env readings are not enabled")
+	}
+	if m.envUnchecked.Load() {
+		return ErrEnvReadingsUnchecked
 	}
 	if err := ValidateName(name); err != nil {
 		return err
@@ -71,11 +81,23 @@ func (m *Manager) SetEnvReading(ctx context.Context, name string, r envfile.Read
 // MarkLegacyEnvs marks, once, every stack whose .env reads differently
 // under compose's rules, or can't be read at all, as legacy. The scan row and the
 // marks are written in one transaction, so a later start never scans
-// again and a stack created after the upgrade is never marked.
+// again and a stack created after the first successful start is never
+// marked.
+//
+// When it fails, every stack reads the legacy way until a later start
+// succeeds: an unmarked stack would otherwise get compose's values. A
+// stack created in between was deployed the legacy way, so that start
+// marks it like the older ones.
 func (m *Manager) MarkLegacyEnvs(ctx context.Context) error {
 	if m.envReadings == nil {
 		return nil
 	}
+	err := m.markLegacyEnvs(ctx)
+	m.envUnchecked.Store(err != nil)
+	return err
+}
+
+func (m *Manager) markLegacyEnvs(ctx context.Context) error {
 	tx, err := m.envReadings.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

@@ -17,6 +17,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
+	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/gitsource"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
@@ -98,10 +99,12 @@ func (h *Handlers) keepLiveAllowed(w http.ResponseWriter, r *http.Request, name 
 	return d.TargetID, true
 }
 
-// envNames are the variables an environment file sets.
+// envNames are the variables an environment file sets, disabled ones
+// included, so keep-live doesn't set a disabled one again.
 func envNames(env string) map[string]bool {
 	out := map[string]bool{}
 	for _, line := range strings.Split(env, "\n") {
+		line, _ = envfile.Enabled(line)
 		line = strings.TrimPrefix(strings.TrimSpace(line), "export ")
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
