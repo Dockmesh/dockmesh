@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'Editing one variable on the Environment tab no longer rewrites the whole .env: quotes, comments and the other lines stay as written. Before, every save dropped comments and the quotes around values, which changed values that relied on them.'
+time: 2026-12-17T16:10:42.834311007Z

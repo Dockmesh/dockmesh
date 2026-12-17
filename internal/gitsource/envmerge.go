@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/dockmesh/dockmesh/internal/envfile"
 )
 
 // EnvDrift summarizes the difference between repo and stack .env after
@@ -32,6 +34,11 @@ func parseEnvKeys(content string) ([]string, map[string]string) {
 	lines := map[string]string{}
 	for _, raw := range strings.Split(content, "\n") {
 		trimmed := strings.TrimSpace(raw)
+		// A disabled key is still the operator's: a sync must not add it
+		// again from the repository.
+		if rest, ok := strings.CutPrefix(trimmed, envfile.DisabledPrefix); ok {
+			trimmed = strings.TrimPrefix(strings.TrimSpace(rest), "export ")
+		}
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
