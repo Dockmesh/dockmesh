@@ -62,8 +62,8 @@ func StackFilesOf(ctx context.Context) map[string][]byte {
 
 // StageStackFiles writes the files of ctx into a staging directory, so the
 // load of the staged compose file finds them where the stack folder has
-// them. Paths come from ReferencedFiles; the os.Root refuses any that
-// would leave dir.
+// them. Paths come from ReferencedFiles; one that would leave dir is
+// refused.
 func StageStackFiles(ctx context.Context, dir string) error {
 	files := StackFilesOf(ctx)
 	if len(files) == 0 {

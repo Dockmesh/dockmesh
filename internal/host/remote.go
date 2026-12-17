@@ -347,7 +347,7 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 
 // refuseStackFiles refuses a stack whose compose file reads other files
 // of the stack folder: agents load a copy that holds only compose.yaml and
-// .env, and don't check such files for changes yet.
+// .env.
 func refuseStackFiles(ctx context.Context) error {
 	files := compose.StackFilesOf(ctx)
 	if len(files) == 0 {
