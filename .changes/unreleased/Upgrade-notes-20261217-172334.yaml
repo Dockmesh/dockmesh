@@ -3,5 +3,5 @@ body: A stack without a recorded host gets one when the containers Dockmesh depl
 time: 2026-12-17T17:23:34.365918997Z
 custom:
     Audience: admins
-    Gate: v07-host-recorded-stack v07-host-recorded-notice v07-host-recorded-audit
+    Gate: v07-host-recorded-notice v07-host-recorded-attention v07-host-recorded-scoped
     Id: stack-host-recorded
