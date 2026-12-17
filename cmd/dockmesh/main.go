@@ -39,6 +39,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/docker"
+	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/gitsource"
 	"github.com/dockmesh/dockmesh/internal/globalenv"
 	"github.com/dockmesh/dockmesh/internal/host"
@@ -649,7 +650,9 @@ func main() {
 		slog.Error("find stacks that keep the legacy .env reading", "err", err)
 		os.Exit(1)
 	}
-	compose.SetEnvReadings(stacksMgr.EnvReading)
+	compose.SetEnvReadings(func(stack string) envfile.Reading {
+		return stacksMgr.EnvReading(context.Background(), stack)
+	})
 
 	webFS, err := fs.Sub(webDist, "web_dist")
 	if err != nil {

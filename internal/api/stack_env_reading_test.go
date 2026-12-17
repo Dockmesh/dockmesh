@@ -51,7 +51,7 @@ func TestSetStackEnvReading(t *testing.T) {
 			if rr.Code != tt.want {
 				t.Fatalf("status %d %s, want %d", rr.Code, rr.Body, tt.want)
 			}
-			if got := h.Stacks.EnvReading(tt.stack); got != tt.reading {
+			if got := h.Stacks.EnvReading(t.Context(), tt.stack); got != tt.reading {
 				t.Errorf("reading = %s, want %s", got, tt.reading)
 			}
 		})

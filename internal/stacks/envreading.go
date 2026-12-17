@@ -42,11 +42,11 @@ func (s *EnvReadingStore) set(ctx context.Context, stack string, r envfile.Readi
 func (m *Manager) SetEnvReadingStore(s *EnvReadingStore) { m.envReadings = s }
 
 // EnvReading is how the stack's .env is read for ${VAR}.
-func (m *Manager) EnvReading(name string) envfile.Reading {
+func (m *Manager) EnvReading(ctx context.Context, name string) envfile.Reading {
 	if m.envReadings == nil {
 		return envfile.Legacy
 	}
-	legacy, err := m.envReadings.legacy(context.Background(), name)
+	legacy, err := m.envReadings.legacy(ctx, name)
 	if err != nil {
 		slog.Warn("read .env reading of stack", "stack", name, "err", err)
 		return envfile.Legacy

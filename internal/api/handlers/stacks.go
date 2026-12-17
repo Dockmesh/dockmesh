@@ -532,7 +532,7 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 		} else {
 			d.ScalerPaused = v.Pause
 		}
-		d.EnvReading = string(h.Stacks.EnvReading(name))
+		d.EnvReading = string(h.Stacks.EnvReading(r.Context(), name))
 		if !h.canReadStackEnv(r, name) {
 			hideStackEnv(d)
 		} else if d.EnvReading == string(envfile.Legacy) {

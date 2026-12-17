@@ -64,7 +64,7 @@ func TestMarkLegacyEnvsOnce(t *testing.T) {
 	}
 	m := start()
 	for name, r := range want {
-		if got := m.EnvReading(name); got != r {
+		if got := m.EnvReading(ctx, name); got != r {
 			t.Errorf("first start: %s reads %s, want %s", name, got, r)
 		}
 	}
@@ -84,7 +84,7 @@ func TestMarkLegacyEnvsOnce(t *testing.T) {
 	for i := range 2 {
 		m = start()
 		for name, r := range want {
-			if got := m.EnvReading(name); got != r {
+			if got := m.EnvReading(ctx, name); got != r {
 				t.Errorf("start %d: %s reads %s, want %s", i+2, name, got, r)
 			}
 		}
@@ -113,7 +113,7 @@ func TestDeleteForgetsEnvReading(t *testing.T) {
 	if _, err := m.Create("web", "services: {}\n", ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.EnvReading("web"); got != envfile.Compose {
+	if got := m.EnvReading(ctx, "web"); got != envfile.Compose {
 		t.Errorf("a new stack with the name of a deleted one reads %s", got)
 	}
 }
