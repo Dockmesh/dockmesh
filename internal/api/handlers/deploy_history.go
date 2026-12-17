@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 
@@ -174,7 +173,7 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 
 	checkYAML := entry.ComposeYAML
 	if entry.Environment != "" {
-		overlay, err := os.ReadFile(filepath.Join(dir, "compose."+entry.Environment+".yaml"))
+		overlay, err := readStackFile(dir, "compose."+entry.Environment+".yaml")
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -246,4 +245,14 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		"deployed_at_orig": entry.DeployedAt,
 		"result":           res,
 	})
+}
+
+// readStackFile reads a file directly in the stack directory dir.
+func readStackFile(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(name)
 }
