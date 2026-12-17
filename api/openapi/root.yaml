@@ -203,6 +203,12 @@ components:
       required: false
       schema: {type: string, enum: ["1"]}
       description: Use stack files changed outside Dockmesh as they are and record them as reviewed.
+    SettingsConfirmedQuery:
+      name: settings_confirmed
+      in: query
+      required: false
+      schema: {type: string, enum: ["1"]}
+      description: Deploy although the compose engine starts to apply settings the classic engine ignored (see `settings_now_apply`).
     DrainIDPath:
       name: drain_id
       in: path
@@ -255,7 +261,7 @@ components:
               - $ref: "#/components/schemas/StackBusyError"
               - $ref: "#/components/schemas/Error"
     StackDeployConflict:
-      description: Stack files (compose.yaml, .env, .dockmesh.meta.json or a compose.<env>.yaml override) changed outside Dockmesh (`modified_outside`; repeat with `confirm_external=1` after reviewing `files`), the stack is on another host (`stack_on_other_host`; `host_id` is set only when the caller may see that host), or another operation is changing the stack (`stack_busy`, with `operation` and `since`; a running migration shows as `migration`). A deploy, deployment rollback or rolling update of a stack whose migration or migration rollback has not finished is refused with `migration_active`. A scale or rolling update is also refused, without one of these codes, while a service it depends on is not ready.
+      description: Stack files (compose.yaml, .env, .dockmesh.meta.json or a compose.<env>.yaml override) changed outside Dockmesh (`modified_outside`; repeat with `confirm_external=1` after reviewing `files`), the stack is on another host (`stack_on_other_host`; `host_id` is set only when the caller may see that host), or another operation is changing the stack (`stack_busy`, with `operation` and `since`; a running migration shows as `migration`). A deploy, deployment rollback or rolling update of a stack whose migration or migration rollback has not finished is refused with `migration_active`. A scale or rolling update is also refused, without one of these codes, while a service it depends on is not ready. A deploy or deployment rollback that would take over containers of the classic engine on a host with the compose engine is refused with `settings_now_apply` and the list in `settings` (the keys the classic engine ignored and the compose engine applies); repeat with `settings_confirmed=1` after reviewing them.
       content:
         application/json:
           schema:
@@ -263,7 +269,7 @@ components:
             required: [error, code]
             properties:
               error: {type: string}
-              code: {type: string, enum: [modified_outside, stack_on_other_host, stack_busy, migration_active, http_conflict]}
+              code: {type: string, enum: [modified_outside, stack_on_other_host, stack_busy, migration_active, settings_now_apply, http_conflict]}
               stack: {type: string}
               host_id: {type: string}
               operation: {type: string, description: "With `stack_busy`: the operation that holds the stack."}
@@ -271,6 +277,10 @@ components:
               files:
                 type: array
                 items: {type: string}
+              settings:
+                type: array
+                description: "With `settings_now_apply`: the settings that start to apply."
+                items: {$ref: '#/components/schemas/ComposeKeyWarning'}
     Unauthorized:
       description: Missing or invalid bearer token.
       content:

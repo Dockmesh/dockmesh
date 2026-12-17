@@ -1,0 +1,3 @@
+kind: Added
+body: The first deploy that takes a stack over from the classic engine lists the settings that start to apply (memory limits, security_opt, devices, logging, ...) and asks first; git auto-deploys go ahead and raise a notice with the list.
+time: 2026-12-17T10:02:28.810148925Z

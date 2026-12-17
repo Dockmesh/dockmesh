@@ -2438,12 +2438,13 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input)
       }),
-    deploy: (name: string, host = 'local', environment?: string, confirmExternal = false, recreate = false) => {
+    deploy: (name: string, host = 'local', environment?: string, confirmExternal = false, recreate = false, settingsConfirmed = false) => {
       const params = new URLSearchParams();
       if (host && host !== 'local') params.set('host', host);
       if (environment) params.set('environment', environment);
       if (confirmExternal) params.set('confirm_external', '1');
       if (recreate) params.set('recreate', '1');
+      if (settingsConfirmed) params.set('settings_confirmed', '1');
       const qs = params.toString() ? '?' + params.toString() : '';
       return request<{
         stack: string;
@@ -2511,8 +2512,9 @@ export const api = {
       request<DeployHistoryEntry[]>(`/stacks/${encodeURIComponent(name)}/deployments?limit=${limit}`),
     getDeployment: (name: string, id: number) =>
       request<DeployHistoryEntry>(`/stacks/${encodeURIComponent(name)}/deployments/${id}`),
-    rollback: (name: string, id: number, host = 'local', confirmExternal = false) => {
-      const qs = stackQuery(host, confirmExternal);
+    rollback: (name: string, id: number, host = 'local', confirmExternal = false, settingsConfirmed = false) => {
+      let qs = stackQuery(host, confirmExternal);
+      if (settingsConfirmed) qs += (qs ? '&' : '?') + 'settings_confirmed=1';
       return request<RollbackResult>(
         `/stacks/${encodeURIComponent(name)}/deployments/${id}/rollback${qs}`,
         { method: 'POST' }

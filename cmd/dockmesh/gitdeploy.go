@@ -10,7 +10,9 @@ import (
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/i18n"
 	"github.com/dockmesh/dockmesh/internal/migration"
+	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/notifications"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
@@ -27,6 +29,7 @@ type gitDeployer struct {
 	}
 	globals deploy.GlobalVars
 	notifs  *notifications.Service
+	notices *notices.Service
 	commit  func(ctx context.Context, stack string) string
 	// clearPending drops the stack's pending commit once the deploy holds
 	// the stack, since it deploys the stack's current files.
@@ -133,9 +136,15 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 		if spec, err = deploy.ResolveSnapshot(deploy.WithSnapshotFiles(host.WithEngine(ctx, target), snap), g.globals, g.stacks, dir, snap, host.ResolvesStackPaths(target)); err != nil {
 			return err
 		}
+		applied, err := host.NowApplied(ctx, target, stackName, spec.Compose, spec.Env)
+		if err != nil {
+			return err
+		}
 		// Force-pull so a new push under the same tag is picked up even
 		// when compose.yaml did not change.
-		res, err = target.DeployStack(deploy.WithSnapshotFiles(compose.WithForcePull(ctx), snap), stackName, spec.Compose, spec.Env)
+		if res, err = target.DeployStack(deploy.WithSnapshotFiles(compose.WithForcePull(ctx), snap), stackName, spec.Compose, spec.Env); err == nil {
+			g.noticeNowApplied(ctx, stackName, applied)
+		}
 		return err
 	}()
 	durationMS := time.Since(start).Milliseconds()
@@ -224,4 +233,35 @@ func (g *gitDeployer) notify(ctx context.Context, stackName, hostID, gitSHA stri
 		return
 	}
 	_, _ = g.notifs.Emit(ctx, in)
+}
+
+// SettingsNowApplyNoticeKey is the notice a git deploy raises when it takes
+// over containers of the classic engine and starts to apply settings.
+func SettingsNowApplyNoticeKey(stack string) string { return "stacks.settings-now-apply:" + stack }
+
+// noticeNowApplied tells the stack's deployers which settings a git deploy
+// starts to apply; nobody is there to confirm them, so it goes ahead.
+func (g *gitDeployer) noticeNowApplied(ctx context.Context, stack string, applied []compose.KeyWarning) {
+	if len(applied) == 0 || g.notices == nil {
+		return
+	}
+	items := make([]string, 0, len(applied))
+	for _, w := range applied {
+		items = append(items, strings.TrimPrefix(w.Service+": "+w.Key, ": "))
+	}
+	// An open notice keeps its text when raised again, so an older list is
+	// resolved first.
+	if err := g.notices.Resolve(ctx, SettingsNowApplyNoticeKey(stack)); err != nil {
+		slog.Warn("git auto-deploy: resolve settings now apply notice", "stack", stack, "err", err)
+	}
+	if err := g.notices.Raise(ctx, notices.RaiseInput{
+		Key:      SettingsNowApplyNoticeKey(stack),
+		Audience: notices.WithPermission(string(rbac.PermStacksDeploy)),
+		Severity: notices.SevWarning,
+		Title:    i18n.Msg("notice.settings_now_apply.title", stack),
+		Body:     i18n.Msg("notice.settings_now_apply.body", notices.Bullets(items)),
+		Link:     "/stacks/" + stack,
+	}); err != nil {
+		slog.Warn("git auto-deploy: settings now apply notice", "stack", stack, "err", err)
+	}
 }

@@ -187,6 +187,21 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// The merge reads only the checked bytes, so the text checked here is
+	// the one deployed.
+	deployYAML := entry.ComposeYAML
+	if entry.Environment != "" {
+		ctx := deploy.WithSnapshotFiles(host.WithEngine(r.Context(), target), snap)
+		if deployYAML, err = compose.MergeEnvironmentContent(ctx, dir, name, mergedEnv, entry.Environment,
+			[]byte(entry.ComposeYAML), overlay, host.ResolvesStackPaths(target)); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "apply environment override "+entry.Environment+": "+err.Error())
+			return
+		}
+	}
+	nowApplied, ok := h.confirmNowApplied(w, r, target, name, deployYAML, mergedEnv)
+	if !ok {
+		return
+	}
 	if !h.confirmStack(w, r, snap) {
 		return
 	}
@@ -195,17 +210,6 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	deployYAML := entry.ComposeYAML
-	if entry.Environment != "" {
-		ctx := deploy.WithSnapshotFiles(host.WithEngine(r.Context(), target), snap)
-		merged, err := compose.MergeEnvironmentContent(ctx, dir, name, mergedEnv, entry.Environment, []byte(entry.ComposeYAML), overlay, host.ResolvesStackPaths(target))
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "apply environment override "+entry.Environment+": "+err.Error()+
-				". The stack's compose.yaml has already been overwritten with the rollback target.")
-			return
-		}
-		deployYAML = merged
-	}
 	h.clearGitPending(r.Context(), name)
 	res, err := target.DeployStack(deploy.WithSnapshotFiles(r.Context(), snap), name, deployYAML, mergedEnv)
 	if err != nil {
@@ -236,6 +240,7 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		"action":         "rollback",
 		"rollback_to_id": entry.ID,
 		"host":           target.ID(),
+		"now_applied":    nowAppliedKeys(nowApplied),
 	})
 	slog.Info("rollback",
 		"stack", name, "target_id", entry.ID, "host", target.ID())

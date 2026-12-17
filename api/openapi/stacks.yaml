@@ -1021,6 +1021,7 @@ paths:
           schema: {type: string, enum: ["1", "true"]}
           description: Replace containers whose service didn't change, too. Only matters on hosts with the compose engine; the classic one always does.
         - $ref: "#/components/parameters/ConfirmExternalQuery"
+        - $ref: "#/components/parameters/SettingsConfirmedQuery"
       responses:
         "200":
           description: Deploy result with created/updated/unchanged services.
@@ -1098,6 +1099,7 @@ paths:
         The rollback itself becomes a new history row tagged "rollback to #ID".
       parameters:
         - $ref: "#/components/parameters/ConfirmExternalQuery"
+        - $ref: "#/components/parameters/SettingsConfirmedQuery"
       responses:
         "200":
           description: Rollback completed.
