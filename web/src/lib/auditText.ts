@@ -141,6 +141,7 @@ const ACTIONS: Record<string, [Phrase, Sentence]> = {
   'stack.git_disconnect': [m.audit_act_stack_git_disconnect, m.audit_sen_stack_git_disconnect],
   'stack.git_sync': [m.audit_act_stack_git_sync, m.audit_sen_stack_git_sync],
   'stack.git_webhook': [m.audit_act_stack_git_webhook, m.audit_sen_stack_git_webhook],
+  'stack.host_recorded': [m.audit_act_stack_host_recorded, m.audit_sen_stack_host_recorded],
   'stack.migrate': [m.audit_act_stack_migrate, m.audit_sen_stack_migrate],
   'stack.stop': [m.audit_act_stack_stop, m.audit_sen_stack_stop],
   'stack.update': [m.audit_act_stack_update, m.audit_sen_stack_update],

@@ -207,11 +207,28 @@ func scanDeployment(r deploymentScanner) (*Deployment, error) {
 // SetTarget records the host a stack was created for. Scope checks use it
 // while the stack has no deployment row.
 func (s *DeploymentStore) SetTarget(ctx context.Context, stackName, hostID, createdBy string) error {
-	_, err := s.db.ExecContext(ctx, `
+	return s.withoutUnrecorded(ctx, stackName, `
 		INSERT INTO stack_targets (stack_name, host_id, created_by) VALUES (?, ?, ?)
 		ON CONFLICT(stack_name) DO UPDATE SET host_id = excluded.host_id, created_by = excluded.created_by`,
 		stackName, hostID, createdBy)
-	return err
+}
+
+// withoutUnrecorded runs query and takes the stack off the list of stacks
+// from before the upgrade, in one transaction: a stack created or deleted
+// under that name is a new one, whose host its old containers don't decide.
+func (s *DeploymentStore) withoutUnrecorded(ctx context.Context, stackName, query string, args ...any) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM stack_host_unrecorded WHERE stack = ?`, stackName); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Target returns the host a stack was created for, "" when none was given.
@@ -244,8 +261,7 @@ func (s *DeploymentStore) Targets(ctx context.Context) (map[string]string, error
 
 // DeleteTarget forgets the target host of a removed stack.
 func (s *DeploymentStore) DeleteTarget(ctx context.Context, stackName string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM stack_targets WHERE stack_name = ?`, stackName)
-	return err
+	return s.withoutUnrecorded(ctx, stackName, `DELETE FROM stack_targets WHERE stack_name = ?`, stackName)
 }
 
 // TargetOf returns the target scope checks use for a stack: its deployment

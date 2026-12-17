@@ -56,6 +56,17 @@ The deployment record is keyed by stack name, so a stack is deployed on exactly 
 
 The stack page deploys to the host selected in the host switcher. With **All hosts** selected it uses the host from the deployment record, or the host the stack was created for.
 
+### Stacks without a recorded host
+
+Since 0.6.2 Dockmesh has no host to deploy a stack without a recorded host to: Git auto-deploys fail and image updates are refused until someone deploys it once by hand. Before 0.6.2 such a stack counted as the server's. Stacks adopted on an agent before 0.6.2 and not deployed since are the usual case.
+
+When 0.7.0 or newer starts the first time, it lists the stacks that have no recorded host at that moment and looks for their containers on the server and on every agent. Only containers that Dockmesh deployed count, the ones labelled `dockmesh.managed=true` with the stack's name as compose project. A project of the same name started with the docker CLI does not count.
+
+- **On exactly one host, and the stack's last successful deploy in its deploy history was on that host:** that host is recorded for the stack. The audit log has an entry `stack.host_recorded`, and admins get a notice naming the stack and the host.
+- **Anything else** (several hosts, none, or last deployed elsewhere): nothing changes; deploy the stack once by hand on the host it belongs to. Labels can be set by anyone who controls a host's Docker daemon, so the server's own deploy history decides. Adopted stacks that Dockmesh never deployed have neither the label nor a history entry and stay in this group. A stack deleted or created again after the upgrade is a new stack and is left out.
+
+Dockmesh records a host only once every host was listed. While an agent is offline it waits and looks again when an agent connects, and every five minutes. A stack that gets a host in the meantime keeps it. Stacks created after the first successful start of the new version are never part of this.
+
 ## How a deploy reconciles
 
 Before a deploy, Dockmesh puts the global environment variables in front of the stack's `.env` (a key in the stack's `.env` wins) and, when an [environment override](#environment-overrides) is active, merges it into `compose.yaml`. The deploy itself runs the same steps on the server's host or inside the agent:
