@@ -53,6 +53,7 @@ const (
 	ActionAgentCreate        = "agent.create"
 	ActionAgentDelete        = "agent.delete"
 	ActionAgentUpgrade       = "agent.upgrade"
+	ActionHostComposeEngine  = "host.compose_engine"
 	ActionHostDrain          = "host.drain"
 	ActionHostDrainAbort     = "host.drain_abort"
 	ActionClusterCreate      = "cluster.create"

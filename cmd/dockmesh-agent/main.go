@@ -1278,13 +1278,16 @@ func handleRequest(ctx context.Context, conn *websocket.Conn, cli *client.Client
 		respond(conn, f.ID, res, err)
 
 	case agents.FrameReqStackStop:
-		var req agents.StackNameReq
+		var req agents.StackStopReq
 		_ = json.Unmarshal(f.Payload, &req)
 		if err := stacks.ValidateName(req.Name); err != nil {
 			respond(conn, f.ID, nil, err)
 			return
 		}
-		err := cs.Stop(ctx, req.Name)
+		ctx, err := withEngine(ctx, req.Engine)
+		if err == nil {
+			err = cs.Stop(ctx, req.Name)
+		}
 		respond(conn, f.ID, struct{}{}, err)
 
 	case agents.FrameReqStackStatus:
@@ -1382,11 +1385,30 @@ func handleRequest(ctx context.Context, conn *websocket.Conn, cli *client.Client
 	}
 }
 
+// withEngine selects the engine a request names, classic when it names none.
+func withEngine(ctx context.Context, name string) (context.Context, error) {
+	if name == "" {
+		return ctx, nil
+	}
+	e, err := compose.ParseEngine(name)
+	if err != nil {
+		return nil, err
+	}
+	return compose.WithEngine(ctx, e), nil
+}
+
 // agentDeployStack stages compose+env into a tmpdir, parses, and runs the
 // shared executor against the local docker daemon.
 func agentDeployStack(ctx context.Context, cli *client.Client, cs *compose.Service, req agents.StackDeployReq) (*compose.DeployResult, error) {
 	if err := stacks.ValidateName(req.Name); err != nil {
 		return nil, err
+	}
+	ctx, err := withEngine(ctx, req.Engine)
+	if err != nil {
+		return nil, err
+	}
+	if req.Recreate {
+		ctx = compose.WithRecreate(ctx)
 	}
 	stagingBase := filepath.Join(dataDir(), "staging")
 	if err := os.MkdirAll(stagingBase, 0o700); err != nil {
@@ -1497,6 +1519,10 @@ func agentScaleService(ctx context.Context, cs *compose.Service, req agents.Stac
 	if err := stacks.ValidateName(req.Name); err != nil {
 		return nil, err
 	}
+	ctx, err := withEngine(ctx, req.Engine)
+	if err != nil {
+		return nil, err
+	}
 	dir, cleanup, err := host.WriteStagingDir(req.Name, req.Compose, req.Env)
 	if err != nil {
 		return nil, err
@@ -1511,6 +1537,10 @@ func agentScaleService(ctx context.Context, cs *compose.Service, req agents.Stac
 
 func agentCheckScale(ctx context.Context, cs *compose.Service, req agents.StackCheckScaleReq) (*compose.ScaleCheck, error) {
 	if err := stacks.ValidateName(req.Name); err != nil {
+		return nil, err
+	}
+	ctx, err := withEngine(ctx, req.Engine)
+	if err != nil {
 		return nil, err
 	}
 	dir, cleanup, err := host.WriteStagingDir(req.Name, req.Compose, req.Env)

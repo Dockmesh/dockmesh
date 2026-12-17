@@ -96,6 +96,7 @@ type Service struct {
 	locks     *stacklock.Locks
 	migrating func(ctx context.Context, stack string) (bool, error)
 	target    func(ctx context.Context, stack string) (stacks.Target, error)
+	engine    func() compose.Engine
 
 	mu   sync.Mutex
 	busy map[string]bool
@@ -209,6 +210,17 @@ func (s *Service) ManagedStack(ctx context.Context, containerID string) string {
 	return stack
 }
 
+// SetEngine tells which compose engine stacks of the server's own host use.
+func (s *Service) SetEngine(f func() compose.Engine) { s.engine = f }
+
+// withEngine selects that engine for ctx.
+func (s *Service) withEngine(ctx context.Context) context.Context {
+	if s.engine == nil {
+		return ctx
+	}
+	return compose.WithEngine(ctx, s.engine())
+}
+
 // SetAuthResolver wires in registry-credential resolution so the
 // single-container "Update" button can pull from authenticated
 // registries (GHCR, ECR, private Hub repos, etc.) Nil = anonymous pulls.
@@ -274,6 +286,7 @@ func (s *Service) Update(ctx context.Context, containerID, userID string) (*Resu
 	if s.docker == nil {
 		return nil, ErrDockerUnavailable
 	}
+	ctx = s.withEngine(ctx)
 	cli := s.docker.Raw()
 
 	inspected, err := cli.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
@@ -426,6 +439,7 @@ func (s *Service) Rollback(ctx context.Context, containerID string, historyID in
 	if s.docker == nil {
 		return nil, ErrDockerUnavailable
 	}
+	ctx = s.withEngine(ctx)
 	cli := s.docker.Raw()
 	inspected, err := cli.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
 	if err != nil {
@@ -678,7 +692,11 @@ func (s *Service) swapReplica(ctx context.Context, cli *client.Client, st *stack
 	if err != nil {
 		return "", err
 	}
+	if image != svc.Image {
+		compose.MarkOutdated(cfg)
+	}
 	cfg.Image = image
+	compose.NumberReplica(cfg, strings.TrimPrefix(old.Name, "/"))
 	return swapContainer(ctx, cli, &old, newSpec{cfg: cfg, hostCfg: hostCfg, netCfg: netCfg, health: svc})
 }
 

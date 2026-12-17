@@ -4412,6 +4412,47 @@ paths:
                 type: array
                 items: {$ref: "#/components/schemas/HostInfo"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /hosts/{id}/compose-engine:
+    put:
+      operationId: hosts.setComposeEngine
+      tags: [hosts]
+      summary: Choose what deploys the stacks of a host
+      description: |
+        Needs `hosts.update` on the host. `compose` deploys with the docker
+        compose library, `classic` with Dockmesh's own engine. Running
+        containers stay as they are until the next deploy, which replaces
+        each container of a stack once after a switch. `active` in the answer
+        stays `classic` while the agent is offline or too old.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+          description: '"local" or an agent UUID.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [engine]
+              properties:
+                engine: {type: string, enum: [classic, compose]}
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HostComposeEngine"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503":
+          description: The engine settings are not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /hosts/{id}/stacks-dir:
     put:
       operationId: hosts.setStacksDir
@@ -9014,10 +9055,10 @@ paths:
       tags: [stacks]
       summary: Deploy a stack onto a target host
       description: |
-        Ships the compose + env to the target host and runs `docker compose
-        up -d` via the embedded compose executor. On a fresh deploy the
-        deployment record is created; on an existing one, containers are
-        updated in place.
+        Ships the compose file and env to the target host and deploys them
+        with the host's compose engine (`compose_engine` in `GET /hosts`).
+        The compose engine only replaces containers whose service changed;
+        the classic one replaces all of them.
 
         When `?environment=<name>` is supplied (P.12.8), Dockmesh merges
         `compose.yaml` with `compose.<name>.yaml` via the compose-spec
@@ -9040,6 +9081,11 @@ paths:
           required: false
           schema: {type: string}
           description: Optional overlay name — overrides the stack's default `active_environment`.
+        - in: query
+          name: recreate
+          required: false
+          schema: {type: string, enum: ["1", "true"]}
+          description: Replace containers whose service didn't change, too. Only matters on hosts with the compose engine; the classic one always does.
         - $ref: "#/components/parameters/ConfirmExternalQuery"
       responses:
         "200":
@@ -9348,6 +9394,9 @@ paths:
                     completed:
                       type: boolean
                       description: The container finished with exit code 0 and other services only wait for that (`service_completed_successfully`).
+                    adopted:
+                      type: boolean
+                      description: The compose engine created the container. Otherwise the first deploy with that engine replaces it once.
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
   /stacks/{name}/scale:
@@ -12528,6 +12577,23 @@ components:
         needs_setup:
           type: boolean
           description: The host waits for setup and refuses deploys; host pickers list it disabled.
+        compose_engine: {$ref: "#/components/schemas/HostComposeEngine"}
+    HostComposeEngine:
+      type: object
+      required: [setting, active]
+      properties:
+        setting:
+          type: string
+          enum: [classic, compose]
+          description: What was chosen for the host, or the default of this install.
+        active:
+          type: string
+          enum: [classic, compose]
+          description: What a deploy uses now.
+        issue:
+          type: string
+          enum: [agent_outdated, agent_offline]
+          description: Why `active` differs from `setting`.
     ImageHistoryEntry:
       type: object
       required: [created, created_by, size]
@@ -13746,9 +13812,10 @@ components:
           type: array
           items: {type: string}
           description: |
-            Services whose `deploy.replicas` asks for a count other than 1.
-            Host stacks don't apply it; each service keeps the number of
-            containers it runs.
+            Services whose replica count in the compose file was not applied,
+            because the service keeps the number of containers it runs.
+            Classic engine: `deploy.replicas` other than 1. Compose engine:
+            `scale` or `deploy.replicas` other than the running number.
         stack_files:
           $ref: '#/components/schemas/StackFilesReport'
     ComposeKeyWarning:

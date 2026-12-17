@@ -88,7 +88,12 @@ var ErrNotDeployable = errors.New("compose file can't be deployed")
 
 // checkProject refuses what can't be deployed as written, before any
 // container is touched, and returns the start order.
-func checkProject(proj *composetypes.Project) ([]string, error) {
+func checkProject(proj *composetypes.Project, engine Engine) ([]string, error) {
+	if engine == EngineCompose {
+		if err := checkRefused(proj); err != nil {
+			return nil, err
+		}
+	}
 	order, err := deployOrder(proj)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNotDeployable, err)

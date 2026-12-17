@@ -49,7 +49,8 @@ deletes the stacks and compose projects named `corpus-dm-<case>` (see
 Each difference is either **intended**, when `intended-differences.yaml`
 names exactly that case, object and field with a reason, or a **gap**.
 
-`known-gaps.yaml` lists today's gaps. They stay FAIL in the report. The
+`known-gaps.yaml` lists today's gaps of the classic engine, `known-gaps-compose.yaml`
+those of the compose engine; `-engine` chooses which one a run is about. They stay FAIL in the report. The
 command exits with 0 when the gaps are exactly the listed ones, and with 1
 on a new gap, on an entry of either file that no longer occurs, and on a case
 that was not compared; 2 means the run itself failed. After closing a gap, take its entries out (`-update-known`

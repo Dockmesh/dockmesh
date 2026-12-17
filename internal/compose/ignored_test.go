@@ -98,7 +98,7 @@ networks:
   ext: {external: true}
 `)
 	var got []string
-	for _, w := range ComposeWarnings(proj) {
+	for _, w := range ComposeWarnings(proj, EngineClassic) {
 		if w.Message == "" {
 			t.Errorf("%s has no message", w.Key)
 		}

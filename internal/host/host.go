@@ -188,6 +188,8 @@ type Info struct {
 	Tags   []string `json:"tags,omitempty"` // populated by the handler from hosttags service
 	// NeedsSetup: the host waits for setup and refuses deploys.
 	NeedsSetup bool `json:"needs_setup,omitempty"`
+	// ComposeEngine is how the host deploys stacks.
+	ComposeEngine *EngineInfo `json:"compose_engine,omitempty"`
 }
 
 // ResolvesStackPaths reports whether h resolves the relative paths of a

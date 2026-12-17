@@ -13,6 +13,8 @@ import (
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/containerd/platforms"
+	composeapi "github.com/docker/compose/v5/pkg/api"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
@@ -21,6 +23,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	dnetwork "github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -160,8 +163,8 @@ type DeployResult struct {
 	Volumes  []ResourceResult `json:"volumes,omitempty"`
 	// BindCopies lists data moved out of old staging bind mounts.
 	BindCopies []BindCopy `json:"bind_copies,omitempty"`
-	// ReplicasIgnored lists services whose deploy.replicas asks for a
-	// count other than 1; a host stack keeps the count it runs instead.
+	// ReplicasIgnored lists services whose replica count in the file was not
+	// applied, because a host stack keeps the count it runs.
 	ReplicasIgnored []string `json:"replicas_ignored,omitempty"`
 	// StackFiles is what an agent deploy did with the files next to
 	// compose.yaml.
@@ -193,6 +196,9 @@ type StatusEntry struct {
 	// Completed: the container finished with exit code 0 and other
 	// services only wait for that (service_completed_successfully).
 	Completed bool `json:"completed,omitempty"`
+	// Adopted: the compose engine created the container. Any other one is
+	// replaced on the first deploy with the compose engine.
+	Adopted bool `json:"adopted,omitempty"`
 }
 
 // Deploy is the filesystem entry point: looks the stack up via the stacks
@@ -240,16 +246,19 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 	if err := CheckReservedLabels(proj); err != nil {
 		return nil, err
 	}
-	names, err := checkProject(proj)
+	engine := EngineOf(ctx)
+	names, err := checkProject(proj, engine)
 	if err != nil {
 		return nil, err
 	}
 	cli := s.docker.Raw()
 	result := &DeployResult{
 		Stack:           proj.Name,
-		ReplicasIgnored: ignoredReplicas(proj),
 		Warnings:        missingOptional(proj),
-		ComposeWarnings: ComposeWarnings(proj),
+		ComposeWarnings: ComposeWarnings(proj, engine),
+	}
+	if engine == EngineClassic {
+		result.ReplicasIgnored = ignoredReplicas(proj)
 	}
 
 	// Live progress for the UI — Begin once, Finish after the loop or
@@ -282,6 +291,15 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 		span.SetStatus(codes.Error, "dependencies")
 		span.RecordError(err)
 		return nil, err
+	}
+
+	if engine == EngineCompose {
+		if err := s.deployWithLibrary(ctx, cli, proj, names, result); err != nil {
+			span.SetStatus(codes.Error, "compose library")
+			span.RecordError(err)
+			return nil, err
+		}
+		return result, nil
 	}
 
 	netNames, err := s.reconcileNetworks(ctx, cli, proj, result)
@@ -333,6 +351,20 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 	return result, nil
 }
 
+func (s *Service) deployWithLibrary(ctx context.Context, cli *client.Client, proj *composetypes.Project, order []string, res *DeployResult) error {
+	release, err := lockStack(ctx, proj.Name)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if res.BindCopies, err = s.adoptStagedBindData(ctx, cli, proj); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, deployLimit)
+	defer cancel()
+	return s.libraryDeploy(ctx, cli, proj, order, res)
+}
+
 func ignoredReplicas(proj *composetypes.Project) []string {
 	var out []string
 	for name, svc := range proj.Services {
@@ -344,62 +376,116 @@ func ignoredReplicas(proj *composetypes.Project) []string {
 	return out
 }
 
-// prePullImages walks every service in deploy order and pulls the image
-// when needed (svc.PullPolicy=always, WithForcePull(ctx), or no cached
-// copy). A pull failure is fatal ONLY when the image isn't cached
-// locally — otherwise we log and keep the cached copy. Runs before any
-// container is stopped, so an abort here leaves the existing deployment
-// intact.
-func (s *Service) prePullImages(ctx context.Context, cli *client.Client, proj *composetypes.Project, names []string) error {
+// neededImage is an image a deploy needs on the host, with the step of the
+// service it is for.
+type neededImage struct {
+	service  string
+	ref      string
+	platform string
+	always   bool
+	step     int
+}
+
+// neededImages lists the images of the services in deploy order. Only the
+// compose engine runs hooks, mounts images and honours platform:.
+func neededImages(proj *composetypes.Project, names []string, engine Engine) []neededImage {
+	var out []neededImage
+	add := func(img neededImage) {
+		if img.ref == "" {
+			return
+		}
+		if i := slices.IndexFunc(out, func(o neededImage) bool { return o.ref == img.ref && o.platform == img.platform }); i >= 0 {
+			out[i].always = out[i].always || img.always
+			return
+		}
+		out = append(out, img)
+	}
 	for i, name := range names {
 		svc := proj.Services[name]
-		_, localErr := cli.ImageInspect(ctx, svc.Image)
+		always := strings.EqualFold(svc.PullPolicy, "always")
+		if engine == EngineClassic {
+			out = append(out, neededImage{service: name, ref: svc.Image, always: always, step: i + 1})
+			continue
+		}
+		spec := func(spec *composetypes.ContainerSpec) {
+			add(neededImage{service: name, ref: spec.Image, platform: spec.Platform, always: always, step: i + 1})
+			for _, v := range spec.Volumes {
+				if v.Type == composetypes.VolumeTypeImage {
+					add(neededImage{service: name, ref: v.Source, always: always, step: i + 1})
+				}
+			}
+		}
+		spec(&svc.ContainerSpec)
+		for k := range svc.PreStart {
+			spec(&svc.PreStart[k].ContainerSpec)
+		}
+	}
+	return out
+}
+
+// isPlatform reports whether a local image is for the platform.
+func isPlatform(img client.ImageInspectResult, p ocispec.Platform) bool {
+	return img.Os == p.OS && img.Architecture == p.Architecture && (p.Variant == "" || img.Variant == p.Variant)
+}
+
+// prePullImages pulls every image that is missing, or that pull_policy:
+// always or WithForcePull(ctx) asks for. A pull failure is fatal ONLY when the
+// image isn't cached locally — otherwise we log and keep the cached copy.
+// Runs before any container is stopped, so an abort here leaves the existing
+// deployment intact.
+func (s *Service) prePullImages(ctx context.Context, cli *client.Client, proj *composetypes.Project, names []string) error {
+	for _, img := range neededImages(proj, names, EngineOf(ctx)) {
+		opts := client.ImagePullOptions{}
+		local, localErr := cli.ImageInspect(ctx, img.ref)
 		localMissing := cerrdefs.IsNotFound(localErr)
 		if localErr != nil && !localMissing {
-			return fmt.Errorf("image inspect %s: %w", svc.Image, localErr)
+			return fmt.Errorf("image inspect %s: %w", img.ref, localErr)
 		}
-		needsPull := localMissing || ForcePullRequested(ctx) ||
-			strings.EqualFold(svc.PullPolicy, "always")
-		if !needsPull {
+		otherPlatform := false
+		if img.platform != "" {
+			p, err := platforms.Parse(img.platform)
+			if err != nil {
+				return fmt.Errorf("%w: service %s: platform: %w", ErrNotDeployable, img.service, err)
+			}
+			opts.Platforms = []ocispec.Platform{p}
+			otherPlatform = !localMissing && !isPlatform(local, p)
+		}
+		if !localMissing && !otherPlatform && !ForcePullRequested(ctx) && !img.always {
 			continue
 		}
 		if s.tracker != nil {
-			s.tracker.SetPhase(proj.Name, progressPulling, svc.Name, svc.Image, i+1)
+			s.tracker.SetPhase(proj.Name, progressPulling, img.service, img.ref, img.step)
 		}
-		pullCtx, pullSpan := composeTracer.Start(ctx, "compose.pull_image",
-			trace.WithAttributes(
-				attribute.String("stack", proj.Name),
-				attribute.String("service", svc.Name),
-				attribute.String("image", svc.Image),
-				attribute.Bool("forced", !localMissing),
-			))
-		auth := s.resolveImageAuth(pullCtx, svc.Image)
-		rc, err := cli.ImagePull(pullCtx, svc.Image, client.ImagePullOptions{RegistryAuth: auth})
-		if err != nil {
-			pullSpan.SetStatus(codes.Error, err.Error())
-			pullSpan.End()
+		if err := s.pullImage(ctx, cli, proj.Name, img, opts, !localMissing); err != nil {
 			if !localMissing {
-				slog.Warn("image pull failed, using cached copy",
-					"image", svc.Image, "err", err)
+				slog.Warn("image pull failed, using cached copy", "image", img.ref, "err", err)
 				continue
 			}
-			return fmt.Errorf("image pull %s: %w", svc.Image, err)
+			return fmt.Errorf("image pull %s: %w", img.ref, err)
 		}
-		err = docker.ReadPullStream(rc, operations.RegistryAuthSecrets(auth))
-		rc.Close()
-		if err != nil {
-			pullSpan.SetStatus(codes.Error, err.Error())
-			pullSpan.End()
-			if !localMissing {
-				slog.Warn("image pull failed, using cached copy",
-					"image", svc.Image, "err", err)
-				continue
-			}
-			return fmt.Errorf("image pull %s: %w", svc.Image, err)
-		}
-		pullSpan.End()
 	}
 	return nil
+}
+
+func (s *Service) pullImage(ctx context.Context, cli *client.Client, stack string, img neededImage, opts client.ImagePullOptions, forced bool) error {
+	ctx, span := composeTracer.Start(ctx, "compose.pull_image",
+		trace.WithAttributes(
+			attribute.String("stack", stack),
+			attribute.String("service", img.service),
+			attribute.String("image", img.ref),
+			attribute.Bool("forced", forced),
+		))
+	defer span.End()
+	opts.RegistryAuth = s.resolveImageAuth(ctx, img.ref)
+	rc, err := cli.ImagePull(ctx, img.ref, opts)
+	if err == nil {
+		err = docker.ReadPullStream(rc, operations.RegistryAuthSecrets(opts.RegistryAuth))
+		_ = rc.Close()
+	}
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+	}
+	return err
 }
 
 func (s *Service) Stop(ctx context.Context, stackName string) error {
@@ -407,6 +493,9 @@ func (s *Service) Stop(ctx context.Context, stackName string) error {
 		return errors.New("docker unavailable")
 	}
 	cli := s.docker.Raw()
+	if EngineOf(ctx) == EngineCompose {
+		return libraryDown(ctx, cli, stackName)
+	}
 	list, err := listProjectContainers(ctx, cli, stackName)
 	if err != nil {
 		return err
@@ -429,7 +518,7 @@ func (s *Service) Status(ctx context.Context, stackName string) ([]StatusEntry, 
 	if err != nil {
 		return nil, err
 	}
-	list = replicasOf(list)
+	list = replicasOf(slices.DeleteFunc(list, isHook))
 	completed := completedServices(list)
 	out := make([]StatusEntry, 0, len(list))
 	for _, c := range list {
@@ -440,6 +529,7 @@ func (s *Service) Status(ctx context.Context, stackName string) ([]StatusEntry, 
 			Status:      c.Status,
 			Image:       c.Image,
 			Completed:   completed[c.Labels[LabelService]],
+			Adopted:     c.Labels[composeapi.ConfigHashLabel] != "" && c.Labels[LabelManaged] != "",
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Service < out[j].Service })
@@ -706,6 +796,13 @@ func replicaContainerConfig(ctx context.Context, cli *client.Client, proj *compo
 // joinedContainerConfig is serviceToContainerConfig with a
 // `network_mode: service:` resolved to the container that runs now.
 func joinedContainerConfig(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, netNames map[string]string) (*container.Config, *container.HostConfig, *dnetwork.NetworkingConfig, error) {
+	if EngineOf(ctx) == EngineCompose {
+		o, err := libraryContainerConfig(ctx, cli, proj, svc)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return o.Config, o.HostConfig, o.NetworkingConfig, nil
+	}
 	svc, err := joinNetworkOwner(ctx, cli, proj.Name, svc)
 	if err != nil {
 		return nil, nil, nil, err
@@ -876,6 +973,11 @@ func restartPolicy(restart string) (container.RestartPolicy, error) {
 	}
 	return p, nil
 }
+
+// isHook reports whether c runs a pre_start hook. It has the labels of the
+// service but is none of its replicas. The hook label alone doesn't tell:
+// an image can bring one along.
+func isHook(c container.Summary) bool { return c.Labels[composeapi.HookIndexLabel] != "" }
 
 func listProjectContainers(ctx context.Context, cli *client.Client, stackName string) ([]container.Summary, error) {
 	list, err := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", LabelProject+"="+stackName)})

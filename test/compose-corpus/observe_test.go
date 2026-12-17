@@ -179,13 +179,15 @@ func TestCasesAndRulesLoad(t *testing.T) {
 			}
 		}
 	}
-	rs, err := loadRules(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range append(rs.intended, rs.known...) {
-		if !names[r.Case] {
-			t.Errorf("rule for a case that doesn't exist: %s", r)
+	for _, known := range knownFiles {
+		rs, err := loadRules(".", known)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range append(rs.intended, rs.known...) {
+			if !names[r.Case] {
+				t.Errorf("%s: rule for a case that doesn't exist: %s", known, r)
+			}
 		}
 	}
 }
@@ -211,7 +213,7 @@ func TestLoadRulesRefuses(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := loadRules(dir); err == nil {
+			if _, err := loadRules(dir, knownFiles["classic"]); err == nil {
 				t.Error("accepted")
 			}
 		})

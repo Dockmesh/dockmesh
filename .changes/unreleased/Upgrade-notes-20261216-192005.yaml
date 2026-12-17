@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'Existing hosts keep deploying with the Classic engine, which will be removed in 0.8.0. Switch a host on its Maintenance tab when you are ready and upgrade its agent first. Before the first deploy, look at the compose settings without effect on the stack page: they start to apply, for example memory limits.'
+time: 2026-12-16T19:20:05.000000000Z
+custom:
+    Audience: admins
+    Gate: none - GET /hosts gains a field, which the general rule for new fields covers
+    Id: compose-engine

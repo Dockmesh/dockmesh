@@ -1,0 +1,48 @@
+# known-gaps.yaml for hosts with the compose engine. What is left:
+# - build is refused on purpose: Dockmesh doesn't build images.
+# - env_file, include, extends and label_file are refused when they name
+#   another file than the stack's .env. Dockmesh can't tell whether a
+#   container changed such a file since someone looked at it.
+# - .env is read as by the classic engine.
+- case: build
+  object: case
+  field: deploy
+- case: env-file
+  object: case
+  field: deploy
+- case: env-interpolation
+  object: case
+  field: behaviour[the container sees the interpolated values]
+- case: env-interpolation
+  object: service app
+  field: environment[COMMENTED]
+- case: env-interpolation
+  object: service app
+  field: environment[ESCAPES]
+- case: env-interpolation
+  object: service app
+  field: environment[EXPORTED]
+- case: env-interpolation
+  object: service app
+  field: environment[HASH]
+- case: env-interpolation
+  object: service app
+  field: environment[MULTILINE]
+- case: env-interpolation
+  object: service app
+  field: environment[NESTED]
+- case: env-interpolation
+  object: service app
+  field: environment[QUOTED]
+- case: env-interpolation
+  object: service app
+  field: environment[SINGLE]
+- case: extends
+  object: case
+  field: deploy
+- case: include
+  object: case
+  field: deploy
+- case: label-file
+  object: case
+  field: deploy

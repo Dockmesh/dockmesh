@@ -497,6 +497,7 @@ func (h *Handlers) composeWarnings(ctx context.Context, d *stacks.Detail) []comp
 		return nil
 	}
 	defer warningLoads.Release(1)
+	ctx = compose.WithEngine(ctx, h.stackEngine(ctx, d.Name))
 	spec, err := deploy.Resolve(ctx, nil, dir, d.Name, d.Compose, env, true)
 	if err != nil || len(spec.Compose) > maxWarningsYAML {
 		return nil
@@ -505,7 +506,7 @@ func (h *Handlers) composeWarnings(ctx context.Context, d *stacks.Detail) []comp
 	if err != nil {
 		return nil
 	}
-	return compose.ComposeWarnings(proj)
+	return compose.ComposeWarnings(proj, compose.EngineOf(ctx))
 }
 
 func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
@@ -1463,7 +1464,11 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.clearGitPending(r.Context(), name)
-	res, err := target.DeployStack(r.Context(), name, composeYAML, mergedEnv)
+	ctx := r.Context()
+	if recreate := r.URL.Query().Get("recreate"); recreate == "1" || recreate == "true" {
+		ctx = compose.WithRecreate(ctx)
+	}
+	res, err := target.DeployStack(ctx, name, composeYAML, mergedEnv)
 	if err != nil {
 		writeError(w, deployErrorStatus(err), friendlyDeployError(err))
 		return

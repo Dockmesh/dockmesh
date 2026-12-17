@@ -12,6 +12,7 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	composeapi "github.com/docker/compose/v5/pkg/api"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -27,6 +28,9 @@ const LabelSwap = "dockmesh.swap"
 type swapMark struct {
 	parked string
 	old    []swapOld
+	// final is set for a replacement of the compose engine, which carries no
+	// LabelSwap.
+	final string
 }
 
 type swapOld struct {
@@ -35,6 +39,9 @@ type swapOld struct {
 }
 
 func (m swapMark) name() string {
+	if m.final != "" {
+		return m.final
+	}
 	return m.parked[:strings.LastIndex(m.parked, parkedInfix)]
 }
 
@@ -63,6 +70,23 @@ func parseSwapMark(labels map[string]string) (swapMark, bool) {
 	return m, true
 }
 
+// swapOf returns the swap that created a container: from its LabelSwap, or
+// from the name and labels the compose engine gives a replacement.
+func swapOf(name string, labels map[string]string) (swapMark, bool) {
+	if m, ok := parseSwapMark(labels); ok {
+		return m, true
+	}
+	name = strings.TrimPrefix(name, "/")
+	if final, old, ok := libraryReplacement(name, labels); ok {
+		// The library stops the old container only once this one exists.
+		return swapMark{parked: name, final: final, old: []swapOld{{id: old, up: true}}}, true
+	}
+	if labels[composeapi.ContainerReplaceLabel] != "" && labels[LabelManaged] != "" {
+		return swapMark{final: name}, true
+	}
+	return swapMark{}, false
+}
+
 // withSwapMark returns a copy of cfg that carries m.
 func withSwapMark(cfg *container.Config, m swapMark) *container.Config {
 	out := *cfg
@@ -88,11 +112,11 @@ func swapLock(name string) *sync.Mutex {
 // that never finished: it has its parked name, or its final name without
 // ever being started.
 func Interrupted(c container.Summary) bool {
-	m, ok := parseSwapMark(c.Labels)
+	m, ok := swapOf(containerName(c), c.Labels)
 	if !ok {
 		return false
 	}
-	return slices.Contains(c.Names, "/"+m.parked) ||
+	return (m.parked != "" && slices.Contains(c.Names, "/"+m.parked)) ||
 		(c.State == container.StateCreated && slices.Contains(c.Names, "/"+m.name()))
 }
 
@@ -120,7 +144,20 @@ func (s *Service) ResolveInterrupted(ctx context.Context, stack string) ([]Inter
 	if s.docker == nil {
 		return nil, errors.New("docker unavailable")
 	}
-	cli := s.docker.Raw()
+	return resolveStack(ctx, s.docker.Raw(), stack, false)
+}
+
+// resolveStack is ResolveInterrupted. locked says that the caller holds the
+// stack's lock of the compose engine; without it, containers of a deploy
+// that is still running are left alone.
+func resolveStack(ctx context.Context, cli *client.Client, stack string, locked bool) ([]InterruptedSwap, error) {
+	if !locked {
+		mu := stackLock(stack)
+		if !mu.TryLock() {
+			return nil, nil
+		}
+		defer mu.Unlock()
+	}
 	list, err := listProjectContainers(ctx, cli, stack)
 	if err != nil {
 		return nil, err
@@ -130,7 +167,7 @@ func (s *Service) ResolveInterrupted(ctx context.Context, stack string) ([]Inter
 	slices.SortFunc(list, func(a, b container.Summary) int { return cmp.Compare(a.Created, b.Created) })
 	var out []InterruptedSwap
 	for _, c := range list {
-		m, _ := parseSwapMark(c.Labels)
+		m, _ := swapOf(containerName(c), c.Labels)
 		outcome, err := resolveSwap(ctx, cli, c.ID, m)
 		if outcome == "" && err == nil {
 			continue
@@ -179,7 +216,7 @@ func resolveSwap(ctx context.Context, cli *client.Client, id string, m swapMark)
 		if c.State.Error != "" {
 			return SwapSkipped, nil
 		}
-		return startSwapped(ctx, cli, id, m.name())
+		return startSwapped(ctx, cli, c, m.name())
 	case m.parked:
 	default:
 		return "", nil
@@ -282,11 +319,14 @@ func finishSwap(ctx context.Context, cli *client.Client, c *container.InspectRes
 	if _, err := cli.ContainerRename(ctx, c.ID, client.ContainerRenameOptions{NewName: m.name()}); err != nil {
 		return "", fmt.Errorf("rename %s to %s: %w", m.parked, m.name(), err)
 	}
-	return startSwapped(ctx, cli, c.ID, m.name())
+	return startSwapped(ctx, cli, c, m.name())
 }
 
-func startSwapped(ctx context.Context, cli *client.Client, id, name string) (string, error) {
-	if _, err := cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+func startSwapped(ctx context.Context, cli *client.Client, c *container.InspectResponse, name string) (string, error) {
+	if c.Config.Labels[LabelDeployStarts] != "" {
+		return SwapFinished, fmt.Errorf("%s is not started: deploy the stack again, which also runs its hooks and copies in its secrets and configs", name)
+	}
+	if _, err := cli.ContainerStart(ctx, c.ID, client.ContainerStartOptions{}); err != nil {
 		return SwapFinished, fmt.Errorf("start %s: %w", name, err)
 	}
 	return SwapFinished, nil

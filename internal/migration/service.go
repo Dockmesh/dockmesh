@@ -462,7 +462,7 @@ func (s *Service) spec(ctx context.Context, name string, target host.Host) (depl
 	if err != nil {
 		return deploy.Spec{}, err
 	}
-	spec, err := deploy.Resolve(ctx, s.globals, dir, name, detail.Compose, detail.Env, host.ResolvesStackPaths(target))
+	spec, err := deploy.Resolve(host.WithEngine(ctx, target), s.globals, dir, name, detail.Compose, detail.Env, host.ResolvesStackPaths(target))
 	if err != nil {
 		return deploy.Spec{}, err
 	}

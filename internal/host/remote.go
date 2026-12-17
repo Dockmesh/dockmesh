@@ -44,6 +44,7 @@ type RemoteHost struct {
 	stackFiles  StackFilesFunc
 
 	onInterrupted InterruptedHook
+	engines       *EngineStore
 }
 
 // StackFilesFunc reads the files next to a stack's compose.yaml on the
@@ -313,6 +314,8 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 		Env:       envContent,
 		Auth:      h.registryAuth(ctx, name, composeYAML, envContent),
 		ForcePull: compose.ForcePullRequested(ctx),
+		Engine:    h.engine(),
+		Recreate:  compose.RecreateRequested(ctx),
 		Files:     files,
 	})
 	if err != nil {
@@ -355,11 +358,11 @@ func outdatedAgentWarnings(ctx context.Context, name, composeYAML, envContent st
 		slog.Warn("compose warnings for outdated agent", "stack", name, "err", err)
 		return nil
 	}
-	return append(compose.OutdatedAgentWarnings(proj), compose.ComposeWarnings(proj)...)
+	return append(compose.OutdatedAgentWarnings(proj), compose.ComposeWarnings(proj, compose.EngineClassic)...)
 }
 
 func (h *RemoteHost) StopStack(ctx context.Context, name string) error {
-	_, err := h.request(ctx, agents.FrameReqStackStop, agents.StackNameReq{Name: name})
+	_, err := h.request(ctx, agents.FrameReqStackStop, agents.StackStopReq{Name: name, Engine: h.engine()})
 	return err
 }
 
@@ -1015,7 +1018,7 @@ func (h *RemoteHost) ScaleService(ctx context.Context, name, composeYAML, envCon
 	h.resolveInterrupted(ctx, name)
 	data, err := h.request(ctx, agents.FrameReqStackScale, agents.StackScaleReq{
 		Name: name, Compose: composeYAML, Env: envContent,
-		Service: service, Replicas: replicas,
+		Service: service, Replicas: replicas, Engine: h.engine(),
 		Auth: h.registryAuth(ctx, name, composeYAML, envContent),
 	})
 	if err != nil {
@@ -1036,7 +1039,7 @@ func (h *RemoteHost) CheckScale(ctx context.Context, name, composeYAML, envConte
 		return nil, err
 	}
 	data, err := h.request(ctx, agents.FrameReqStackCheckScale, agents.StackCheckScaleReq{
-		Name: name, Compose: composeYAML, Env: envContent, Service: service,
+		Name: name, Compose: composeYAML, Env: envContent, Service: service, Engine: h.engine(),
 		Auth: h.registryAuth(ctx, name, composeYAML, envContent),
 	})
 	if err != nil {

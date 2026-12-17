@@ -7,6 +7,13 @@ updates:
       interval: monthly
     labels: [dependencies, no-changelog]
     groups:
+      # These only work together: the library fixes the version of the others.
+      compose:
+        patterns:
+          - github.com/docker/compose/*
+          - github.com/docker/cli
+          - github.com/compose-spec/compose-go/*
+          - github.com/moby/moby/*
       go-modules:
         patterns: ['*']
 

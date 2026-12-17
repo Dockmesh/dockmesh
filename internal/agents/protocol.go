@@ -243,6 +243,8 @@ const (
 	CapInterruptedSwaps = "compose.interrupted_swaps"
 	// CapNetworkTopology, agent: answers req.networks.topology.
 	CapNetworkTopology = "networks.topology"
+	// CapComposeEngine, agent: deploys with the compose engine when a request asks for it.
+	CapComposeEngine = "compose.engine"
 	// CapSwarmNodes, agent: answers req.swarm.nodes.
 	CapSwarmNodes = "swarm.nodes"
 	// CapSwarmRead, agent: answers the Swarm service, task and network
@@ -400,6 +402,17 @@ type StackDeployReq struct {
 	Auth      map[string]string `json:"auth,omitempty"`
 	ForcePull bool              `json:"force_pull,omitempty"`
 	Files     *stackfiles.Set   `json:"files,omitempty"`
+	// Engine is empty for the classic engine. Only agents advertising
+	// CapComposeEngine know it.
+	Engine string `json:"engine,omitempty"`
+	// Recreate replaces containers that didn't change, too.
+	Recreate bool `json:"recreate,omitempty"`
+}
+
+// StackStopReq is StackNameReq with the engine, as in StackDeployReq.
+type StackStopReq struct {
+	Name   string `json:"name"`
+	Engine string `json:"engine,omitempty"`
 }
 
 type StackNameReq struct {
@@ -415,6 +428,7 @@ type StackScaleReq struct {
 	Service  string            `json:"service"`
 	Replicas int               `json:"replicas"`
 	Auth     map[string]string `json:"auth,omitempty"`
+	Engine   string            `json:"engine,omitempty"`
 }
 
 // StackCheckScaleReq is the pre-flight check variant. P.8.
@@ -424,6 +438,7 @@ type StackCheckScaleReq struct {
 	Env     string            `json:"env,omitempty"`
 	Service string            `json:"service"`
 	Auth    map[string]string `json:"auth,omitempty"`
+	Engine  string            `json:"engine,omitempty"`
 }
 
 // VolumeTarReq identifies the volume for tar export/import.

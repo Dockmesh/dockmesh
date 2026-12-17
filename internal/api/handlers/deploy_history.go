@@ -180,7 +180,7 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 
 	deployYAML := entry.ComposeYAML
 	if entry.Environment != "" {
-		_, merged, err := compose.MergeEnvironment(r.Context(), dir, name, mergedEnv, entry.Environment, host.ResolvesStackPaths(target))
+		_, merged, err := compose.MergeEnvironment(host.WithEngine(r.Context(), target), dir, name, mergedEnv, entry.Environment, host.ResolvesStackPaths(target))
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "apply environment override "+entry.Environment+": "+err.Error()+
 				". The stack's compose.yaml has already been overwritten with the rollback target.")

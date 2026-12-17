@@ -370,6 +370,17 @@ export interface HostInfo {
   status: 'online' | 'offline' | 'pending' | 'removed' | 'revoked';
   tags?: string[];
   needs_setup?: boolean;
+  compose_engine?: HostComposeEngine;
+}
+
+export type ComposeEngine = 'classic' | 'compose';
+
+// active is what a deploy uses now, setting what was chosen; issue says why
+// they differ.
+export interface HostComposeEngine {
+  setting: ComposeEngine;
+  active: ComposeEngine;
+  issue?: 'agent_outdated' | 'agent_offline';
 }
 
 // SystemMetrics is the host-level CPU / memory / disk / uptime snapshot
@@ -2418,11 +2429,12 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input)
       }),
-    deploy: (name: string, host = 'local', environment?: string, confirmExternal = false) => {
+    deploy: (name: string, host = 'local', environment?: string, confirmExternal = false, recreate = false) => {
       const params = new URLSearchParams();
       if (host && host !== 'local') params.set('host', host);
       if (environment) params.set('environment', environment);
       if (confirmExternal) params.set('confirm_external', '1');
+      if (recreate) params.set('recreate', '1');
       const qs = params.toString() ? '?' + params.toString() : '';
       return request<{
         stack: string;
@@ -2439,7 +2451,7 @@ export const api = {
     },
     status: (name: string, host = 'local') => {
       const qs = host && host !== 'local' ? '?host=' + encodeURIComponent(host) : '';
-      return request<Array<{ service: string; container_id: string; state: string; status: string; image: string }>>(
+      return request<Array<{ service: string; container_id: string; state: string; status: string; image: string; adopted?: boolean }>>(
         `/stacks/${encodeURIComponent(name)}/status${qs}`
       );
     },
@@ -2684,6 +2696,8 @@ export const api = {
 
   hosts: {
     list: () => request<HostInfo[]>('/hosts'),
+    setComposeEngine: (hostId: string, engine: ComposeEngine) =>
+      request<HostComposeEngine>(`/hosts/${encodeURIComponent(hostId)}/compose-engine`, { method: 'PUT', body: JSON.stringify({ engine }) }),
     // 200: the current directory was confirmed; 202: sent to the host.
     setStacksDir: (hostId: string, path: string) =>
       request<Agent>(`/hosts/${encodeURIComponent(hostId)}/stacks-dir`, { method: 'PUT', body: JSON.stringify({ path }) }),

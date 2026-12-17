@@ -82,10 +82,16 @@ func RebaseStagedPaths(proj *composetypes.Project, stagingDir, stackDir string) 
 	}
 	for _, name := range slices.Sorted(maps.Keys(proj.Services)) {
 		svc := proj.Services[name]
-		for i, v := range svc.Volumes {
-			if v.Type == composetypes.VolumeTypeBind {
-				svc.Volumes[i].Source = rebase(v.Source, "service "+name+": bind")
+		binds := func(volumes []composetypes.ServiceVolumeConfig, what string) {
+			for i, v := range volumes {
+				if v.Type == composetypes.VolumeTypeBind {
+					volumes[i].Source = rebase(v.Source, "service "+name+": "+what)
+				}
 			}
+		}
+		binds(svc.Volumes, "bind")
+		for i := range svc.PreStart {
+			binds(svc.PreStart[i].Volumes, "pre_start bind")
 		}
 		if svc.Build != nil {
 			svc.Build.Context = rebase(svc.Build.Context, "service "+name+": build context")
@@ -105,6 +111,10 @@ func RebaseStagedPaths(proj *composetypes.Project, stagingDir, stackDir string) 
 		c := proj.Secrets[name]
 		c.File = rebase(c.File, "secret "+name+": file")
 		proj.Secrets[name] = c
+	}
+	proj.WorkingDir = stackDir
+	for i, f := range proj.ComposeFiles {
+		proj.ComposeFiles[i] = rebase(f, "compose file")
 	}
 	return warnings
 }

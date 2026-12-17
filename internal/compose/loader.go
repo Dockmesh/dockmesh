@@ -177,6 +177,11 @@ func loadUnresolved(ctx context.Context, files *stackFiles, composeFiles []strin
 	if err != nil {
 		return nil, fmt.Errorf("project options: %w", err)
 	}
+	if EngineOf(ctx) == EngineCompose {
+		if err := cli.WithDefaultProfiles()(opts); err != nil {
+			return nil, err
+		}
+	}
 	env := opts.Environment.Clone()
 	env[consts.ComposeProjectName] = stackName
 	w := &refWalker{files: files, name: stackName, seen: map[string]bool{}}
@@ -189,7 +194,40 @@ func loadUnresolved(ctx context.Context, files *stackFiles, composeFiles []strin
 	if err != nil {
 		return nil, fmt.Errorf("load project: %w", err)
 	}
+	if EngineOf(ctx) != EngineCompose {
+		if err := restoreRestart(ctx, opts, proj); err != nil {
+			return nil, err
+		}
+	}
 	return proj, nil
+}
+
+// restoreRestart puts back the restart: of the file where compose-go merged
+// deploy.restart_policy into it. Only docker compose does that: the classic
+// engine reports the key as ignored, and a Swarm has its own policy.
+func restoreRestart(ctx context.Context, opts *cli.ProjectOptions, proj *types.Project) error {
+	if !slices.ContainsFunc(slices.Collect(maps.Values(proj.Services)), func(svc types.ServiceConfig) bool {
+		return svc.Deploy != nil && svc.Deploy.RestartPolicy != nil
+	}) {
+		return nil
+	}
+	if err := cli.WithLoadOptions(func(o *loader.Options) { o.SkipNormalization = true })(opts); err != nil {
+		return err
+	}
+	model, err := opts.LoadModel(ctx)
+	if err != nil {
+		return fmt.Errorf("load project: %w", err)
+	}
+	services, _ := model["services"].(map[string]any)
+	for name, svc := range proj.Services {
+		if svc.Deploy == nil || svc.Deploy.RestartPolicy == nil {
+			continue
+		}
+		written, _ := services[name].(map[string]any)
+		svc.Restart, _ = written["restart"].(string)
+		proj.Services[name] = svc
+	}
+	return nil
 }
 
 // parseEnvContent turns a .env file string into the KEY=VALUE slice that

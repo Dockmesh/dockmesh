@@ -38,6 +38,7 @@ type options struct {
 	prefix      string
 	dropImages  bool
 	updateKnown bool
+	engine      string
 }
 
 func main() {
@@ -59,7 +60,8 @@ func main() {
 	flag.StringVar(&o.stackDirs, "stack-dirs", "", "with -url: the directory on this host that holds the stack directories")
 	flag.StringVar(&o.prefix, "prefix", "corpus-dm-", "start of the stack names in Dockmesh, corpus-<word>-; runs on several hosts of one server need different ones")
 	flag.BoolVar(&o.dropImages, "drop-images", false, "remove the images a case pulled once no later case needs them (needs -parallel 1)")
-	flag.BoolVar(&o.updateKnown, "update-known", false, "rewrite the entries of the compared cases in known-gaps.yaml with the result of this run")
+	flag.BoolVar(&o.updateKnown, "update-known", false, "rewrite the entries of the compared cases in the engine's known-gaps file with the result of this run")
+	flag.StringVar(&o.engine, "engine", "classic", "compose engine the Dockmesh host uses: classic or compose; with -url it has to be set already")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -98,7 +100,11 @@ func run(ctx context.Context, o options) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rules, err := loadRules(o.root)
+	known, ok := knownFiles[o.engine]
+	if !ok {
+		return false, fmt.Errorf("-engine must be classic or compose, not %q", o.engine)
+	}
+	rules, err := loadRules(o.root, known)
 	if err != nil {
 		return false, err
 	}
@@ -132,6 +138,9 @@ func run(ctx context.Context, o options) (bool, error) {
 		}
 		defer srv.stop()
 		dm = srv.client
+		if err := dm.request(ctx, http.MethodPut, "/hosts/local/compose-engine", nil, map[string]string{"engine": o.engine}, nil); err != nil {
+			return false, err
+		}
 	} else {
 		dm = &dockmesh{url: strings.TrimRight(o.url, "/"), token: os.Getenv("DOCKMESH_TOKEN"), host: o.host,
 			stacksRoot: o.stacksRoot, stackDirs: o.stackDirs}
@@ -193,7 +202,7 @@ func run(ctx context.Context, o options) (bool, error) {
 		return false, err
 	}
 	if o.updateKnown {
-		if err := updateKnown(filepath.Join(o.root, knownFile), rules, rep.Cases); err != nil {
+		if err := updateKnown(filepath.Join(o.root, known), rules, rep.Cases); err != nil {
 			return false, err
 		}
 	}
