@@ -3,7 +3,7 @@ package envfile
 import "regexp"
 
 var (
-	secretName = regexp.MustCompile(`(?i)pass|pwd|secret|token|key|credential|dsn|salt|auth|cookie|session|cert|webhook|private`)
+	secretName = regexp.MustCompile(`(?i)pass|pwd|(^|_)pw($|_)|secret|token|key|credential|dsn|salt|auth|cookie|session|cert|webhook|private`)
 	urlUserPW  = regexp.MustCompile(`://[^/\s]+@`)
 )
 
