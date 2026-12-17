@@ -9,6 +9,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -200,7 +201,7 @@ func (h *Handlers) allowStackRebuild(w http.ResponseWriter, r *http.Request, con
 	if c := h.confirmation(r, snap); c != nil {
 		r = r.WithContext(stacks.WithConfirmation(r.Context(), c))
 	}
-	return r, true
+	return r.WithContext(deploy.WithSnapshotFiles(r.Context(), snap)), true
 }
 
 // writeIfSwarmTask answers 409 for a task container of a Swarm service

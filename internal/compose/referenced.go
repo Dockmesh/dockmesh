@@ -1,0 +1,117 @@
+package compose
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+)
+
+// ReferencedFiles returns the files besides compose.yaml, the override and
+// the stack's .env that a deploy of base (and overlay, the content of
+// compose.<overrideName>.yaml) reads from stackDir: include and extends
+// targets, env_file and label_file entries. Keys are paths relative to
+// stackDir with forward slashes. The project is loaded in a private staging
+// copy; each file it needs is read once from stackDir with the checks of a
+// load (regular file inside the folder, size limits), and those bytes are
+// returned, so a deploy uses exactly what was listed.
+func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overrideName string, base, overlay []byte) (map[string][]byte, error) {
+	if err := ValidateEnvironmentName(overrideName); err != nil {
+		return nil, err
+	}
+	live, err := openStackFiles(stackDir)
+	if err != nil {
+		return nil, err
+	}
+	defer live.Close()
+	staged, cleanup, err := NewStagingDir("", "dockmesh-refs-"+stackName+"-")
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	own := map[string]bool{"compose.yaml": true, ".env": true}
+	if err := os.WriteFile(filepath.Join(staged, "compose.yaml"), base, 0o600); err != nil {
+		return nil, err
+	}
+	if overrideName != "" {
+		if overlay == nil {
+			return nil, fmt.Errorf("%w: compose.%s.yaml", ErrEnvironmentNotFound, overrideName)
+		}
+		name := "compose." + overrideName + ".yaml"
+		own[name] = true
+		if err := os.WriteFile(filepath.Join(staged, name), overlay, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	files, err := openStackFiles(staged)
+	if err != nil {
+		return nil, err
+	}
+	defer files.Close()
+	files.from, files.fetched = live, map[string][]byte{}
+	composeFiles := composeFiles(files.dir, overrideName)
+	proj, err := loadUnresolved(ctx, files, composeFiles, stackName, envContent, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkProjectFileRefs(files, proj, true); err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{}
+	for p, b := range files.fetched {
+		if !own[p] {
+			out[p] = b
+		}
+	}
+	return out, nil
+}
+
+type stackFilesCtxKey struct{}
+
+// WithStackFiles hands a deploy the content of the files ReferencedFiles
+// listed, as read once when the deploy checked the stack.
+func WithStackFiles(ctx context.Context, files map[string][]byte) context.Context {
+	if len(files) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, stackFilesCtxKey{}, files)
+}
+
+// StackFilesOf returns the files set with WithStackFiles.
+func StackFilesOf(ctx context.Context) map[string][]byte {
+	files, _ := ctx.Value(stackFilesCtxKey{}).(map[string][]byte)
+	return files
+}
+
+// StageStackFiles writes the files of ctx into a staging directory, so the
+// load of the staged compose file finds them where the stack folder has
+// them. Paths come from ReferencedFiles; one that would leave dir is
+// refused.
+func StageStackFiles(ctx context.Context, dir string) error {
+	files := StackFilesOf(ctx)
+	if len(files) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		if !filepath.IsLocal(filepath.FromSlash(p)) {
+			return refused("%s is outside the stack folder", p)
+		}
+		if d := path.Dir(p); d != "." {
+			if err := root.MkdirAll(filepath.FromSlash(d), 0o700); err != nil {
+				return fmt.Errorf("stage %s: %w", p, err)
+			}
+		}
+		if err := root.WriteFile(filepath.FromSlash(p), files[p], 0o600); err != nil {
+			return fmt.Errorf("stage %s: %w", p, err)
+		}
+	}
+	return nil
+}

@@ -102,6 +102,12 @@ func (m *Manager) CheckGitDeploy(ctx context.Context, name string) error {
 	if err != nil || len(changed) == 0 {
 		return err
 	}
+	return m.HoldGitDeploy(ctx, name, changed)
+}
+
+// HoldGitDeploy refuses an automatic deploy because of the changed files,
+// with the notice CheckGitDeploy raises.
+func (m *Manager) HoldGitDeploy(ctx context.Context, name string, changed []string) error {
 	files := strings.Join(changed, ", ")
 	if m.notices != nil {
 		if nerr := m.notices.Raise(ctx, notices.RaiseInput{

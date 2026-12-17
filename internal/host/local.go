@@ -59,10 +59,13 @@ func (h *LocalHost) SetAuthResolver(r authResolver) { h.auth = r }
 // is, so relative bind mounts resolve there and not in the staging copy.
 func (h *LocalHost) SetStackDirResolver(f func(name string) (string, error)) { h.stackDir = f }
 
-// loadStaged parses a compose file staged in dir and points relative
-// paths at the persistent stack directory; the warnings name those that
-// leave it.
+// loadStaged parses a compose file staged in dir, with the referenced
+// files ctx carries, and points relative paths at the persistent stack
+// directory; the warnings name those that leave it.
 func (h *LocalHost) loadStaged(ctx context.Context, dir, name, envContent string) (*composetypes.Project, []string, error) {
+	if err := compose.StageStackFiles(ctx, dir); err != nil {
+		return nil, nil, err
+	}
 	proj, err := compose.LoadProject(ctx, dir, name, envContent)
 	if err != nil {
 		return nil, nil, err

@@ -6,15 +6,3 @@
 - case: build
   object: case
   field: deploy
-- case: env-file
-  object: case
-  field: deploy
-- case: extends
-  object: case
-  field: deploy
-- case: include
-  object: case
-  field: deploy
-- case: label-file
-  object: case
-  field: deploy

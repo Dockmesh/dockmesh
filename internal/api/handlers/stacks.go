@@ -1443,7 +1443,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if h.refuseMigrating(w, r, name) {
 		return
 	}
-	snap, ok := h.checkStack(w, r, name)
+	snap, ok := h.checkStackWith(w, r, name, r.URL.Query().Get("environment"))
 	if !ok {
 		return
 	}
@@ -1529,9 +1529,16 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	envOverride, mergedYAML, envErr := h.resolveEnvOverride(r, target, name, detail.Compose, mergedEnv)
+	envOverride, mergedYAML, envErr := h.resolveEnvOverride(r, target, snap, mergedEnv)
+	if errors.Is(envErr, stacks.ErrModifiedOutside) {
+		writeStackError(w, envErr)
+		return
+	}
 	if envErr != nil {
 		writeError(w, http.StatusUnprocessableEntity, envErr.Error())
+		return
+	}
+	if !h.checkChanged(w, r, snap) {
 		return
 	}
 	if mergedYAML != "" {
@@ -1564,7 +1571,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if recreate := r.URL.Query().Get("recreate"); recreate == "1" || recreate == "true" {
 		ctx = compose.WithRecreate(ctx)
 	}
-	res, err := target.DeployStack(ctx, name, composeYAML, mergedEnv)
+	res, err := target.DeployStack(deploy.WithSnapshotFiles(ctx, snap), name, composeYAML, mergedEnv)
 	if err != nil {
 		writeError(w, deployErrorStatus(err), friendlyDeployError(err))
 		return
@@ -1636,12 +1643,47 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 // confirmation. A caller that builds containers from the files must use
 // the returned ones, not a later read of the directory.
 func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name string) (*stacks.Snapshot, bool) {
-	snap, err := h.Stacks.Snapshot(name)
+	return h.checkStackWith(w, r, name, "")
+}
+
+// checkStackWith is checkStack for a deploy with the override env. Its
+// files are read too and listed in the same answer, so a confirmation
+// covers only what was shown.
+func (h *Handlers) checkStackWith(w http.ResponseWriter, r *http.Request, name, env string) (*stacks.Snapshot, bool) {
+	snap, err := h.hostSnapshot(r.Context(), name)
 	if err != nil {
 		writeStackError(w, err)
 		return nil, false
 	}
+	if env != "" && env != snap.ActiveOverride {
+		overlay, err := h.Stacks.OverrideContent(snap, env)
+		if err == nil && overlay != nil {
+			err = deploy.AddReferencedFiles(r.Context(), h.globalVars(), h.Stacks, snap, []byte(snap.Detail.Compose), env, overlay)
+		}
+		if err != nil && !errors.Is(err, stacks.ErrModifiedOutside) {
+			writeStackError(w, err)
+			return nil, false
+		}
+	}
 	return snap, h.checkChanged(w, r, snap)
+}
+
+// hostSnapshot is the stack's snapshot with the other files of the stack
+// folder a host deploy reads; deploy.WithSnapshotFiles hands them on.
+func (h *Handlers) hostSnapshot(ctx context.Context, name string) (*stacks.Snapshot, error) {
+	snap, err := h.Stacks.Snapshot(name)
+	if err != nil {
+		return nil, err
+	}
+	return snap, deploy.AddReferencedFiles(ctx, h.globalVars(), h.Stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile)
+}
+
+// globalVars lists the global variables, nil without a store.
+func (h *Handlers) globalVars() deploy.GlobalVars {
+	if h.GlobalEnv == nil {
+		return nil
+	}
+	return h.GlobalEnv.List
 }
 
 // checkChanged answers 409 when snap has outside changes the request
@@ -1881,7 +1923,7 @@ func (h *Handlers) deployStackOnce(r *http.Request, target host.Host, snap *stac
 		}
 	}
 	h.clearGitPending(r.Context(), name)
-	res, err := target.DeployStack(r.Context(), name, detail.Compose, mergedEnv)
+	res, err := target.DeployStack(deploy.WithSnapshotFiles(r.Context(), snap), name, detail.Compose, mergedEnv)
 	if err != nil {
 		return err
 	}

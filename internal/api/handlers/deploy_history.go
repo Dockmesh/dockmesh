@@ -4,13 +4,13 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
@@ -141,8 +141,9 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 	if h.refuseMigrating(w, r, name) {
 		return
 	}
-	snap, ok := h.checkStack(w, r, name)
-	if !ok {
+	snap, err := h.hostSnapshot(r.Context(), name)
+	if err != nil {
+		writeStackError(w, err)
 		return
 	}
 	// Keep the checked env so rollback only swings compose.yaml — secrets stay put.
@@ -170,21 +171,36 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-
-	checkYAML := entry.ComposeYAML
+	// The files the rollback target reads may differ from those of the
+	// current compose.yaml; they are listed with the others, so a
+	// confirmation covers only what was shown.
+	var overlay []byte
 	if entry.Environment != "" {
-		overlay, err := readStackFile(dir, "compose."+entry.Environment+".yaml")
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if overlay, err = h.Stacks.OverrideContent(snap, entry.Environment); err != nil {
+			writeStackError(w, err)
 			return
 		}
-		if checkYAML, err = compose.MergeEnvironmentContent(host.WithEngine(r.Context(), target), dir, name, mergedEnv, entry.Environment,
+	}
+	if err := deploy.AddReferencedFiles(r.Context(), h.globalVars(), h.Stacks, snap, []byte(entry.ComposeYAML), entry.Environment, overlay); err != nil {
+		writeStackError(w, err)
+		return
+	}
+	if !h.checkChanged(w, r, snap) {
+		return
+	}
+
+	// The merge reads only the checked bytes, so the text checked here is
+	// the one deployed.
+	deployYAML := entry.ComposeYAML
+	if entry.Environment != "" {
+		ctx := deploy.WithSnapshotFiles(host.WithEngine(r.Context(), target), snap)
+		if deployYAML, err = compose.MergeEnvironmentContent(ctx, dir, name, mergedEnv, entry.Environment,
 			[]byte(entry.ComposeYAML), overlay, host.ResolvesStackPaths(target)); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "apply environment override "+entry.Environment+": "+err.Error())
 			return
 		}
 	}
-	nowApplied, ok := h.confirmNowApplied(w, r, target, name, checkYAML, mergedEnv)
+	nowApplied, ok := h.confirmNowApplied(w, r, target, name, deployYAML, mergedEnv)
 	if !ok {
 		return
 	}
@@ -196,18 +212,8 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	deployYAML := entry.ComposeYAML
-	if entry.Environment != "" {
-		_, merged, err := compose.MergeEnvironment(host.WithEngine(r.Context(), target), dir, name, mergedEnv, entry.Environment, host.ResolvesStackPaths(target))
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "apply environment override "+entry.Environment+": "+err.Error()+
-				". The stack's compose.yaml has already been overwritten with the rollback target.")
-			return
-		}
-		deployYAML = merged
-	}
 	h.clearGitPending(r.Context(), name)
-	res, err := target.DeployStack(r.Context(), name, deployYAML, mergedEnv)
+	res, err := target.DeployStack(deploy.WithSnapshotFiles(r.Context(), snap), name, deployYAML, mergedEnv)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "redeploy failed: "+err.Error()+
 			". The stack's compose.yaml has already been overwritten with the rollback target; inspect the stack and either retry or roll forward.")
@@ -245,14 +251,4 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		"deployed_at_orig": entry.DeployedAt,
 		"result":           res,
 	})
-}
-
-// readStackFile reads a file directly in the stack directory dir.
-func readStackFile(dir, name string) ([]byte, error) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	return root.ReadFile(name)
 }

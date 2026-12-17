@@ -111,11 +111,11 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 	if err != nil {
 		return nil, err
 	}
+	if err := deploy.AddReferencedFiles(ctx, g.globals, g.stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile); err != nil {
+		return nil, err
+	}
 	if len(snap.Changed) > 0 {
-		if err := g.stacks.CheckGitDeploy(ctx, stackName); err != nil {
-			return nil, err
-		}
-		return nil, fmt.Errorf("%w: %s", stacks.ErrModifiedOutside, strings.Join(snap.Changed, ", "))
+		return nil, g.stacks.HoldGitDeploy(ctx, stackName, snap.Changed)
 	}
 	detail := snap.Detail
 	dir, err := g.stacks.Dir(stackName)
@@ -134,7 +134,7 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 		if err != nil {
 			return fmt.Errorf("host %s: %w", hostID, err)
 		}
-		if spec, err = deploy.ResolveSnapshot(host.WithEngine(ctx, target), g.globals, g.stacks, dir, snap, host.ResolvesStackPaths(target)); err != nil {
+		if spec, err = deploy.ResolveSnapshot(deploy.WithSnapshotFiles(host.WithEngine(ctx, target), snap), g.globals, g.stacks, dir, snap, host.ResolvesStackPaths(target)); err != nil {
 			return err
 		}
 		applied, err := host.NowApplied(ctx, target, stackName, spec.Compose, spec.Env)
@@ -143,7 +143,7 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 		}
 		// Force-pull so a new push under the same tag is picked up even
 		// when compose.yaml did not change.
-		if res, err = target.DeployStack(compose.WithForcePull(ctx), stackName, spec.Compose, spec.Env); err == nil {
+		if res, err = target.DeployStack(deploy.WithSnapshotFiles(compose.WithForcePull(ctx), snap), stackName, spec.Compose, spec.Env); err == nil {
 			g.noticeNowApplied(ctx, stackName, applied)
 		}
 		return err
