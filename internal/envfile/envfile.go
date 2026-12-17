@@ -139,8 +139,6 @@ func nestingDepth(s string) int {
 			i++
 		case s[i] == '}' && depth > 0:
 			depth--
-		case s[i] == '\n':
-			depth = 0
 		}
 	}
 	return deepest

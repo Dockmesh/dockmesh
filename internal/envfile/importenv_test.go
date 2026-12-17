@@ -49,6 +49,10 @@ func TestReadComposeRefusesDeepNesting(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("refusing took %s", d)
 	}
+	acrossLines := "A=\"" + strings.Repeat("${a:-\n", 20) + "x" + strings.Repeat("}", 20) + "\"\n"
+	if _, err := ReadCompose(acrossLines, nil); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("nesting across the lines of a quoted value: %v", err)
+	}
 	got, err := ReadCompose("A=${a:-${b:-x}}\nB=${A}}\n", nil)
 	if err != nil || got["A"] != "x" || got["B"] != "x}" {
 		t.Errorf("shallow nesting: %v %v", got, err)
