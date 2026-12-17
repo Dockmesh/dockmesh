@@ -81,6 +81,9 @@ type normaliser struct {
 	dir      string
 	resolved *resolvedProject
 	ids      map[string]string
+	// idOrder lists the keys of ids longest first, so that an ID that is
+	// part of another one is never replaced inside it.
+	idOrder []string
 }
 
 var anonymousVolume = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -89,8 +92,8 @@ func (n *normaliser) text(s string) string {
 	if n.dir != "" {
 		s = strings.ReplaceAll(s, n.dir, "<dir>")
 	}
-	for id, service := range n.ids {
-		s = strings.ReplaceAll(s, id, "<"+service+">")
+	for _, id := range n.idOrder {
+		s = strings.ReplaceAll(s, id, "<"+n.ids[id]+">")
 	}
 	return strings.ReplaceAll(s, n.project, "<project>")
 }
@@ -142,6 +145,9 @@ func (n *normaliser) observe(containers, networks, volumes []map[string]any) *ob
 		n.ids[str(c["Id"])] = s
 		replicas[s] = append(replicas[s], c)
 	}
+	n.idOrder = slices.SortedFunc(maps.Keys(n.ids), func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(b), len(a)), cmp.Compare(a, b))
+	})
 	for s, cs := range replicas {
 		slices.SortFunc(cs, func(a, b map[string]any) int { return cmp.Compare(str(a["Name"]), str(b["Name"])) })
 		f := n.container(s, cs[0])
