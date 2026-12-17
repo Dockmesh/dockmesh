@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/dockmesh/dockmesh/internal/swarmconvert"
 )
@@ -87,14 +88,14 @@ func (h *Handlers) stageSwarm(ctx context.Context, snap *stacks.Snapshot, env st
 }
 
 // ownFiles are the files of a stack an env_file entry takes from the
-// snapshot instead of the disk.
+// snapshot instead of the disk; .env without the global variables.
 func ownFiles(snap *stacks.Snapshot, envContent, env string) map[string][]byte {
 	out := map[string][]byte{"compose.yaml": []byte(snap.Detail.Compose)}
 	if env != "" && snap.OverrideFile != nil {
 		out["compose."+env+".yaml"] = snap.OverrideFile
 	}
-	if envContent != "" {
-		out[".env"] = []byte(envContent)
+	if own := envfile.StackOnly(envContent); own != "" {
+		out[".env"] = []byte(own)
 	}
 	return out
 }

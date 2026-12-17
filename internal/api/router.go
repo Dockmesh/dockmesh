@@ -307,6 +307,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Put("/stacks/{name}", h.UpdateStack)
 				r.Post("/stacks/{name}/recover", h.RecoverStack)
 				r.Post("/stacks/{name}/replicas-from-file", h.FollowFileReplicas)
+				r.Post("/stacks/{name}/env-reading", h.SetStackEnvReading)
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermStacksDelete))

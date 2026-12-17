@@ -346,6 +346,33 @@ paths:
       responses:
         "200":
           description: The next deploy follows the file.
+  /stacks/{name}/env-reading:
+    post:
+      operationId: stacks.setEnvReading
+      tags: [stacks]
+      summary: Choose how the stack's .env is read
+      description: |
+        `compose` reads `.env` like docker compose (quotes, comments,
+        escapes, `export`, `${VAR}` in values). `legacy` takes everything
+        after the first `=` literally; stacks of an upgraded install whose
+        `.env` reads differently keep it until someone switches. Applies
+        from the next deploy on. `compose` is refused while compose's rules
+        can't read the file. Needs `stacks.update` on the stack; audited
+        as `stack.update`.
+      parameters:
+        - $ref: "#/components/parameters/StackNamePath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reading]
+              properties:
+                reading: {type: string, enum: [compose, legacy]}
+      responses:
+        "200":
+          description: Reading saved.
           content:
             application/json:
               schema:
@@ -353,10 +380,17 @@ paths:
                 properties:
                   stack_name: {type: string}
                   replicas_kept: {type: boolean}
+                  env_reading: {type: string, enum: [compose, legacy]}
+        "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/StackWriteConflict"}
+        "422":
+          description: Compose's rules can't read the stack's .env.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /stacks/{name}/discard:
     post:
       operationId: stacks.discard
@@ -2093,6 +2127,20 @@ components:
         replicas_from_file:
           type: boolean
           description: A deploy sets the number of containers from `scale` and `deploy.replicas`, so a scale lasts until then.
+        env_reading:
+          type: string
+          enum: [compose, legacy]
+          description: How `.env` is read for `${VAR}`; see `POST /stacks/{name}/env-reading`.
+        env_reading_keys:
+          type: array
+          items: {type: string}
+          description: |
+            For a `legacy` stack, the keys whose value compose's rules read
+            differently (names only, never values). Absent for callers who
+            may not read its .env.
+        env_unreadable:
+          type: boolean
+          description: Set for a `legacy` stack whose .env compose's rules can't read.
         writable_stack_dir_mounts:
           type: array
           description: |

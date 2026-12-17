@@ -795,7 +795,14 @@ export interface StackDetail {
   compose_warnings?: ComposeKeyWarning[];
   replicas_kept?: boolean;
   replicas_from_file?: boolean;
+  env_reading?: EnvReading;
+  env_reading_keys?: string[];
+  env_unreadable?: boolean;
 }
+
+// How a stack's .env is read for ${VAR}: like docker compose, or the
+// literal reading upgraded stacks keep until someone switches.
+export type EnvReading = 'compose' | 'legacy';
 
 // A compose key a deploy to a host does not apply.
 export interface ComposeKeyWarning {
@@ -2531,6 +2538,11 @@ export const api = {
       request<{ stack_name: string; replicas_kept: boolean }>(
         `/stacks/${encodeURIComponent(name)}/replicas-from-file`,
         { method: 'POST' }
+      ),
+    setEnvReading: (name: string, reading: EnvReading) =>
+      request<{ stack_name: string; env_reading: EnvReading }>(
+        `/stacks/${encodeURIComponent(name)}/env-reading`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reading }) }
       )
   },
 

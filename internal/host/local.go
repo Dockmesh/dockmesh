@@ -9,6 +9,7 @@ import (
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/docker"
+	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/system"
 	"github.com/dockmesh/dockmesh/internal/topology"
 	"github.com/moby/moby/api/types/container"
@@ -244,8 +245,9 @@ func (h *LocalHost) CleanupPreview(ctx context.Context, name string) (*compose.C
 }
 
 // writeStagingDir creates a staging directory holding compose.yaml and an
-// optional .env.
+// optional .env, without the global variables of envContent.
 func writeStagingDir(name, composeYAML, envContent string) (string, func(), error) {
+	envContent = envfile.StackOnly(envContent)
 	dir, cleanup, err := compose.NewStagingDir("", "dockmesh-deploy-"+name+"-")
 	if err != nil {
 		return "", func() {}, err

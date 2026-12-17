@@ -3,6 +3,8 @@ package compose
 import (
 	"context"
 	"testing"
+
+	"github.com/dockmesh/dockmesh/internal/envfile"
 )
 
 type staticAuth string
@@ -40,7 +42,7 @@ func TestResolveImageAuthPrefersRequestAuth(t *testing.T) {
 
 func TestImagesOf(t *testing.T) {
 	yaml := "include:\n  - /etc/passwd\nservices:\n  app:\n    image: registry.example.com/app:${TAG}\n  db:\n    image: postgres:${PG:-16}\n  built:\n    build: .\n"
-	got := ImagesOf(yaml, "# c\nTAG=2\n")
+	got := ImagesOf(yaml, "# c\nTAG=2\n", envfile.Compose)
 	want := map[string]bool{"registry.example.com/app:2": true, "postgres:16": true}
 	if len(got) != len(want) {
 		t.Fatalf("images = %v", got)
@@ -50,7 +52,7 @@ func TestImagesOf(t *testing.T) {
 			t.Errorf("unexpected image %q", g)
 		}
 	}
-	if got := ImagesOf("not: [yaml", ""); got != nil {
+	if got := ImagesOf("not: [yaml", "", envfile.Compose); got != nil {
 		t.Errorf("invalid yaml: %v", got)
 	}
 }
