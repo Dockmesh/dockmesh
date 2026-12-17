@@ -9,8 +9,9 @@ import (
 // ContainerInfo is the minimal container record needed for backfill.
 // Avoids importing the docker types package in the stacks package.
 type ContainerInfo struct {
-	Labels map[string]string
-	HostID string
+	Labels  map[string]string
+	HostID  string
+	Running bool
 }
 
 // BackfillDeployments detects existing stack → host associations from

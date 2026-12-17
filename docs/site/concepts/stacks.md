@@ -56,6 +56,17 @@ The deployment record is keyed by stack name, so a stack is deployed on exactly 
 
 The stack page deploys to the host selected in the host switcher. With **All hosts** selected it uses the host from the deployment record, or the host the stack was created for.
 
+### Stacks without a recorded host
+
+Since 0.6.2 a stack without a recorded host runs nowhere: Git auto-deploys fail and image updates are refused until someone deploys it once by hand. Before 0.6.2 such a stack counted as the server's. Stacks adopted on an agent before 0.6.2 are the usual case.
+
+When 0.7.0 or newer starts the first time, it lists the stacks that have no recorded host at that moment and looks for their containers on the server and on every agent. Only containers that Dockmesh deployed count, the ones labelled `dockmesh.managed=true` with the stack's name as compose project. A project of the same name started with the docker CLI does not count.
+
+- **On exactly one host:** that host is recorded for the stack. The audit log has an entry `stack.host_recorded`, and admins get a notice naming the stack and the host.
+- **On several hosts, or on none:** nothing changes; deploy the stack once by hand on the host it belongs to. Containers of an adopted stack that Dockmesh never deployed itself don't carry the label, so these stacks stay in this group.
+
+Dockmesh decides only once every host was listed. While an agent is offline it waits and looks again when an agent connects, and every five minutes. A stack that gets a host in the meantime keeps it. Stacks created after the upgrade are never part of this.
+
 ## How a deploy reconciles
 
 Before a deploy, Dockmesh puts the global environment variables in front of the stack's `.env` (a key in the stack's `.env` wins) and, when an [environment override](#environment-overrides) is active, merges it into `compose.yaml`. The deploy itself runs the same steps on the server's host or inside the agent:

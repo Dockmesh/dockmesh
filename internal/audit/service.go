@@ -67,6 +67,9 @@ const (
 	// finished or undid it.
 	ActionRedeployResolved = "stack.redeploy_resolved"
 	ActionStackKeepLive    = "stack.keep_live"
+	// ActionStackHostRecorded: a stack without a recorded host got the one
+	// host its Dockmesh containers run on.
+	ActionStackHostRecorded = "stack.host_recorded"
 	// ActionStackEnvUnchecked: the start-up check of the .env readings
 	// failed, so every stack keeps the legacy reading.
 	ActionStackEnvUnchecked  = "stack.env_readings_unchecked"

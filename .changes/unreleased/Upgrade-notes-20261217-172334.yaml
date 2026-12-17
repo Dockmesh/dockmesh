@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: Stacks without a recorded host, such as stacks adopted on an agent before 0.6.2, get the host their containers run on when Dockmesh deployed those containers and they run on exactly one host; admins get a notice and the audit log an entry stack.host_recorded. Stacks on several hosts or on none still need one deploy by hand.
+time: 2026-12-17T17:23:34.365918997Z
+custom:
+    Audience: admins
+    Gate: v07-host-recorded-stack v07-host-recorded-notice v07-host-recorded-audit
+    Id: stack-host-recorded

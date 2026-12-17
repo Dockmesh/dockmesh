@@ -652,6 +652,11 @@ func main() {
 	if envMarkErr != nil {
 		slog.Error("find stacks that keep the legacy .env reading; every stack keeps it until a start succeeds", "err", envMarkErr)
 	}
+	// Before anything can create a stack, so only the stacks of the version
+	// before are listed. A failure lists them at the next start instead.
+	if err := stacks.NewDeploymentStore(database).MarkUnrecordedHosts(ctx, stacksMgr); err != nil {
+		slog.Error("list stacks without a recorded host; trying again at the next start", "err", err)
+	}
 	compose.SetEnvReadings(func(stack string) envfile.Reading {
 		return stacksMgr.EnvReading(context.Background(), stack)
 	})
@@ -1408,6 +1413,9 @@ func main() {
 	}
 	sweep := &interruptedSweep{hosts: hostRegistry, locks: stackLocks, deployments: deployStore, notices: noticesSvc}
 	agentsSvc.OnConnect(sweep.run)
+	hostRecorder := newStackHostRecorder(deployStore, stacksMgr, hostRegistry, auditSvc, noticesSvc)
+	agentsSvc.OnConnect(func(ctx context.Context, _ string) { hostRecorder.run(ctx) })
+	go hostRecorder.retry(ctx, hostRecordRetry)
 	go watchInterrupted(ctx, interruptedInterval, func() []string {
 		return append([]string{"local"}, agentsSvc.Connected()...)
 	}, sweep.run)
