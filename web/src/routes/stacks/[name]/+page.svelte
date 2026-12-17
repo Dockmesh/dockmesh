@@ -36,7 +36,7 @@
   import { parseEndpoints } from '$lib/composePorts';
   import { clusterStackState, taskTotals } from '$lib/cluster';
   import { isSecretKey } from '$lib/envSecrets';
-  import { confirmOverride, confirmWritableMounts, formatMounts } from '$lib/deployOverride';
+  import { confirmNowApplied, confirmOverride, confirmWritableMounts, formatMounts } from '$lib/deployOverride';
   import { summarizeKeyWarnings } from '$lib/composeWarnings';
   import { m } from '$lib/paraglide/messages.js';
   import { containerStateLabel } from '$lib/labels';
@@ -698,11 +698,17 @@
     try {
       const entryId = rollbackEntry.id;
       let res;
-      try {
-        res = await api.stacks.rollback(name, entryId, stackHost);
-      } catch (err) {
-        if (!(await confirmExternalChanges(err))) throw err;
-        res = await api.stacks.rollback(name, entryId, stackHost, true);
+      let external = false;
+      let settings = false;
+      for (;;) {
+        try {
+          res = await api.stacks.rollback(name, entryId, stackHost, external, settings);
+          break;
+        } catch (err) {
+          if (!external && (await confirmExternalChanges(err))) external = true;
+          else if (!settings && (await confirmNowApplied(err, name))) settings = true;
+          else throw err;
+        }
       }
       toast.success(
         m.stacks_d_rolled_back({ version: res.rolled_back_to }),
@@ -1380,11 +1386,16 @@
       const environment = await confirmOverride(name);
       if (environment === null) return;
       const res = await stackOps.run(stackHost, name, async () => {
-        try {
-          return await api.stacks.deploy(name, stackHost, environment || undefined, false, recreate);
-        } catch (err) {
-          if (!(await confirmExternalChanges(err))) throw err;
-          return api.stacks.deploy(name, stackHost, environment || undefined, true, recreate);
+        let external = false;
+        let settings = false;
+        for (;;) {
+          try {
+            return await api.stacks.deploy(name, stackHost, environment || undefined, external, recreate, settings);
+          } catch (err) {
+            if (!external && (await confirmExternalChanges(err))) external = true;
+            else if (!settings && (await confirmNowApplied(err, name))) settings = true;
+            else throw err;
+          }
         }
       });
       modifiedOutside = [];

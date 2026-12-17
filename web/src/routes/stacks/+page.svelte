@@ -19,7 +19,7 @@
   import { Plus, Terminal, AlertTriangle, ArrowRight, FileCode2 } from 'lucide-svelte';
   import DeleteStackDialog from './_DeleteStackDialog.svelte';
   import { m } from '$lib/paraglide/messages.js';
-  import { confirmOverride, confirmWritableMounts } from '$lib/deployOverride';
+  import { confirmNowApplied, confirmOverride, confirmWritableMounts } from '$lib/deployOverride';
   import { summarizeKeyWarnings } from '$lib/composeWarnings';
   import { fmtDateTime } from '$lib/i18n';
 
@@ -456,11 +456,16 @@
       const environment = await confirmOverride(name);
       if (environment === null) return;
       const res = await stackOps.run(host, name, async () => {
-        try {
-          return await api.stacks.deploy(name, host, environment || undefined);
-        } catch (err) {
-          if (!(await confirmExternalChanges(err, name))) throw err;
-          return api.stacks.deploy(name, host, environment || undefined, true);
+        let external = false;
+        let settings = false;
+        for (;;) {
+          try {
+            return await api.stacks.deploy(name, host, environment || undefined, external, false, settings);
+          } catch (err) {
+            if (!external && (await confirmExternalChanges(err, name))) external = true;
+            else if (!settings && (await confirmNowApplied(err, name))) settings = true;
+            else throw err;
+          }
         }
       });
       toast.success(m.stacks_deployed(), m.stacks_deployed_services({ name, count: res.services.length }));

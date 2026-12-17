@@ -1050,6 +1050,7 @@ func main() {
 		hosts:       hostRegistry,
 		globals:     globalEnvStore.List,
 		notifs:      notifSvc,
+		notices:     noticesSvc,
 		locks:       stackLocks,
 		migrating:   migrationStore.HasActive,
 		commit: func(ctx context.Context, stack string) string {

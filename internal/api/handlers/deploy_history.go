@@ -170,6 +170,9 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if _, ok := h.confirmNowApplied(w, r, target, name, entry.ComposeYAML, mergedEnv); !ok {
+		return
+	}
 	if !h.confirmStack(w, r, snap) {
 		return
 	}

@@ -85,6 +85,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"could not check for existing accounts", "could_not_check_for_existing_accounts"},
 	{"could not inspect any of the project's containers", "project_inspect_failed"},
 	{"could not save the language", "language_save_failed"},
+	{"could not check which settings the deploy starts to apply", "now_applied_check_failed"},
 	{"could not save the replica setting", "replica_setting_save_failed"},
 	{"current password is incorrect", "current_password_is_incorrect"},
 	{"current_password required", "current_password_required"},

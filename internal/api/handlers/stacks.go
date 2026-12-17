@@ -1478,6 +1478,10 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if mergedYAML != "" {
 		composeYAML = mergedYAML
 	}
+	nowApplied, ok := h.confirmNowApplied(w, r, target, name, composeYAML, mergedEnv)
+	if !ok {
+		return
+	}
 
 	var depsDeployed []string
 	for _, dep := range prereqs {
@@ -1542,6 +1546,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 		"services":      len(res.Services),
 		"host":          target.ID(),
 		"deps_deployed": depsDeployed,
+		"now_applied":   nowAppliedKeys(nowApplied),
 	})
 	out := map[string]any{
 		"stack":    res.Stack,
@@ -1621,6 +1626,42 @@ func (h *Handlers) withConfirmation(ctx context.Context, r *http.Request, snap *
 
 // confirmStack records the outside changes of snap the request confirmed
 // as reviewed.
+// confirmNowApplied refuses a deploy that takes over containers of the
+// classic engine until the caller confirmed the settings the compose
+// engine starts to apply (?settings_confirmed=1). It returns them for the
+// audit entry.
+func (h *Handlers) confirmNowApplied(w http.ResponseWriter, r *http.Request, target host.Host, name, composeYAML, env string) ([]compose.KeyWarning, bool) {
+	applied, err := host.NowApplied(r.Context(), target, name, composeYAML, env)
+	if err != nil {
+		slog.Warn("settings a deploy starts to apply", "stack", name, "err", err)
+		writeError(w, http.StatusBadGateway, "could not check which settings the deploy starts to apply")
+		return nil, false
+	}
+	return applied, nowAppliedConfirmed(w, r, applied)
+}
+
+// nowAppliedConfirmed answers 409 with the settings unless there are none
+// or the request confirmed them.
+func nowAppliedConfirmed(w http.ResponseWriter, r *http.Request, applied []compose.KeyWarning) bool {
+	if len(applied) == 0 || r.URL.Query().Get("settings_confirmed") == "1" {
+		return true
+	}
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"code":     "settings_now_apply",
+		"error":    "the compose engine applies settings the classic engine ignored; review them and confirm the deploy",
+		"settings": applied,
+	})
+	return false
+}
+
+func nowAppliedKeys(ws []compose.KeyWarning) []string {
+	out := make([]string, 0, len(ws))
+	for _, w := range ws {
+		out = append(out, strings.TrimPrefix(w.Service+" "+w.Key, " "))
+	}
+	return out
+}
+
 func (h *Handlers) confirmStack(w http.ResponseWriter, r *http.Request, snap *stacks.Snapshot) bool {
 	c := h.confirmation(r, snap)
 	if c == nil {

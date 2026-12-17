@@ -1,4 +1,5 @@
-import { api, type StackDirMount } from '$lib/api';
+import { api, ApiError, type ComposeKeyWarning, type StackDirMount } from '$lib/api';
+import { summarizeKeyWarnings } from '$lib/composeWarnings';
 import { confirm } from '$lib/stores/confirm.svelte';
 import { m } from '$lib/paraglide/messages.js';
 
@@ -35,5 +36,21 @@ export async function confirmWritableMounts(name: string, mounts?: StackDirMount
     message: m.stacks_writable_message({ name, mounts: formatMounts(list) }),
     body: m.stacks_writable_body(),
     confirmLabel: m.stacks_writable_confirm()
+  });
+}
+
+// confirmNowApplied asks after a deploy answered settings_now_apply: the
+// compose engine takes over the stack's containers from the classic engine
+// and starts to apply settings that were ignored so far. Any other error
+// returns false.
+export async function confirmNowApplied(err: unknown, name: string): Promise<boolean> {
+  if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'settings_now_apply') return false;
+  const settings = (err.body.settings as ComposeKeyWarning[] | undefined) ?? [];
+  return confirm.ask({
+    title: m.stacks_now_applied_title({ name }),
+    message: m.stacks_now_applied_message({ settings: summarizeKeyWarnings(settings) }),
+    body: m.stacks_now_applied_body(),
+    confirmLabel: m.stacks_now_applied_confirm(),
+    danger: true
   });
 }
