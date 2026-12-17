@@ -46,14 +46,15 @@ func (m *Manager) ReplicasKept(name string) bool {
 	return kept
 }
 
-// MarkAdopted records a stack the compose engine took over from classic.
-func (m *Manager) MarkAdopted(name string) {
-	if m.replicas == nil || ValidateName(name) != nil {
-		return
+// MarkAdopted records a stack the compose engine takes over from classic.
+func (m *Manager) MarkAdopted(name string) error {
+	if m.replicas == nil {
+		return nil
 	}
-	if err := m.replicas.add(name); err != nil {
-		slog.Warn("record stack adopted from classic", "stack", name, "err", err)
+	if err := ValidateName(name); err != nil {
+		return err
 	}
+	return m.replicas.add(name)
 }
 
 // FollowFileReplicas lets the stack follow scale and deploy.replicas of

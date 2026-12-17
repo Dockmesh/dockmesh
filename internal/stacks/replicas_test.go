@@ -29,10 +29,10 @@ func TestReplicaRecord(t *testing.T) {
 		want bool
 	}{
 		{"created", func() error { return nil }, false},
-		{"adopted", func() error { m.MarkAdopted("web"); return nil }, true},
-		{"adopted again", func() error { m.MarkAdopted("web"); return nil }, true},
+		{"adopted", func() error { return m.MarkAdopted("web") }, true},
+		{"adopted again", func() error { return m.MarkAdopted("web") }, true},
 		{"follows the file", func() error { return m.FollowFileReplicas(ctx, "web") }, false},
-		{"adopted after the opt-in", func() error { m.MarkAdopted("web"); return nil }, true},
+		{"adopted after the opt-in", func() error { return m.MarkAdopted("web") }, true},
 		{"deleted and created again", func() error {
 			if err := m.Delete(ctx, "web"); err != nil {
 				return err

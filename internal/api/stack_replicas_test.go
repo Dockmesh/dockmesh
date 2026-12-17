@@ -17,7 +17,9 @@ func TestFollowFileReplicas(t *testing.T) {
 		if err := h.Deployments.Set(t.Context(), name, "local", "running"); err != nil {
 			t.Fatal(err)
 		}
-		h.Stacks.MarkAdopted(name)
+		if err := h.Stacks.MarkAdopted(name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	router := NewRouter(h, authSvc, nil, true, nil)
 	onAlpha := rbac.Scope{Type: rbac.ScopeStack, Host: "local", Value: "alpha"}

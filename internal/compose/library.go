@@ -181,7 +181,9 @@ func (s *Service) newLibraryRun(ctx context.Context, cli *client.Client, proj *c
 	}
 	r.view.adopt = slices.ContainsFunc(list, notAdopted)
 	if r.view.adopt {
-		NoteAdopted(proj.Name)
+		if err := NoteAdopted(proj.Name); err != nil {
+			return nil, fmt.Errorf("record the adoption of %s: %w", proj.Name, err)
+		}
 	}
 	r.keep = r.view.adopt || KeepsReplicas(ctx, proj.Name)
 	r.before = make(map[string]container.Summary, len(list))

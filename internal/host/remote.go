@@ -308,6 +308,9 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 		return nil, err
 	}
 	h.resolveInterrupted(ctx, name)
+	if err := h.noteAdoption(ctx, name); err != nil {
+		return nil, err
+	}
 	data, err := h.request(ctx, agents.FrameReqStackDeploy, agents.StackDeployReq{
 		Name:         name,
 		Compose:      composeYAML,
@@ -327,9 +330,6 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 		return nil, fmt.Errorf("decode deploy result: %w", err)
 	}
 	out.StackFiles = mergeFileReports(out.StackFiles, fileReport)
-	if out.AdoptedFromClassic {
-		compose.NoteAdopted(name)
-	}
 	if ag, err := h.live(); err == nil && !ag.Hello.Has(agents.CapComposeDependsOn) {
 		out.ComposeWarnings = outdatedAgentWarnings(ctx, name, composeYAML, envContent)
 	}
@@ -337,6 +337,27 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 		h.afterDeploy(ctx, h.id, name, &out)
 	}
 	return &out, nil
+}
+
+// noteAdoption records a stack whose deploy will take over classic
+// containers, before the agent starts: a deploy that fails halfway would
+// otherwise leave no trace of it, and the next one would scale the stack
+// to the file's numbers.
+func (h *RemoteHost) noteAdoption(ctx context.Context, name string) error {
+	if h.engine() == "" {
+		return nil
+	}
+	cs, err := h.ListContainers(ctx, true)
+	if err != nil {
+		return err
+	}
+	if !compose.HasClassicContainers(cs, name) {
+		return nil
+	}
+	if err := compose.NoteAdopted(name); err != nil {
+		return fmt.Errorf("record the adoption of %s: %w", name, err)
+	}
+	return nil
 }
 
 // mergeFileReports adds what the server left out to the agent's report.
