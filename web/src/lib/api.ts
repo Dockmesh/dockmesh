@@ -554,6 +554,27 @@ export interface StackAdoptInput {
   // the local filesystem which only dmctl has access to.
   bundle?: string;
   accepted_warnings?: string[];
+  // Take .env and the referenced files from the project folder as the
+  // preview with this sum showed them.
+  from_project?: { with_env: boolean; sum: string };
+}
+
+export interface StackProjectFile {
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+export interface StackAdoptPreview {
+  dir: string;
+  compose: string;
+  compose_files: StackProjectFile[];
+  has_env: boolean;
+  env?: Array<{ key: string; value?: string; secret?: boolean }>;
+  env_unreadable?: boolean;
+  files: StackProjectFile[] | null;
+  skipped: Array<{ path: string; reason: string }> | null;
+  sum: string;
 }
 
 export interface StackAdoptResult {
@@ -2437,6 +2458,12 @@ export const api = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input)
+      }),
+    adoptPreview: (name: string, hostId: string, withEnv: boolean) =>
+      request<StackAdoptPreview>('/stacks/adopt/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, host_id: hostId, with_env: withEnv })
       }),
     deploy: (name: string, host = 'local', environment?: string, confirmExternal = false, recreate = false, settingsConfirmed = false) => {
       const params = new URLSearchParams();

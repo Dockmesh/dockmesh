@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import {
     api, ApiError, isFanOut,
-    type StackDeployment, type DiscoveredStack, type StackGitSourceInput, type EnvDrift, type GitPendingDeploy, type SwarmService,
+    type StackDeployment, type DiscoveredStack, type StackAdoptPreview, type StackGitSourceInput, type EnvDrift, type GitPendingDeploy, type SwarmService,
   } from '$lib/api';
   import { goto } from '$app/navigation';
   import { stackInLens } from '$lib/lens';
@@ -133,6 +133,10 @@
   let adoptTarget = $state<DiscoveredStack | null>(null);
   let adoptCompose = $state('');
   let adopting = $state(false);
+  let adoptPreview = $state<StackAdoptPreview | null>(null);
+  let adoptPreviewError = $state('');
+  let adoptReading = $state(false);
+  let adoptWithEnv = $state(false);
 
   const nextLoad = latest();
   async function load() {
@@ -317,7 +321,33 @@
   function openAdopt(ds: DiscoveredStack) {
     adoptTarget = ds;
     adoptCompose = `${m.stacks_adopt_compose_comment()}\n#\nservices:\n${ds.services.map((s) => `  ${s.name}:\n    image: ${s.image ?? ''}`).join('\n')}\n`;
+    adoptPreview = null;
+    adoptPreviewError = '';
+    adoptWithEnv = false;
     showAdopt = true;
+    void readProject();
+  }
+
+  // Pre-fills the dialog from the project's folder; on failure the dialog
+  // stays in paste mode with the reason shown.
+  async function readProject() {
+    const target = adoptTarget;
+    if (!target) return;
+    adoptReading = true;
+    try {
+      const p = await api.stacks.adoptPreview(target.project_name, target.host_id, adoptWithEnv);
+      if (adoptTarget !== target) return;
+      if (!adoptPreview || adoptCompose === adoptPreview.compose) adoptCompose = p.compose;
+      adoptPreview = p;
+      adoptPreviewError = '';
+    } catch (err) {
+      if (adoptTarget !== target) return;
+      adoptPreview = null;
+      adoptWithEnv = false;
+      adoptPreviewError = err instanceof ApiError ? err.message : String(err);
+    } finally {
+      adoptReading = false;
+    }
   }
 
   async function submitAdopt(e: Event) {
@@ -330,6 +360,7 @@
         host_id: adoptTarget.host_id,
         compose: adoptCompose,
         accepted_warnings: ['metadata-only-adoption'],
+        ...(adoptPreview ? { from_project: { with_env: adoptWithEnv, sum: adoptPreview.sum } } : {})
       });
       toast.success(
         m.stacks_adopted(),
@@ -341,6 +372,7 @@
       await load();
     } catch (err) {
       toast.error(m.stacks_adopt_failed(), err instanceof ApiError ? err.message : undefined);
+      if (err instanceof ApiError && err.body?.code === 'project_files_changed') void readProject();
     } finally {
       adopting = false;
     }
@@ -975,12 +1007,59 @@
 <Modal bind:open={showAdopt} title={adoptTarget ? m.stacks_adopt_title({ name: adoptTarget.project_name }) : m.stacks_adopt()} maxWidth="max-w-3xl">
   {#if adoptTarget}
     <form onsubmit={submitAdopt} class="space-y-4">
-      <div class="rounded-md border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--fg-muted)]">
-        <div class="text-[var(--fg)] font-medium mb-1">{m.stacks_adopt_meta_only()}</div>
-        {m.stacks_adopt_meta_1()} <code class="font-mono">stacks/{adoptTarget.project_name}/</code> {m.stacks_adopt_meta_2()}
-        <strong>{adoptTarget.service_count}</strong> {m.stacks_adopt_meta_3({ count: adoptTarget.service_count })} <code class="font-mono">./config.yml</code> {m.stacks_adopt_meta_4()}
-        <code class="font-mono">dmctl stack adopt &lt;path&gt;</code> {m.stacks_adopt_meta_5()}
-      </div>
+      {#if adoptPreview}
+        <div class="st-proj" data-testid="adopt-project">
+          <div class="st-proj-h">
+            <span>{m.stacks_adopt_read_from()}</span>
+            <code class="dm-mono">{adoptPreview.dir}</code>
+          </div>
+          <table class="st-proj-t">
+            <tbody>
+              {#each adoptPreview.compose_files as f (f.path)}
+                <tr><td class="dm-mono">{f.path}</td><td>{adoptPreview.compose_files.length > 1 ? m.stacks_adopt_file_merged() : m.stacks_adopt_file_compose()}</td></tr>
+              {/each}
+              {#each adoptPreview.files ?? [] as f (f.path)}
+                <tr><td class="dm-mono">{f.path}</td><td>{m.stacks_adopt_file_copied()}</td></tr>
+              {/each}
+              {#each adoptPreview.skipped ?? [] as s (s.path)}
+                <tr class="warn"><td class="dm-mono">{s.path}</td><td>{m.stacks_adopt_file_skipped({ reason: s.reason })}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+          {#if adoptPreview.has_env}
+            <label class="st-proj-env">
+              <input type="checkbox" bind:checked={adoptWithEnv} disabled={adoptReading} onchange={() => void readProject()} />
+              <span>{m.stacks_adopt_with_env()}</span>
+            </label>
+            {#if adoptWithEnv && adoptPreview.env_unreadable}
+              <p class="st-proj-warn">{m.stacks_adopt_env_unreadable()}</p>
+            {:else if adoptWithEnv && adoptPreview.env}
+              <p class="st-proj-hint">{m.stacks_adopt_env_hint()}</p>
+              <table class="st-proj-t" data-testid="adopt-env">
+                <tbody>
+                  {#each adoptPreview.env as v (v.key)}
+                    <tr><td class="dm-mono">{v.key}</td><td class="dm-mono">{v.secret ? '••••••••' : v.value}</td></tr>
+                  {/each}
+                </tbody>
+              </table>
+            {/if}
+          {:else}
+            <p class="st-proj-hint">{m.stacks_adopt_env_none()}</p>
+          {/if}
+        </div>
+      {:else}
+        {#if adoptReading}
+          <p class="st-proj-hint">{m.stacks_adopt_reading()}</p>
+        {:else if adoptPreviewError}
+          <p class="st-proj-warn" data-testid="adopt-no-read">{m.stacks_adopt_no_read({ reason: adoptPreviewError })}</p>
+        {/if}
+        <div class="rounded-md border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--fg-muted)]">
+          <div class="text-[var(--fg)] font-medium mb-1">{m.stacks_adopt_meta_only()}</div>
+          {m.stacks_adopt_meta_1()} <code class="font-mono">stacks/{adoptTarget.project_name}/</code> {m.stacks_adopt_meta_2()}
+          <strong>{adoptTarget.service_count}</strong> {m.stacks_adopt_meta_3({ count: adoptTarget.service_count })} <code class="font-mono">./config.yml</code> {m.stacks_adopt_meta_4()}
+          <code class="font-mono">dmctl stack adopt &lt;path&gt;</code> {m.stacks_adopt_meta_5()}
+        </div>
+      {/if}
       <label class="block text-xs font-medium">compose.yaml
         <textarea
           class="dm-input font-mono text-xs mt-1 h-64 w-full"
@@ -995,7 +1074,7 @@
     <Button
       variant="primary"
       loading={adopting}
-      disabled={adopting || !adoptCompose.trim()}
+      disabled={adopting || adoptReading || !adoptCompose.trim()}
       onclick={submitAdopt}
     >
       {m.stacks_adopt()}
@@ -1034,5 +1113,14 @@
   .st-attn-row:hover .st-attn-cta { text-decoration: underline; }
   .st-attn-cta { color: var(--accent); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .st-adopt { display: flex; flex-direction: column; gap: 12px; }
+  .st-proj { display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+  .st-proj-h { display: flex; gap: 8px; align-items: baseline; color: var(--fg-muted); }
+  .st-proj-t { width: 100%; border-collapse: collapse; }
+  .st-proj-t td { padding: 3px 8px; border-bottom: 1px solid var(--border); color: var(--fg-muted); }
+  .st-proj-t td:first-child { color: var(--fg); width: 45%; word-break: break-all; }
+  .st-proj-t tr.warn td { color: var(--warn); }
+  .st-proj-env { display: flex; gap: 6px; align-items: center; }
+  .st-proj-hint { margin: 0; font-size: 12px; color: var(--fg-muted); }
+  .st-proj-warn { margin: 0; font-size: 12px; color: var(--warn); }
   .st-adopt p { margin: 0; }
 </style>
