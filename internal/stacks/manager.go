@@ -61,6 +61,7 @@ type Manager struct {
 
 	sums        *SumStore
 	envReadings *EnvReadingStore
+	replicas    *ReplicaStore
 	notices     *notices.Service
 	files       *stackhelper.Helper
 }
@@ -118,6 +119,12 @@ type Detail struct {
 	// read differently; EnvUnreadable is set when they can't read it.
 	EnvReadingKeys []string `json:"env_reading_keys,omitempty"`
 	EnvUnreadable  bool     `json:"env_unreadable,omitempty"`
+	// ReplicasKept is set for a stack adopted from the classic engine: a
+	// deploy keeps the number of containers its services run.
+	ReplicasKept bool `json:"replicas_kept,omitempty"`
+	// ReplicasFromFile is set when a deploy sets the number of containers
+	// from scale and deploy.replicas, so a scale lasts until then.
+	ReplicasFromFile bool `json:"replicas_from_file,omitempty"`
 	// Status is "ok" when compose.yaml exists and is non-empty.
 	// "needs_recovery" means the stack record exists (filesystem entry
 	// or deployment row) but the compose file is empty / missing — the
@@ -724,6 +731,11 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 	if m.envReadings != nil {
 		if err := m.envReadings.set(ctx, name, envfile.Compose); err != nil {
 			slog.Warn("forget .env reading of stack", "stack", name, "err", err)
+		}
+	}
+	if m.replicas != nil {
+		if err := m.replicas.deleteStack(ctx, name); err != nil {
+			slog.Warn("forget replica record of stack", "stack", name, "err", err)
 		}
 	}
 	m.resolveGitDeployHold(ctx, name)

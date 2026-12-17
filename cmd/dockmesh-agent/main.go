@@ -1427,6 +1427,7 @@ func agentDeployStack(ctx context.Context, cli *client.Client, cs *compose.Servi
 	if req.Recreate {
 		ctx = compose.WithRecreate(ctx)
 	}
+	ctx = compose.WithKeptReplicas(ctx, req.KeepReplicas)
 	stagingBase := filepath.Join(dataDir(), "staging")
 	if err := os.MkdirAll(stagingBase, 0o700); err != nil {
 		return nil, err

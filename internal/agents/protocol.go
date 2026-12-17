@@ -407,6 +407,9 @@ type StackDeployReq struct {
 	Engine string `json:"engine,omitempty"`
 	// Recreate replaces containers that didn't change, too.
 	Recreate bool `json:"recreate,omitempty"`
+	// KeepReplicas makes services that run keep their number of
+	// containers: the stack was adopted from the classic engine.
+	KeepReplicas bool `json:"keep_replicas,omitempty"`
 	// EnvReading is how Env is read for ${VAR}; empty is the legacy
 	// reading, the only one older servers know.
 	EnvReading string `json:"env_reading,omitempty"`

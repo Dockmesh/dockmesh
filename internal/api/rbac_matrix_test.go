@@ -132,6 +132,7 @@ var routeGates = []struct {
 	{"POST", "/api/v1/convert/run-to-compose", rbac.PermStacksCreate},
 	{"PUT", "/api/v1/stacks/{name}", rbac.PermStacksUpdate},
 	{"POST", "/api/v1/stacks/{name}/recover", rbac.PermStacksUpdate},
+	{"POST", "/api/v1/stacks/{name}/replicas-from-file", rbac.PermStacksUpdate},
 	{"POST", "/api/v1/stacks/{name}/env-reading", rbac.PermStacksUpdate},
 	{"DELETE", "/api/v1/stacks/{name}", rbac.PermStacksDelete},
 	{"GET", "/api/v1/stacks/{name}/cleanup-preview", rbac.PermStacksDelete},
@@ -450,6 +451,7 @@ func newMatrixEnvWith(t *testing.T, extra func(*sql.DB, *handlers.Deps)) (*auth.
 	if err != nil {
 		t.Fatal(err)
 	}
+	mgr.SetReplicaStore(stacks.NewReplicaStore(database))
 	mgr.SetEnvReadingStore(stacks.NewEnvReadingStore(database))
 	deps := handlers.Deps{Auth: authSvc, Roles: roles, APITokens: tokens, Stacks: mgr, Deployments: stacks.NewDeploymentStore(database)}
 	if extra != nil {

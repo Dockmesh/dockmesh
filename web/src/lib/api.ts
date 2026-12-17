@@ -793,6 +793,8 @@ export interface StackDetail {
   writable_stack_dir_mounts?: StackDirMount[];
   swarm_name_warnings?: string[];
   compose_warnings?: ComposeKeyWarning[];
+  replicas_kept?: boolean;
+  replicas_from_file?: boolean;
   env_reading?: EnvReading;
   env_reading_keys?: string[];
   env_unreadable?: boolean;
@@ -2531,6 +2533,11 @@ export const api = {
       request<{ stack_name: string; active: string }>(
         `/stacks/${encodeURIComponent(name)}/environments/active`,
         { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active }) }
+      ),
+    followFileReplicas: (name: string) =>
+      request<{ stack_name: string; replicas_kept: boolean }>(
+        `/stacks/${encodeURIComponent(name)}/replicas-from-file`,
+        { method: 'POST' }
       ),
     setEnvReading: (name: string, reading: EnvReading) =>
       request<{ stack_name: string; env_reading: EnvReading }>(
