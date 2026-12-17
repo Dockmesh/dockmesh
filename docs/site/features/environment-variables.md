@@ -35,6 +35,10 @@ An agent older than the server reads every `.env` the old way, and gives `env_fi
 
 Open a stack and go to the **Environment** tab. Each row is a `KEY=value` line; **Add variable** adds one, **Save** writes the file. The **Used by** column shows which services reference the key. Keys whose name contains `password`, `secret`, `token`, `api_key`, `credential` or `access_key` are masked until you click **Show secrets**.
 
+Values are shown as they are written in the file, quotes included, and editing a row changes only that line: comments and the other lines stay as they are. A quoted value that spans several lines is shown but can't be edited in the table.
+
+To switch a variable off without losing its value, click its power button. A disabled variable is shown greyed, and its value in the stack's `.env` is neither passed to the containers nor used for `${VAR}`. A global variable with the same name still fills in `${VAR}`, and another enabled line for the same key in the file still counts. The value stays in the `.env` (encrypted like the rest of the file) as a comment line starting with `#dockmesh:disabled`. After a deploy, Dockmesh lists the disabled variables. A git sync doesn't add a disabled variable again from the repository, and importing a `.env` that sets it enables it with the imported value.
+
 You can also edit the file on the server, as long as encryption is off (see [Storage and encryption](#storage-and-encryption)). Dockmesh notices the change and asks you to confirm it at the next deploy.
 
 ### Importing a .env

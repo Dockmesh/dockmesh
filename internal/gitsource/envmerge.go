@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/dockmesh/dockmesh/internal/envfile"
 )
 
 // EnvDrift summarizes the difference between repo and stack .env after
@@ -27,11 +29,18 @@ var envLineRe = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$`)
 // parseEnvKeys returns the ordered list of keys defined in an env file,
 // plus a map from key to its raw `KEY=value` line (so the merger can
 // reuse the repo's default value verbatim).
-func parseEnvKeys(content string) ([]string, map[string]string) {
+//
+// With withDisabled, keys the operator disabled count too: a sync must not
+// add them again. Only the stack's file passes it; a disabled line of the
+// repository's file stays a comment and is never copied as a live one.
+func parseEnvKeys(content string, withDisabled bool) ([]string, map[string]string) {
 	keys := []string{}
 	lines := map[string]string{}
 	for _, raw := range strings.Split(content, "\n") {
 		trimmed := strings.TrimSpace(raw)
+		if rest, ok := envfile.Enabled(trimmed); ok && withDisabled {
+			trimmed = rest
+		}
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
@@ -81,8 +90,8 @@ func composeRefs(composeYAML string) []string {
 //
 // The drift report lists each bucket so the UI can surface a banner.
 func mergeEnvFiles(stackEnv, repoEnv, composeYAML string) (string, EnvDrift) {
-	stackKeys, _ := parseEnvKeys(stackEnv)
-	repoKeys, repoLines := parseEnvKeys(repoEnv)
+	stackKeys, _ := parseEnvKeys(stackEnv, true)
+	repoKeys, repoLines := parseEnvKeys(repoEnv, false)
 
 	stackSet := map[string]bool{}
 	for _, k := range stackKeys {

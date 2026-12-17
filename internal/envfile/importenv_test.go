@@ -92,6 +92,12 @@ func TestApplyImport(t *testing.T) {
 			current: "", pasted: "A=' x'\n", wantErr: true,
 		},
 		{
+			name: "an imported key takes the place of its disabled line", reading: Compose,
+			current: "A=1\n" + DisabledPrefix + "PW=old\nB=2\n", pasted: "PW=new\n",
+			want: map[string]string{"A": "1", "PW": "new", "B": "2"},
+			keep: "A=1\nPW=new\nB=2\n",
+		},
+		{
 			name: "duplicates collapse to one line", reading: Compose,
 			current: "A=1\nA=2\n", pasted: "A=3\n", replace: []string{"A"},
 			want: map[string]string{"A": "3"},

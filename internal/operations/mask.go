@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/dockmesh/dockmesh/internal/envfile"
 )
 
 // Masked replaces every secret in log lines, step details and errors.
@@ -108,6 +110,8 @@ func EnvValues(env string) []string {
 	var out []string
 	for _, line := range strings.Split(env, "\n") {
 		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		// A disabled value is still a secret a hook could print.
+		line, _ = envfile.Enabled(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}

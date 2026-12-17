@@ -81,11 +81,7 @@ func ApplyImport(current, pasted string, r Reading, replace []string) (string, [
 			bad = append(bad, row.Key)
 			continue
 		}
-		if row.Status == ImportChanged {
-			lines = replaceKey(lines, row.Key, line)
-		} else {
-			lines = append(lines, line)
-		}
+		lines = replaceKey(lines, row.Key, line)
 		want[row.Key] = row.Value
 		written = append(written, row.Key)
 	}
@@ -135,11 +131,12 @@ func encodeLine(key, value string, r Reading) (string, bool) {
 	return key + `="` + esc + `"`, true
 }
 
-// replaceKey puts line in place of the last line that sets key and drops
-// earlier ones; a quoted value spanning lines shows up in the read-back
-// check of ApplyImport.
+// replaceKey puts line in place of the last line that sets key, disabled
+// ones included, and drops earlier ones; without one it appends line. A
+// quoted value spanning lines shows up in the read-back check of
+// ApplyImport.
 func replaceKey(lines []string, key, line string) []string {
-	re := regexp.MustCompile(`^\s*(export\s+)?` + regexp.QuoteMeta(key) + `\s*=`)
+	re := regexp.MustCompile(`^\s*(` + regexp.QuoteMeta(DisabledPrefix) + `)?(export\s+)?` + regexp.QuoteMeta(key) + `\s*=`)
 	last := -1
 	for i, l := range lines {
 		if re.MatchString(l) {
