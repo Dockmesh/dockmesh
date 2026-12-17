@@ -104,8 +104,8 @@ func TestReadMergesOverrides(t *testing.T) {
 			}
 			var doc struct {
 				Services map[string]struct {
-					Image       string            `yaml:"image"`
-					Environment any `yaml:"environment"`
+					Image       string `yaml:"image"`
+					Environment any    `yaml:"environment"`
 				} `yaml:"services"`
 			}
 			if err := yaml.Unmarshal(p.Compose, &doc); err != nil {
