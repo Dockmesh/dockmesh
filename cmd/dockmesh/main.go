@@ -652,8 +652,8 @@ func main() {
 	if envMarkErr != nil {
 		slog.Error("find stacks that keep the legacy .env reading; every stack keeps it until a start succeeds", "err", envMarkErr)
 	}
-	// Before anything can create a stack, so only the stacks of the version
-	// before are listed. A failure lists them at the next start instead.
+	// Before anything can create a stack, so only stacks from the previous
+	// version are listed.
 	if err := stacks.NewDeploymentStore(database).MarkUnrecordedHosts(ctx, stacksMgr); err != nil {
 		slog.Error("list stacks without a recorded host; trying again at the next start", "err", err)
 	}

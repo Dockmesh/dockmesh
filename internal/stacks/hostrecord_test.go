@@ -1,7 +1,6 @@
 package stacks
 
 import (
-	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -125,7 +124,7 @@ func TestRecordUnrecordedHosts(t *testing.T) {
 // second start changes nothing: a stack created without a host after the
 // upgrade is not given one.
 func TestMarkUnrecordedHostsOnce(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	database, ds, mgr := hostRecordEnv(t, "hostless", "created-for", "deployed")
 	if err := ds.SetTarget(ctx, "created-for", "agent-1", "u1"); err != nil {
 		t.Fatal(err)
