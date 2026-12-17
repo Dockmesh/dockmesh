@@ -19,10 +19,11 @@
   import { hosts } from '$lib/stores/host.svelte';
   import { pageContext } from '$lib/stores/pageContext.svelte';
   import { EventStream } from '$lib/events';
-  import { Play, Square, Save, Trash2, AlertTriangle, Info, RefreshCw, Maximize2, ArrowRightLeft, CheckCircle2, XCircle, Loader2, GitBranch, Link as LinkIcon, Unlink, History, RotateCcw, User, Plus, X, Layers, Repeat, Pencil, Eye, EyeOff, Power, PowerOff } from 'lucide-svelte';
+  import { Play, Square, Save, Trash2, AlertTriangle, Info, RefreshCw, Maximize2, ArrowRightLeft, CheckCircle2, XCircle, Loader2, GitBranch, Link as LinkIcon, Unlink, History, RotateCcw, User, Plus, X, Layers, Repeat, Pencil, Eye, EyeOff, Power, PowerOff, Upload } from 'lucide-svelte';
   import type { ComposeKeyWarning, StackGitSource, StackGitSourceInput } from '$lib/api';
   import { docsUrl } from '$lib/docs';
   import DeleteStackDialog from '../_DeleteStackDialog.svelte';
+  import EnvImportDialog from './_EnvImportDialog.svelte';
   import SwarmPreviewDialog from '../_SwarmPreviewDialog.svelte';
   import SwarmKeepLiveDialog from '../_SwarmKeepLiveDialog.svelte';
   import SwarmServices from '../_SwarmServices.svelte';
@@ -185,6 +186,7 @@
   let envLegacy = $state(false);
   let envReadingKeys = $state<string[]>([]);
   let envUnreadable = $state(false);
+  let envUnchecked = $state(false);
   let switchingEnvReading = $state(false);
 
   async function switchEnvReading() {
@@ -564,6 +566,7 @@
   let envLastSerialized = $state('');
   let envEditingIdx = $state<number | null>(null);
   let envShowSecrets = $state(false);
+  let showEnvImport = $state(false);
 
   // Map .env keys to the services that actually reference them via
   // ${KEY} or $KEY in compose.yaml. Walks the compose service blocks
@@ -1274,6 +1277,7 @@
       envLegacy = detail.env_reading === 'legacy';
       envReadingKeys = detail.env_reading_keys ?? [];
       envUnreadable = !!detail.env_unreadable;
+      envUnchecked = !!detail.env_readings_unchecked;
       stackStatus = detail.status === 'needs_recovery' ? 'needs_recovery' : 'ok';
       if (stackStatus === 'needs_recovery') {
         latestBackupRun = undefined;
@@ -1829,7 +1833,15 @@
     </div>
   {/if}
 
-  {#if envLegacy && (envReadingKeys.length > 0 || envUnreadable)}
+  {#if envUnchecked}
+    <div class="stk-notice warn stk-notice-row" data-testid="env-readings-unchecked">
+      <AlertTriangle size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_d_env_unchecked_title()}</b>
+        <span>{m.stacks_d_env_unchecked_hint()}</span>
+      </div>
+    </div>
+  {:else if envLegacy && (envReadingKeys.length > 0 || envUnreadable)}
     <div class="stk-notice warn stk-notice-row" data-testid="env-reading-legacy">
       <AlertTriangle size={15} />
       <div class="stk-notice-t">
@@ -2205,7 +2217,10 @@
         <button type="button" class="dm-btn dm-btn-ghost" onclick={() => (envShowSecrets = !envShowSecrets)}>
           {#if envShowSecrets}<EyeOff size={13} /> {m.stacks_d_hide_secrets()}{:else}<Eye size={13} /> {m.stacks_d_show_secrets()}{/if}
         </button>
-        {#if canWrite}<button type="button" class="dm-btn" onclick={envAddRow}><Plus size={13} /> {m.stacks_d_add_variable()}</button>{/if}
+        {#if canWrite}
+          <button type="button" class="dm-btn" disabled={dirty} title={dirty ? m.stacks_d_env_import_save_first() : undefined} onclick={() => (showEnvImport = true)}><Upload size={13} /> {m.stacks_d_env_import()}</button>
+          <button type="button" class="dm-btn" onclick={envAddRow}><Plus size={13} /> {m.stacks_d_add_variable()}</button>
+        {/if}
         {#if dirty}<button type="button" class="dm-btn dm-btn-primary" onclick={() => save()} disabled={anyBusy}><Save size={13} /> {m.common_save()}</button>{/if}
       </div>
 
@@ -2938,6 +2953,7 @@
   <ImageUpdateDialog bind:open={showImages} cluster={cluster.id} stack={name} onupdated={loadSwarmServices} />
 {/if}
 <SwarmKeepLiveDialog bind:open={showKeepLive} {name} onkept={load} />
+<EnvImportDialog bind:open={showEnvImport} {name} onimported={() => load()} />
 <DeleteStackDialog bind:open={showDelete} {name} host={stackHost} containers={services.length} cluster={cluster?.name} ondeleted={() => goto('/stacks')} />
 
 <style>
