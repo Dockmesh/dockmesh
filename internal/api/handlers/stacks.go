@@ -23,6 +23,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/convert"
 	"github.com/dockmesh/dockmesh/internal/deploy"
+	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/gitsource"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/migration"
@@ -531,8 +532,11 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 		} else {
 			d.ScalerPaused = v.Pause
 		}
+		d.EnvReading = string(h.Stacks.EnvReading(r.Context(), name))
 		if !h.canReadStackEnv(r, name) {
 			hideStackEnv(d)
+		} else if d.EnvReading == string(envfile.Legacy) {
+			d.EnvReadingKeys, d.EnvUnreadable = envfile.Diff(d.Env)
 		}
 		writeJSON(w, http.StatusOK, d)
 		return
@@ -871,6 +875,61 @@ func (h *Handlers) rollBackGitCreate(r *http.Request, name string, created bool)
 		}
 	}
 	h.dropNewGitSource(cleanup, name)
+}
+
+type envReadingRequest struct {
+	Reading string `json:"reading"`
+}
+
+// SetStackEnvReading switches how the stack's .env is read for ${VAR} from
+// the next deploy on. Compose's reading is refused while it can't read
+// the file.
+func (h *Handlers) SetStackEnvReading(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "name")
+	scopeReq := h.stackRes(r, name)
+	if !h.allowedOn(r, scopeReq) {
+		h.writeScopeDenied(w, r, rbac.PermStacksUpdate, scopeReq, "stack "+name)
+		return
+	}
+	var req envReadingRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	reading, err := envfile.ParseReading(req.Reading)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	release, ok := h.guardStack(w, r, name, stacklock.OpSave)
+	if !ok {
+		return
+	}
+	defer release()
+	if !h.stillInScope(w, r, rbac.PermStacksUpdate, name) {
+		return
+	}
+	d, err := h.Stacks.Get(name)
+	if err != nil {
+		writeStackError(w, err)
+		return
+	}
+	if reading == envfile.Compose {
+		if _, unreadable := envfile.Diff(d.Env); unreadable {
+			writeError(w, http.StatusUnprocessableEntity, "the stack's .env can't be read with docker compose's rules; check the quotes and ${...} on every line")
+			return
+		}
+	}
+	if err := h.Stacks.SetEnvReading(r.Context(), name, reading); err != nil {
+		slog.Error("set .env reading", "stack", name, "err", err)
+		writeError(w, http.StatusInternalServerError, "could not save the .env reading")
+		return
+	}
+	h.audit(r, audit.ActionStackUpdate, name, map[string]any{
+		"action":      "set-env-reading",
+		"env_reading": string(reading),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"stack_name": name, "env_reading": string(reading)})
 }
 
 func (h *Handlers) UpdateStack(w http.ResponseWriter, r *http.Request) {

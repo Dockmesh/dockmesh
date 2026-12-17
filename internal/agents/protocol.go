@@ -407,6 +407,9 @@ type StackDeployReq struct {
 	Engine string `json:"engine,omitempty"`
 	// Recreate replaces containers that didn't change, too.
 	Recreate bool `json:"recreate,omitempty"`
+	// EnvReading is how Env is read for ${VAR}; empty is the legacy
+	// reading, the only one older servers know.
+	EnvReading string `json:"env_reading,omitempty"`
 }
 
 // StackStopReq is StackNameReq with the engine, as in StackDeployReq.
@@ -429,6 +432,8 @@ type StackScaleReq struct {
 	Replicas int               `json:"replicas"`
 	Auth     map[string]string `json:"auth,omitempty"`
 	Engine   string            `json:"engine,omitempty"`
+	// EnvReading: see StackDeployReq.
+	EnvReading string `json:"env_reading,omitempty"`
 }
 
 // StackCheckScaleReq is the pre-flight check variant. P.8.
@@ -439,6 +444,8 @@ type StackCheckScaleReq struct {
 	Service string            `json:"service"`
 	Auth    map[string]string `json:"auth,omitempty"`
 	Engine  string            `json:"engine,omitempty"`
+	// EnvReading: see StackDeployReq.
+	EnvReading string `json:"env_reading,omitempty"`
 }
 
 // VolumeTarReq identifies the volume for tar export/import.

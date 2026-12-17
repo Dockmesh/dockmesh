@@ -21,6 +21,16 @@ services:
 
 Compose defaults work as usual, for example `${LOG_LEVEL:-info}`.
 
+A service with `env_file: .env` gets the variables of the stack's `.env` only, never the global ones. Name a global variable in `environment:` if the container needs it.
+
+## How .env is read
+
+Stacks read `.env` like docker compose: quotes are removed (`A="two words"` is `two words`), `#` after a space starts a comment, `export A=1` works, double-quoted values expand escapes such as `\n`, and `${OTHER}` in a value is replaced by an earlier line or a global variable. Single quotes keep everything literal. A line compose can't read, such as `A=x${y`, fails the deploy with a message that names no value.
+
+Stacks that existed before the upgrade to this version and whose `.env` reads differently under these rules keep the old reading, where everything after the first `=` counts literally. The upgrade checks each stack once and changes no container. Such a stack shows a notice with the keys that would get another value (names, never values) and a **Use compose's reading** button; switching needs `stacks.update` on the stack, is written to the audit log and applies from the next deploy on. Check databases and apps that were set up with the old value first: `PASSWORD="secret"` was `"secret"` with quotes, and is `secret` after the switch. `POST /api/v1/stacks/{name}/env-reading` with `{"reading": "legacy"}` switches back.
+
+An agent older than the server reads every `.env` the old way, and gives `env_file: .env` the global variables too, until it is updated.
+
 ## The stack .env
 
 Open a stack and go to the **Environment** tab. Each row is a `KEY=value` line; **Add variable** adds one, **Save** writes the file. The **Used by** column shows which services reference the key. Keys whose name contains `password`, `secret`, `token`, `api_key`, `credential` or `access_key` are masked until you click **Show secrets**.

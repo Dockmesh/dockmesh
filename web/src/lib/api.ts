@@ -793,7 +793,14 @@ export interface StackDetail {
   writable_stack_dir_mounts?: StackDirMount[];
   swarm_name_warnings?: string[];
   compose_warnings?: ComposeKeyWarning[];
+  env_reading?: EnvReading;
+  env_reading_keys?: string[];
+  env_unreadable?: boolean;
 }
+
+// How a stack's .env is read for ${VAR}: like docker compose, or the
+// literal reading upgraded stacks keep until someone switches.
+export type EnvReading = 'compose' | 'legacy';
 
 // A compose key a deploy to a host does not apply.
 export interface ComposeKeyWarning {
@@ -2524,6 +2531,11 @@ export const api = {
       request<{ stack_name: string; active: string }>(
         `/stacks/${encodeURIComponent(name)}/environments/active`,
         { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active }) }
+      ),
+    setEnvReading: (name: string, reading: EnvReading) =>
+      request<{ stack_name: string; env_reading: EnvReading }>(
+        `/stacks/${encodeURIComponent(name)}/env-reading`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reading }) }
       )
   },
 

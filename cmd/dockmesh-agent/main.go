@@ -45,6 +45,7 @@ import (
 	"time"
 
 	dockerwrap "github.com/dockmesh/dockmesh/internal/docker"
+	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/labtime"
 	"github.com/dockmesh/dockmesh/internal/layout"
 
@@ -1397,6 +1398,19 @@ func withEngine(ctx context.Context, name string) (context.Context, error) {
 	return compose.WithEngine(ctx, e), nil
 }
 
+// withEnvReading selects the .env reading a request names, legacy when it
+// names none.
+func withEnvReading(ctx context.Context, name string) (context.Context, error) {
+	if name == "" {
+		return ctx, nil
+	}
+	r, err := envfile.ParseReading(name)
+	if err != nil {
+		return nil, err
+	}
+	return compose.WithEnvReading(ctx, r), nil
+}
+
 // agentDeployStack stages compose+env into a tmpdir, parses, and runs the
 // shared executor against the local docker daemon.
 func agentDeployStack(ctx context.Context, cli *client.Client, cs *compose.Service, req agents.StackDeployReq) (*compose.DeployResult, error) {
@@ -1405,6 +1419,9 @@ func agentDeployStack(ctx context.Context, cli *client.Client, cs *compose.Servi
 	}
 	ctx, err := withEngine(ctx, req.Engine)
 	if err != nil {
+		return nil, err
+	}
+	if ctx, err = withEnvReading(ctx, req.EnvReading); err != nil {
 		return nil, err
 	}
 	if req.Recreate {
@@ -1423,8 +1440,8 @@ func agentDeployStack(ctx context.Context, cli *client.Client, cs *compose.Servi
 	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(req.Compose), 0o600); err != nil {
 		return nil, err
 	}
-	if req.Env != "" {
-		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(req.Env), 0o600); err != nil {
+	if own := envfile.StackOnly(req.Env); own != "" {
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(own), 0o600); err != nil {
 			return nil, err
 		}
 	}
@@ -1523,6 +1540,9 @@ func agentScaleService(ctx context.Context, cs *compose.Service, req agents.Stac
 	if err != nil {
 		return nil, err
 	}
+	if ctx, err = withEnvReading(ctx, req.EnvReading); err != nil {
+		return nil, err
+	}
 	dir, cleanup, err := host.WriteStagingDir(req.Name, req.Compose, req.Env)
 	if err != nil {
 		return nil, err
@@ -1541,6 +1561,9 @@ func agentCheckScale(ctx context.Context, cs *compose.Service, req agents.StackC
 	}
 	ctx, err := withEngine(ctx, req.Engine)
 	if err != nil {
+		return nil, err
+	}
+	if ctx, err = withEnvReading(ctx, req.EnvReading); err != nil {
 		return nil, err
 	}
 	dir, cleanup, err := host.WriteStagingDir(req.Name, req.Compose, req.Env)

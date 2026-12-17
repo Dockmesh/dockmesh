@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/composekeys"
+	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/pki"
 	"github.com/dockmesh/dockmesh/internal/secrets"
@@ -58,9 +59,10 @@ type Manager struct {
 	selfWritesMu sync.Mutex
 	selfWrites   map[string]time.Time
 
-	sums    *SumStore
-	notices *notices.Service
-	files   *stackhelper.Helper
+	sums        *SumStore
+	envReadings *EnvReadingStore
+	notices     *notices.Service
+	files       *stackhelper.Helper
 }
 
 // Event is emitted when a stack file changes on disk from outside Dockmesh
@@ -110,6 +112,12 @@ type Detail struct {
 	// ComposeWarnings lists the compose keys a deploy to a host would not
 	// apply.
 	ComposeWarnings []composekeys.Warning `json:"compose_warnings,omitempty"`
+	// EnvReading is how .env is read for ${VAR}: compose or legacy.
+	EnvReading string `json:"env_reading,omitempty"`
+	// EnvReadingKeys are the keys of a legacy .env that compose's rules
+	// read differently; EnvUnreadable is set when they can't read it.
+	EnvReadingKeys []string `json:"env_reading_keys,omitempty"`
+	EnvUnreadable  bool     `json:"env_unreadable,omitempty"`
 	// Status is "ok" when compose.yaml exists and is non-empty.
 	// "needs_recovery" means the stack record exists (filesystem entry
 	// or deployment row) but the compose file is empty / missing — the
@@ -711,6 +719,11 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 	if m.sums != nil {
 		if err := m.sums.deleteStack(name); err != nil {
 			slog.Warn("forget stack file checksums", "stack", name, "err", err)
+		}
+	}
+	if m.envReadings != nil {
+		if err := m.envReadings.set(ctx, name, envfile.Compose); err != nil {
+			slog.Warn("forget .env reading of stack", "stack", name, "err", err)
 		}
 	}
 	m.resolveGitDeployHold(ctx, name)

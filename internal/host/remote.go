@@ -87,7 +87,7 @@ func (h *RemoteHost) registryAuth(ctx context.Context, name, composeYAML, envCon
 	if h.auth == nil {
 		return nil
 	}
-	images := compose.ImagesOf(composeYAML, envContent)
+	images := compose.ImagesOf(composeYAML, envContent, compose.EnvReadingFor(ctx, name))
 	if len(images) == 0 {
 		return nil
 	}
@@ -309,14 +309,15 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	}
 	h.resolveInterrupted(ctx, name)
 	data, err := h.request(ctx, agents.FrameReqStackDeploy, agents.StackDeployReq{
-		Name:      name,
-		Compose:   composeYAML,
-		Env:       envContent,
-		Auth:      h.registryAuth(ctx, name, composeYAML, envContent),
-		ForcePull: compose.ForcePullRequested(ctx),
-		Engine:    h.engine(),
-		Recreate:  compose.RecreateRequested(ctx),
-		Files:     files,
+		Name:       name,
+		Compose:    composeYAML,
+		Env:        envContent,
+		Auth:       h.registryAuth(ctx, name, composeYAML, envContent),
+		ForcePull:  compose.ForcePullRequested(ctx),
+		Engine:     h.engine(),
+		Recreate:   compose.RecreateRequested(ctx),
+		Files:      files,
+		EnvReading: string(compose.EnvReadingFor(ctx, name)),
 	})
 	if err != nil {
 		return nil, err
@@ -1019,7 +1020,8 @@ func (h *RemoteHost) ScaleService(ctx context.Context, name, composeYAML, envCon
 	data, err := h.request(ctx, agents.FrameReqStackScale, agents.StackScaleReq{
 		Name: name, Compose: composeYAML, Env: envContent,
 		Service: service, Replicas: replicas, Engine: h.engine(),
-		Auth: h.registryAuth(ctx, name, composeYAML, envContent),
+		Auth:       h.registryAuth(ctx, name, composeYAML, envContent),
+		EnvReading: string(compose.EnvReadingFor(ctx, name)),
 	})
 	if err != nil {
 		return nil, err
@@ -1040,7 +1042,8 @@ func (h *RemoteHost) CheckScale(ctx context.Context, name, composeYAML, envConte
 	}
 	data, err := h.request(ctx, agents.FrameReqStackCheckScale, agents.StackCheckScaleReq{
 		Name: name, Compose: composeYAML, Env: envContent, Service: service, Engine: h.engine(),
-		Auth: h.registryAuth(ctx, name, composeYAML, envContent),
+		Auth:       h.registryAuth(ctx, name, composeYAML, envContent),
+		EnvReading: string(compose.EnvReadingFor(ctx, name)),
 	})
 	if err != nil {
 		return nil, err

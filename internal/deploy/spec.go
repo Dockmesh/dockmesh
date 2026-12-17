@@ -3,9 +3,9 @@ package deploy
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/globalenv"
 	"github.com/dockmesh/dockmesh/internal/scaling"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -23,26 +23,18 @@ type Spec struct {
 }
 
 // MergeGlobalEnv puts the global variables in front of the stack's .env,
-// so a stack line with the same key wins. A secret that can't be decrypted
+// so a stack line with the same key wins. They count only for ${VAR}: the
+// host keeps them out of env_file: .env. A secret that can't be decrypted
 // fails the deploy instead of falling back to a compose default.
 func MergeGlobalEnv(vars []globalenv.Var, stackEnv string) (string, error) {
-	if len(vars) == 0 {
-		return stackEnv, nil
-	}
-	var b strings.Builder
+	globals := make([]string, 0, len(vars))
 	for _, v := range vars {
 		if v.Unreadable {
 			return "", fmt.Errorf("global variable %s can't be decrypted; check the secrets key or set the value again", v.Key)
 		}
-		fmt.Fprintf(&b, "%s=%s\n", v.Key, v.Value)
+		globals = append(globals, v.Key+"="+v.Value)
 	}
-	if stackEnv != "" {
-		if !strings.HasSuffix(stackEnv, "\n") {
-			b.WriteString("\n")
-		}
-		b.WriteString(stackEnv)
-	}
-	return b.String(), nil
+	return envfile.WithGlobals(globals, stackEnv), nil
 }
 
 // ActiveOverride is the default environment override from the stack's
