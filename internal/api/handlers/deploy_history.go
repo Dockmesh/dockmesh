@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 
@@ -170,6 +171,23 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	checkYAML := entry.ComposeYAML
+	if entry.Environment != "" {
+		overlay, err := readStackFile(dir, "compose."+entry.Environment+".yaml")
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if checkYAML, err = compose.MergeEnvironmentContent(host.WithEngine(r.Context(), target), dir, name, mergedEnv, entry.Environment,
+			[]byte(entry.ComposeYAML), overlay, host.ResolvesStackPaths(target)); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "apply environment override "+entry.Environment+": "+err.Error())
+			return
+		}
+	}
+	nowApplied, ok := h.confirmNowApplied(w, r, target, name, checkYAML, mergedEnv)
+	if !ok {
+		return
+	}
 	if !h.confirmStack(w, r, snap) {
 		return
 	}
@@ -218,6 +236,7 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		"action":         "rollback",
 		"rollback_to_id": entry.ID,
 		"host":           target.ID(),
+		"now_applied":    nowAppliedKeys(nowApplied),
 	})
 	slog.Info("rollback",
 		"stack", name, "target_id", entry.ID, "host", target.ID())
@@ -226,4 +245,14 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		"deployed_at_orig": entry.DeployedAt,
 		"result":           res,
 	})
+}
+
+// readStackFile reads a file directly in the stack directory dir.
+func readStackFile(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(name)
 }

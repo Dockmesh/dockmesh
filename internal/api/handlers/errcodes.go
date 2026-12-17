@@ -83,6 +83,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"container_ids required", "container_ids_required"},
 	{"content must be base64-encoded", "content_must_be_base64_encoded"},
 	{"could not check for existing accounts", "could_not_check_for_existing_accounts"},
+	{"could not check which settings the deploy starts to apply", "now_applied_check_failed"},
 	{"could not inspect any of the project's containers", "project_inspect_failed"},
 	{"could not save the language", "language_save_failed"},
 	{"could not save the replica setting", "replica_setting_save_failed"},
