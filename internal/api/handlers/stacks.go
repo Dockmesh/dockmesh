@@ -1648,6 +1648,18 @@ func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name strin
 		writeStackError(w, err)
 		return nil, false
 	}
+	// A deploy with another override reads its files too; they are listed
+	// in the same answer, so a confirmation covers only what was shown.
+	if env := r.URL.Query().Get("environment"); env != "" && env != snap.ActiveOverride {
+		overlay, err := h.Stacks.OverrideContent(snap, env)
+		if err == nil && overlay != nil {
+			err = deploy.AddReferencedFiles(r.Context(), h.globalVars(), h.Stacks, snap, []byte(snap.Detail.Compose), env, overlay)
+		}
+		if err != nil && !errors.Is(err, stacks.ErrModifiedOutside) {
+			writeStackError(w, err)
+			return nil, false
+		}
+	}
 	return snap, h.checkChanged(w, r, snap)
 }
 

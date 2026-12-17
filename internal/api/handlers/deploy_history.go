@@ -141,8 +141,9 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 	if h.refuseMigrating(w, r, name) {
 		return
 	}
-	snap, ok := h.checkStack(w, r, name)
-	if !ok {
+	snap, err := h.hostSnapshot(r.Context(), name)
+	if err != nil {
+		writeStackError(w, err)
 		return
 	}
 	// Keep the checked env so rollback only swings compose.yaml — secrets stay put.
@@ -171,7 +172,8 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// The files the rollback target reads may differ from those of the
-	// current compose.yaml.
+	// current compose.yaml; they are listed with the others, so a
+	// confirmation covers only what was shown.
 	var overlay []byte
 	if entry.Environment != "" {
 		if overlay, err = h.Stacks.OverrideContent(snap, entry.Environment); err != nil {

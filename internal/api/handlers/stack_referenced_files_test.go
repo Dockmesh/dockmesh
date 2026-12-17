@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -134,8 +135,9 @@ func TestDeployConfirmsFilesOfOverride(t *testing.T) {
 	writeOutside(t, dir, "compose.prod.yaml", "services:\n  web:\n    extends: {file: base.yaml, service: base}\n")
 	writeOutside(t, dir, "base.yaml", "services:\n  base:\n    image: x\n")
 
-	if rr := e.do(http.MethodPost, "/stacks/app/deploy?environment=prod", tok, nil); rr.Code != http.StatusConflict {
-		t.Fatalf("unconfirmed extends target: %d %s", rr.Code, rr.Body)
+	if rr := e.do(http.MethodPost, "/stacks/app/deploy?environment=prod", tok, nil); rr.Code != http.StatusConflict ||
+		!strings.Contains(rr.Body.String(), "base.yaml") || !strings.Contains(rr.Body.String(), "compose.prod.yaml") {
+		t.Fatalf("unconfirmed override and extends target, both listed: %d %s", rr.Code, rr.Body)
 	}
 	if rr := e.do(http.MethodPost, "/stacks/app/deploy?environment=prod&confirm_external=1", tok, nil); rr.Code != http.StatusOK {
 		t.Fatalf("confirmed: %d %s", rr.Code, rr.Body)
