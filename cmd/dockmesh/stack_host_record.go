@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/moby/moby/api/types/container"
@@ -31,7 +32,9 @@ type stackHostRecorder struct {
 	audit       *audit.Service
 	notices     *notices.Service
 
-	mu sync.Mutex
+	mu      sync.Mutex
+	again   atomic.Bool
+	waiting atomic.Bool
 }
 
 func newStackHostRecorder(ds *stacks.DeploymentStore, mgr *stacks.Manager, reg *host.Registry, a *audit.Service, n *notices.Service) *stackHostRecorder {
@@ -52,11 +55,27 @@ func newStackHostRecorder(ds *stacks.DeploymentStore, mgr *stacks.Manager, reg *
 }
 
 // run looks at every host and decides what it can. It reports whether
-// stacks are still waiting.
+// stacks are still waiting. Calls while one runs are folded into one more
+// pass of that run, so an agent that reconnects in a loop can't pile up
+// listings of every host.
 func (r *stackHostRecorder) run(ctx context.Context) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.again.Store(true)
 	ctx = context.WithoutCancel(ctx)
+	// A call that came after the last pass but before the unlock found the
+	// lock taken: the check after the unlock runs its pass.
+	for r.again.Load() {
+		if !r.mu.TryLock() {
+			return true
+		}
+		for r.again.Swap(false) {
+			r.waiting.Store(r.pass(ctx))
+		}
+		r.mu.Unlock()
+	}
+	return r.waiting.Load()
+}
+
+func (r *stackHostRecorder) pass(ctx context.Context) bool {
 	pending, err := r.deployments.UnrecordedHosts(ctx)
 	if err != nil {
 		slog.Warn("stacks without a host", "err", err)

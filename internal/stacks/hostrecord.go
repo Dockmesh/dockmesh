@@ -39,8 +39,21 @@ type RecordedHost struct {
 
 // MarkUnrecordedHosts lists, once, every stack directory without a
 // recorded host. The scan row and the list are written in one transaction,
-// so a stack created after the first successful start is never listed.
+// so a stack created after the first start is never listed. When that
+// fails, the scan row is removed anyway and no stack gets a host this way:
+// a later start could not tell the stacks created in between from the old
+// ones.
 func (s *DeploymentStore) MarkUnrecordedHosts(ctx context.Context, mgr *Manager) error {
+	err := s.markUnrecordedHosts(ctx, mgr)
+	if err != nil {
+		if _, dropErr := s.db.ExecContext(ctx, `DELETE FROM stack_host_unrecorded WHERE stack = ?`, hostScanRow); dropErr != nil {
+			return errors.Join(err, dropErr)
+		}
+	}
+	return err
+}
+
+func (s *DeploymentStore) markUnrecordedHosts(ctx context.Context, mgr *Manager) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -111,7 +124,8 @@ func (s *DeploymentStore) UnrecordedHosts(ctx context.Context) ([]string, error)
 }
 
 // RecordUnrecordedHosts decides every listed stack: the host its containers
-// run on when that is exactly one, nothing when they run on several or, with
+// run on when that is exactly one and Dockmesh deployed it there last,
+// nothing when they run on several or, with
 // a complete listing, on none. Without a complete listing a stack seen on
 // one host or on none waits, since an unlisted host may run it as well.
 // A stack that got a host in the meantime keeps it.
@@ -165,6 +179,9 @@ func (s *DeploymentStore) RecordUnrecordedHosts(ctx context.Context, mgr *Manage
 				ok, err = s.recordHost(ctx, stack, hostID, h.running)
 				if ok {
 					recorded = append(recorded, RecordedHost{Stack: stack, HostID: hostID, Containers: h.containers})
+				} else if err == nil {
+					slog.Info("stack left without a recorded host: it has one by now, or Dockmesh did not deploy it last on the host its containers run on",
+						"stack", stack, "host", hostID)
 				}
 			}
 		}
@@ -182,7 +199,10 @@ func (s *DeploymentStore) dropUnrecorded(ctx context.Context, stack string) erro
 
 // recordHost stores hostID as the stack's host and removes it from the
 // list, in one transaction. It reports false when the stack got a host in
-// the meantime, which is kept.
+// the meantime, which is kept, or when the stack's last successful deploy
+// in the server's own history was on another host or there is none: an
+// agent's container list alone is not trusted, since whoever controls its
+// Docker daemon can set any label.
 func (s *DeploymentStore) recordHost(ctx context.Context, stack, hostID string, running bool) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -200,8 +220,11 @@ func (s *DeploymentStore) recordHost(ctx context.Context, stack, hostID string, 
 		INSERT INTO stack_targets (stack_name, host_id, created_by)
 		SELECT ?, ?, ''
 		 WHERE NOT EXISTS (SELECT 1 FROM stack_deployments WHERE stack_name = ? AND target_id != '')
+		   AND (SELECT host_id FROM stack_deploy_history
+		         WHERE stack_name = ? AND (success IS NULL OR success = 1)
+		         ORDER BY id DESC LIMIT 1) = ?
 		ON CONFLICT(stack_name) DO UPDATE SET host_id = excluded.host_id WHERE stack_targets.host_id = ''`,
-		stack, hostID, stack)
+		stack, hostID, stack, stack, hostID)
 	if err != nil {
 		return false, err
 	}

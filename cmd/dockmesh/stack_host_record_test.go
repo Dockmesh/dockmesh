@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/moby/moby/api/types/container"
@@ -45,6 +46,9 @@ func newRecorderEnv(t *testing.T, names ...string) *recorderEnv {
 	t.Cleanup(func() { _ = mgr.Close() })
 	for _, n := range names {
 		if _, err := mgr.Create(n, "services:\n  web:\n    image: nginx\n", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stacks.NewHistoryStore(database).Record(t.Context(), n, "agent-1", "x", "", "", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -134,5 +138,37 @@ func TestStackHostRecorderWaitsForOfflineAgent(t *testing.T) {
 
 	if e.rec.run(t.Context()) || len(e.auditEntries(t)) != 1 {
 		t.Error("a later run did something")
+	}
+}
+
+// Agents connecting while a run lists the hosts add one more pass, not one
+// each.
+func TestStackHostRecorderFoldsCalls(t *testing.T) {
+	e := newRecorderEnv(t, "shop")
+	e.hosts = []host.Info{{ID: "local", Kind: "local", Status: "online"}, {ID: "agent-1", Kind: "agent", Status: "offline"}}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var listings atomic.Int32
+	list := e.rec.containers
+	e.rec.containers = func(ctx context.Context, id string) ([]container.Summary, error) {
+		if id == "local" && listings.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return list(ctx, id)
+	}
+	done := make(chan bool)
+	go func() { done <- e.rec.run(t.Context()) }()
+	<-entered
+	for range 5 {
+		if !e.rec.run(t.Context()) {
+			t.Error("a call during a run reported nothing waiting")
+		}
+	}
+	close(release)
+	if !<-done {
+		t.Error("the run reported nothing waiting with agent-1 offline")
+	}
+	if n := listings.Load(); n != 2 {
+		t.Errorf("%d passes, want 2", n)
 	}
 }

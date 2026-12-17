@@ -43,8 +43,17 @@ func hostRecordEnv(t *testing.T, names ...string) (*sql.DB, *DeploymentStore, *M
 }
 
 func TestRecordUnrecordedHosts(t *testing.T) {
+	failedOn := func(host string) func(*testing.T, *sql.DB) {
+		return func(t *testing.T, db *sql.DB) {
+			if _, err := NewHistoryStore(db).RecordWithStatus(t.Context(), "app", host, "x", "", "", nil, false, 0, "", "boom"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	tests := []struct {
 		name       string
+		history    []string // hosts of successful deploys, oldest first
+		extra      func(t *testing.T, db *sql.DB)
 		containers []ContainerInfo
 		incomplete bool
 		before     func(t *testing.T, ds *DeploymentStore, mgr *Manager)
@@ -52,37 +61,60 @@ func TestRecordUnrecordedHosts(t *testing.T) {
 		wantStatus string
 		wantWait   bool // still listed afterwards
 	}{
-		{name: "exactly one host", containers: []ContainerInfo{ownContainer("app", "agent-1", true), ownContainer("app", "agent-1", false)},
+		{name: "exactly one host", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app", "agent-1", true), ownContainer("app", "agent-1", false)},
 			wantHost: "agent-1", wantStatus: "deployed"},
-		{name: "on the server", containers: []ContainerInfo{ownContainer("app", "local", true)}, wantHost: "local", wantStatus: "deployed"},
-		{name: "stopped containers", containers: []ContainerInfo{ownContainer("app", "agent-1", false)}, wantHost: "agent-1", wantStatus: "stopped"},
-		{name: "several hosts", containers: []ContainerInfo{ownContainer("app", "local", true), ownContainer("app", "agent-1", true)}},
+		{name: "on the server", history: []string{"local"}, containers: []ContainerInfo{ownContainer("app", "local", true)}, wantHost: "local", wantStatus: "deployed"},
+		{name: "stopped containers", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app", "agent-1", false)}, wantHost: "agent-1", wantStatus: "stopped"},
+		{name: "a failed deploy elsewhere doesn't count", history: []string{"agent-1"}, extra: failedOn("local"),
+			containers: []ContainerInfo{ownContainer("app", "agent-1", true)}, wantHost: "agent-1", wantStatus: "deployed"},
+		// Whoever controls an agent's Docker daemon can label containers as
+		// they like; only the server's own history says where it deployed.
+		{name: "last deployed on another host", history: []string{"agent-1", "local"}, containers: []ContainerInfo{ownContainer("app", "agent-1", true)}},
+		{name: "never deployed by Dockmesh", containers: []ContainerInfo{ownContainer("app", "agent-1", true)}},
+		{name: "several hosts", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app", "local", true), ownContainer("app", "agent-1", true)}},
 		{name: "several hosts, one not listed", incomplete: true,
 			containers: []ContainerInfo{ownContainer("app", "local", true), ownContainer("app", "agent-1", true)}},
-		{name: "no host"},
+		{name: "no host", history: []string{"agent-1"}},
 		{name: "no host, one not listed", incomplete: true, wantWait: true},
-		{name: "one host, another not listed", incomplete: true, containers: []ContainerInfo{ownContainer("app", "agent-1", true)}, wantWait: true},
-		{name: "same name started outside Dockmesh", containers: []ContainerInfo{foreignContainer("app", "agent-1")}},
-		{name: "same name outside Dockmesh next to the stack's own",
+		{name: "one host, another not listed", history: []string{"agent-1"}, incomplete: true, containers: []ContainerInfo{ownContainer("app", "agent-1", true)}, wantWait: true},
+		{name: "same name started outside Dockmesh", history: []string{"agent-1"}, containers: []ContainerInfo{foreignContainer("app", "agent-1")}},
+		{name: "same name outside Dockmesh next to the stack's own", history: []string{"local"},
 			containers: []ContainerInfo{foreignContainer("app", "agent-1"), ownContainer("app", "local", true)}, wantHost: "local", wantStatus: "deployed"},
-		{name: "Dockmesh helper with the project label", containers: []ContainerInfo{{HostID: "agent-1", Labels: map[string]string{
+		{name: "Dockmesh helper with the project label", history: []string{"agent-1"}, containers: []ContainerInfo{{HostID: "agent-1", Labels: map[string]string{
 			labelComposeProject: "app", labelManaged: "true", labelComponent: "backup-helper"}}}},
-		{name: "other stack's containers", containers: []ContainerInfo{ownContainer("app2", "agent-1", true)}},
-		{name: "host chosen in the meantime", containers: []ContainerInfo{ownContainer("app", "agent-1", true)},
+		{name: "other stack's containers", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app2", "agent-1", true)}},
+		{name: "host chosen in the meantime", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app", "agent-1", true)},
 			before: func(t *testing.T, ds *DeploymentStore, _ *Manager) {
 				if err := ds.SetTarget(t.Context(), "app", "agent-2", "u1"); err != nil {
 					t.Fatal(err)
 				}
 			}, wantHost: "agent-2"},
-		{name: "deployed in the meantime", containers: []ContainerInfo{ownContainer("app", "agent-1", true)},
+		{name: "deployed in the meantime", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app", "agent-1", true)},
 			before: func(t *testing.T, ds *DeploymentStore, _ *Manager) {
 				if err := ds.Set(t.Context(), "app", "local", "deployed"); err != nil {
 					t.Fatal(err)
 				}
 			}, wantHost: "local", wantStatus: "deployed"},
-		{name: "stack deleted in the meantime", containers: []ContainerInfo{ownContainer("app", "agent-1", true)},
+		{name: "stack deleted in the meantime", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app", "agent-1", true)},
 			before: func(t *testing.T, _ *DeploymentStore, mgr *Manager) {
 				if err := mgr.Delete(t.Context(), "app"); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		// A new stack of the old name isn't the old one, whatever its old
+		// containers say.
+		{name: "deleted and created again without a host", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app", "agent-1", true)},
+			before: func(t *testing.T, ds *DeploymentStore, mgr *Manager) {
+				if err := mgr.Delete(t.Context(), "app"); err != nil {
+					t.Fatal(err)
+				}
+				if err := ds.DeleteTarget(t.Context(), "app"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := mgr.Create("app", "services:\n  web:\n    image: nginx\n", ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := ds.DeleteTarget(t.Context(), "app"); err != nil {
 					t.Fatal(err)
 				}
 			}},
@@ -90,7 +122,15 @@ func TestRecordUnrecordedHosts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
-			_, ds, mgr := hostRecordEnv(t, "app")
+			database, ds, mgr := hostRecordEnv(t, "app")
+			for _, h := range tt.history {
+				if _, err := NewHistoryStore(database).Record(ctx, "app", h, "x", "", "", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.extra != nil {
+				tt.extra(t, database)
+			}
 			if err := ds.MarkUnrecordedHosts(ctx, mgr); err != nil {
 				t.Fatal(err)
 			}
@@ -135,6 +175,11 @@ func TestMarkUnrecordedHostsOnce(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(mgr.rootAbs, "no-compose-yet"), 0o750); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"hostless", "later"} {
+		if _, err := NewHistoryStore(database).Record(ctx, name, "agent-1", "x", "", "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	containers := []ContainerInfo{ownContainer("hostless", "agent-1", true), ownContainer("later", "agent-1", true)}
 
 	start := func() []RecordedHost {
@@ -170,6 +215,31 @@ func TestMarkUnrecordedHostsOnce(t *testing.T) {
 	}
 	if got, err := ds.HostOf(ctx, "later"); err != nil || got != "" {
 		t.Errorf("stack created after the upgrade got host %q (%v)", got, err)
+	}
+}
+
+// A first start that can't list the stacks gives up for good: a later one
+// could not tell the stacks created in between from the old ones.
+func TestMarkUnrecordedHostsFailureGivesUp(t *testing.T) {
+	ctx := t.Context()
+	database, ds, mgr := hostRecordEnv(t, "app")
+	if err := os.RemoveAll(mgr.rootAbs); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.MarkUnrecordedHosts(ctx, mgr); err == nil {
+		t.Fatal("listing a missing stacks directory worked")
+	}
+	if err := os.Mkdir(mgr.rootAbs, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Create("app", "services:\n  web:\n    image: nginx\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.MarkUnrecordedHosts(ctx, mgr); err != nil {
+		t.Fatal(err)
+	}
+	if got := dumpHostTables(t, database); len(got) != 0 {
+		t.Errorf("rows after a failed first start: %v", got)
 	}
 }
 

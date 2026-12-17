@@ -655,7 +655,7 @@ func main() {
 	// Before anything can create a stack, so only stacks from the previous
 	// version are listed.
 	if err := stacks.NewDeploymentStore(database).MarkUnrecordedHosts(ctx, stacksMgr); err != nil {
-		slog.Error("list stacks without a recorded host; trying again at the next start", "err", err)
+		slog.Error("list stacks without a recorded host; none gets one automatically, deploy them once by hand", "err", err)
 	}
 	compose.SetEnvReadings(func(stack string) envfile.Reading {
 		return stacksMgr.EnvReading(context.Background(), stack)
