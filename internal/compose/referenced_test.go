@@ -202,3 +202,17 @@ func TestReferencedFilesIncludeEnv(t *testing.T) {
 		t.Errorf("image = %s, want the included project's .env applied", img)
 	}
 }
+
+func TestReferencedFilesRefusesEscapingIncludeEnv(t *testing.T) {
+	outside := t.TempDir()
+	writeTree(t, outside, map[string]string{"secret.env": "TAG=x\n"})
+	dir := t.TempDir()
+	compose := "include: [sub/inc.yaml]\n"
+	writeTree(t, dir, map[string]string{"compose.yaml": compose, "sub/inc.yaml": "services:\n  app:\n    image: busybox\n"})
+	if err := os.Symlink(filepath.Join(outside, "secret.env"), filepath.Join(dir, "sub", ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReferencedFiles(context.Background(), dir, "refs", "", "", []byte(compose), nil); !errors.Is(err, ErrComposeFileRef) {
+		t.Errorf("err = %v, want a refusal", err)
+	}
+}

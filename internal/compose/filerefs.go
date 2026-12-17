@@ -394,7 +394,7 @@ func (w *refWalker) includeEnv(file, projectDir, loaderDir string, envFiles []st
 				fi, err = w.files.from.root.Stat(rel)
 			}
 		}
-		if err == nil && !fi.IsDir() {
+		if (err == nil && !fi.IsDir()) || (err != nil && !errors.Is(err, fs.ErrNotExist)) {
 			files = append(files, dotEnv)
 		}
 	}
