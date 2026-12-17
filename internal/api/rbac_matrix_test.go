@@ -138,6 +138,7 @@ var routeGates = []struct {
 	{"GET", "/api/v1/stacks/{name}/cleanup-preview", rbac.PermStacksDelete},
 	{"POST", "/api/v1/stacks/{name}/discard", rbac.PermStacksDelete},
 	{"POST", "/api/v1/stacks/adopt", rbac.PermStacksAdopt},
+	{"POST", "/api/v1/stacks/adopt/preview", rbac.PermStacksAdopt},
 	{"POST", "/api/v1/stacks/{name}/git", rbac.PermStacksGit},
 	{"DELETE", "/api/v1/stacks/{name}/git", rbac.PermStacksGit},
 	{"GET", "/api/v1/stacks/{name}/git", rbac.PermStacksView},

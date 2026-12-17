@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/projectfiles"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/moby/moby/api/types/container"
 )
@@ -130,6 +131,9 @@ type AdoptRequest struct {
 	Env              string
 	Bundle           []byte // raw tar.gz, may be nil
 	AcceptedWarnings []string
+	// Files are written into the stack folder by path relative to it:
+	// the files the project's compose file references.
+	Files []projectfiles.File
 }
 
 // AdoptResult is what we return to the handler; same shape as the
@@ -280,6 +284,11 @@ func (s *Service) Adopt(ctx context.Context, req AdoptRequest) (*AdoptResult, er
 			return nil, err
 		}
 	}
+	for _, f := range req.Files {
+		if !filepath.IsLocal(filepath.FromSlash(f.Path)) || isComposeFilename(f.Path) || f.Path == ".env" {
+			return nil, ErrBundleUnsafe
+		}
+	}
 
 	// Create the stack — writes compose.yaml + env, registers in-memory,
 	// starts watching the new dir.
@@ -300,6 +309,15 @@ func (s *Service) Adopt(ctx context.Context, req AdoptRequest) (*AdoptResult, er
 			return nil, fmt.Errorf("merge bundle: %w", err)
 		}
 	}
+	if len(req.Files) > 0 {
+		dstDir, err := s.Stacks.Dir(req.Name)
+		if err != nil {
+			return nil, fmt.Errorf("resolve stack dir: %w", err)
+		}
+		if err := writeFiles(dstDir, req.Files); err != nil {
+			return nil, fmt.Errorf("write project files: %w", err)
+		}
+	}
 
 	warnings := uniqueStrings(req.AcceptedWarnings)
 	result := &AdoptResult{
@@ -314,6 +332,31 @@ func (s *Service) Adopt(ctx context.Context, req AdoptRequest) (*AdoptResult, er
 		DriftServices: nil,
 	}
 	return result, nil
+}
+
+// writeFiles writes files below dir; a path that would leave it, also
+// through a symlink, is refused.
+func writeFiles(dir string, files []projectfiles.File) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, f := range files {
+		p := filepath.FromSlash(f.Path)
+		if !filepath.IsLocal(p) {
+			return ErrBundleUnsafe
+		}
+		if d := filepath.Dir(p); d != "." {
+			if err := root.MkdirAll(d, 0o755); err != nil {
+				return err
+			}
+		}
+		if err := root.WriteFile(p, f.Content, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func filterByProject(cs []container.Summary, project string) []container.Summary {

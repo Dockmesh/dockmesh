@@ -399,6 +399,9 @@ func (m *Manager) Dir(name string) (string, error) {
 	return m.safeDir(name)
 }
 
+// Root is the absolute folder that holds the stacks.
+func (m *Manager) Root() string { return m.rootAbs }
+
 func (m *Manager) List() []*Stack {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
