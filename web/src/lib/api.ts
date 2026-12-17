@@ -798,6 +798,7 @@ export interface StackDetail {
   env_reading?: EnvReading;
   env_reading_keys?: string[];
   env_unreadable?: boolean;
+  env_readings_unchecked?: boolean;
 }
 
 // How a stack's .env is read for ${VAR}: like docker compose, or the

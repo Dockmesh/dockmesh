@@ -535,6 +535,7 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 			d.ScalerPaused = v.Pause
 		}
 		d.EnvReading = string(h.Stacks.EnvReading(r.Context(), name))
+		d.EnvReadingsUnchecked = h.Stacks.EnvReadingsUnchecked()
 		if !h.canReadStackEnv(r, name) {
 			hideStackEnv(d)
 		} else if d.EnvReading == string(envfile.Legacy) {
@@ -953,7 +954,10 @@ func (h *Handlers) SetStackEnvReading(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.Stacks.SetEnvReading(r.Context(), name, reading); err != nil {
+	if err := h.Stacks.SetEnvReading(r.Context(), name, reading); errors.Is(err, stacks.ErrEnvReadingsUnchecked) {
+		writeError(w, http.StatusConflict, "the .env readings could not be checked at start; every stack keeps the old reading until Dockmesh restarts without that error")
+		return
+	} else if err != nil {
 		slog.Error("set .env reading", "stack", name, "err", err)
 		writeError(w, http.StatusInternalServerError, "could not save the .env reading")
 		return
