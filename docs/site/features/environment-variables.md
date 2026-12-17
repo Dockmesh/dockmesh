@@ -37,6 +37,12 @@ Open a stack and go to the **Environment** tab. Each row is a `KEY=value` line; 
 
 You can also edit the file on the server, as long as encryption is off (see [Storage and encryption](#storage-and-encryption)). Dockmesh notices the change and asks you to confirm it at the next deploy.
 
+### Importing a .env
+
+**Import .env** on the Environment tab takes a pasted or uploaded `.env` (up to 1 MiB) and reads it like docker compose: comments and empty lines are ignored, and quotes, escapes, `export` and `${VAR}` count as in compose. The preview lists every key as new, changed or unchanged. Values of keys that look like secrets (`password`, `passwd`, `secret`, `token`, `api_key`, `credential`, `access_key`, `private_key`) are not shown. New keys are added; for each changed key you choose whether to keep the current value or replace it. The other lines of the stack's `.env`, comments included, stay as they are.
+
+Dockmesh writes each value so that the stack reads it back exactly as previewed, quoting it if needed. A value it can't write that way, for example a value with a leading space in a stack that keeps the old reading, is refused and named. If the stack's `.env` changed after the preview, the import asks you to review it again. Importing needs the same permissions as editing the `.env` and is audited with the key names, never the values. The new values apply with the next deploy.
+
 ## Global variables
 
 **Settings → Global environment** (needs `system.update`) holds variables for all stacks, grouped by a free-form **Group**.

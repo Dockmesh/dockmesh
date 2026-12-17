@@ -19,10 +19,11 @@
   import { hosts } from '$lib/stores/host.svelte';
   import { pageContext } from '$lib/stores/pageContext.svelte';
   import { EventStream } from '$lib/events';
-  import { Play, Square, Save, Trash2, AlertTriangle, Info, RefreshCw, Maximize2, ArrowRightLeft, CheckCircle2, XCircle, Loader2, GitBranch, Link as LinkIcon, Unlink, History, RotateCcw, User, Plus, X, Layers, Repeat, Pencil, Eye, EyeOff } from 'lucide-svelte';
+  import { Play, Square, Save, Trash2, AlertTriangle, Info, RefreshCw, Maximize2, ArrowRightLeft, CheckCircle2, XCircle, Loader2, GitBranch, Link as LinkIcon, Unlink, History, RotateCcw, User, Plus, X, Layers, Repeat, Pencil, Eye, EyeOff, Upload } from 'lucide-svelte';
   import type { ComposeKeyWarning, StackGitSource, StackGitSourceInput } from '$lib/api';
   import { docsUrl } from '$lib/docs';
   import DeleteStackDialog from '../_DeleteStackDialog.svelte';
+  import EnvImportDialog from './_EnvImportDialog.svelte';
   import SwarmPreviewDialog from '../_SwarmPreviewDialog.svelte';
   import SwarmKeepLiveDialog from '../_SwarmKeepLiveDialog.svelte';
   import SwarmServices from '../_SwarmServices.svelte';
@@ -561,6 +562,7 @@
   let envLastSerialized = $state('');
   let envEditingIdx = $state<number | null>(null);
   let envShowSecrets = $state(false);
+  let showEnvImport = $state(false);
 
   function parseEnvFile(text: string): EnvRow[] {
     const out: EnvRow[] = [];
@@ -2212,6 +2214,7 @@
         <button type="button" class="dm-btn dm-btn-ghost" onclick={() => (envShowSecrets = !envShowSecrets)}>
           {#if envShowSecrets}<EyeOff size={13} /> {m.stacks_d_hide_secrets()}{:else}<Eye size={13} /> {m.stacks_d_show_secrets()}{/if}
         </button>
+        {#if canWrite}<button type="button" class="dm-btn" disabled={dirty} title={dirty ? m.stacks_d_env_import_save_first() : undefined} onclick={() => (showEnvImport = true)}><Upload size={13} /> {m.stacks_d_env_import()}</button>{/if}
         {#if canWrite}<button type="button" class="dm-btn" onclick={envAddRow}><Plus size={13} /> {m.stacks_d_add_variable()}</button>{/if}
         {#if dirty}<button type="button" class="dm-btn dm-btn-primary" onclick={() => save()} disabled={anyBusy}><Save size={13} /> {m.common_save()}</button>{/if}
       </div>
@@ -2943,6 +2946,7 @@
   <ImageUpdateDialog bind:open={showImages} cluster={cluster.id} stack={name} onupdated={loadSwarmServices} />
 {/if}
 <SwarmKeepLiveDialog bind:open={showKeepLive} {name} onkept={load} />
+<EnvImportDialog bind:open={showEnvImport} {name} onimported={() => load()} />
 <DeleteStackDialog bind:open={showDelete} {name} host={stackHost} containers={services.length} cluster={cluster?.name} ondeleted={() => goto('/stacks')} />
 
 <style>
