@@ -130,15 +130,11 @@ func previewEnv(content string) ([]adoptEnvVar, bool) {
 		return nil, true
 	}
 	// A value that uses ${...} can carry another key's secret in it.
-	raw := map[string]string{}
-	for _, kv := range envfile.ParseLegacy(content) {
-		k, v, _ := strings.Cut(strings.TrimPrefix(kv, "export "), "=")
-		raw[strings.TrimSpace(k)] = v
-	}
+	filled := envfile.UsingVariables(content)
 	out := make([]adoptEnvVar, 0, len(vars))
 	for k, v := range vars {
 		e := adoptEnvVar{Key: k}
-		if envfile.LooksSecret(k, v) || strings.Contains(raw[k], "$") {
+		if envfile.LooksSecret(k, v) || filled == nil || filled[k] {
 			e.Secret = true
 		} else {
 			e.Value = v

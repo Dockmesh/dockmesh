@@ -262,8 +262,19 @@ func TestReadKeepsManagedFilesOut(t *testing.T) {
 		t.Errorf("WriteFiles of a managed file: %v", err)
 	}
 
-	write(t, dir, map[string]string{"compose.override.yaml": "x: &a [1, 2]\nservices:\n  web:\n    labels: *a\n"})
-	if _, err := Read(dir, Options{}); err == nil || !strings.Contains(err.Error(), "aliases") {
-		t.Errorf("an alias in a merged override: %v", err)
+	// Anchors work in a merge; aliases that would blow the merged file up
+	// past the read limit are refused.
+	write(t, dir, map[string]string{"compose.override.yaml": "x-common: &c\n  restart: always\nservices:\n  web:\n    <<: *c\n"})
+	p, err = Read(dir, Options{})
+	if err != nil {
+		t.Fatalf("anchor in a merged override: %v", err)
+	}
+	if !strings.Contains(string(p.Compose), "restart: always") {
+		t.Errorf("anchor not resolved: %s", p.Compose)
+	}
+	big := strings.Repeat("y", 3<<20)
+	write(t, dir, map[string]string{"compose.override.yaml": "x: &a \"" + big + "\"\nx2: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\nx3: [*b, *b]\nservices: {}\n"})
+	if _, err := Read(dir, Options{}); err == nil || !strings.Contains(err.Error(), errTooLarge.Error()) {
+		t.Errorf("an alias bomb in a merged override: %v", err)
 	}
 }

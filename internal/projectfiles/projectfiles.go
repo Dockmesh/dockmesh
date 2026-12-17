@@ -8,6 +8,7 @@
 package projectfiles
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -138,7 +139,7 @@ func Read(dir string, opts Options) (*Project, error) {
 	defer root.Close()
 	// The folder that was checked must be the one opened, not a symlink
 	// swapped in since.
-	if opened, err := root.Stat("."); err != nil || !os.SameFile(checked, opened) {
+	if opened, err := root.Stat("."); err != nil || !os.SameFile(checked, opened) || !openedAt(root, resolved) {
 		return nil, fmt.Errorf("%w: %s changed while it was opened", ErrUnsafeDir, dir)
 	}
 	r := &reader{root: root, dirs: []string{filepath.Clean(dir), resolved}}
@@ -159,17 +160,8 @@ func Read(dir string, opts Options) (*Project, error) {
 			p.Compose = f.Content
 			break
 		}
-		var node yaml.Node
-		if err := yaml.Unmarshal(f.Content, &node); err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		}
-		// Written out again after the merge, an alias repeats its anchor's
-		// content; a small file could grow without bound.
-		if hasAlias(&node) {
-			return nil, fmt.Errorf("%s: anchors and aliases can't be used when override files are merged", name)
-		}
 		var doc map[string]any
-		if err := node.Decode(&doc); err != nil {
+		if err := yaml.Unmarshal(f.Content, &doc); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		if merged == nil {
@@ -179,9 +171,17 @@ func Read(dir string, opts Options) (*Project, error) {
 		}
 	}
 	if len(names) > 1 {
-		if p.Compose, err = yaml.Marshal(merged); err != nil {
-			return nil, err
+		// Written out again, an alias repeats its anchor's content, so a
+		// small file could grow without bound.
+		out := &cappedBuffer{max: maxReadTotal}
+		enc := yaml.NewEncoder(out)
+		if err := enc.Encode(merged); err != nil {
+			return nil, fmt.Errorf("merge the compose files: %w", err)
 		}
+		if err := enc.Close(); err != nil {
+			return nil, fmt.Errorf("merge the compose files: %w", err)
+		}
+		p.Compose = out.Bytes()
 	}
 
 	envName := ".env"
@@ -226,7 +226,7 @@ func Read(dir string, opts Options) (*Project, error) {
 			continue
 		}
 		if stackfiles.Skip(rel) {
-			p.Skipped = append(p.Skipped, Skipped{Path: rel, Reason: "a file Dockmesh manages in the stack folder"})
+			p.Skipped = append(p.Skipped, Skipped{Path: rel, Reason: "Dockmesh keeps this name for its own files (compose.<name>.yaml is an environment override); rename the file in the project"})
 			continue
 		}
 		f, err := r.read(rel)
@@ -243,11 +243,35 @@ func Read(dir string, opts Options) (*Project, error) {
 	return p, nil
 }
 
-func hasAlias(n *yaml.Node) bool {
-	if n.Kind == yaml.AliasNode {
+// openedAt reports whether the kernel's path of the opened root is want,
+// which closes a swap between resolving and checking the path. Without
+// /proc it trusts the os.SameFile check.
+func openedAt(root *os.Root, want string) bool {
+	f, err := root.Open(".")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	got, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+	if err != nil {
 		return true
 	}
-	return slices.ContainsFunc(n.Content, hasAlias)
+	return got == want
+}
+
+var errTooLarge =fmt.Errorf("the merged compose file is larger than %d MiB", maxReadTotal>>20)
+
+// cappedBuffer refuses writes past max.
+type cappedBuffer struct {
+	bytes.Buffer
+	max int
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > b.max {
+		return 0, errTooLarge
+	}
+	return b.Buffer.Write(p)
 }
 
 func checkDir(dir string, refused []string) error {
