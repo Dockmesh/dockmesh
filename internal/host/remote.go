@@ -309,15 +309,14 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	}
 	h.resolveInterrupted(ctx, name)
 	data, err := h.request(ctx, agents.FrameReqStackDeploy, agents.StackDeployReq{
-		Name:      name,
-		Compose:   composeYAML,
-		Env:       envContent,
-		Auth:      h.registryAuth(ctx, name, composeYAML, envContent),
-		ForcePull: compose.ForcePullRequested(ctx),
-		Engine:    h.engine(),
-		Recreate:  compose.RecreateRequested(ctx),
-		Files:     files,
-
+		Name:       name,
+		Compose:    composeYAML,
+		Env:        envContent,
+		Auth:       h.registryAuth(ctx, name, composeYAML, envContent),
+		ForcePull:  compose.ForcePullRequested(ctx),
+		Engine:     h.engine(),
+		Recreate:   compose.RecreateRequested(ctx),
+		Files:      files,
 		EnvReading: string(compose.EnvReadingFor(ctx, name)),
 	})
 	if err != nil {

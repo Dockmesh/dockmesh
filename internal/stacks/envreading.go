@@ -3,6 +3,7 @@ package stacks
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -66,9 +67,8 @@ func (m *Manager) SetEnvReading(ctx context.Context, name string, r envfile.Read
 	return m.envReadings.set(ctx, name, r)
 }
 
-// MarkLegacyEnvs runs once after the upgrade that introduced compose's
-// reading: every stack whose .env reads differently keeps the legacy
-// reading. A .env that can't be read is marked too. The scan row and the
+// MarkLegacyEnvs marks, once, every stack whose .env reads differently
+// under compose's rules, or can't be read at all, as legacy. The scan row and the
 // marks are written in one transaction, so a later start never scans
 // again and a stack created after the upgrade is never marked.
 func (m *Manager) MarkLegacyEnvs(ctx context.Context) error {
@@ -90,7 +90,7 @@ func (m *Manager) MarkLegacyEnvs(ctx context.Context) error {
 	var marked []string
 	for _, s := range m.List() {
 		d, err := m.Get(s.Name)
-		if err == ErrNotFound {
+		if errors.Is(err, ErrNotFound) {
 			continue
 		}
 		if err == nil {

@@ -20,9 +20,7 @@ const (
 	// Compose follows docker compose: quotes, comments, escapes, export
 	// and ${VAR} inside values.
 	Compose Reading = "compose"
-	// Legacy takes everything after the first = literally, as Dockmesh did
-	// before. Stacks whose .env reads differently under compose's rules
-	// keep it until someone switches them.
+	// Legacy takes everything after the first = literally.
 	Legacy Reading = "legacy"
 )
 
