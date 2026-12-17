@@ -2,7 +2,9 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/envfile"
@@ -66,12 +68,38 @@ func Resolve(ctx context.Context, globals GlobalVars, dir, name, baseCompose, st
 	if spec.Override == "" {
 		return spec, nil
 	}
-	_, merged, err := compose.MergeEnvironment(ctx, dir, name, spec.Env, spec.Override, keepRelative)
+	overlay, err := readOverride(dir, spec.Override)
+	if err != nil {
+		return Spec{}, fmt.Errorf("environment %s: %w", spec.Override, err)
+	}
+	refs, err := compose.ReferencedFiles(ctx, dir, name, spec.Env, spec.Override, []byte(baseCompose), overlay)
+	if err != nil {
+		return Spec{}, fmt.Errorf("environment %s: %w", spec.Override, err)
+	}
+	merged, err := compose.MergeEnvironmentContent(compose.WithStackFiles(ctx, refs), dir, name, spec.Env, spec.Override, []byte(baseCompose), overlay, keepRelative)
 	if err != nil {
 		return Spec{}, fmt.Errorf("environment %s: %w", spec.Override, err)
 	}
 	spec.Compose = merged
 	return spec, nil
+}
+
+// readOverride reads compose.<override>.yaml of the stack directory dir,
+// nil when it doesn't exist.
+func readOverride(dir, override string) ([]byte, error) {
+	if err := compose.ValidateEnvironmentName(override); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	b, err := root.ReadFile("compose." + override + ".yaml")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
 }
 
 // ResolveSnapshot is Resolve on stack files read and checked once: the

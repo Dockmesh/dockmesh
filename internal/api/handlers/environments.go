@@ -5,9 +5,11 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/scaling"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -22,32 +24,36 @@ import (
 //
 // Errors surface cleanly to the handler: invalid name / missing overlay
 // file / compose merge errors all become 422.
-func (h *Handlers) resolveEnvOverride(r *http.Request, target host.Host, name, composeYAML, envContent string) (string, string, error) {
+func (h *Handlers) resolveEnvOverride(r *http.Request, target host.Host, snap *stacks.Snapshot, envContent string) (string, string, error) {
 	requested := r.URL.Query().Get("environment")
 	if requested == "" {
-		// Fall back to meta file.
-		dir, err := h.Stacks.Dir(name)
-		if err != nil {
-			return "", "", nil // stack missing from meta discovery is the stack handler's problem, not ours
-		}
-		meta, err := scaling.LoadMeta(dir)
-		if err == nil && meta != nil {
-			requested = meta.ActiveEnvironment
-		}
+		requested = snap.ActiveOverride
 	}
 	if requested == "" {
 		return "", "", nil
 	}
-
-	dir, err := h.Stacks.Dir(name)
+	if err := compose.ValidateEnvironmentName(requested); err != nil {
+		return "", "", err
+	}
+	overlay, err := h.Stacks.OverrideContent(snap, requested)
 	if err != nil {
 		return "", "", err
 	}
-	_, merged, err := compose.MergeEnvironment(host.WithEngine(r.Context(), target), dir, name, envContent, requested, host.ResolvesStackPaths(target))
+	base := []byte(snap.Detail.Compose)
+	if requested != snap.ActiveOverride {
+		if err := deploy.AddReferencedFiles(r.Context(), h.globalVars(), h.Stacks, snap, base, requested, overlay); err != nil {
+			return "", "", err
+		}
+	}
+	dir, err := h.Stacks.Dir(snap.Name)
 	if err != nil {
 		return "", "", err
 	}
-	_ = composeYAML // base passed in for symmetry; the merge reads compose.yaml directly from dir
+	ctx := deploy.WithSnapshotFiles(host.WithEngine(r.Context(), target), snap)
+	merged, err := compose.MergeEnvironmentContent(ctx, dir, snap.Name, envContent, requested, base, overlay, host.ResolvesStackPaths(target))
+	if err != nil {
+		return "", "", err
+	}
 	return requested, merged, nil
 }
 

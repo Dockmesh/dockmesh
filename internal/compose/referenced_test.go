@@ -3,10 +3,13 @@ package compose
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func writeTree(t *testing.T, dir string, files map[string]string) {
@@ -49,12 +52,15 @@ func referencingStack(t *testing.T) string {
 
 func TestReferencedFiles(t *testing.T) {
 	dir := referencingStack(t)
-	got, err := ReferencedFiles(context.Background(), dir, "refs", "OWN=1\n", "")
+	got, err := ReferencedFiles(context.Background(), dir, "refs", "OWN=1\n", "", []byte(referencing), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"base.yaml", "db.env", "labels.txt", "sub/inc.yaml"}; !slices.Equal(got, want) {
-		t.Errorf("ReferencedFiles = %q, want %q", got, want)
+	if want := []string{"base.yaml", "db.env", "labels.txt", "sub/inc.yaml"}; !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
+		t.Errorf("ReferencedFiles = %q, want %q", slices.Sorted(maps.Keys(got)), want)
+	}
+	if string(got["db.env"]) != "DB=pw\n" {
+		t.Errorf("db.env = %q", got["db.env"])
 	}
 }
 
@@ -79,7 +85,7 @@ func TestReferencedFilesRefusesOutside(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := ReferencedFiles(context.Background(), dir, "refs", "", ""); !errors.Is(err, ErrComposeFileRef) {
+			if _, err := ReferencedFiles(context.Background(), dir, "refs", "", "", []byte(tt.compose), nil); !errors.Is(err, ErrComposeFileRef) {
 				t.Errorf("err = %v, want a refusal", err)
 			}
 		})
@@ -89,17 +95,9 @@ func TestReferencedFilesRefusesOutside(t *testing.T) {
 // A staging copy with the referenced files loads like the stack folder.
 func TestStagedStackFilesLoad(t *testing.T) {
 	dir := referencingStack(t)
-	refs, err := ReferencedFiles(context.Background(), dir, "refs", "OWN=1\n", "")
+	files, err := ReferencedFiles(context.Background(), dir, "refs", "OWN=1\n", "", []byte(referencing), nil)
 	if err != nil {
 		t.Fatal(err)
-	}
-	files := map[string][]byte{}
-	for _, p := range refs {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(p)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[p] = b
 	}
 	staged := t.TempDir()
 	writeTree(t, staged, map[string]string{"compose.yaml": referencing})
@@ -135,5 +133,40 @@ func TestStageStackFilesRefusesEscape(t *testing.T) {
 		if err := StageStackFiles(ctx, t.TempDir()); err == nil {
 			t.Errorf("%s was staged", p)
 		}
+	}
+}
+
+// A special file in place of a referenced one is refused, without the load
+// blocking on it.
+func TestReferencedFilesRefusesFIFO(t *testing.T) {
+	dir := t.TempDir()
+	compose := "services:\n  app:\n    image: busybox\n    env_file: db.env\n"
+	writeTree(t, dir, map[string]string{"compose.yaml": compose})
+	if err := syscall.Mkfifo(filepath.Join(dir, "db.env"), 0o600); err != nil {
+		t.Skip(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := ReferencedFiles(ctx, dir, "refs", "", "", []byte(compose), nil); !errors.Is(err, ErrComposeFileRef) {
+		t.Errorf("err = %v, want a refusal", err)
+	}
+}
+
+// The listing reads the compose bytes it is given, not compose.yaml on
+// disk, and follows the override.
+func TestReferencedFilesOfOverride(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"compose.yaml": "services:\n  app:\n    image: busybox\n    env_file: disk.env\n",
+		"base.yaml":    "services:\n  base:\n    image: busybox\n",
+		"disk.env":     "X=1\n",
+	})
+	overlay := []byte("services:\n  app:\n    extends: {file: base.yaml, service: base}\n")
+	got, err := ReferencedFiles(context.Background(), dir, "refs", "", "prod", []byte("services:\n  app:\n    image: busybox\n"), overlay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"base.yaml"}; !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
+		t.Errorf("ReferencedFiles = %q, want %q", slices.Sorted(maps.Keys(got)), want)
 	}
 }

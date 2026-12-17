@@ -170,6 +170,22 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	// The files the rollback target reads may differ from those of the
+	// current compose.yaml.
+	var overlay []byte
+	if entry.Environment != "" {
+		if overlay, err = h.Stacks.OverrideContent(snap, entry.Environment); err != nil {
+			writeStackError(w, err)
+			return
+		}
+	}
+	if err := deploy.AddReferencedFiles(r.Context(), h.globalVars(), h.Stacks, snap, []byte(entry.ComposeYAML), entry.Environment, overlay); err != nil {
+		writeStackError(w, err)
+		return
+	}
+	if !h.checkChanged(w, r, snap) {
+		return
+	}
 
 	if !h.confirmStack(w, r, snap) {
 		return
@@ -181,7 +197,8 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 
 	deployYAML := entry.ComposeYAML
 	if entry.Environment != "" {
-		_, merged, err := compose.MergeEnvironment(host.WithEngine(r.Context(), target), dir, name, mergedEnv, entry.Environment, host.ResolvesStackPaths(target))
+		ctx := deploy.WithSnapshotFiles(host.WithEngine(r.Context(), target), snap)
+		merged, err := compose.MergeEnvironmentContent(ctx, dir, name, mergedEnv, entry.Environment, []byte(entry.ComposeYAML), overlay, host.ResolvesStackPaths(target))
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "apply environment override "+entry.Environment+": "+err.Error()+
 				". The stack's compose.yaml has already been overwritten with the rollback target.")

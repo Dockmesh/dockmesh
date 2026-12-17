@@ -48,7 +48,7 @@ func TestReferencedFilesNeedConfirmation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := AddReferencedFiles(ctx, globals, m, snap); err != nil {
+		if err := AddReferencedFiles(ctx, globals, m, snap, []byte(snap.Detail.Compose), "", nil); err != nil {
 			t.Fatal(err)
 		}
 		return snap

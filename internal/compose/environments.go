@@ -189,7 +189,7 @@ func LoadVolumes(ctx context.Context, stackDir, stackName, envContent, overrideN
 
 // MergeEnvironmentContent is MergeEnvironment on file contents already
 // read and checked: the base and the override are merged in a staging
-// directory holding only those two files. Without keepRelative, relative
+// directory holding those two files and the referenced files ctx carries. Without keepRelative, relative
 // paths are pointed at stackDir again.
 func MergeEnvironmentContent(ctx context.Context, stackDir, stackName, envContent, overrideName string, base, overlay []byte, keepRelative bool) (string, error) {
 	if err := ValidateEnvironmentName(overrideName); err != nil {
@@ -210,6 +210,9 @@ func MergeEnvironmentContent(ctx context.Context, stackDir, stackName, envConten
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(staged, "compose."+overrideName+".yaml"), overlay, 0o600); err != nil {
+		return "", err
+	}
+	if err := StageStackFiles(ctx, staged); err != nil {
 		return "", err
 	}
 	proj, merged, err := MergeEnvironment(ctx, staged, stackName, envContent, overrideName, keepRelative)

@@ -10,18 +10,48 @@ import (
 	"slices"
 )
 
-// ReferencedFiles lists the files besides compose.yaml, the override and
-// the stack's .env that a deploy of the stack in stackDir reads: include
-// and extends targets, env_file and label_file entries, and the .env of
-// an included project. Paths are relative to stackDir, with forward
-// slashes. Every one of them was checked to be a regular file inside the
-// folder; a path outside it fails the load.
-func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overrideName string) ([]string, error) {
-	files, err := openStackFiles(stackDir)
+// ReferencedFiles returns the files besides compose.yaml, the override and
+// the stack's .env that a deploy of base (and overlay, the content of
+// compose.<overrideName>.yaml) reads from stackDir: include and extends
+// targets, env_file and label_file entries. Keys are paths relative to
+// stackDir with forward slashes. The project is loaded in a private staging
+// copy; each file it needs is read once from stackDir with the checks of a
+// load (regular file inside the folder, size limits), and those bytes are
+// returned, so a deploy uses exactly what was listed.
+func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overrideName string, base, overlay []byte) (map[string][]byte, error) {
+	if err := ValidateEnvironmentName(overrideName); err != nil {
+		return nil, err
+	}
+	live, err := openStackFiles(stackDir)
+	if err != nil {
+		return nil, err
+	}
+	defer live.Close()
+	staged, cleanup, err := NewStagingDir("", "dockmesh-refs-"+stackName+"-")
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	own := map[string]bool{"compose.yaml": true, ".env": true}
+	if err := os.WriteFile(filepath.Join(staged, "compose.yaml"), base, 0o600); err != nil {
+		return nil, err
+	}
+	if overrideName != "" {
+		if overlay == nil {
+			return nil, fmt.Errorf("%w: compose.%s.yaml", ErrEnvironmentNotFound, overrideName)
+		}
+		name := "compose." + overrideName + ".yaml"
+		own[name] = true
+		if err := os.WriteFile(filepath.Join(staged, name), overlay, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	files, err := openStackFiles(staged)
 	if err != nil {
 		return nil, err
 	}
 	defer files.Close()
+	files.from, files.fetched = live, map[string][]byte{}
 	composeFiles := composeFiles(files.dir, overrideName)
 	proj, err := loadUnresolved(ctx, files, composeFiles, stackName, envContent, false)
 	if err != nil {
@@ -30,14 +60,10 @@ func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overr
 	if err := checkProjectFileRefs(files, proj, true); err != nil {
 		return nil, err
 	}
-	own := map[string]bool{".env": true}
-	for _, f := range composeFiles {
-		own[filepath.Base(f)] = true
-	}
-	var out []string
-	for _, f := range slices.Sorted(maps.Keys(files.used)) {
-		if !own[f] {
-			out = append(out, f)
+	out := map[string][]byte{}
+	for p, b := range files.fetched {
+		if !own[p] {
+			out[p] = b
 		}
 	}
 	return out, nil

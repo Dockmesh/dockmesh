@@ -1529,9 +1529,16 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	envOverride, mergedYAML, envErr := h.resolveEnvOverride(r, target, name, detail.Compose, mergedEnv)
+	envOverride, mergedYAML, envErr := h.resolveEnvOverride(r, target, snap, mergedEnv)
+	if errors.Is(envErr, stacks.ErrModifiedOutside) {
+		writeStackError(w, envErr)
+		return
+	}
 	if envErr != nil {
 		writeError(w, http.StatusUnprocessableEntity, envErr.Error())
+		return
+	}
+	if !h.checkChanged(w, r, snap) {
 		return
 	}
 	if mergedYAML != "" {
@@ -1646,11 +1653,15 @@ func (h *Handlers) hostSnapshot(ctx context.Context, name string) (*stacks.Snaps
 	if err != nil {
 		return nil, err
 	}
-	var globals deploy.GlobalVars
-	if h.GlobalEnv != nil {
-		globals = h.GlobalEnv.List
+	return snap, deploy.AddReferencedFiles(ctx, h.globalVars(), h.Stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile)
+}
+
+// globalVars lists the global variables, nil without a store.
+func (h *Handlers) globalVars() deploy.GlobalVars {
+	if h.GlobalEnv == nil {
+		return nil
 	}
-	return snap, deploy.AddReferencedFiles(ctx, globals, h.Stacks, snap)
+	return h.GlobalEnv.List
 }
 
 // checkChanged answers 409 when snap has outside changes the request

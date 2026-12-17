@@ -50,9 +50,13 @@ type stackFiles struct {
 	root  *os.Root
 	files int
 	total int64
-	// used collects the regular files a load checked or read, relative
-	// to dir with forward slashes.
-	used map[string]bool
+	// from, when set, is the stack folder that files missing in dir are
+	// copied from, each read once through its own checks: a load in a
+	// staging copy then never opens a file of the folder itself.
+	from *stackFiles
+	// fetched holds what was copied from from, by path relative to dir
+	// with forward slashes.
+	fetched map[string][]byte
 }
 
 func openStackFiles(dir string) (*stackFiles, error) {
@@ -64,7 +68,7 @@ func openStackFiles(dir string) (*stackFiles, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &stackFiles{dir: abs, root: root, used: map[string]bool{}}, nil
+	return &stackFiles{dir: abs, root: root}, nil
 }
 
 func (s *stackFiles) Close() { _ = s.root.Close() }
@@ -96,6 +100,12 @@ func (s *stackFiles) stat(p string) (string, fs.FileInfo, error) {
 		return "", nil, err
 	}
 	fi, err := s.root.Stat(rel)
+	if errors.Is(err, fs.ErrNotExist) && s.from != nil {
+		if err := s.fetch(rel); err != nil {
+			return "", nil, err
+		}
+		fi, err = s.root.Stat(rel)
+	}
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", nil, err
@@ -108,8 +118,29 @@ func (s *stackFiles) stat(p string) (string, fs.FileInfo, error) {
 	if fi.Size() > maxComposeFileSize {
 		return "", nil, refused("%s is larger than %d MiB", p, maxComposeFileSize>>20)
 	}
-	s.used[filepath.ToSlash(rel)] = true
 	return rel, fi, nil
+}
+
+// fetch copies rel from the stack folder into dir. A file the folder
+// doesn't have stays missing.
+func (s *stackFiles) fetch(rel string) error {
+	b, err := s.from.read(filepath.Join(s.from.dir, rel))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if d := filepath.Dir(rel); d != "." {
+		if err := s.root.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	if err := s.root.WriteFile(rel, b, 0o600); err != nil {
+		return err
+	}
+	s.fetched[filepath.ToSlash(rel)] = b
+	return nil
 }
 
 // checkDir refuses p unless it is a directory inside the folder.
@@ -117,6 +148,13 @@ func (s *stackFiles) checkDir(p string) error {
 	rel, err := s.rel(p)
 	if err != nil {
 		return err
+	}
+	if s.from != nil {
+		if fi, err := s.from.root.Stat(rel); err == nil && fi.IsDir() {
+			if err := s.root.MkdirAll(rel, 0o700); err != nil {
+				return err
+			}
+		}
 	}
 	fi, err := s.root.Stat(rel)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -98,3 +98,53 @@ func TestDeployConfirmsReferencedFiles(t *testing.T) {
 		t.Errorf("calls = %v", calls)
 	}
 }
+
+// A file only an override reaches is checked like the others when a deploy
+// names that override.
+func TestDeployConfirmsFilesOfOverride(t *testing.T) {
+	e := newScopeEnv(t)
+	mgr, err := stacks.NewManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	mgr.SetSumStore(stacks.NewSumStore(e.db))
+	local := &filesHost{recordingHost: recordingHost{id: "local"}}
+	e.h.Stacks = mgr
+	e.h.Hosts = host.NewFixedRegistry(local)
+	e.h.StackLocks = stacklock.New()
+	e.h.Audit = audit.NewService(e.db, "")
+	e.h.Migrations = migration.NewService(e.db, e.h.Hosts, mgr, e.h.Deployments)
+	e.router.Group(func(r chi.Router) {
+		r.Use(middleware.NewAuth(e.h.Auth))
+		r.With(middleware.RequirePerm(rbac.PermStacksDeploy)).Post("/stacks/{name}/deploy", e.h.DeployStack)
+	})
+	e.user("root", "admin")
+	tok := e.login("root").AccessToken
+	if _, err := mgr.Create("app", "services:\n  web:\n    image: x\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.h.Deployments.Set(context.Background(), "app", "local", "deployed"); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := mgr.Dir("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeOutside(t, dir, "compose.prod.yaml", "services:\n  web:\n    extends: {file: base.yaml, service: base}\n")
+	writeOutside(t, dir, "base.yaml", "services:\n  base:\n    image: x\n")
+
+	if rr := e.do(http.MethodPost, "/stacks/app/deploy?environment=prod", tok, nil); rr.Code != http.StatusConflict {
+		t.Fatalf("unconfirmed extends target: %d %s", rr.Code, rr.Body)
+	}
+	if rr := e.do(http.MethodPost, "/stacks/app/deploy?environment=prod&confirm_external=1", tok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("confirmed: %d %s", rr.Code, rr.Body)
+	}
+	writeOutside(t, dir, "base.yaml", "services:\n  base:\n    image: x\n    privileged: true\n")
+	if rr := e.do(http.MethodPost, "/stacks/app/deploy?environment=prod", tok, nil); rr.Code != http.StatusConflict {
+		t.Fatalf("extends target changed by a container: %d %s", rr.Code, rr.Body)
+	}
+	if calls := local.took(); len(calls) != 1 {
+		t.Errorf("calls = %v", calls)
+	}
+}

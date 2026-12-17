@@ -172,3 +172,30 @@ func (m *Manager) CheckSnapshotOverride(snap *Snapshot, override string) error {
 	}
 	return nil
 }
+
+// OverrideContent reads compose.<override>.yaml of snap's stack and refuses
+// it unless it still has the checksum the snapshot recorded.
+func (m *Manager) OverrideContent(snap *Snapshot, override string) ([]byte, error) {
+	if !overrideName.MatchString(override) {
+		return nil, fmt.Errorf("invalid environment name %q", override)
+	}
+	if override == snap.ActiveOverride && snap.OverrideFile != nil {
+		return snap.OverrideFile, nil
+	}
+	dir, err := m.safeDir(snap.Name)
+	if err != nil {
+		return nil, err
+	}
+	f := "compose." + override + ".yaml"
+	b, sum, err := readTracked(filepath.Join(dir, f))
+	if err != nil {
+		return nil, err
+	}
+	if b == nil {
+		return nil, nil
+	}
+	if want, ok := snap.sums[f]; !ok || want != sum {
+		return nil, fmt.Errorf("%w: %s", ErrModifiedOutside, f)
+	}
+	return b, nil
+}
