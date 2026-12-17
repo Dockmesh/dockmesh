@@ -14,8 +14,12 @@ import (
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
-// maxEnvImport bounds a pasted or uploaded .env.
-const maxEnvImport = 1 << 20
+// maxEnvImport bounds a pasted or uploaded .env; the request body may be
+// larger, for JSON escapes and the replace list.
+const (
+	maxEnvImport     = 1 << 20
+	maxEnvImportBody = 6*maxEnvImport + 64<<10
+)
 
 type envImportRequest struct {
 	Content string `json:"content"`
@@ -50,7 +54,7 @@ func (h *Handlers) ImportStackEnv(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, scopeReq, "stack "+name)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxEnvImport+4096)
+	r.Body = http.MaxBytesReader(w, r.Body, maxEnvImportBody)
 	var req envImportRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid body")
@@ -125,7 +129,7 @@ func (h *Handlers) ImportStackEnv(w http.ResponseWriter, r *http.Request) {
 func envImportRows(rows []envfile.ImportRow) []envImportRow {
 	out := make([]envImportRow, 0, len(rows))
 	for _, r := range rows {
-		row := envImportRow{Key: r.Key, Status: r.Status, Secret: envfile.LooksSecret(r.Key)}
+		row := envImportRow{Key: r.Key, Status: r.Status, Secret: envfile.LooksSecret(r.Key, r.Value) || envfile.LooksSecret(r.Key, r.Current)}
 		if !row.Secret {
 			row.Value, row.Current = r.Value, r.Current
 		}

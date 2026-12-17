@@ -2214,8 +2214,10 @@
         <button type="button" class="dm-btn dm-btn-ghost" onclick={() => (envShowSecrets = !envShowSecrets)}>
           {#if envShowSecrets}<EyeOff size={13} /> {m.stacks_d_hide_secrets()}{:else}<Eye size={13} /> {m.stacks_d_show_secrets()}{/if}
         </button>
-        {#if canWrite}<button type="button" class="dm-btn" disabled={dirty} title={dirty ? m.stacks_d_env_import_save_first() : undefined} onclick={() => (showEnvImport = true)}><Upload size={13} /> {m.stacks_d_env_import()}</button>{/if}
-        {#if canWrite}<button type="button" class="dm-btn" onclick={envAddRow}><Plus size={13} /> {m.stacks_d_add_variable()}</button>{/if}
+        {#if canWrite}
+          <button type="button" class="dm-btn" disabled={dirty} title={dirty ? m.stacks_d_env_import_save_first() : undefined} onclick={() => (showEnvImport = true)}><Upload size={13} /> {m.stacks_d_env_import()}</button>
+          <button type="button" class="dm-btn" onclick={envAddRow}><Plus size={13} /> {m.stacks_d_add_variable()}</button>
+        {/if}
         {#if dirty}<button type="button" class="dm-btn dm-btn-primary" onclick={() => save()} disabled={anyBusy}><Save size={13} /> {m.common_save()}</button>{/if}
       </div>
 

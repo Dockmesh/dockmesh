@@ -28,24 +28,6 @@ type ImportRow struct {
 // reading reads it back unchanged; the error names the keys.
 var ErrImportUnwritable = errors.New("these values can't be written to the stack's .env as they are")
 
-var secretKey = regexp.MustCompile(`(?i)password|passwd|secret|token|api[_-]?key|credential|access[_-]?key|private[_-]?key`)
-
-// LooksSecret reports whether a variable name looks like it holds a secret.
-func LooksSecret(key string) bool { return secretKey.MatchString(key) }
-
-// Values reads a .env the way the reading r does.
-func Values(s string, r Reading) (map[string]string, error) {
-	if r == Compose {
-		return ReadCompose(s, nil)
-	}
-	out := map[string]string{}
-	for _, kv := range ParseLegacy(s) {
-		k, v, _ := strings.Cut(kv, "=")
-		out[k] = v
-	}
-	return out, nil
-}
-
 // PlanImport reads pasted with docker compose's rules and compares every
 // key with current, the stack's .env read its own way.
 func PlanImport(current, pasted string, r Reading) ([]ImportRow, error) {
@@ -140,11 +122,8 @@ var plainValue = regexp.MustCompile(`^[A-Za-z0-9_./:@,+=-]*$`)
 
 // encodeLine writes key=value so that r reads value back.
 func encodeLine(key, value string, r Reading) (string, bool) {
-	if strings.ContainsAny(value, "\r\n") && r == Legacy {
-		return "", false
-	}
 	if r == Legacy {
-		return key + "=" + value, value == strings.TrimSpace(value)
+		return key + "=" + value, !strings.ContainsAny(value, "\r\n") && value == strings.TrimSpace(value)
 	}
 	switch {
 	case plainValue.MatchString(value):

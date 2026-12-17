@@ -8548,7 +8548,7 @@ paths:
               type: object
               required: [content]
               properties:
-                content: {type: string, description: The .env text, at most 1 MiB.: ''}
+                content: {type: string, description: "The .env text, at most 1 MiB."}
                 apply: {type: boolean}
                 replace:
                   type: array

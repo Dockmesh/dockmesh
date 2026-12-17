@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPlanImport(t *testing.T) {
@@ -34,6 +35,23 @@ func TestPlanImport(t *testing.T) {
 	}
 	if _, err := PlanImport(current, "A=\"open\n", Compose); !errors.Is(err, ErrUnreadable) {
 		t.Errorf("unreadable paste: %v", err)
+	}
+}
+
+// Deeply nested defaults are refused before compose-go reads them, which
+// takes quadratic time: 5000 levels took about 5 s before.
+func TestReadComposeRefusesDeepNesting(t *testing.T) {
+	deep := "A=" + strings.Repeat("${a:-", 5000) + "x" + strings.Repeat("}", 5000) + "\n"
+	start := time.Now()
+	if _, err := ReadCompose(deep, nil); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("deep nesting: %v", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("refusing took %s", d)
+	}
+	got, err := ReadCompose("A=${a:-${b:-x}}\nB=${A}}\n", nil)
+	if err != nil || got["A"] != "x" || got["B"] != "x}" {
+		t.Errorf("shallow nesting: %v %v", got, err)
 	}
 }
 
