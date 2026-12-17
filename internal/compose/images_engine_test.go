@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/moby/moby/client"
+
+	"github.com/dockmesh/dockmesh/internal/envfile"
 )
 
 const imagesFile = `services:
@@ -44,7 +46,7 @@ func TestSharedImageIsPulledAlwaysWhenOneServiceAsks(t *testing.T) {
 
 // The agent gets the credentials for exactly these images.
 func TestImagesOfHooksAndMounts(t *testing.T) {
-	got := ImagesOf(imagesFile, "REG=reg")
+	got := ImagesOf(imagesFile, "REG=reg", envfile.Compose)
 	if want := []string{"app:1", "reg/assets:1", "reg/hook:1"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
