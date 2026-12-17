@@ -4717,7 +4717,7 @@
   "stacks_d_env_not_passed": "nicht übergeben",
   "stacks_d_env_disable": "{key} deaktivieren: Wert behalten, nicht übergeben",
   "stacks_d_env_enable": "{key} aktivieren",
-  "stacks_d_env_disabled_deploy": "{count} deaktivierte Variablen wurden nicht übergeben",
+  "stacks_d_env_disabled_deploy": "{count} deaktivierte Variablen: Ihre Werte aus der .env dieses Stacks wurden nicht verwendet",
   "stacks_d_already_up_to_date": "Bereits aktuell",
   "stacks_d_auth_http": "HTTPS-Benutzername + Passwort / Token",
   "stacks_d_auth_ssh": "Privater SSH-Schlüssel",

@@ -13,24 +13,30 @@ export interface EnvLine {
   disabled?: boolean;
   // A quoted value that spans lines; shown, not edited in place.
   multiline?: boolean;
+  // Leading whitespace and "export ", kept on rewrite.
   lead?: string;
 }
 
 const varLine = /^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$/;
 
+// closes reports whether s holds the closing quote q, skipping escapes
+// inside double quotes as docker compose does.
+function closes(s: string, q: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    if (q === '"' && s[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (s[i] === q) return true;
+  }
+  return false;
+}
+
 function openQuote(value: string): string | null {
   const v = value.trimStart();
   const q = v[0];
   if (q !== '"' && q !== "'") return null;
-  const rest = v.slice(1);
-  for (let i = 0; i < rest.length; i++) {
-    if (q === '"' && rest[i] === '\\') {
-      i++;
-      continue;
-    }
-    if (rest[i] === q) return null;
-  }
-  return q;
+  return closes(v.slice(1), q) ? null : q;
 }
 
 export function parseEnvLines(text: string): EnvLine[] {
@@ -53,7 +59,7 @@ export function parseEnvLines(text: string): EnvLine[] {
       while (i + 1 < raw.length) {
         i++;
         parts.push(raw[i]);
-        if (raw[i].trimEnd().endsWith(q)) break;
+        if (closes(raw[i], q)) break;
       }
       entry.text = parts.join('\n');
       entry.value = entry.text.slice(entry.text.indexOf('=') + 1);
@@ -72,7 +78,6 @@ export function serializeEnvLines(lines: EnvLine[]): string {
   return lines.length ? lines.map((l) => l.text).join('\n') + '\n' : '';
 }
 
-// setDisabled turns a variable's line into the disabled comment or back.
 export function setDisabled(line: EnvLine, disabled: boolean): EnvLine {
   if (line.key === undefined || line.multiline) return line;
   return { ...line, disabled, text: envLineText(line.key, line.value ?? '', disabled, line.lead) };

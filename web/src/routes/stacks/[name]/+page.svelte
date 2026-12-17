@@ -554,9 +554,8 @@
     };
   });
 
-  // ── Environment-tab table state. The .env is kept as its lines and each
-  // variable row edits only its own line, with auto-detected secret
-  // masking and per-key scope (which compose service references it).
+  // ── Environment-tab table state: auto-detected secret masking and per-key
+  // scope (which compose service references it).
   let envLines = $state<EnvLine[]>([]);
   const envRows = $derived(
     envLines.flatMap((l, idx) => (l.key === undefined ? [] : [{ ...l, key: l.key, value: l.value ?? '', idx }]))
@@ -620,7 +619,7 @@
     commitEnvLines();
   }
   function envAddRow() {
-    envLines = [...envLines, { key: 'NEW_KEY', value: '', text: 'NEW_KEY=' }];
+    envLines = [...envLines, { key: 'NEW_KEY', value: '', text: envLineText('NEW_KEY', '') }];
     envEditingIdx = envLines.length - 1;
     commitEnvLines();
   }
@@ -2217,7 +2216,7 @@
         <div class="dm-tbl">
           <div class="dm-tr dm-th" style="grid-template-columns: {ecols}"><span>{m.common_key()}</span><span>{m.common_value()}</span><span>{m.stacks_d_used_by()}</span><span></span></div>
           {#each envRows as row (row.idx)}
-            {@const isSec = isSecretKey(row.key)}
+            {@const isSec = isSecretKey(row.key) || (!!row.multiline && row.value.split('\n').some((l) => isSecretKey(l.split('=')[0])))}
             {@const scopes = row.disabled ? [] : envScopeFor(compose, row.key)}
             {@const editing = envEditingIdx === row.idx}
             <div class="dm-tr" class:stk-env-off={row.disabled} style="grid-template-columns: {ecols}" data-testid="env-row">

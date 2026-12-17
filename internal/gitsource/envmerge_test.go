@@ -22,4 +22,10 @@ func TestMergeKeepsDisabledKeys(t *testing.T) {
 	if strings.Contains(out, "PW=changeme") || !strings.Contains(out, envfile.DisabledPrefix+"PW=old") {
 		t.Errorf("merged .env %q", out)
 	}
+
+	// A key disabled in the repository's file is never copied as live.
+	out, drift = mergeEnvFiles("A=1\n", "A=1\n"+envfile.DisabledPrefix+"TOKEN=prod\n", "services: {}\n")
+	if strings.Contains(out, "\nTOKEN=prod") || len(drift.NewFromRepo) != 0 {
+		t.Errorf("repo's disabled key: %q %+v", out, drift)
+	}
 }

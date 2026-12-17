@@ -32,6 +32,12 @@ describe('envLines', () => {
     expect(serializeEnvLines(lines)).toBe(file.replace("'a$b'", "'a$c'"));
   });
 
+  it('ends a quoted value where compose ends it', () => {
+    const lines = parseEnvLines('NOTE="a\nb" # c\nDB_PASSWORD=hunter2\nQ="x\\"\ny"\n');
+    expect(lines.filter((l) => l.key).map((l) => l.key)).toEqual(['NOTE', 'DB_PASSWORD', 'Q']);
+    expect(lines.find((l) => l.key === 'Q')?.multiline).toBe(true);
+  });
+
   it('disables and enables a variable without losing its value', () => {
     const lines = parseEnvLines(file);
     const i = lines.findIndex((l) => l.key === 'TZ');

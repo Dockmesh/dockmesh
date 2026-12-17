@@ -113,6 +113,16 @@ func Interpolation(s string, r Reading) ([]string, error) {
 // for ${VAR}.
 const DisabledPrefix = "#dockmesh:disabled "
 
+// Enabled returns the KEY=value text of a disabled line, trimmed and
+// without "export ", and whether line was one.
+func Enabled(line string) (string, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(line), DisabledPrefix)
+	if !ok {
+		return line, false
+	}
+	return strings.TrimPrefix(strings.TrimSpace(rest), "export "), true
+}
+
 // ParseLegacy is the legacy reading: comment and blank lines are skipped
 // and everything after the first = is the value, quotes and $ included.
 func ParseLegacy(s string) []string {
