@@ -1,0 +1,3 @@
+kind: Changed
+body: On hosts with the compose engine a deploy sets the number of containers from scale or deploy.replicas, like docker compose; a scale from the stack page lasts until the next deploy.
+time: 2026-12-17T09:47:10.152618052Z

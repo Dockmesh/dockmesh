@@ -519,6 +519,8 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 		d.MountsStackDir = len(d.WritableStackDirMounts) > 0
 		if h.stackTargetRes(r.Context(), name).ClusterID == "" {
 			d.SwarmNameWarnings = compose.SwarmNameWarnings(name, files)
+			d.ReplicasKept = h.Stacks.ReplicasKept(name)
+			d.ReplicasFromFile = !d.ReplicasKept && h.stackEngine(r.Context(), name) == compose.EngineCompose
 			// Which keys are set can depend on env values.
 			if h.canReadStackEnv(r, name) {
 				d.ComposeWarnings = h.composeWarnings(r.Context(), d)
@@ -875,6 +877,37 @@ func (h *Handlers) rollBackGitCreate(r *http.Request, name string, created bool)
 		}
 	}
 	h.dropNewGitSource(cleanup, name)
+}
+
+// FollowFileReplicas lets a stack adopted from the classic engine set the
+// number of containers from scale and deploy.replicas from the next deploy
+// on, as docker compose does.
+func (h *Handlers) FollowFileReplicas(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "name")
+	scopeReq := h.stackRes(r, name)
+	if !h.allowedOn(r, scopeReq) {
+		h.writeScopeDenied(w, r, rbac.PermStacksUpdate, scopeReq, "stack "+name)
+		return
+	}
+	release, ok := h.guardStack(w, r, name, stacklock.OpSave)
+	if !ok {
+		return
+	}
+	defer release()
+	if !h.stillInScope(w, r, rbac.PermStacksUpdate, name) {
+		return
+	}
+	if _, err := h.Stacks.Get(name); err != nil {
+		writeStackError(w, err)
+		return
+	}
+	if err := h.Stacks.FollowFileReplicas(r.Context(), name); err != nil {
+		slog.Error("let stack follow the file's replicas", "stack", name, "err", err)
+		writeError(w, http.StatusInternalServerError, "could not save the replica setting")
+		return
+	}
+	h.audit(r, audit.ActionStackUpdate, name, map[string]any{"action": "replicas-from-file"})
+	writeJSON(w, http.StatusOK, map[string]any{"stack_name": name, "replicas_kept": false})
 }
 
 type envReadingRequest struct {

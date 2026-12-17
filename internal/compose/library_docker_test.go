@@ -95,6 +95,17 @@ func (s *realStack) mustDeploy(e Engine, yaml string) *DeployResult {
 	return res
 }
 
+// mustDeployKept deploys with the compose engine as the server does for a
+// stack it recorded as adopted from classic.
+func (s *realStack) mustDeployKept(yaml string) *DeployResult {
+	s.t.Helper()
+	res, err := s.deployCtx(WithKeptReplicas(WithEngine(s.ctx, EngineCompose), true), yaml)
+	if err != nil {
+		s.t.Fatalf("compose deploy: %v", err)
+	}
+	return res
+}
+
 // containers returns the stack's containers by name.
 func (s *realStack) containers() map[string]container.Summary {
 	s.t.Helper()
@@ -243,7 +254,7 @@ func TestDockerAdoptAndBack(t *testing.T) {
 	netsBefore := nets()
 
 	classic := s.ids()
-	s.mustDeploy(EngineCompose, file)
+	s.mustDeployKept(file)
 	s.wantNames(names...)
 	s.wantLabels()
 	data("adopted")
@@ -257,13 +268,13 @@ func TestDockerAdoptAndBack(t *testing.T) {
 		}
 	}
 
-	s.mustDeploy(EngineCompose, file)
+	s.mustDeployKept(file)
 	if got := s.ids(); !maps.Equal(got, adopted) {
 		t.Errorf("an unchanged stack was replaced: %v, was %v", got, adopted)
 	}
 
 	file = strings.ReplaceAll(file, "MARKVALUE", "changed")
-	s.mustDeploy(EngineCompose, file)
+	s.mustDeployKept(file)
 	s.wantNames(names...)
 	s.wantLabels()
 	for n, id := range s.ids() {
@@ -273,7 +284,7 @@ func TestDockerAdoptAndBack(t *testing.T) {
 	}
 
 	before := s.ids()
-	if _, err := s.deployCtx(WithRecreate(WithEngine(s.ctx, EngineCompose)), file); err != nil {
+	if _, err := s.deployCtx(WithRecreate(WithKeptReplicas(WithEngine(s.ctx, EngineCompose), true)), file); err != nil {
 		t.Fatal(err)
 	}
 	s.wantNames(names...)
@@ -287,7 +298,7 @@ func TestDockerAdoptAndBack(t *testing.T) {
 	s.mustDeploy(EngineClassic, file)
 	s.wantNames(names...)
 	data("back on classic")
-	s.mustDeploy(EngineCompose, file)
+	s.mustDeployKept(file)
 	s.wantNames(names...)
 	s.wantLabels()
 	data("adopted again")
@@ -357,13 +368,57 @@ func TestDockerScaleWithLibrary(t *testing.T) {
 	if got := s.ids(); got["web-1"] != before["web-1"] || got["web-2"] != before["web-2"] {
 		t.Error("scaling replaced running replicas")
 	}
-	res := s.mustDeploy(EngineCompose, file)
-	s.wantNames("web-1", "web-2", "web-3", "web-4")
-	if !slices.Equal(res.ReplicasIgnored, []string{"web"}) {
-		t.Errorf("replicas ignored: %v", res.ReplicasIgnored)
-	}
 	s.scale(EngineCompose, 1)
 	s.wantNames("web-1")
+}
+
+// A stack created on the compose engine follows scale like docker compose;
+// one adopted from classic keeps its number until it is let follow the
+// file.
+func TestDockerReplicasFromFile(t *testing.T) {
+	file := func(n int) string {
+		return strings.ReplaceAll(strings.ReplaceAll(scaled, "COMMAND", "touch /ok; sleep 1000"), "scale: 3", "scale: "+strconv.Itoa(n))
+	}
+	t.Run("created on compose", func(t *testing.T) {
+		s := newRealStack(t)
+		s.mustDeploy(EngineCompose, file(2))
+		s.wantNames("web-1", "web-2")
+		res := s.mustDeploy(EngineCompose, file(3))
+		s.wantNames("web-1", "web-2", "web-3")
+		if len(res.ReplicasIgnored) != 0 || res.AdoptedFromClassic {
+			t.Errorf("ignored %v, adopted %v", res.ReplicasIgnored, res.AdoptedFromClassic)
+		}
+		s.scale(EngineCompose, 4)
+		s.wantNames("web-1", "web-2", "web-3", "web-4")
+		s.mustDeploy(EngineCompose, file(3))
+		s.wantNames("web-1", "web-2", "web-3")
+	})
+	t.Run("adopted from classic", func(t *testing.T) {
+		s := newRealStack(t)
+		s.mustDeploy(EngineClassic, file(2))
+		s.scale(EngineClassic, 3)
+		s.wantNames("web-1", "web-2", "web-3")
+		res := s.mustDeploy(EngineCompose, file(2))
+		s.wantNames("web-1", "web-2", "web-3")
+		if !res.AdoptedFromClassic || !slices.Equal(res.ReplicasIgnored, []string{"web"}) {
+			t.Errorf("adoption: adopted %v, ignored %v", res.AdoptedFromClassic, res.ReplicasIgnored)
+		}
+		kept := WithKeptReplicas(WithEngine(s.ctx, EngineCompose), true)
+		if _, err := s.deployCtx(kept, file(4)); err != nil {
+			t.Fatal(err)
+		}
+		s.wantNames("web-1", "web-2", "web-3")
+
+		following := WithKeptReplicas(WithEngine(s.ctx, EngineCompose), false)
+		if _, err := s.deployCtx(following, file(2)); err != nil {
+			t.Fatal(err)
+		}
+		s.wantNames("web-1", "web-2")
+		if _, err := s.deployCtx(following, file(3)); err != nil {
+			t.Fatal(err)
+		}
+		s.wantNames("web-1", "web-2", "web-3")
+	})
 }
 
 // A deploy that died halfway leaves wrong numbers, replacements under their

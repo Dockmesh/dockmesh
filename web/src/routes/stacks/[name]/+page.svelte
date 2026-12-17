@@ -159,6 +159,28 @@
   let swarmNames = $state<string[]>([]);
   let composeWarnings = $state<ComposeKeyWarning[]>([]);
   let scalerPaused = $state<ScalerPause | null>(null);
+  let replicasKept = $state(false);
+  let replicasFromFile = $state(false);
+  let followingFile = $state(false);
+
+  async function followFileReplicas() {
+    const ok = await confirm.ask({
+      title: m.stacks_d_replicas_follow_title(),
+      message: m.stacks_d_replicas_follow_message(),
+      confirmLabel: m.stacks_d_replicas_follow(),
+    });
+    if (!ok) return;
+    followingFile = true;
+    try {
+      await api.stacks.followFileReplicas(name);
+      toast.success(m.stacks_d_replicas_follow_done());
+      await load();
+    } catch (err) {
+      toast.error(m.stacks_d_replicas_follow_failed(), err instanceof ApiError ? err.message : undefined);
+    } finally {
+      followingFile = false;
+    }
+  }
   let envLegacy = $state(false);
   let envReadingKeys = $state<string[]>([]);
   let envUnreadable = $state(false);
@@ -1249,6 +1271,8 @@
       swarmNames = detail.swarm_name_warnings ?? [];
       composeWarnings = detail.compose_warnings ?? [];
       scalerPaused = detail.scaler_paused ?? null;
+      replicasKept = !!detail.replicas_kept;
+      replicasFromFile = !!detail.replicas_from_file;
       envLegacy = detail.env_reading === 'legacy';
       envReadingKeys = detail.env_reading_keys ?? [];
       envUnreadable = !!detail.env_unreadable;
@@ -1817,6 +1841,21 @@
       {#if canWrite && !envUnreadable}
         <Button size="sm" variant="secondary" disabled={switchingEnvReading} onclick={switchEnvReading}>
           {m.stacks_d_env_reading_switch()}
+        </Button>
+      {/if}
+    </div>
+  {/if}
+
+  {#if replicasKept}
+    <div class="stk-notice stk-notice-row" data-testid="replicas-kept">
+      <Info size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_d_replicas_kept_title()}</b>
+        <span>{m.stacks_d_replicas_kept_hint()}</span>
+      </div>
+      {#if canWrite}
+        <Button size="sm" variant="secondary" disabled={followingFile} onclick={followFileReplicas}>
+          {m.stacks_d_replicas_follow()}
         </Button>
       {/if}
     </div>
@@ -2614,6 +2653,10 @@
         <span>0</span><span>5</span><span>10</span>
       </div>
     </div>
+
+    {#if replicasFromFile}
+      <p class="text-xs text-[var(--fg-muted)]" data-testid="scale-until-deploy">{m.stacks_d_scale_until_deploy()}</p>
+    {/if}
 
     {#if scaleCheck?.has_container_name}
       <div class="p-3 rounded-lg bg-[color-mix(in_srgb,var(--color-danger-500)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger-500)_30%,transparent)] text-xs text-[var(--color-danger-400)] flex items-start gap-2">
