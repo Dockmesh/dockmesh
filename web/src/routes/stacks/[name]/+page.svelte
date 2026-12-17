@@ -184,6 +184,7 @@
   let envLegacy = $state(false);
   let envReadingKeys = $state<string[]>([]);
   let envUnreadable = $state(false);
+  let envUnchecked = $state(false);
   let switchingEnvReading = $state(false);
 
   async function switchEnvReading() {
@@ -1282,6 +1283,7 @@
       envLegacy = detail.env_reading === 'legacy';
       envReadingKeys = detail.env_reading_keys ?? [];
       envUnreadable = !!detail.env_unreadable;
+      envUnchecked = !!detail.env_readings_unchecked;
       stackStatus = detail.status === 'needs_recovery' ? 'needs_recovery' : 'ok';
       if (stackStatus === 'needs_recovery') {
         latestBackupRun = undefined;
@@ -1836,7 +1838,15 @@
     </div>
   {/if}
 
-  {#if envLegacy && (envReadingKeys.length > 0 || envUnreadable)}
+  {#if envUnchecked}
+    <div class="stk-notice warn stk-notice-row" data-testid="env-readings-unchecked">
+      <AlertTriangle size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_d_env_unchecked_title()}</b>
+        <span>{m.stacks_d_env_unchecked_hint()}</span>
+      </div>
+    </div>
+  {:else if envLegacy && (envReadingKeys.length > 0 || envUnreadable)}
     <div class="stk-notice warn stk-notice-row" data-testid="env-reading-legacy">
       <AlertTriangle size={15} />
       <div class="stk-notice-t">

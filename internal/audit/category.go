@@ -181,6 +181,7 @@ var categories = map[string]string{
 	ActionChainBridge:                  CategorySystem,
 	ActionChainSeal:                    CategorySystem,
 	ActionBackupJobRepaired:            CategorySystem,
+	ActionStackEnvUnchecked:            CategorySystem,
 	"audit.retention_configure":        CategorySystem,
 	"audit.retention_run":              CategorySystem,
 	"audit.webhook_configure":          CategorySystem,

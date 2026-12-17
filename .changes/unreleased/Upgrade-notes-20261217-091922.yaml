@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: 'Stacks whose .env reads differently under docker compose''s rules keep the old reading, where quotes, comments and $ count literally; nothing changes until someone switches on the stack page. Global variables now only fill in ${VAR}: a service with env_file: .env no longer gets every global variable, also secret ones. Name a global in the service''s environment if it needs it.'
+body: 'Stacks whose .env reads differently under docker compose''s rules keep the old reading, where quotes, comments and $ count literally; nothing changes until someone switches on the stack page. If Dockmesh can''t check this at start, it still starts, every stack keeps the old reading and admins get a notice. Global variables now only fill in ${VAR}: a service with env_file: .env no longer gets every global variable, also secret ones. Name a global in the service''s environment if it needs it.'
 time: 2026-12-17T09:19:22.953498788Z
 custom:
     Audience: all

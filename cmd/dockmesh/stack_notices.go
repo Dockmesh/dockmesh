@@ -86,3 +86,18 @@ func reportBindCopies(ctx context.Context, n *notices.Service, hostID, stack str
 		slog.Warn("bind copy notice", "stack", stack, "err", err)
 	}
 }
+
+const envUncheckedNoticeKey = "stacks.env-readings-unchecked"
+
+// syncEnvUncheckedNotice tells admins while the start-up check of the
+// .env readings failed; a later start that succeeds resolves it.
+func syncEnvUncheckedNotice(ctx context.Context, n *notices.Service, unchecked bool) error {
+	return n.Set(ctx, unchecked, notices.RaiseInput{
+		Key:      envUncheckedNoticeKey,
+		Audience: notices.Admins(),
+		Severity: notices.SevWarning,
+		Title:    i18n.Msg("notice.env_unchecked.title"),
+		Body:     i18n.Msg("notice.env_unchecked.body"),
+		Link:     "/stacks",
+	})
+}

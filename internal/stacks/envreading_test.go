@@ -2,6 +2,7 @@ package stacks
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -89,6 +90,75 @@ func TestMarkLegacyEnvsOnce(t *testing.T) {
 			}
 		}
 		m.Close()
+	}
+}
+
+// TestMarkLegacyEnvsFailureKeepsLegacy: a failed start-up marking must not
+// let an unmarked stack read its .env with compose's rules, and a later
+// start that succeeds marks the stacks as usual.
+func TestMarkLegacyEnvsFailureKeepsLegacy(t *testing.T) {
+	ctx := context.Background()
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	root := t.TempDir()
+	old, err := NewManager(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, env := range map[string]string{"same": "A=1\n", "quoted": "PW=\"secret\"\n"} {
+		if _, err := old.Create(name, "services: {}\n", env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+
+	if _, err := database.ExecContext(ctx, `CREATE TRIGGER fail_mark BEFORE INSERT ON stack_env_legacy
+		BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewManager(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetEnvReadingStore(NewEnvReadingStore(database))
+	if err := m.MarkLegacyEnvs(ctx); err == nil {
+		t.Fatal("marking with the injected failure succeeded")
+	}
+	if !m.EnvReadingsUnchecked() {
+		t.Error("readings are not flagged unchecked after the failure")
+	}
+	for _, name := range []string{"same", "quoted"} {
+		if got := m.EnvReading(ctx, name); got != envfile.Legacy {
+			t.Errorf("after the failure %s reads %s, want legacy", name, got)
+		}
+	}
+	if err := m.SetEnvReading(ctx, "quoted", envfile.Compose); !errors.Is(err, ErrEnvReadingsUnchecked) {
+		t.Errorf("switch while unchecked: %v", err)
+	}
+	m.Close()
+
+	if _, err := database.ExecContext(ctx, `DROP TRIGGER fail_mark`); err != nil {
+		t.Fatal(err)
+	}
+	m, err = NewManager(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	m.SetEnvReadingStore(NewEnvReadingStore(database))
+	if err := m.MarkLegacyEnvs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if m.EnvReadingsUnchecked() {
+		t.Error("readings still unchecked after a start that succeeded")
+	}
+	for name, want := range map[string]envfile.Reading{"same": envfile.Compose, "quoted": envfile.Legacy} {
+		if got := m.EnvReading(ctx, name); got != want {
+			t.Errorf("after the retry %s reads %s, want %s", name, got, want)
+		}
 	}
 }
 
