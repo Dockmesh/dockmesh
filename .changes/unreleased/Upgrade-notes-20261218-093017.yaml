@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: Stacks from before the upgrade that Dockmesh could not give a host (containers on several hosts or on none, last deployed elsewhere, or a host that could not be listed) are listed in one admin notice and under Stacks > Without a host, each with Deploy once; dmctl stacks hostless prints the same list.
+time: 2026-12-18T09:30:17.374862832Z
+custom:
+    Audience: admins
+    Gate: v07-hostless-notice v07-hostless-attention
+    Id: stacks-without-host-listed
