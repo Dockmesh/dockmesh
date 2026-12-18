@@ -149,10 +149,13 @@ type fakeRegistry struct {
 	err       map[string]error
 	heads     []string
 	platforms int
+	repoTags  map[string][]string
+	tagLists  int
 }
 
 func newFakeRegistry() *fakeRegistry {
-	return &fakeRegistry{tags: map[string]imagecheck.Manifest{}, indexes: map[string]map[string]string{}, err: map[string]error{}}
+	return &fakeRegistry{tags: map[string]imagecheck.Manifest{}, indexes: map[string]map[string]string{}, err: map[string]error{},
+		repoTags: map[string][]string{}}
 }
 
 func (r *fakeRegistry) Head(_ context.Context, ref, auth string) (imagecheck.Manifest, error) {
@@ -167,6 +170,17 @@ func (r *fakeRegistry) Head(_ context.Context, ref, auth string) (imagecheck.Man
 		return imagecheck.Manifest{}, imagecheck.ErrNotFound
 	}
 	return m, nil
+}
+
+func (r *fakeRegistry) Tags(_ context.Context, ref, _ string) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	repo, _ := splitTag(ref)
+	r.tagLists++
+	if err := r.err[repo]; err != nil {
+		return nil, err
+	}
+	return r.repoTags[repo], nil
 }
 
 func (r *fakeRegistry) Platforms(_ context.Context, _, digest, _ string) (map[string]string, error) {

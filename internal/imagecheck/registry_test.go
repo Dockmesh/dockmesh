@@ -45,6 +45,24 @@ func (f *fakeRegistry) handler(srv **httptest.Server) http.Handler {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"token": "tok"})
 	})
+	mux.HandleFunc("/v2/team/app/tags/list", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="`+(*srv).URL+`/token",service="fake"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		f.mu.Lock()
+		f.methods = append(f.methods, r.Method+" tags "+r.URL.RawQuery)
+		f.mu.Unlock()
+		switch r.URL.Query().Get("last") {
+		case "":
+			w.Header().Set("Link", `</v2/team/app/tags/list?last=1.1&n=1000>; rel="next"`)
+			_, _ = w.Write([]byte(`{"name":"team/app","tags":["1.0","1.1"]}`))
+		case "1.1":
+			w.Header().Set("Link", `<https://elsewhere.example/v2/team/app/tags/list?last=2.0>; rel="next"`)
+			_, _ = w.Write([]byte(`{"name":"team/app","tags":["2.0"]}`))
+		}
+	})
 	mux.HandleFunc("/v2/team/app/manifests/", func(w http.ResponseWriter, r *http.Request) {
 		n := f.inflight.Add(1)
 		defer f.inflight.Add(-1)
@@ -150,6 +168,44 @@ func TestPlatforms(t *testing.T) {
 	}
 	if gets != 1 {
 		t.Errorf("index fetched %d times, want once", gets)
+	}
+}
+
+// Tags follows the registry's next-page links on the same repository
+// and stops at a link to another host.
+func TestTags(t *testing.T) {
+	f := &fakeRegistry{}
+	c, ref := newTestClient(t, f)
+	got, err := c.Tags(context.Background(), ref, authBlob("secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "1.0,1.1,2.0" {
+		t.Errorf("tags = %v", got)
+	}
+	want := []string{"GET tags n=1000", "GET tags last=1.1&n=1000"}
+	if strings.Join(f.methods, "|") != strings.Join(want, "|") {
+		t.Errorf("requests = %v, want %v", f.methods, want)
+	}
+}
+
+func TestNextTagPage(t *testing.T) {
+	tests := []struct {
+		link, want string
+	}{
+		{`</v2/team/app/tags/list?last=b&n=50>; rel="next"`, "tags/list?last=b&n=50"},
+		{`</v2/team/app/tags/list?last=b>; rel=next`, "tags/list?last=b"},
+		{`</v2/team/app/tags/list?last=b>; rel="prev"`, ""},
+		{`</v2/other/tags/list?last=b>; rel="next"`, ""},
+		{`</v2/team/app/manifests/x>; rel="next"`, ""},
+		{`<https://evil.example/v2/team/app/tags/list?last=b>; rel="next"`, ""},
+		{`<//evil.example/v2/team/app/tags/list?last=b>; rel="next"`, ""},
+		{``, ""},
+	}
+	for _, tt := range tests {
+		if got := nextTagPage(tt.link, "team/app"); got != tt.want {
+			t.Errorf("nextTagPage(%q) = %q, want %q", tt.link, got, tt.want)
+		}
 	}
 }
 

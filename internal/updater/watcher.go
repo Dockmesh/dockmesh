@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"sort"
@@ -14,6 +15,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/imagecheck"
+	"github.com/dockmesh/dockmesh/internal/labtime"
 	"github.com/dockmesh/dockmesh/internal/notifications"
 )
 
@@ -27,13 +29,26 @@ const (
 // cluster. It's the value side of the watcher's cache and the wire format
 // of GET /api/v1/images/updates and /images/update-checks.
 type UpdateInfo struct {
-	Kind            string `json:"kind"`
-	HostID          string `json:"host_id,omitempty"`
-	ClusterID       string `json:"cluster_id,omitempty"`
-	Image           string `json:"image"`
-	UpdateAvailable bool   `json:"update_available"`
-	LocalDigest     string `json:"local_digest,omitempty"`
-	RemoteDigest    string `json:"remote_digest,omitempty"`
+	Kind      string `json:"kind"`
+	HostID    string `json:"host_id,omitempty"`
+	ClusterID string `json:"cluster_id,omitempty"`
+	Image     string `json:"image"`
+	// UpdateAvailable: the registry publishes another image than the
+	// host runs and it is older than the minimum age, so it is announced.
+	UpdateAvailable bool `json:"update_available"`
+	// AnnounceAt is set while a found update waits for the minimum age.
+	AnnounceAt   *time.Time `json:"announce_at,omitempty"`
+	LocalDigest  string     `json:"local_digest,omitempty"`
+	RemoteDigest string     `json:"remote_digest,omitempty"`
+	// NewerTag is the highest newer version tag of a pinned tag, for
+	// containers that opt in with LabelSemver; NewerTagAnnounceAt is set
+	// while it waits for the minimum age.
+	NewerTag           string     `json:"newer_tag,omitempty"`
+	NewerTagAnnounceAt *time.Time `json:"newer_tag_announce_at,omitempty"`
+	// MinAgeDays is the minimum age that applies to this result.
+	MinAgeDays int `json:"min_age_days"`
+	// IgnoredLabels are update labels whose value is invalid.
+	IgnoredLabels []string `json:"ignored_labels,omitempty"`
 	// Platform is the host's "os/arch[/variant]"; empty when the digest
 	// of the whole image index was compared.
 	Platform string `json:"platform,omitempty"`
@@ -47,6 +62,15 @@ type UpdateInfo struct {
 	Stale bool `json:"stale,omitempty"`
 	// Services are the Swarm services that run the image.
 	Services []string `json:"services,omitempty"`
+
+	// The fields below are the watcher's own state. In the cache
+	// UpdateAvailable means "found"; present turns it into "announced".
+	// minAge is in days, -1 for the global setting. seen and tagSeen are
+	// when RemoteDigest and NewerTag were first seen; zero for results
+	// stored before first-seen times were kept.
+	minAge        int
+	seen, tagSeen time.Time
+	tagFailed     bool
 }
 
 // TargetStatus is the outcome of the last check of a host or cluster.
@@ -104,6 +128,7 @@ type AuthSource interface {
 // RegistryLookup reads what a registry publishes for an image tag.
 type RegistryLookup interface {
 	Head(ctx context.Context, ref, auth string) (imagecheck.Manifest, error)
+	Tags(ctx context.Context, ref, auth string) ([]string, error)
 	Platforms(ctx context.Context, ref, digest, auth string) (map[string]string, error)
 }
 
@@ -123,11 +148,15 @@ type Watcher struct {
 	auth     AuthSource
 	registry RegistryLookup
 
-	mu       sync.RWMutex
-	cache    map[checkKey]UpdateInfo
-	notified map[checkKey]string
-	targets  map[checkKey]TargetStatus
-	manual   map[string]time.Time
+	// minAgeDays is the global minimum age setting.
+	minAgeDays func() int
+
+	mu          sync.RWMutex
+	cache       map[checkKey]UpdateInfo
+	notified    map[checkKey]string
+	notifiedTag map[checkKey]string
+	targets     map[checkKey]TargetStatus
+	manual      map[string]time.Time
 
 	// running is held by the check in progress.
 	running sync.Mutex
@@ -163,6 +192,9 @@ func (w *Watcher) SetClusters(c ClusterSource) { w.clusters = c }
 // stored under /registries, matched per host.
 func (w *Watcher) SetAuth(a AuthSource) { w.auth = a }
 
+// SetMinAgeDays sets how the global minimum age, in days, is read.
+func (w *Watcher) SetMinAgeDays(f func() int) { w.minAgeDays = f }
+
 // SetRegistry replaces the registry client.
 func (w *Watcher) SetRegistry(r RegistryLookup) { w.registry = r }
 
@@ -177,12 +209,13 @@ func NewWatcher(db *sql.DB, interval time.Duration) *Watcher {
 		db:       db,
 		interval: interval,
 		registry: imagecheck.NewClient(),
-		cache:    make(map[checkKey]UpdateInfo),
-		notified: make(map[checkKey]string),
-		targets:  make(map[checkKey]TargetStatus),
-		manual:   make(map[string]time.Time),
-		base:     context.Background(),
-		stop:     make(chan struct{}),
+		cache:       make(map[checkKey]UpdateInfo),
+		notified:    make(map[checkKey]string),
+		notifiedTag: make(map[checkKey]string),
+		targets:     make(map[checkKey]TargetStatus),
+		manual:      make(map[string]time.Time),
+		base:        context.Background(),
+		stop:        make(chan struct{}),
 	}
 }
 
@@ -198,24 +231,33 @@ func (w *Watcher) Start(ctx context.Context) {
 	go func() {
 		defer w.wg.Done()
 		w.poll(ctx, nil)
+		// Waiting updates are announced between checks, so the wait
+		// doesn't stretch to the next check.
+		due := time.NewTicker(labtime.Tick(announceEvery))
+		defer due.Stop()
+		next := time.NewTimer(w.nextWait())
+		defer next.Stop()
 		for {
-			// ±10% so servers started together don't query registries
-			// in step.
-			wait := w.interval + time.Duration(rand.Int64N(int64(w.interval)/5+1)) - w.interval/10 //nolint:gosec // spreading checks, not a secret
-			t := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
-				t.Stop()
 				return
 			case <-w.stop:
-				t.Stop()
 				return
-			case <-t.C:
+			case <-due.C:
+				w.announceDue(ctx, time.Now())
+			case <-next.C:
 				w.poll(ctx, nil)
+				next.Reset(w.nextWait())
 			}
 		}
 	}()
 	slog.Info("image-update watcher started", "interval", w.interval)
+}
+
+// nextWait is the interval ±10%, so servers started together don't
+// query registries in step.
+func (w *Watcher) nextWait() time.Duration {
+	return w.interval + time.Duration(rand.Int64N(int64(w.interval)/5+1)) - w.interval/10 //nolint:gosec // spreading checks, not a secret
 }
 
 // Stop blocks until the poll goroutine and any manual check have exited.
@@ -293,6 +335,7 @@ func (w *Watcher) Get(hostID, image string) (UpdateInfo, bool) {
 	k := checkKey{KindHost, hostID, normalizeImageRef(baseRef(image))}
 	info, ok := w.cache[k]
 	if ok {
+		info = w.present(info, time.Now())
 		info.Stale = w.targets[checkKey{kind: KindHost, id: hostID}].stale()
 	}
 	return info, ok
@@ -307,8 +350,10 @@ func (w *Watcher) Snapshot(hostID string) map[string]UpdateInfo {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	stale := w.targets[checkKey{kind: KindHost, id: hostID}].stale()
+	now := time.Now()
 	for k, v := range w.cache {
 		if k.kind == KindHost && k.id == hostID {
+			v = w.present(v, now)
 			v.Stale = stale
 			out[k.image] = v
 		}
@@ -324,6 +369,7 @@ func (w *Watcher) Results(visible func(kind, id string) bool) ([]UpdateInfo, []T
 	if w == nil {
 		return checks, targets
 	}
+	now := time.Now()
 	w.mu.RLock()
 	for k, v := range w.cache {
 		if !visible(k.kind, k.id) {
@@ -333,6 +379,7 @@ func (w *Watcher) Results(visible func(kind, id string) bool) ([]UpdateInfo, []T
 		if ok && !t.stale() && v.CheckedAt.Before(t.CheckedAt) {
 			continue
 		}
+		v = w.present(v, now)
 		v.Stale = t.stale()
 		checks = append(checks, v)
 	}
@@ -381,15 +428,99 @@ func (w *Watcher) MarkUpdated(ctx context.Context, hostID, image string) {
 	info.UpdateAvailable = false
 	info.LocalDigest = info.RemoteDigest
 	w.cache[k] = info
-	notified := w.notified[k]
+	notified, notifiedTag := w.notified[k], w.notifiedTag[k]
 	w.mu.Unlock()
-	w.store(ctx, info, notified)
+	w.store(ctx, info, notified, notifiedTag)
 }
 
-// shouldNotify raises the bell once per remote digest: a pending update
-// doesn't notify on every poll or restart, a newer release does.
-func shouldNotify(info UpdateInfo, notifiedDigest string) bool {
-	return info.UpdateAvailable && info.RemoteDigest != "" && info.RemoteDigest != notifiedDigest
+// announceEvery is how often waiting updates are checked for their
+// minimum age between two checks.
+const announceEvery = 10 * time.Minute
+
+// minAge is how long a found update of info waits before it is announced.
+func (w *Watcher) minAge(info UpdateInfo) (time.Duration, int) {
+	days := info.minAge
+	if days < 0 {
+		days = 0
+		if w.minAgeDays != nil {
+			days = w.minAgeDays()
+		}
+	}
+	return labtime.Scale(time.Duration(days) * 24 * time.Hour), days
+}
+
+// present turns a cached result into what users see at now: a found
+// update younger than the minimum age is waiting, not available.
+func (w *Watcher) present(info UpdateInfo, now time.Time) UpdateInfo {
+	age, days := w.minAge(info)
+	info.MinAgeDays = days
+	if info.UpdateAvailable && age > 0 && !info.seen.IsZero() {
+		if at := info.seen.Add(age); now.Before(at) {
+			info.UpdateAvailable = false
+			info.AnnounceAt = &at
+		}
+	}
+	if info.NewerTag != "" && age > 0 && !info.tagSeen.IsZero() {
+		if at := info.tagSeen.Add(age); now.Before(at) {
+			info.NewerTagAnnounceAt = &at
+		}
+	}
+	return info
+}
+
+// announceDue raises the bell once per remote digest and once per newer
+// tag, as soon as each is older than the minimum age: a pending update
+// doesn't notify on every poll or restart, a newer release does. Each
+// image gets one notification however many hosts run it.
+func (w *Watcher) announceDue(ctx context.Context, now time.Time) {
+	type stored struct {
+		info                  UpdateInfo
+		notified, notifiedTag string
+	}
+	digests := map[string][]UpdateInfo{}
+	tags := map[[2]string][]UpdateInfo{}
+	var writes []stored
+	w.mu.Lock()
+	for k, raw := range w.cache {
+		p := w.present(raw, now)
+		changed := false
+		if p.UpdateAvailable && raw.RemoteDigest != "" && raw.RemoteDigest != w.notified[k] {
+			w.notified[k] = raw.RemoteDigest
+			digests[raw.Image] = append(digests[raw.Image], raw)
+			changed = true
+		}
+		if raw.NewerTag != "" && p.NewerTagAnnounceAt == nil && raw.NewerTag != w.notifiedTag[k] {
+			w.notifiedTag[k] = raw.NewerTag
+			tk := [2]string{raw.Image, raw.NewerTag}
+			tags[tk] = append(tags[tk], raw)
+			changed = true
+		}
+		if changed {
+			writes = append(writes, stored{raw, w.notified[k], w.notifiedTag[k]})
+		}
+	}
+	w.mu.Unlock()
+	for _, s := range writes {
+		w.store(ctx, s.info, s.notified, s.notifiedTag)
+	}
+	if w.notifs == nil {
+		return
+	}
+	for _, ref := range slices.Sorted(maps.Keys(digests)) {
+		w.announce(ctx, notifications.EmitInput{
+			Title: "Image update available: " + ref,
+			Body:  "A newer image is published upstream",
+		}, digests[ref])
+	}
+	for _, tk := range slices.SortedFunc(maps.Keys(tags), func(a, b [2]string) int {
+		return strings.Compare(a[0]+" "+a[1], b[0]+" "+b[1])
+	}) {
+		repo, _ := splitTag(tk[0])
+		w.announce(ctx, notifications.EmitInput{
+			Title: "Newer version available: " + repo + ":" + tk[1],
+			Body:  tk[0] + " is pinned; change the tag in the compose file to move to " + tk[1],
+		}, tags[tk])
+	}
 }
 
 // load restores the stored results so the first poll after a restart
@@ -400,7 +531,8 @@ func (w *Watcher) load(ctx context.Context) {
 	}
 	rows, err := w.db.QueryContext(ctx, `
 		SELECT target_kind, target_id, image, update_available, local_digest, remote_digest, platform,
-		       via_host, error, notified_digest, checked_at
+		       via_host, error, notified_digest, checked_at, min_age_days, remote_seen_at,
+		       newer_tag, newer_tag_seen_at, notified_tag
 		FROM image_update_results`)
 	if err != nil {
 		slog.Warn("image-update watcher: load stored checks failed", "err", err)
@@ -411,12 +543,15 @@ func (w *Watcher) load(ctx context.Context) {
 	defer w.mu.Unlock()
 	for rows.Next() {
 		var info UpdateInfo
-		var id, notified string
+		var id, notified, notifiedTag string
+		var seen, tagSeen sql.NullTime
 		if err := rows.Scan(&info.Kind, &id, &info.Image, &info.UpdateAvailable, &info.LocalDigest, &info.RemoteDigest,
-			&info.Platform, &info.ViaHost, &info.Error, &notified, &info.CheckedAt); err != nil {
+			&info.Platform, &info.ViaHost, &info.Error, &notified, &info.CheckedAt, &info.minAge, &seen,
+			&info.NewerTag, &tagSeen, &notifiedTag); err != nil {
 			slog.Warn("image-update watcher: load stored check failed", "err", err)
 			return
 		}
+		info.seen, info.tagSeen = seen.Time, tagSeen.Time
 		if info.Kind == KindCluster {
 			info.ClusterID = id
 		} else {
@@ -425,13 +560,14 @@ func (w *Watcher) load(ctx context.Context) {
 		k := keyOf(info)
 		w.cache[k] = info
 		w.notified[k] = notified
+		w.notifiedTag[k] = notifiedTag
 	}
 	if err := rows.Err(); err != nil {
 		slog.Warn("image-update watcher: load stored checks failed", "err", err)
 	}
 }
 
-func (w *Watcher) store(ctx context.Context, info UpdateInfo, notified string) {
+func (w *Watcher) store(ctx context.Context, info UpdateInfo, notified, notifiedTag string) {
 	if w.db == nil {
 		return
 	}
@@ -439,8 +575,9 @@ func (w *Watcher) store(ctx context.Context, info UpdateInfo, notified string) {
 	_, err := w.db.ExecContext(ctx, `
 		INSERT INTO image_update_results
 			(target_kind, target_id, image, update_available, local_digest, remote_digest, platform,
-			 via_host, error, notified_digest, checked_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 via_host, error, notified_digest, checked_at, min_age_days, remote_seen_at,
+			 newer_tag, newer_tag_seen_at, notified_tag)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(target_kind, target_id, image) DO UPDATE SET
 			update_available = excluded.update_available,
 			local_digest     = excluded.local_digest,
@@ -449,9 +586,15 @@ func (w *Watcher) store(ctx context.Context, info UpdateInfo, notified string) {
 			via_host         = excluded.via_host,
 			error            = excluded.error,
 			notified_digest  = excluded.notified_digest,
-			checked_at       = excluded.checked_at`,
+			checked_at       = excluded.checked_at,
+			min_age_days     = excluded.min_age_days,
+			remote_seen_at   = excluded.remote_seen_at,
+			newer_tag        = excluded.newer_tag,
+			newer_tag_seen_at = excluded.newer_tag_seen_at,
+			notified_tag     = excluded.notified_tag`,
 		k.kind, k.id, k.image, info.UpdateAvailable, info.LocalDigest, info.RemoteDigest, info.Platform,
-		info.ViaHost, info.Error, notified, info.CheckedAt.UTC())
+		info.ViaHost, info.Error, notified, info.CheckedAt.UTC(), info.minAge, nullTime(info.seen),
+		info.NewerTag, nullTime(info.tagSeen), notifiedTag)
 	if err != nil {
 		slog.Warn("image-update watcher: store check failed", "image", info.Image, "target", k.id, "err", err)
 	}
@@ -464,6 +607,7 @@ func (w *Watcher) expire(ctx context.Context) {
 		if info.CheckedAt.Before(cutoff) {
 			delete(w.cache, k)
 			delete(w.notified, k)
+			delete(w.notifiedTag, k)
 		}
 	}
 	for k, s := range w.targets {
@@ -478,6 +622,10 @@ func (w *Watcher) expire(ctx context.Context) {
 	if _, err := w.db.ExecContext(ctx, `DELETE FROM image_update_results WHERE checked_at < ?`, cutoff.UTC()); err != nil {
 		slog.Warn("image-update watcher: expire stored checks failed", "err", err)
 	}
+}
+
+func nullTime(t time.Time) sql.NullTime {
+	return sql.NullTime{Time: t.UTC(), Valid: !t.IsZero()}
 }
 
 // trimDigest strips an optional "<ref>@" prefix from a repo-digest like

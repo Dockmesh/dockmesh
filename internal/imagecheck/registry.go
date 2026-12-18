@@ -40,6 +40,11 @@ const (
 	maxIndexBytes = 4 << 20
 	// tokenBytes bounds a token answer.
 	tokenBytes = 64 << 10
+	// tagPage and maxTagPages bound a tag list: enough for images that
+	// publish a tag per build for years, without reading without end.
+	tagPage      = 1000
+	maxTagPages  = 20
+	maxTagsBytes = 2 << 20
 )
 
 var acceptManifests = strings.Join([]string{mediaOCIIndex, mediaDockerList, mediaOCIManifest, mediaDockerSchema}, ", ")
@@ -180,7 +185,7 @@ func (c *Client) Head(ctx context.Context, ref, auth string) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	resp, err := c.do(ctx, t, http.MethodHead, t.tag, auth)
+	resp, err := c.do(ctx, t, http.MethodHead, "manifests/"+t.tag, auth)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -210,7 +215,7 @@ func (c *Client) Platforms(ctx context.Context, ref, digest, auth string) (map[s
 	if ok {
 		return cached, nil
 	}
-	resp, err := c.do(ctx, t, http.MethodGet, digest, auth)
+	resp, err := c.do(ctx, t, http.MethodGet, "manifests/"+digest, auth)
 	if err != nil {
 		return nil, err
 	}
@@ -250,6 +255,58 @@ func (c *Client) Platforms(ctx context.Context, ref, digest, auth string) (map[s
 	return out, nil
 }
 
+// Tags lists the tags of ref's repository, at most maxTagPages pages.
+// Listing tags is no pull, so Docker Hub doesn't count it.
+func (c *Client) Tags(ctx context.Context, ref, auth string) ([]string, error) {
+	t, err := parseRef(ref)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	path := "tags/list?n=" + strconv.Itoa(tagPage)
+	for range maxTagPages {
+		resp, err := c.do(ctx, t, http.MethodGet, path, auth)
+		if err != nil {
+			return nil, err
+		}
+		var page struct {
+			Tags []string `json:"tags"`
+		}
+		err = json.NewDecoder(io.LimitReader(resp.Body, maxTagsBytes)).Decode(&page)
+		next := nextTagPage(resp.Header.Get("Link"), t.repo)
+		drain(resp)
+		if err != nil {
+			return nil, fmt.Errorf("read tag list: %w", err)
+		}
+		out = append(out, page.Tags...)
+		if next == "" {
+			break
+		}
+		path = next
+	}
+	return out, nil
+}
+
+// nextTagPage reads the path of the next page from a Link header such as
+// `</v2/library/nginx/tags/list?last=1.27&n=1000>; rel="next"`. Only a
+// link to the same repository's tag list on the same host is followed.
+func nextTagPage(link, repo string) string {
+	target, params, ok := strings.Cut(link, ";")
+	p := strings.ReplaceAll(params, " ", "")
+	if !ok || (!strings.Contains(p, `rel="next"`) && !strings.Contains(p, "rel=next")) {
+		return ""
+	}
+	target = strings.TrimSpace(target)
+	if !strings.HasPrefix(target, "<") || !strings.HasSuffix(target, ">") {
+		return ""
+	}
+	u, err := url.Parse(target[1 : len(target)-1])
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Path != "/v2/"+repo+"/tags/list" {
+		return ""
+	}
+	return "tags/list?" + u.Query().Encode()
+}
+
 // PlatformKey is "os/arch[/variant]" with the variants registries leave
 // out filled in, so an index entry and a daemon's platform compare equal.
 func PlatformKey(os, arch, variant string) string {
@@ -266,14 +323,15 @@ func PlatformKey(os, arch, variant string) string {
 	return os + "/" + arch + "/" + variant
 }
 
-// do sends one manifest request, answering a token challenge once.
-func (c *Client) do(ctx context.Context, t target, method, reference, auth string) (*http.Response, error) {
+// do sends one request below the repository's API path, answering a
+// token challenge once.
+func (c *Client) do(ctx context.Context, t target, method, path, auth string) (*http.Response, error) {
 	if err := c.acquire(ctx, t.host); err != nil {
 		return nil, err
 	}
 	defer c.release(t.host)
 	creds := decodeAuth(auth)
-	u := c.scheme + "://" + t.host + "/v2/" + t.repo + "/manifests/" + reference
+	u := c.scheme + "://" + t.host + "/v2/" + t.repo + "/" + path
 	resp, err := c.send(ctx, method, u, "")
 	if err != nil {
 		return nil, err

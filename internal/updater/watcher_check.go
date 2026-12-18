@@ -50,6 +50,7 @@ type scanImage struct {
 	local    string
 	err      string
 	services []string
+	policy   policy
 }
 
 // knownReason passes on a host's reason for a failed lookup only when it
@@ -64,7 +65,8 @@ func knownReason(reason string) string {
 }
 
 func (s *scan) result(ref string, img *scanImage) UpdateInfo {
-	info := UpdateInfo{Kind: s.kind, Image: ref, LocalDigest: img.local, CheckedAt: s.status.CheckedAt, Services: img.services}
+	info := UpdateInfo{Kind: s.kind, Image: ref, LocalDigest: img.local, CheckedAt: s.status.CheckedAt, Services: img.services,
+		minAge: img.policy.minAge, IgnoredLabels: img.policy.invalid}
 	if s.kind == KindCluster {
 		info.ClusterID = s.id
 	} else {
@@ -148,10 +150,14 @@ func (w *Watcher) readHost(ctx context.Context, s *scan) error {
 			continue
 		}
 		ref := normalizeImageRef(baseRef(c.Image))
-		if _, dup := s.images[ref]; dup || len(s.images) >= maxImagesPerTarget {
+		if img, dup := s.images[ref]; dup {
+			img.policy.merge(policyFromLabels(c.Labels))
 			continue
 		}
-		img := &scanImage{local: repoDigestFor(ref, digests[c.ImageID])}
+		if len(s.images) >= maxImagesPerTarget {
+			continue
+		}
+		img := &scanImage{local: repoDigestFor(ref, digests[c.ImageID]), policy: policyFromLabels(c.Labels)}
 		if img.local == "" {
 			img.err = "no registry digest (image built or loaded locally)"
 		}
@@ -214,7 +220,7 @@ func (w *Watcher) readCluster(ctx context.Context, s *scan) error {
 			continue
 		}
 		if !ok {
-			img = &scanImage{local: digest}
+			img = &scanImage{local: digest, policy: policy{minAge: -1}}
 			if digest == "" {
 				img.err = "the service is not pinned to a registry digest"
 			}
@@ -237,11 +243,37 @@ type lookup struct {
 	err       error
 }
 
+// tagLookup lists the tags of one repository with one credential.
+type tagLookup struct {
+	ref, auth string
+	tags      []string
+	err       error
+}
+
+// tagKey is the repository of ref with the credential, so images of one
+// repository at different tags share one tag list.
+func tagKey(ref, auth string) lookupKey {
+	repo, _ := splitTag(ref)
+	return lookupKey{repo, sha256.Sum256([]byte(auth))}
+}
+
+// wantsTags reports whether img opts into newer-version watching of a
+// version tag.
+func wantsTags(ref string, img *scanImage) bool {
+	if img.err != "" || img.policy.semver == nil {
+		return false
+	}
+	_, tag := splitTag(ref)
+	_, ok := parseTagVersion(tag)
+	return ok
+}
+
 // check asks each registry once per image and credential, compares the
 // answer with what each host runs, and stores and announces the results.
 func (w *Watcher) check(ctx context.Context, scans []*scan) {
 	auths := make([]map[string]string, len(scans))
 	lookups := map[lookupKey]*lookup{}
+	tagLookups := map[lookupKey]*tagLookup{}
 	for i, s := range scans {
 		if s.status.stale() {
 			continue
@@ -258,9 +290,12 @@ func (w *Watcher) check(ctx context.Context, scans []*scan) {
 			if _, ok := lookups[k]; !ok {
 				lookups[k] = &lookup{ref: ref, auth: auths[i][ref]}
 			}
+			if tk := tagKey(ref, auths[i][ref]); wantsTags(ref, s.images[ref]) && tagLookups[tk] == nil {
+				tagLookups[tk] = &tagLookup{ref: ref, auth: auths[i][ref]}
+			}
 		}
 	}
-	w.runLookups(ctx, lookups)
+	w.runLookups(ctx, lookups, tagLookups)
 
 	var fresh []UpdateInfo
 	for i, s := range scans {
@@ -283,7 +318,13 @@ func (w *Watcher) check(ctx context.Context, scans []*scan) {
 				unreachable = append(unreachable, ref)
 				continue
 			}
-			fresh = append(fresh, w.compare(ctx, info, l, s.platform))
+			info = w.compare(ctx, info, l, s.platform)
+			if wantsTags(ref, img) {
+				tl := tagLookups[tagKey(ref, auths[i][ref])]
+				_, tag := splitTag(ref)
+				info.NewerTag, info.tagFailed = newerTag(tag, tl.tags, img.policy.semver), tl.err != nil
+			}
+			fresh = append(fresh, info)
 		}
 		fresh = append(fresh, w.viaHost(ctx, s, unreachable, auths[i])...)
 	}
@@ -302,20 +343,28 @@ func (w *Watcher) authFor(ctx context.Context, hostID string, refs []string) map
 	return m
 }
 
-func (w *Watcher) runLookups(ctx context.Context, lookups map[lookupKey]*lookup) {
-	work := make(chan *lookup)
+func (w *Watcher) runLookups(ctx context.Context, lookups map[lookupKey]*lookup, tagLookups map[lookupKey]*tagLookup) {
+	work := make(chan func())
 	var wg sync.WaitGroup
-	for range min(lookupWorkers, len(lookups)) {
+	for range min(lookupWorkers, len(lookups)+len(tagLookups)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for l := range work {
-				l.manifest, l.err = w.registry.Head(ctx, l.ref, l.auth)
+			for f := range work {
+				f()
 			}
 		}()
 	}
 	for _, l := range lookups {
-		work <- l
+		work <- func() { l.manifest, l.err = w.registry.Head(ctx, l.ref, l.auth) }
+	}
+	for _, l := range tagLookups {
+		work <- func() {
+			l.tags, l.err = w.registry.Tags(ctx, l.ref, l.auth)
+			if l.err != nil {
+				slog.Debug("image-update watcher: list tags failed", "image", l.ref, "err", l.err)
+			}
+		}
 	}
 	close(work)
 	wg.Wait()
@@ -402,59 +451,83 @@ func (w *Watcher) viaHost(ctx context.Context, s *scan, refs []string, auth map[
 	return out
 }
 
-// record stores the results of one check and raises one notification
-// per image for every host that has a new remote digest. A failed lookup
-// keeps the last known answer for the same local image.
+// record stores the results of one check and announces the updates that
+// are old enough. A failed lookup keeps the last known answer for the
+// same local image. An image's first-seen time is the earliest any host
+// saw the same remote digest or newer tag, so a host that joins later
+// doesn't restart the wait.
 func (w *Watcher) record(ctx context.Context, fresh []UpdateInfo) {
-	announce := map[string][]UpdateInfo{}
-	var order []string
+	now := time.Now()
 	type stored struct {
-		info     UpdateInfo
-		notified string
+		info                  UpdateInfo
+		notified, notifiedTag string
 	}
 	var writes []stored
 	w.mu.Lock()
+	seen := map[[2]string]time.Time{}
+	tagSeen := map[[2]string]time.Time{}
+	earliest := func(m map[[2]string]time.Time, k [2]string, t time.Time) {
+		if cur, ok := m[k]; !ok || t.Before(cur) {
+			m[k] = t
+		}
+	}
+	for _, v := range w.cache {
+		if v.RemoteDigest != "" {
+			earliest(seen, [2]string{v.Image, v.RemoteDigest}, v.seen)
+		}
+		if v.NewerTag != "" {
+			earliest(tagSeen, [2]string{v.Image, v.NewerTag}, v.tagSeen)
+		}
+	}
+	firstSeen := func(m map[[2]string]time.Time, k [2]string) time.Time {
+		if t, ok := m[k]; ok {
+			return t
+		}
+		m[k] = now
+		return now
+	}
 	for _, info := range fresh {
 		k := keyOf(info)
-		if prev, ok := w.cache[k]; ok && info.Error != "" && info.RemoteDigest == "" && prev.LocalDigest == info.LocalDigest {
+		prev, had := w.cache[k]
+		if had && info.Error != "" && info.RemoteDigest == "" && prev.LocalDigest == info.LocalDigest {
 			info.RemoteDigest, info.UpdateAvailable, info.Platform = prev.RemoteDigest, prev.UpdateAvailable, prev.Platform
 		}
-		notified := w.notified[k]
-		if shouldNotify(info, notified) {
-			notified = info.RemoteDigest
-			w.notified[k] = notified
-			if _, seen := announce[info.Image]; !seen {
-				order = append(order, info.Image)
-			}
-			announce[info.Image] = append(announce[info.Image], info)
+		if had && info.tagFailed {
+			info.NewerTag = prev.NewerTag
+		}
+		info.tagFailed = false
+		switch {
+		case info.RemoteDigest == "":
+		case had && prev.RemoteDigest == info.RemoteDigest:
+			info.seen = prev.seen
+		default:
+			info.seen = firstSeen(seen, [2]string{info.Image, info.RemoteDigest})
+		}
+		switch {
+		case info.NewerTag == "":
+		case had && prev.NewerTag == info.NewerTag:
+			info.tagSeen = prev.tagSeen
+		default:
+			info.tagSeen = firstSeen(tagSeen, [2]string{info.Image, info.NewerTag})
 		}
 		w.cache[k] = info
-		writes = append(writes, stored{info, notified})
+		writes = append(writes, stored{info, w.notified[k], w.notifiedTag[k]})
 	}
 	w.mu.Unlock()
 	for _, s := range writes {
-		w.store(ctx, s.info, s.notified)
+		w.store(ctx, s.info, s.notified, s.notifiedTag)
 	}
-	if w.notifs == nil {
-		return
-	}
-	for _, ref := range order {
-		w.announce(ctx, ref, announce[ref])
-	}
+	w.announceDue(ctx, now)
 }
 
 // announce raises one notification for an image however many hosts run
 // it. It reaches the users who may see at least one of those hosts or
 // clusters, so it names neither them nor their number.
-func (w *Watcher) announce(ctx context.Context, ref string, infos []UpdateInfo) {
-	in := notifications.EmitInput{
-		Kind:     notifications.KindImageUpdate,
-		Severity: notifications.SevInfo,
-		Title:    "Image update available: " + ref,
-		Body:     "A newer image is published upstream",
-		Link:     "/updates",
-		Perm:     rbac.PermImagesView,
-	}
+func (w *Watcher) announce(ctx context.Context, in notifications.EmitInput, infos []UpdateInfo) {
+	in.Kind = notifications.KindImageUpdate
+	in.Severity = notifications.SevInfo
+	in.Link = "/updates"
+	in.Perm = rbac.PermImagesView
 	for _, info := range infos {
 		if info.Kind == KindCluster {
 			in.AnyOf = append(in.AnyOf, rbac.Resource{ClusterID: info.ClusterID})
@@ -463,6 +536,6 @@ func (w *Watcher) announce(ctx context.Context, ref string, infos []UpdateInfo) 
 		}
 	}
 	if _, err := w.notifs.Emit(ctx, in); err != nil {
-		slog.Warn("image-update watcher: notification failed", "image", ref, "err", err)
+		slog.Warn("image-update watcher: notification failed", "title", in.Title, "err", err)
 	}
 }
