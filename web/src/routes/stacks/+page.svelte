@@ -497,11 +497,12 @@
   });
 
   function hostlessReason(h: StackHostless): string {
+    // Callers limited to some hosts or stacks get the reason without the hosts.
     const names = h.hosts.map((x) => x.name || x.id).join(', ');
     switch (h.reason) {
-      case 'several_hosts': return m.stacks_hostless_several_hosts({ hosts: names });
-      case 'deployed_elsewhere': return m.stacks_hostless_deployed_elsewhere({ hosts: names });
-      case 'listing_failed': return m.stacks_hostless_listing_failed({ hosts: names });
+      case 'several_hosts': return names ? m.stacks_hostless_several_hosts({ hosts: names }) : m.stacks_hostless_several_hosts_unnamed();
+      case 'deployed_elsewhere': return names ? m.stacks_hostless_deployed_elsewhere({ hosts: names }) : m.stacks_hostless_deployed_elsewhere_unnamed();
+      case 'listing_failed': return names ? m.stacks_hostless_listing_failed({ hosts: names }) : m.stacks_hostless_listing_failed_unnamed();
       default: return m.stacks_hostless_no_host();
     }
   }
