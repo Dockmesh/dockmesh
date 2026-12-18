@@ -12,7 +12,7 @@ import (
 )
 
 // ErrProjectFilesAgentOld: the agent predates req.project.files.
-var ErrProjectFilesAgentOld =errors.New("reading project files on this agent host needs a newer agent; update the agent, or paste the files")
+var ErrProjectFilesAgentOld = errors.New("reading project files on this agent host needs a newer agent; update the agent, or paste the files")
 
 // ReadProjectFiles reads the folder of a compose project running on the
 // agent's host, with the rules of projectfiles.Read on the agent. The
