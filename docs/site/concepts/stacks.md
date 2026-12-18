@@ -94,7 +94,7 @@ Each host deploys with one of two engines. Choose it on the host's page, **Maint
 | **Stop** removes | Containers and the stack's networks | Containers |
 | Networks whose definition changed | Created again | Left alone |
 
-Classic will be removed in 0.8.0. An agent older than 0.7.0 always uses Classic; the host page says so until you upgrade it.
+Classic will be removed in 0.8.0. An agent older than 0.7.0 always uses Classic; the host page says so until you upgrade it. [Switch to the Compose engine](../operations/compose-engine.md) explains how to check a host before switching, the switch itself and the way back.
 
 **Switching to Compose.** Nothing happens to running containers until a stack's next deploy. That deploy replaces each container once; names, networks, volumes and the number of replicas stay. Until then the stack page says **Not adopted by the Compose engine yet**. Two things to know before you deploy:
 

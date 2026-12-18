@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: Admins get an info notice that lists the hosts still on the Classic engine, which 0.8.0 removes. It goes away once every host deploys with Compose.
+time: 2026-12-18T14:07:48.578354339Z
+custom:
+    Audience: admins
+    Gate: v07-classic-engine-notice
+    Id: classic-engine-notice
