@@ -63,7 +63,7 @@ func NewDeploymentStore(db *sql.DB) *DeploymentStore {
 // Set upserts a deployment row. Used by DeployStack (status=deployed)
 // and StopStack (status=stopped).
 func (s *DeploymentStore) Set(ctx context.Context, stackName, hostID, status string) error {
-	_, err := s.db.ExecContext(ctx, `
+	return s.withoutUnrecorded(ctx, stackName, `
 		INSERT INTO stack_deployments (stack_name, target_kind, target_id, host_id, status, deployed_at, updated_at)
 		VALUES (?, 'host', ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 		ON CONFLICT(stack_name) DO UPDATE SET
@@ -74,12 +74,11 @@ func (s *DeploymentStore) Set(ctx context.Context, stackName, hostID, status str
 			deployed_at = CASE WHEN excluded.status = 'deployed' THEN CURRENT_TIMESTAMP ELSE stack_deployments.deployed_at END,
 			updated_at  = CURRENT_TIMESTAMP`,
 		stackName, hostID, hostID, status)
-	return err
 }
 
 // SetCluster upserts the deployment row of a stack on Swarm cluster id.
 func (s *DeploymentStore) SetCluster(ctx context.Context, stackName, clusterID, status string) error {
-	_, err := s.db.ExecContext(ctx, `
+	return s.withoutUnrecorded(ctx, stackName, `
 		INSERT INTO stack_deployments (stack_name, target_kind, target_id, host_id, status, deployed_at, updated_at)
 		VALUES (?, 'cluster', ?, '', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 		ON CONFLICT(stack_name) DO UPDATE SET
@@ -90,7 +89,6 @@ func (s *DeploymentStore) SetCluster(ctx context.Context, stackName, clusterID, 
 			deployed_at = CASE WHEN excluded.status = 'deployed' THEN CURRENT_TIMESTAMP ELSE stack_deployments.deployed_at END,
 			updated_at  = CURRENT_TIMESTAMP`,
 		stackName, clusterID, status)
-	return err
 }
 
 // insertDeployed records a deployment on the host the stack was created
@@ -215,7 +213,8 @@ func (s *DeploymentStore) SetTarget(ctx context.Context, stackName, hostID, crea
 
 // withoutUnrecorded runs query and takes the stack off the list of stacks
 // from before the upgrade, in one transaction: a stack created or deleted
-// under that name is a new one, whose host its old containers don't decide.
+// under that name is a new one, whose host its old containers don't decide,
+// and one with a deployment row has a host.
 func (s *DeploymentStore) withoutUnrecorded(ctx context.Context, stackName, query string, args ...any) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

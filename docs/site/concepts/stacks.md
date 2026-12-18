@@ -67,6 +67,10 @@ When 0.7.0 or newer starts the first time, it lists the stacks that have no reco
 
 Dockmesh records a host only once every host was listed. While an agent is offline it waits and looks again when an agent connects, and every five minutes. A stack that gets a host in the meantime keeps it. Stacks created after the first successful start of the new version are never part of this.
 
+Admins get one notice, **Stacks without a host**, that lists every stack in the **Anything else** group with the reason: its containers run on several hosts, on none, on a host Dockmesh did not deploy it to last, or a host could not be listed (shown once Dockmesh has waited five minutes; it keeps looking).
+
+On the **Stacks** page the filter **Without a host** shows the same stacks, each with **Deploy once**: pick the host and the stack is deployed there like any other deploy, which needs `stacks.deploy` on that host. `dmctl stacks hostless` prints the same list. Once a stack is deployed or a host is chosen for it, it leaves the list for good; the notice closes when the list is empty.
+
 ## How a deploy reconciles
 
 Before a deploy, Dockmesh puts the global environment variables in front of the stack's `.env` (a key in the stack's `.env` wins) and, when an [environment override](#environment-overrides) is active, merges it into `compose.yaml`. The deploy itself runs the same steps on the server's host or inside the agent:

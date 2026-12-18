@@ -518,6 +518,14 @@ export interface StackListEntry {
   has_volumes?: boolean;
   // A git commit whose auto-deploy found the stack busy.
   pending_deploy?: GitPendingDeploy;
+  // Set for a stack left without a host at the upgrade.
+  hostless?: StackHostless;
+}
+
+export interface StackHostless {
+  reason: 'several_hosts' | 'no_host' | 'deployed_elsewhere' | 'listing_failed';
+  // Where its containers run, or for listing_failed the hosts that could not be listed.
+  hosts: Array<{ id: string; name: string }>;
 }
 
 export interface GitPendingDeploy {

@@ -92,6 +92,22 @@ type stackListEntry struct {
 	HasVolumes bool `json:"has_volumes,omitempty"`
 	// PendingDeploy is a git commit waiting for the stack to be free.
 	PendingDeploy *gitsource.PendingDeploy `json:"pending_deploy,omitempty"`
+	// Hostless is set for a stack from before the upgrade that was left
+	// without a host.
+	Hostless *stackHostless `json:"hostless,omitempty"`
+}
+
+// stackHostless says why a stack was left without a host. Hosts are where
+// its containers run, or the hosts that could not be listed; only callers
+// without a scope get them, since a stack scope doesn't cover hosts.
+type stackHostless struct {
+	Reason string     `json:"reason"`
+	Hosts  []hostName `json:"hosts"`
+}
+
+type hostName struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
@@ -109,6 +125,7 @@ func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("list stacks: target hosts", "err", err)
 		}
 	}
+	hostless := h.hostlessStacks(r.Context(), h.callerUnscoped(r))
 	h.nameClusterTargets(r.Context(), deps)
 	// One ContainerList → map of compose-project → running count. Cheap
 	// vs N+1 inspect calls. Local-host only for now; stacks deployed
@@ -170,6 +187,7 @@ func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
 		}
 		entry.Containers = containerCounts[s.Name]
 		entry.PendingDeploy = pending[s.Name]
+		entry.Hostless = hostless[s.Name]
 		out = append(out, entry)
 	}
 	// Surface ghost deployments — a deployment row whose compose file
@@ -190,6 +208,42 @@ func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
 	}
 	out = h.filterStackListByScope(r, out)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// hostlessStacks returns the stacks left without a host at the upgrade, by
+// name, with their hosts only when withHosts is set.
+func (h *Handlers) hostlessStacks(ctx context.Context, withHosts bool) map[string]*stackHostless {
+	if h.Deployments == nil {
+		return nil
+	}
+	list, err := h.Deployments.HostlessStacks(ctx, h.Stacks)
+	if err != nil {
+		slog.Warn("list stacks: stacks without a host", "err", err)
+		return nil
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	names := map[string]string{}
+	if h.Hosts != nil && withHosts {
+		if infos, err := h.Hosts.List(ctx); err == nil {
+			for _, info := range infos {
+				names[info.ID] = info.Name
+			}
+		}
+	}
+	out := make(map[string]*stackHostless, len(list))
+	for _, s := range list {
+		e := &stackHostless{Reason: s.Reason, Hosts: make([]hostName, 0, len(s.Hosts))}
+		for _, id := range s.Hosts {
+			e.Hosts = append(e.Hosts, hostName{ID: id, Name: cmp.Or(names[id], id)})
+		}
+		if !withHosts {
+			e.Hosts = []hostName{}
+		}
+		out[s.Stack] = e
+	}
+	return out
 }
 
 // nameClusterTargets sets the cluster's name on the deployments that

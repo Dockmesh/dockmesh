@@ -1415,6 +1415,7 @@ func main() {
 	agentsSvc.OnConnect(sweep.run)
 	hostRecorder := newStackHostRecorder(deployStore, stacksMgr, hostRegistry, auditSvc, noticesSvc)
 	agentsSvc.OnConnect(func(ctx context.Context, _ string) { hostRecorder.run(ctx) })
+	noticesSvc.RegisterRefresh(hostlessNoticeKey, func(ctx context.Context, _ *notices.Service) error { return hostRecorder.syncNotice(ctx) })
 	go hostRecorder.retry(ctx, hostRecordRetry)
 	go watchInterrupted(ctx, interruptedInterval, func() []string {
 		return append([]string{"local"}, agentsSvc.Connected()...)

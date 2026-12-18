@@ -3,8 +3,10 @@
   import {
     api, ApiError, isFanOut,
     type StackDeployment, type DiscoveredStack, type StackAdoptPreview, type StackGitSourceInput, type EnvDrift, type GitPendingDeploy, type SwarmService,
+    type StackHostless,
   } from '$lib/api';
   import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import { stackInLens } from '$lib/lens';
   import { clusterStackState, taskTotals } from '$lib/cluster';
   import { Button, Modal, Input, Skeleton, Segmented, LiveIndicator, Menu, EmptyState, StatusChip } from '$lib/components/ui';
@@ -40,6 +42,7 @@
     targetHost?: string;
     status?: 'ok' | 'needs_recovery';
     pendingDeploy?: GitPendingDeploy;
+    hostless?: StackHostless;
     // Tasks of a stack on a Swarm cluster.
     tasks?: { running: number; desired: number };
   }
@@ -84,7 +87,11 @@
   let showCreate = $state(false);
   let showImport = $state(false);
 
-  let filter = $state<'all' | StackState>('all');
+  // The notice about stacks left without a host links here with ?hostless=1,
+  // also while the page is open (the effect below).
+  let filter = $state<'all' | StackState | 'hostless'>(page.url.searchParams.has('hostless') ? 'hostless' : 'all');
+  let deployOnce = $state<{ name: string; host: string } | null>(null);
+  let showDeployOnce = $state(false);
   let deleting = $state<{ name: string; host: string; containers: number; cluster: string } | null>(null);
   let showDelete = $state(false);
   const canDelete = $derived(allowed('stacks.delete'));
@@ -200,6 +207,7 @@
           targetHost: s.target_host,
           status: s.status ?? 'ok',
           pendingDeploy: s.pending_deploy,
+          hostless: s.hostless,
         };
       });
       lastLoaded = Date.now();
@@ -411,6 +419,7 @@
     stopped: stackCards.filter((s) => s.state === 'stopped').length,
     unhealthy: stackCards.filter((s) => s.state === 'unhealthy' || s.state === 'partial').length,
     undeployed: stackCards.filter((s) => s.state === 'undeployed').length,
+    hostless: stackCards.filter((s) => s.hostless).length,
   });
 
   const needsRecovery = $derived(stackCards.filter((s) => s.status === 'needs_recovery'));
@@ -420,6 +429,7 @@
       .filter((s) => s.status !== 'needs_recovery')
       .filter((s) => {
         if (filter === 'all') return true;
+        if (filter === 'hostless') return !!s.hostless;
         if (filter === 'unhealthy') return s.state === 'unhealthy' || s.state === 'partial';
         return s.state === filter;
       })
@@ -480,6 +490,36 @@
       confirmLabel: m.stacks_ext_confirm(),
       danger: true,
     });
+  }
+
+  $effect(() => {
+    if (page.url.searchParams.has('hostless')) filter = 'hostless';
+  });
+
+  function hostlessReason(h: StackHostless): string {
+    // Callers limited to some hosts or stacks get the reason without the hosts.
+    const names = h.hosts.map((x) => x.name || x.id).join(', ');
+    switch (h.reason) {
+      case 'several_hosts': return names ? m.stacks_hostless_several_hosts({ hosts: names }) : m.stacks_hostless_several_hosts_unnamed();
+      case 'deployed_elsewhere': return names ? m.stacks_hostless_deployed_elsewhere({ hosts: names }) : m.stacks_hostless_deployed_elsewhere_unnamed();
+      case 'listing_failed': return names ? m.stacks_hostless_listing_failed({ hosts: names }) : m.stacks_hostless_listing_failed_unnamed();
+      default: return m.stacks_hostless_no_host();
+    }
+  }
+
+  const deployHosts = $derived(hosts.available.filter((h) => h.kind !== 'all' && h.status === 'online'));
+
+  function openDeployOnce(name: string) {
+    deployOnce = { name, host: '' };
+    showDeployOnce = true;
+  }
+
+  async function submitDeployOnce(e: Event) {
+    e.preventDefault();
+    if (!deployOnce?.host) return;
+    const { name, host } = deployOnce;
+    showDeployOnce = false;
+    await deployStack(name, host);
   }
 
   async function deployStack(name: string, host: string) {
@@ -590,12 +630,16 @@
           { key: 'running', label: m.common_running(), count: counts.running },
           { key: 'unhealthy', label: m.stacks_list_filter_attention(), count: counts.unhealthy },
           { key: 'stopped', label: m.common_stopped(), count: counts.stopped },
+          ...(counts.hostless || filter === 'hostless' ? [{ key: 'hostless', label: m.stacks_hostless_filter(), count: counts.hostless }] : []),
           ...(counts.undeployed ? [{ key: 'undeployed', label: m.stacks_not_deployed(), count: counts.undeployed }] : [])
         ]}
       />
       <span class="dm-sp"></span>
       <input type="search" class="dm-filter" placeholder={m.stacks_list_filter_placeholder()} aria-label={m.stacks_list_filter_label()} bind:value={search} style="width: 240px" />
     </div>
+    {#if filter === 'hostless'}
+      <p class="dm-sub st-hostless-hint">{m.stacks_hostless_hint()}</p>
+    {/if}
 
   {/if}
 
@@ -657,6 +701,9 @@
                 title={m.stacks_delete_pending_desc({ host: s.deployment.host_name || s.deployment.host_id })}
               />
             {/if}
+            {#if s.hostless}
+              <StatusChip tone="warn" label={m.stacks_hostless_chip()} title={hostlessReason(s.hostless)} />
+            {/if}
             {#if s.pendingDeploy}
               <StatusChip
                 tone="acc"
@@ -665,7 +712,13 @@
               />
             {/if}
           </span>
-          <span role="cell" class="dm-dim" title={hostLabel(s)}>{hostLabel(s)}</span>
+          {#if s.hostless && canDeploy && !clusterOf(s)}
+            <span role="cell">
+              <button type="button" class="dm-btn dm-btn-sm" onclick={(e) => { e.stopPropagation(); openDeployOnce(s.name); }}>{m.stacks_deploy_once()}</button>
+            </span>
+          {:else}
+            <span role="cell" class="dm-dim" title={hostLabel(s)}>{hostLabel(s)}</span>
+          {/if}
           <span role="cell" class="dm-num dm-dim" title={s.deployment?.deployed_at ? fmtDateTime(s.deployment.deployed_at) : ''}>
             {s.deployment?.deployed_at ? fmtRelTime(s.deployment.deployed_at) : '—'}
           </span>
@@ -677,7 +730,9 @@
                 ...(canDeploy && !clusterOf(s)
                   ? [
                       { separator: true },
-                      { label: s.state === 'undeployed' ? m.common_deploy() : s.state === 'stopped' ? m.common_start() : m.stacks_redeploy(), disabled: stackOps.isBusy(host, s.name), onclick: () => deployStack(s.name, host) },
+                      s.hostless
+                        ? { label: m.stacks_deploy_once(), onclick: () => openDeployOnce(s.name) }
+                        : { label: s.state === 'undeployed' ? m.common_deploy() : s.state === 'stopped' ? m.common_start() : m.stacks_redeploy(), disabled: stackOps.isBusy(host, s.name), onclick: () => deployStack(s.name, host) },
                       ...(running > 0 ? [{ label: m.common_stop(), disabled: stackOps.isBusy(host, s.name), onclick: () => stopStack(s.name, host) }] : [])
                     ]
                   : []),
@@ -697,6 +752,31 @@
     </div>
   {/if}
 </section>
+
+{#if deployOnce}
+  {@const reason = stackCards.find((s) => s.name === deployOnce?.name)?.hostless}
+  <Modal bind:open={showDeployOnce} title={m.stacks_deploy_once_title({ name: deployOnce.name })} maxWidth="max-w-lg">
+    <form id="deploy-once-form" onsubmit={submitDeployOnce} class="space-y-3">
+      <p class="text-sm text-[var(--fg-muted)]">{m.stacks_deploy_once_desc({ name: deployOnce.name })}</p>
+      {#if reason}
+        <p class="text-xs text-[var(--fg-subtle)]">{hostlessReason(reason)}</p>
+      {/if}
+      <div>
+        <label for="deploy-once-host" class="block text-xs font-medium text-[var(--fg-muted)] mb-1.5">{m.stacks_deploy_once_host()}</label>
+        <select id="deploy-once-host" class="dm-input text-sm w-full" bind:value={deployOnce.host}>
+          <option value="" disabled>{m.stacks_deploy_once_pick()}</option>
+          {#each deployHosts as h (h.id)}
+            <option value={h.id}>{h.name}{h.id === 'local' ? m.stacks_server_suffix() : ''}</option>
+          {/each}
+        </select>
+      </div>
+    </form>
+    {#snippet footer()}
+      <Button variant="secondary" onclick={() => (showDeployOnce = false)}>{m.common_cancel()}</Button>
+      <Button variant="primary" type="submit" form="deploy-once-form" disabled={!deployOnce.host}>{m.common_deploy()}</Button>
+    {/snippet}
+  </Modal>
+{/if}
 
 {#if deleting}
   <DeleteStackDialog bind:open={showDelete} name={deleting.name} host={deleting.host} containers={deleting.containers} cluster={deleting.cluster} ondeleted={load} />
@@ -1084,6 +1164,7 @@
 
 <style>
   .stk-st { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .st-hostless-hint { margin: -4px 0 10px; max-width: 90ch; }
   .st-attn {
     border: 1px solid var(--warn-bd);
     background: var(--warn-bg);

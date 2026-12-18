@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -19,13 +21,80 @@ func newStacksCmd() *cobra.Command {
 	cmd.AddCommand(stacksStatusCmd())
 	cmd.AddCommand(stacksLogsCmd())
 	cmd.AddCommand(stacksAdoptCmd())
+	cmd.AddCommand(stacksHostlessCmd())
 	return cmd
 }
 
 type stackListEntry struct {
 	Name       string            `json:"name"`
 	Deployment *stackDeployment  `json:"deployment,omitempty"`
+	Hostless   *stackHostless    `json:"hostless,omitempty"`
 	Services   []stackStatusLine `json:"-"` // populated for status command, not list
+}
+
+type stackHostless struct {
+	Reason string `json:"reason"`
+	Hosts  []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"hosts"`
+}
+
+var hostlessReasons = map[string]string{
+	"several_hosts":      "containers run on several hosts",
+	"no_host":            "no host runs its containers",
+	"deployed_elsewhere": "last deployed elsewhere, or never by Dockmesh",
+	"listing_failed":     "host could not be listed, still looking",
+}
+
+func stacksHostlessCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "hostless",
+		Short: "List stacks left without a host at the upgrade",
+		Long: "Stacks that had no recorded host before the upgrade and that Dockmesh could not give one from\n" +
+			"their containers. Deploy each once on the host it belongs on: dmctl --host <host-id> stacks deploy <name>",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient()
+			if err != nil {
+				return err
+			}
+			var all []stackListEntry
+			if err := c.request("GET", "/api/v1/stacks", nil, nil, &all); err != nil {
+				return err
+			}
+			stacks := hostlessOnly(all)
+			return printResult(stacks, func() ([]string, [][]string) {
+				return hostlessRows(stacks)
+			})
+		},
+	}
+}
+
+func hostlessOnly(all []stackListEntry) []stackListEntry {
+	out := make([]stackListEntry, 0)
+	for _, s := range all {
+		if s.Hostless != nil {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func hostlessRows(stacks []stackListEntry) ([]string, [][]string) {
+	rows := make([][]string, 0, len(stacks))
+	for _, s := range stacks {
+		why := hostlessReasons[s.Hostless.Reason]
+		if why == "" {
+			why = s.Hostless.Reason
+		}
+		hosts := make([]string, 0, len(s.Hostless.Hosts))
+		for _, h := range s.Hostless.Hosts {
+			hosts = append(hosts, h.Name+" ("+h.ID+")")
+		}
+		rows = append(rows, []string{s.Name, why, cmp.Or(strings.Join(hosts, ", "), "-")})
+	}
+	return []string{"NAME", "WHY", "HOSTS"}, rows
 }
 
 type stackDeployment struct {

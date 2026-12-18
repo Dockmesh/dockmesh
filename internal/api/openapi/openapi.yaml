@@ -13883,6 +13883,36 @@ components:
           type: string
           description: Host the stack was created for; applies until it is deployed.
         pending_deploy: {$ref: "#/components/schemas/GitPendingDeploy"}
+        hostless: {$ref: "#/components/schemas/StackHostless"}
+    StackHostless:
+      type: object
+      description: |
+        Set for a stack that had no recorded host before the upgrade and
+        that Dockmesh could not give one from its containers. Absent once
+        the stack has a host (deployed, or a host chosen for it).
+      required: [reason, hosts]
+      properties:
+        reason:
+          type: string
+          enum: [several_hosts, no_host, deployed_elsewhere, listing_failed]
+          description: |
+            `several_hosts`: its Dockmesh containers run on more than one host.
+            `no_host`: no host runs them. `deployed_elsewhere`: they run on
+            one host, but Dockmesh's last deploy of it was elsewhere or
+            there is none. `listing_failed`: a host could not be listed;
+            Dockmesh keeps looking.
+        hosts:
+          type: array
+          description: |
+            Where its containers run, or for `listing_failed` the hosts that
+            could not be listed. Empty for callers whose roles are limited to
+            some hosts or stacks.
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: {type: string}
+              name: {type: string}
     GitPendingDeploy:
       type: object
       description: |
