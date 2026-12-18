@@ -57,7 +57,7 @@ func TestEmitFanOutHonoursPermissionAndScope(t *testing.T) {
 	}
 	svc := NewService(database)
 	svc.SetUserDirectory(users)
-	svc.SetAccessChecker(&RBACAccess{Access: users, Tags: fakeTags{"b": {"prod"}}})
+	svc.SetAccessChecker(&RBACAccess{Access: users, Tags: fakeTags{"b": {"prod"}, "c": {"dev"}}})
 
 	tests := []struct {
 		name string
@@ -69,6 +69,9 @@ func TestEmitFanOutHonoursPermissionAndScope(t *testing.T) {
 		{"stack on host a", EmitInput{Kind: KindDeployOK, Title: "t4", Perm: rbac.PermStacksView, HostID: "a", StackName: "x"}, []string{"admin", "viewer", "hostA"}},
 		{"hostless event", EmitInput{Kind: KindAlertFire, Title: "t5", Perm: rbac.PermStacksView}, []string{"admin", "viewer", "hostA", "stackY", "tagged"}},
 		{"unscoped only", EmitInput{Kind: KindBackupFail, Title: "t6", Perm: rbac.PermStacksView, HostID: "a", Unscoped: true}, []string{"admin", "viewer"}},
+		{"any of hosts b and c", EmitInput{Kind: KindImageUpdate, Title: "t8", Perm: rbac.PermStacksView, AnyOf: []rbac.Resource{{HostID: "b"}, {HostID: "c"}}}, []string{"admin", "viewer", "tagged"}},
+		{"any of host a and a cluster", EmitInput{Kind: KindImageUpdate, Title: "t9", Perm: rbac.PermStacksView, AnyOf: []rbac.Resource{{HostID: "a"}, {ClusterID: "k"}}}, []string{"admin", "viewer", "hostA"}},
+		{"any of overrides host", EmitInput{Kind: KindImageUpdate, Title: "t10", Perm: rbac.PermStacksView, HostID: "a", AnyOf: []rbac.Resource{{ClusterID: "k"}}}, []string{"admin", "viewer"}},
 		{"unscoped needs the permission", EmitInput{Kind: KindBackupFail, Title: "t7", Perm: rbac.PermSystemUpdate, Unscoped: true}, nil},
 	}
 	t.Run("no permission set", func(t *testing.T) {

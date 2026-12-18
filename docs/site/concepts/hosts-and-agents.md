@@ -63,7 +63,7 @@ These work on the local host only:
 |---|---|
 | Rolling updates | Returns an error. |
 | Stack cleanup (preview and delete of leftover resources) | Returns an error. |
-| Image update detection and one-click update | Covers local containers only. |
+| One-click image update | Covers local containers only; update checks cover every host. |
 | Live deploy progress | Not reported; you see the result when the deploy finishes. |
 
 Stack migration moves the stack definition and redeploys it on the target host. Its named volumes are copied to the target host. See [Migration and drain](../features/migration-and-drain.md).

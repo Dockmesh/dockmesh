@@ -87,6 +87,8 @@ const (
 	FrameReqSwarmServiceAction = "req.swarm.service.action" // SwarmServiceActionReq → SwarmWriteResult
 	// Only sent to agents advertising CapSwarmImages.
 	FrameReqSwarmImagesCheck = "req.swarm.images.check" // SwarmImageCheckReq → SwarmImageCheckResp
+	// Only sent to agents advertising CapImageDigests.
+	FrameReqImageDigests = "req.images.digests" // SwarmImageCheckReq → SwarmImageCheckResp
 	// FrameReqNetworkTopology asks for the host's topology.Graph; only
 	// sent to agents advertising CapNetworkTopology.
 	FrameReqNetworkTopology = "req.networks.topology"
@@ -279,6 +281,9 @@ const (
 	CapSwarmScale = "swarm.scale"
 	// CapSwarmImages, agent: answers req.swarm.images.check on a manager.
 	CapSwarmImages = "swarm.images"
+	// CapImageDigests, agent: answers req.images.digests on any host, for
+	// registries only the agent's daemon reaches.
+	CapImageDigests = "images.digests"
 	// CapSwarmContainerOptions, agent: its Swarm deploy frame takes the
 	// container options listed by SwarmContainerOptions.
 	CapSwarmContainerOptions = "swarm.container_options"

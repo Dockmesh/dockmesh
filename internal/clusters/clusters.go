@@ -183,6 +183,19 @@ func New(db *sql.DB, hosts Hosts) *Service {
 	return &Service{db: db, hosts: hosts, now: time.Now}
 }
 
+// ClusterIDs lists the ids of all clusters.
+func (s *Service) ClusterIDs(ctx context.Context) ([]string, error) {
+	list, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(list))
+	for _, c := range list {
+		ids = append(ids, c.ID)
+	}
+	return ids, nil
+}
+
 // List returns every cluster with its members, by name.
 func (s *Service) List(ctx context.Context) ([]Cluster, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, name, origin_host, COALESCE(created_by, ''), created_at,

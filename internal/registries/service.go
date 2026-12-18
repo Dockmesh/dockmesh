@@ -143,13 +143,14 @@ func NormalizeURL(raw string) string {
 //	localhost/foo           → localhost
 //
 // The first path element is treated as a registry if it contains a
-// '.', a ':', or is literally "localhost" — same heuristic the Docker
-// reference grammar uses.
+// '.', a ':', an uppercase letter, or is literally "localhost" — the
+// heuristic of the Docker reference grammar, so credentials go where the
+// daemon pulls from.
 func RegistryForImage(ref string) string {
 	if i := strings.IndexByte(ref, '/'); i > 0 {
 		first := ref[:i]
-		if strings.ContainsAny(first, ".:") || first == "localhost" {
-			return first
+		if strings.ContainsAny(first, ".:") || first == "localhost" || strings.ToLower(first) != first {
+			return strings.ToLower(first)
 		}
 	}
 	return "docker.io"

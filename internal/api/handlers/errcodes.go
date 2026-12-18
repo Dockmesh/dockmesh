@@ -257,6 +257,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"this provider can sign in to accounts with more access than you can grant", "sso_provider_above_own"},
 	{"this stack still has its compose file; delete it instead", "discard_has_compose_file"},
 	{"ticket generation failed", "ticket_generation_failed"},
+	{"image update checks are not available", "image_checks_unavailable"},
 	{"token not found", "token_not_found"},
 	{"token reuse detected", "token_reuse_detected"},
 	{"too many wrong codes, try again later", "too_many_wrong_codes_try_again_later"},

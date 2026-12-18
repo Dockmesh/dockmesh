@@ -37,6 +37,17 @@ func (a *RBACAccess) CanReceive(ctx context.Context, userID string, in EmitInput
 	if in.Unscoped {
 		return acc.AllowsGlobally(in.Perm)
 	}
+	if len(in.AnyOf) > 0 {
+		for _, res := range in.AnyOf {
+			if res.HostID != "" && a.Tags != nil {
+				res.HostTags = a.Tags.Tags(res.HostID)
+			}
+			if acc.AllowsOn(in.Perm, res) {
+				return true
+			}
+		}
+		return false
+	}
 	if in.HostID == "" && in.StackName == "" {
 		return acc.Allows(in.Perm)
 	}

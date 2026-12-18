@@ -93,6 +93,9 @@ type EmitInput struct {
 	// Unscoped further limits fan-out to users bound to no host tag and
 	// whose role has no scope, the rule the API applies to admin-only data.
 	Unscoped bool
+	// AnyOf reaches the users whose scope covers at least one of these
+	// hosts or clusters; HostID and StackName are then ignored.
+	AnyOf []rbac.Resource
 }
 
 var ErrNotFound = errors.New("notification not found")

@@ -63,7 +63,7 @@ func (h *Handlers) UpdateContainer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.Updated {
-		h.UpdateWatcher.MarkUpdated(ctx, res.Image)
+		h.UpdateWatcher.MarkUpdated(ctx, "local", res.Image) //nolint:contextcheck // ctx is the request context without its cancellation
 		h.audit(dr, audit.ActionContainerUpdate, res.ContainerName, map[string]string{
 			"image":    res.Image,
 			"from":     trim(res.OldDigest),

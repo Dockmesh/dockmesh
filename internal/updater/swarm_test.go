@@ -153,19 +153,19 @@ func TestUpdateAndRollbackRefuseSwarmTasks(t *testing.T) {
 // The watcher never checks images for Swarm task containers, so they are
 // never offered as an update.
 func TestWatcherSkipsSwarmTasks(t *testing.T) {
-	cli, fake := newSwarmDocker(t, map[string]map[string]string{
-		"task":  swarmLabels,
-		"plain": nil,
-	})
-	w := NewWatcher(docker.Wrap(cli), nil, 0)
-	w.poll(context.Background())
-	if _, ok := w.Get("task-image:1"); ok {
+	hosts := newFakeHosts((&fakeHost{id: "local"}).run("task-image:1", d("t"), swarmLabels).run("plain-image:1", d("p"), nil))
+	reg := newFakeRegistry()
+	w, _ := newTestWatcher(t, hosts, reg)
+	w.poll(context.Background(), nil)
+	if _, ok := w.Get("local", "task-image:1"); ok {
 		t.Error("swarm task image was checked")
 	}
-	if _, ok := w.Get("plain-image:1"); !ok {
+	if _, ok := w.Get("local", "plain-image:1"); !ok {
 		t.Error("plain container's image was not checked")
 	}
-	if fake.asked("sha256:task") {
-		t.Error("watcher inspected the swarm task's image")
+	for _, h := range reg.heads {
+		if strings.HasPrefix(h, "task-image") {
+			t.Error("watcher looked up the swarm task's image")
+		}
 	}
 }

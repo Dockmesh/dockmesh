@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/imagecheck"
 	"github.com/dockmesh/dockmesh/internal/swarmwrite"
 )
 
@@ -344,4 +345,54 @@ func (h *LocalHost) swarmCheckImages(ctx context.Context, req agents.SwarmImageC
 		return agents.SwarmImageCheckResp{}, ErrNoDocker
 	}
 	return swarmwrite.CheckImages(ctx, h.cli.Raw(), req)
+}
+
+// ErrAgentNoImageDigests: the agent predates image lookups on any host.
+var ErrAgentNoImageDigests = errors.New("the agent is too old to look up image digests; upgrade it")
+
+type imageDigester interface {
+	imageDigests(ctx context.Context, req agents.SwarmImageCheckReq) (agents.SwarmImageCheckResp, error)
+}
+
+// ImageDigests reads the registry digests of images through the daemon
+// of host id, for registries the server can't reach itself.
+func (r *Registry) ImageDigests(ctx context.Context, id string, req agents.SwarmImageCheckReq) (agents.SwarmImageCheckResp, error) {
+	if err := req.Validate(); err != nil {
+		return agents.SwarmImageCheckResp{}, err
+	}
+	h, err := r.Pick(id)
+	if err != nil {
+		return agents.SwarmImageCheckResp{}, err
+	}
+	d, ok := h.(imageDigester)
+	if !ok {
+		return agents.SwarmImageCheckResp{}, ErrUnknownHost
+	}
+	return d.imageDigests(ctx, req)
+}
+
+func (h *RemoteHost) imageDigests(ctx context.Context, req agents.SwarmImageCheckReq) (agents.SwarmImageCheckResp, error) {
+	var out agents.SwarmImageCheckResp
+	ag, err := h.live()
+	if err != nil {
+		return out, err
+	}
+	if !ag.Hello.Has(agents.CapImageDigests) {
+		return out, ErrAgentNoImageDigests
+	}
+	data, err := h.request(ctx, agents.FrameReqImageDigests, req)
+	if err != nil {
+		return out, agentAnswerError(err)
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return out, fmt.Errorf("decode %s: %w", agents.FrameReqImageDigests, err)
+	}
+	return out, nil
+}
+
+func (h *LocalHost) imageDigests(ctx context.Context, req agents.SwarmImageCheckReq) (agents.SwarmImageCheckResp, error) {
+	if h.cli == nil || !h.cli.Connected() {
+		return agents.SwarmImageCheckResp{}, ErrNoDocker
+	}
+	return imagecheck.DaemonDigests(ctx, h.cli.Raw(), req.Images), nil
 }

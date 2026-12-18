@@ -88,7 +88,7 @@ func (h *Handlers) applyImageUpdateFlags(rows []containerRow) {
 		if h.UpdateWatcher == nil || rows[i].SwarmService != "" {
 			continue
 		}
-		if info, ok := h.UpdateWatcher.Get(rows[i].Image); ok && info.UpdateAvailable {
+		if info, ok := h.UpdateWatcher.Get(rows[i].HostID, rows[i].Image); ok && info.UpdateAvailable {
 			rows[i].ImageUpdateAvailable = true
 		}
 	}

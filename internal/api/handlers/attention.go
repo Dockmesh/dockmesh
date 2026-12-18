@@ -490,7 +490,7 @@ func (h *Handlers) attentionImageUpdates(rows []containerRow, showNames bool) []
 		if swarmtask.Service(c.Labels) != "" {
 			continue
 		}
-		info, ok := h.UpdateWatcher.Get(c.Image)
+		info, ok := h.UpdateWatcher.Get(c.HostID, c.Image)
 		if !ok || !info.UpdateAvailable {
 			continue
 		}

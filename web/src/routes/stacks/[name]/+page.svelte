@@ -1647,19 +1647,20 @@
     return out;
   }
 
-  // ── Image updates of the stack's services. The updater only runs on the
-  // central server's daemon, so remote stacks don't offer it.
+  // ── Image updates of the stack's services, as checked on its host.
+  // Updating them in place runs on the central server's daemon only.
   let imageUpdates = $state<Record<string, { update_available: boolean }>>({});
   async function loadImageUpdates() {
-    if (!allowed('images.view')) return;
+    if (!allowed('images.view') || cluster) return;
     try {
-      imageUpdates = (await api.images.updates()) ?? {};
+      imageUpdates = (await api.images.updates(stackHost)) ?? {};
     } catch {
       /* no badge without the cache */
     }
   }
   $effect(() => {
     void name;
+    void stackHost;
     untrack(() => loadImageUpdates());
   });
   function hasImageUpdate(image: string): boolean {

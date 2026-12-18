@@ -53,6 +53,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/imagecheck"
 	"github.com/dockmesh/dockmesh/internal/projectfiles"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
@@ -1137,6 +1138,18 @@ func handleRequest(ctx context.Context, conn *websocket.Conn, cli *client.Client
 		}
 		res, err := swarmwrite.CheckImages(ctx, cli, req)
 		respond(conn, f.ID, res, err)
+
+	case agents.FrameReqImageDigests:
+		var req agents.SwarmImageCheckReq
+		if err := json.Unmarshal(f.Payload, &req); err != nil {
+			respond(conn, f.ID, nil, agents.ErrSwarmWriteRefused)
+			break
+		}
+		if err := req.Validate(); err != nil {
+			respond(conn, f.ID, nil, err)
+			break
+		}
+		respond(conn, f.ID, imagecheck.DaemonDigests(ctx, cli, req.Images), nil)
 
 	case agents.FrameReqSwarmServiceAction:
 		var req agents.SwarmServiceActionReq
