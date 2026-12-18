@@ -124,6 +124,7 @@ func transfer(ctx context.Context, base string, size int64, par int, upload bool
 	wg.Wait()
 	close(errs)
 	el := time.Since(start).Seconds()
+	res["par"] = par
 	res["bytes"] = total.Load()
 	res["seconds"] = round(el)
 	res["mbit_s"] = round(float64(total.Load()) * 8 / el / 1e6)
