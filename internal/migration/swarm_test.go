@@ -71,7 +71,7 @@ func TestCheckTargetKind(t *testing.T) {
 func TestInitiateRefusesSwarmStack(t *testing.T) {
 	e := newMigrationEnv(t)
 	e.source.containers = []container.Summary{{Labels: map[string]string{labelStackNamespace: "web", "com.docker.swarm.service.name": "web_app", "com.docker.swarm.service.id": "s1"}}}
-	_, err := e.svc.Initiate(context.Background(), "web", "agent1", "u1", "", nil)
+	_, err := e.svc.Initiate(context.Background(), "web", "agent1", "u1", "", nil, nil)
 	if !errors.Is(err, ErrSwarmStack) {
 		t.Fatalf("err %v, want ErrSwarmStack", err)
 	}
@@ -112,7 +112,7 @@ func TestMigrationRefusesClusterTargetStack(t *testing.T) {
 	if _, err := e.db.Exec(`INSERT INTO stack_deployments (stack_name, target_kind, target_id, host_id) VALUES ('web', 'cluster', 'c1', '')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Initiate(context.Background(), "web", "agent1", "u1", "", nil); !errors.Is(err, ErrSwarmStack) {
+	if _, err := e.svc.Initiate(context.Background(), "web", "agent1", "u1", "", nil, nil); !errors.Is(err, ErrSwarmStack) {
 		t.Fatalf("Initiate: err %v, want ErrSwarmStack", err)
 	}
 	res, err := e.svc.Preflight(context.Background(), "web", "agent1")

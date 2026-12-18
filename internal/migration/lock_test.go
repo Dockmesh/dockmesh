@@ -45,7 +45,7 @@ func TestInitiateRefusesBusyStack(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = e.svc.Initiate(context.Background(), "web", "agent1", "u1", "", nil)
+			_, err = e.svc.Initiate(context.Background(), "web", "agent1", "u1", "", nil, nil)
 			var busy *stacklock.BusyError
 			if !errors.As(err, &busy) || busy.Operation != stacklock.OpDeploy {
 				t.Fatalf("initiate during a deploy: %v", err)
@@ -180,7 +180,7 @@ func TestCompletedMigrationRefusedWhileAnotherRuns(t *testing.T) {
 	if e.target.stopCount() != 0 || e.source.stopCount() != 1 {
 		t.Fatalf("stops: target %d source %d", e.target.stopCount(), e.source.stopCount())
 	}
-	if _, err := e.svc.Initiate(ctx, "web", "agent0", "u1", "", nil); !errors.Is(err, ErrMigrationActive) {
+	if _, err := e.svc.Initiate(ctx, "web", "agent0", "u1", "", nil, nil); !errors.Is(err, ErrMigrationActive) {
 		t.Fatalf("third migration: %v", err)
 	}
 }

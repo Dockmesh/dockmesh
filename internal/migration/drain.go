@@ -166,7 +166,7 @@ func (o *DrainOrchestrator) Execute(ctx context.Context, drain *Drain, userID st
 		}
 
 		// The caller's rights were checked for the stack on this host.
-		m, err := o.migSvc.initiate(ctx, entry.StackName, drain.SourceHostID, entry.TargetHostID, userID, confirmHooks[entry.StackName], nil)
+		m, err := o.migSvc.initiate(ctx, entry.StackName, drain.SourceHostID, entry.TargetHostID, userID, confirmHooks[entry.StackName], nil, nil)
 		if err != nil {
 			slog.Warn("drain: migration initiate failed — pausing",
 				"stack", entry.StackName, "err", err)
