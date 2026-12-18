@@ -242,6 +242,7 @@ func runAgent(ctx context.Context, args []string) error {
 	conns := fs.Int("conns", 1, "tunnel connections (pool size)")
 	window := fs.Int("window", 0, "per-stream window bytes (0 = library default)")
 	dockerSock := fs.String("docker", "", "allow Docker API routes to this socket")
+	lowat := fs.Int("lowat", 0, "TCP_NOTSENT_LOWAT bytes on the tunnel socket (0 = off)")
 	_ = fs.Parse(args)
 
 	pub, err := hex.DecodeString(*pubHex)
@@ -258,7 +259,7 @@ func runAgent(ctx context.Context, args []string) error {
 		(&tunnel.RDAgent{URL: *url, Header: hdr, TLS: pinnedTLS(*pin), Conns: *conns, Auth: auth}).Run(ctx)
 		return nil
 	}
-	(&tunnel.Agent{URL: *url, Header: hdr, TLS: pinnedTLS(*pin), Mux: tunnel.MuxConfig{Lib: *lib, Window: *window}, Conns: *conns, Auth: auth}).Run(ctx)
+	(&tunnel.Agent{URL: *url, Header: hdr, TLS: pinnedTLS(*pin), Mux: tunnel.MuxConfig{Lib: *lib, Window: *window}, Conns: *conns, Auth: auth, NotSentLowat: *lowat}).Run(ctx)
 	return nil
 }
 
