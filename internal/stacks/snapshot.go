@@ -68,12 +68,12 @@ var tokenKey = func() []byte {
 }()
 
 // ConfirmToken is a keyed checksum over parts, for a 409 whose retry must
-// confirm exactly what it listed. No part may contain a NUL byte.
+// confirm exactly what it listed.
 func ConfirmToken(parts ...string) string {
 	h := hmac.New(sha256.New, tokenKey)
 	for _, p := range parts {
+		_, _ = fmt.Fprintf(h, "%d:", len(p))
 		_, _ = io.WriteString(h, p)
-		_, _ = h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
