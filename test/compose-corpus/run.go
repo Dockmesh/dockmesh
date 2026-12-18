@@ -48,6 +48,8 @@ type caseResult struct {
 	Fields   []fieldCount `json:"fields,omitempty"`
 	Probes   int          `json:"probes"`
 	Warnings []warning    `json:"dockmesh_warnings,omitempty"`
+	// PullRetries are the transient pull failures that led to a repeated pull.
+	PullRetries []string `json:"pull_retries,omitempty"`
 
 	compared bool
 }
@@ -95,8 +97,10 @@ func runCase(ctx context.Context, c *testCase, dc *dockerCompose, dm *dockmesh) 
 		r.Status, r.Reason = fail, "docker compose can't read the file: "+err.Error()
 		return r
 	}
-	if err := dc.pull(ctx, c); err != nil {
-		r.Status, r.Reason = inconclusive, "the images can't be pulled: "+err.Error()
+	retried, err := dc.pull(ctx, c)
+	r.PullRetries = retried
+	if err != nil {
+		r.Status, r.Reason = inconclusive, fmt.Sprintf("the images can't be pulled (%d attempts): %v", len(retried)+1, err)
 		return r
 	}
 	ref := deploySide(ctx, c, dc, resolved, c.Timeout)
