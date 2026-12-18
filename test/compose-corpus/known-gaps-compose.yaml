@@ -1,8 +1,5 @@
 # known-gaps.yaml for hosts with the compose engine. What is left:
 # - build is refused on purpose: Dockmesh doesn't build images.
-# - env_file, include, extends and label_file are refused when they name
-#   another file than the stack's .env. Dockmesh can't tell whether a
-#   container changed such a file since someone looked at it.
 - case: build
   object: case
   field: deploy

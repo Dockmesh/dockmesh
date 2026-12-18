@@ -72,9 +72,10 @@ func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overr
 type stackFilesCtxKey struct{}
 
 // WithStackFiles hands a deploy the content of the files ReferencedFiles
-// listed, as read once when the deploy checked the stack.
+// listed, as read once when the deploy checked the stack. Empty files
+// replace those of another stack ctx may carry.
 func WithStackFiles(ctx context.Context, files map[string][]byte) context.Context {
-	if len(files) == 0 {
+	if len(files) == 0 && StackFilesOf(ctx) == nil {
 		return ctx
 	}
 	return context.WithValue(ctx, stackFilesCtxKey{}, files)
@@ -109,9 +110,23 @@ func StageStackFiles(ctx context.Context, dir string) error {
 				return fmt.Errorf("stage %s: %w", p, err)
 			}
 		}
-		if err := root.WriteFile(filepath.FromSlash(p), files[p], 0o600); err != nil {
+		if err := writeNew(root, filepath.FromSlash(p), files[p]); err != nil {
 			return fmt.Errorf("stage %s: %w", p, err)
 		}
 	}
 	return nil
+}
+
+// writeNew writes a file that must not exist yet, so a referenced file
+// never replaces the staged compose.yaml, .env or override.
+func writeNew(root *os.Root, name string, b []byte) error {
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }

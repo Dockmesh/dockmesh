@@ -1456,7 +1456,10 @@ func (h *Handlers) AdoptStack(w http.ResponseWriter, r *http.Request) {
 	}
 	// The user adopted the project with exactly these files, listed in the
 	// preview and bound by its sum, so a first deploy doesn't ask again.
-	if fromProject != nil {
+	// Files an agent sent were shown by name only and come from a host the
+	// server doesn't trust as much as its own disk, so the first deploy
+	// lists them for review.
+	if fromProject != nil && result.HostID == "local" {
 		for _, f := range fromProject.Files {
 			if err := h.Stacks.RecordEnvFile(req.Name, f.Path, f.Content); err != nil {
 				slog.Warn("record adopted project file", "stack", req.Name, "file", f.Path, "err", err)
@@ -1641,7 +1644,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if mergedYAML != "" {
 		composeYAML = mergedYAML
 	}
-	nowApplied, ok := h.confirmNowAppliedWithDeps(w, r, target, name, composeYAML, mergedEnv, prereqs)
+	nowApplied, ok := h.confirmNowAppliedWithDeps(w, r.WithContext(deploy.WithSnapshotFiles(r.Context(), snap)), target, name, composeYAML, mergedEnv, prereqs)
 	if !ok {
 		return
 	}
@@ -1878,7 +1881,7 @@ func (h *Handlers) confirmNowAppliedWithDeps(w http.ResponseWriter, r *http.Requ
 		}
 		scope = append(scope, deployScope(target, dep.Name, dep.Detail.Compose, depEnv)...)
 		var depApplied []compose.KeyWarning
-		if depApplied, err = host.NowApplied(r.Context(), target, dep.Name, dep.Detail.Compose, depEnv); err != nil {
+		if depApplied, err = host.NowApplied(deploy.WithSnapshotFiles(r.Context(), dep), target, dep.Name, dep.Detail.Compose, depEnv); err != nil {
 			break
 		}
 		for _, w := range depApplied {

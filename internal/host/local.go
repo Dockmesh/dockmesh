@@ -275,14 +275,18 @@ func WriteStagingDir(name, composeYAML, envContent string) (string, func(), erro
 }
 
 // LoadComposeText parses compose text from a staging copy, as a deploy
-// does. Relative paths point into the deleted copy. The environment is
-// passed to the parser without a .env file in the copy.
+// does, with the referenced files ctx carries staged next to it. Relative
+// paths point into the deleted copy. The environment is passed to the
+// parser without a .env file in the copy.
 func LoadComposeText(ctx context.Context, name, composeYAML, envContent string) (*composetypes.Project, error) {
 	dir, cleanup, err := writeStagingDir(name, composeYAML, "")
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
+	if err := compose.StageStackFiles(ctx, dir); err != nil {
+		return nil, err
+	}
 	return compose.LoadProject(ctx, dir, name, envContent)
 }
 

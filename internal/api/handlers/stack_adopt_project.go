@@ -148,7 +148,7 @@ func previewEnv(content string) ([]adoptEnvVar, bool) {
 func writeAdoptProjectError(w http.ResponseWriter, name string, err error) {
 	switch {
 	case errors.Is(err, adopt.ErrProjectFilesAgent):
-		writeError(w, http.StatusUnprocessableEntity, "reading project files on agent hosts isn't supported yet")
+		writeError(w, http.StatusUnprocessableEntity, "reading project files on this agent host needs a newer agent; update the agent, or paste the files")
 	case errors.Is(err, adopt.ErrNoWorkingDir):
 		writeError(w, http.StatusUnprocessableEntity, "the project's containers don't name one project folder")
 	case errors.Is(err, adopt.ErrNoRunning):

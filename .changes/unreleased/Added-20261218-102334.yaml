@@ -1,0 +1,3 @@
+kind: Added
+body: Agent hosts deploy stacks whose compose.yaml uses env_file, label_file, include or extends with files in the stack folder, also together with an environment override, and adopt reads a project's files from its folder on agent hosts too
+time: 2026-12-18T10:23:34.734792332Z

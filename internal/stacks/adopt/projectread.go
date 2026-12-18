@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/docker"
+	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/projectfiles"
 	"github.com/moby/moby/api/types/container"
 )
@@ -20,9 +22,9 @@ const (
 )
 
 var (
-	// ErrProjectFilesAgent: only the server reads project folders, so a
-	// project on an agent host is adopted by pasting its files.
-	ErrProjectFilesAgent = errors.New("reading project files on agent hosts isn't supported yet")
+	// ErrProjectFilesAgent: the agent predates project reads, so the
+	// project is adopted by pasting its files.
+	ErrProjectFilesAgent = host.ErrProjectFilesAgentOld
 	// ErrNoWorkingDir: the containers don't name the project folder, or
 	// they name different ones.
 	ErrNoWorkingDir = errors.New("the project's containers don't name one project folder")
@@ -30,15 +32,24 @@ var (
 	ErrProjectChanged = errors.New("the project files changed since they were shown; review them again")
 )
 
+// projectReader is a host that reads project folders on its own machine:
+// agents, which apply their own refused folders.
+type projectReader interface {
+	ReadProjectFiles(ctx context.Context, req agents.ProjectFilesReq) (*projectfiles.Project, error)
+}
+
 // ReadProject reads the files of the compose project name on hostID from
 // the folder its containers' compose labels name. refused are folders
-// that are never read (Dockmesh's own data).
+// that are never read (Dockmesh's own data); an agent adds its own.
 func (s *Service) ReadProject(ctx context.Context, hostID, name string, withEnv bool, refused []string) (*projectfiles.Project, error) {
 	target, err := s.Hosts.Pick(hostID)
 	if err != nil {
 		return nil, fmt.Errorf("resolve host %q: %w", hostID, err)
 	}
-	if target.ID() != "local" {
+	reader, agentReads := target.(projectReader)
+	if target.ID() == "local" {
+		agentReads = false
+	} else if !agentReads {
 		return nil, ErrProjectFilesAgent
 	}
 	containers, err := target.ListContainers(ctx, true)
@@ -70,6 +81,11 @@ func (s *Service) ReadProject(ctx context.Context, hostID, name string, withEnv 
 		if f = strings.TrimSpace(f); f != "" {
 			config = append(config, f)
 		}
+	}
+	if agentReads {
+		return reader.ReadProjectFiles(ctx, agents.ProjectFilesReq{
+			Dir: dir, ConfigFiles: config, EnvFile: labels[labelEnvFile], WithEnv: withEnv, Refused: refused,
+		})
 	}
 	return projectfiles.Read(dir, projectfiles.Options{
 		ConfigFiles: config,
