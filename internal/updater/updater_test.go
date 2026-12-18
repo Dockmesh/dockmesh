@@ -70,7 +70,9 @@ func TestRollbackTagsToPrune(t *testing.T) {
 	}
 }
 
-func TestShouldNotify(t *testing.T) {
+// The bell rings once per remote digest: a pending update doesn't notify
+// on every poll or restart, a newer release does.
+func TestAnnounceDue(t *testing.T) {
 	tests := []struct {
 		name     string
 		info     UpdateInfo
@@ -83,8 +85,15 @@ func TestShouldNotify(t *testing.T) {
 		{"up to date", UpdateInfo{RemoteDigest: "d2"}, "d1", false},
 	}
 	for _, tt := range tests {
-		if got := shouldNotify(tt.info, tt.notified); got != tt.want {
-			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
+		w := NewWatcher(nil, 0)
+		n := &fakeNotifier{}
+		w.SetNotifier(n)
+		tt.info.Kind, tt.info.HostID, tt.info.Image = KindHost, "local", "nginx:1"
+		w.cache[keyOf(tt.info)] = tt.info
+		w.notified[keyOf(tt.info)] = tt.notified
+		w.announceDue(context.Background(), time.Now())
+		if got := n.count() == 1; got != tt.want {
+			t.Errorf("%s: notified %v, want %v", tt.name, got, tt.want)
 		}
 	}
 }
@@ -99,9 +108,9 @@ func TestWatcherPersistsChecks(t *testing.T) {
 
 	w := NewWatcher(database, 0)
 	info := UpdateInfo{Kind: KindHost, HostID: "a1", Image: "nginx:1.27", UpdateAvailable: true, LocalDigest: "l", RemoteDigest: "r", CheckedAt: time.Now()}
-	w.store(ctx, info, "r")
+	w.store(ctx, info, "r", "")
 	stale := UpdateInfo{Kind: KindHost, HostID: "a1", Image: "old:1", CheckedAt: time.Now().Add(-2 * checkRetention)}
-	w.store(ctx, stale, "")
+	w.store(ctx, stale, "", "")
 
 	restarted := NewWatcher(database, 0)
 	restarted.load(ctx)
@@ -112,7 +121,10 @@ func TestWatcherPersistsChecks(t *testing.T) {
 	if _, ok := restarted.Get("local", "nginx:1.27"); ok {
 		t.Fatal("result of host a1 shows on local")
 	}
-	if shouldNotify(got, restarted.notified[keyOf(got)]) {
+	bell := &fakeNotifier{}
+	restarted.SetNotifier(bell)
+	restarted.announceDue(ctx, time.Now())
+	if bell.count() != 0 {
 		t.Fatal("restart would notify again")
 	}
 

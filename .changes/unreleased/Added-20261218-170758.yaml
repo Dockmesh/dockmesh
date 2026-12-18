@@ -1,0 +1,3 @@
+kind: Added
+body: 'Minimum age before an image update is announced: a global setting (the setup wizard suggests 3 days, existing installs keep 0) and a per-container label; until then the Updates page lists the update with the time it will be announced.'
+time: 2026-12-18T17:07:58.937524403Z

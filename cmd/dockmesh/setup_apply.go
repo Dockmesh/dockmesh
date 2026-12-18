@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,6 +59,7 @@ func applyValuesFor(in setup.CommitInput) (setup.ApplyValues, error) {
 	v.Proxy.Enabled = in.Proxy.Enabled
 	v.Proxy.ACMEEmail = in.Proxy.ACMEEmail
 	v.Notifications = in.Notifications
+	v.ImageUpdateMinAgeDays = in.ImageUpdates.MinAgeDays
 	v.Admin.Username = in.Admin.Username
 	v.Admin.Email = in.Admin.Email
 	v.Admin.PasswordHash = hash
@@ -190,6 +192,11 @@ func materialize(ctx context.Context, v setup.ApplyValues, pkiDir string) error 
 	}
 	if err := materializeProxy(ctx, conn, st, v); err != nil {
 		return err
+	}
+	if n := v.ImageUpdateMinAgeDays; n != nil {
+		if err := st.Set(ctx, settings.KeyImageUpdateMinAge, strconv.Itoa(*n)); err != nil {
+			return err
+		}
 	}
 	return materializeNotifications(ctx, conn, v)
 }

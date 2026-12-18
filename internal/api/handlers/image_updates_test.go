@@ -18,6 +18,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/imagecheck"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/settings"
 	"github.com/dockmesh/dockmesh/internal/updater"
 )
 
@@ -59,6 +60,9 @@ type newDigestRegistry struct{}
 
 func (newDigestRegistry) Head(context.Context, string, string) (imagecheck.Manifest, error) {
 	return imagecheck.Manifest{Digest: digest.FromString("new").String()}, nil
+}
+func (newDigestRegistry) Tags(context.Context, string, string) ([]string, error) {
+	return nil, nil
 }
 func (newDigestRegistry) Platforms(context.Context, string, string, string) (map[string]string, error) {
 	return nil, nil
@@ -167,5 +171,31 @@ func TestCheckImageUpdatesNow(t *testing.T) {
 	}
 	if rec := post(imagesAccess(), `{`); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad body: %d", rec.Code)
+	}
+}
+
+func TestImageUpdateMinAgeSetting(t *testing.T) {
+	e := newAuthzEnv(t)
+	e.h.Settings = settings.NewStore(e.db)
+	tests := []struct {
+		value string
+		code  int
+	}{
+		{"3", http.StatusOK},
+		{"0", http.StatusOK},
+		{"", http.StatusOK},
+		{"366", http.StatusBadRequest},
+		{"-1", http.StatusBadRequest},
+		{"three", http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		rr := post(t, e.h.UpdateSettings, "/settings", "127.0.0.1:1",
+			[]map[string]string{{"key": settings.KeyImageUpdateMinAge, "value": tt.value}})
+		if rr.Code != tt.code {
+			t.Errorf("%q: %d, want %d", tt.value, rr.Code, tt.code)
+		}
+	}
+	if got := e.h.Settings.Stored(settings.KeyImageUpdateMinAge); got != "" {
+		t.Errorf("saved %q, want the last valid value \"\"", got)
 	}
 }

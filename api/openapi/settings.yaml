@@ -40,6 +40,11 @@ paths:
         believed (empty = loopback only); invalid entries are rejected with
         400 and nothing is saved.
 
+        `image_update_min_age_days` is the days a found image update waits
+        before it is announced (0-365, also `3d`; empty or `0` announces at
+        once); other values are rejected with 400. A container's
+        `dev.dockmesh.update.min-age` label overrides it.
+
         The audit webhook keys are rejected with 400; configure them via
         `PUT /audit/webhook`. The response omits them like `GET /settings`.
 

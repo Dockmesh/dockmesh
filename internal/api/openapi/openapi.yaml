@@ -7255,6 +7255,11 @@ paths:
         believed (empty = loopback only); invalid entries are rejected with
         400 and nothing is saved.
 
+        `image_update_min_age_days` is the days a found image update waits
+        before it is announced (0-365, also `3d`; empty or `0` announces at
+        once); other values are rejected with 400. A container's
+        `dev.dockmesh.update.min-age` label overrides it.
+
         The audit webhook keys are rejected with 400; configure them via
         `PUT /audit/webhook`. The response omits them like `GET /settings`.
 
@@ -7991,6 +7996,11 @@ paths:
                       type: {type: string}
                       name: {type: string}
                       config: {type: object, additionalProperties: true}
+                image_updates:
+                  type: object
+                  description: How image updates are announced. Saved as the setting `image_update_min_age_days`; refused for a restore.
+                  properties:
+                    min_age_days: {type: integer, minimum: 0, maximum: 365, description: Days a found image update waits before it is announced; unset is 0.}
                 proxy:
                   type: object
                   description: "The reverse proxy step. TLS mode caddy turns it on, needs `acme_email` and an https base URL with a DNS name, and stores a route for that name to this server."
@@ -13012,13 +13022,23 @@ components:
           description: Why `active` differs from `setting`.
     ImageUpdateCheck:
       type: object
-      required: [kind, image, update_available, checked_at]
+      required: [kind, image, update_available, min_age_days, checked_at]
       properties:
         kind: {type: string, enum: [host, cluster]}
         host_id: {type: string, description: Set for kind `host`.}
         cluster_id: {type: string, description: Set for kind `cluster`.}
         image: {type: string}
-        update_available: {type: boolean}
+        update_available: {type: boolean, description: "The registry publishes another image than the host runs, and it is past the minimum age, so it is announced."}
+        announce_at: {type: string, format: date-time, description: "Set while a found update waits for the minimum age: when it will be announced. `update_available` is false until then."}
+        newer_tag:
+          type: string
+          description: "For containers with the `dev.dockmesh.update.semver` label: the highest newer version tag of the pinned tag within the label's level. Display only; nothing is updated across tags."
+        newer_tag_announce_at: {type: string, format: date-time, description: Set while the newer tag waits for the minimum age.}
+        min_age_days: {type: integer, description: "The minimum age that applies: the container's `dev.dockmesh.update.min-age` label, or the global setting."}
+        ignored_labels:
+          type: array
+          description: Update labels of the containers whose value is invalid and was ignored.
+          items: {type: string}
         local_digest: {type: string, description: The digest the host runs; for a cluster the digest its services are pinned to.}
         remote_digest: {type: string, description: The digest the registry publishes for the tag (the image index for multi-arch images).}
         platform: {type: string, description: "The host's platform (`linux/arm/v7`) when its own manifest was compared."}

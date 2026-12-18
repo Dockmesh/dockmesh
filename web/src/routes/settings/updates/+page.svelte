@@ -210,6 +210,27 @@
 
     <div class="dm-form-sec">
       <div>
+        <h4>{m.settings_image_min_age()}</h4>
+        <p>{m.settings_image_min_age_hint()}</p>
+      </div>
+      <div>
+        <label class="up-int">
+          <input
+            type="number"
+            class="dm-input"
+            min="0"
+            max="365"
+            aria-label={m.settings_image_min_age()}
+            value={form.get('image_update_min_age_days') || '0'}
+            oninput={(e) => form.set('image_update_min_age_days', e.currentTarget.value)}
+          />
+          <span class="dm-sub">{m.settings_image_min_age_days()}</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="dm-form-sec">
+      <div>
         <h4>{m.settings_update_channel()}</h4>
         <p>{m.settings_update_channel_hint()}</p>
       </div>

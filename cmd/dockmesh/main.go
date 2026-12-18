@@ -1009,6 +1009,10 @@ func main() {
 	updateWatcher.SetAuth(registriesSvc)
 	updateWatcher.SetHosts(hostRegistry)
 	updateWatcher.SetClusters(clustersSvc)
+	updateWatcher.SetMinAgeDays(func() int {
+		n, _ := updater.ParseMinAgeDays(settingsStore.Get(settings.KeyImageUpdateMinAge, "0"))
+		return n
+	})
 	hostRegistry.Local().SetAuthResolver(localAuth)
 	hostEngines, err := host.LoadEngines(ctx, database)
 	if err != nil {

@@ -32,6 +32,7 @@ func TestParseFile(t *testing.T) {
 		{"notification unknown field", "notifications:\n  - type: email\n    smarthost: x\nadmin:\n  password_file: /root/pw\n", "not a field"},
 		{"notification without type", "notifications:\n  - name: x\nadmin:\n  password_file: /root/pw\n", "needs a type"},
 		{"notification relative file", "notifications:\n  - type: webhook\n    url_file: hook\nadmin:\n  password_file: /root/pw\n", "absolute path"},
+		{"image updates", "image_updates:\n  min_age_days: 3\nadmin:\n  password_file: /root/pw\n", ""},
 		{"agent port out of range", "address:\n  agent_port: 70000\nadmin:\n  password_file: /root/pw\n", "agent_port"},
 	}
 	for _, tt := range tests {
