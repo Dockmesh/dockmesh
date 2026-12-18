@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { api, ApiError, isFanOut, type Operation, type UpdateStatus } from '$lib/api';
+  import { api, ApiError, isFanOut, type ImageCheckTarget, type ImageUpdateCheck, type Operation, type UpdateStatus } from '$lib/api';
   import { fmtAgo } from '$lib/format';
   import { StatusChip, StatBar, EmptyState, Skeleton, LiveIndicator, InfoTip } from '$lib/components/ui';
   import type { Stat } from '$lib/components/ui/StatBar.svelte';
@@ -8,7 +8,6 @@
   import CancelOpButton from '$lib/components/operations/CancelOpButton.svelte';
   import { operations, isActive, opRef } from '$lib/stores/operations.svelte';
   import { allowed } from '$lib/rbac.svelte';
-  import { hosts } from '$lib/stores/host.svelte';
   import { toast } from '$lib/stores/toast.svelte';
   import { fmtVersion, semverBump } from '$lib/version';
   import { autoRefresh } from '$lib/autorefresh';
@@ -20,29 +19,24 @@
     Image: string;
     State: string;
     Labels?: Record<string, string>;
+    host_id?: string;
+    host_name?: string;
     image_update_available?: boolean;
     swarm_service?: string;
-  }
-  interface ImageCheck {
-    image: string;
-    update_available: boolean;
-    local_digest?: string;
-    remote_digest?: string;
-    checked_at: string;
-    error?: string;
   }
   interface AppRow {
     id: string;
     name: string;
     stack: string;
     image: string;
-    check?: ImageCheck;
+    hostId: string;
+    hostName: string;
+    check?: ImageUpdateCheck;
   }
-  interface SwarmRow {
-    id: string;
-    name: string;
-    image: string;
-    service: string;
+  interface TargetRow extends ImageCheckTarget {
+    images: number;
+    updates: number;
+    failed: ImageUpdateCheck[];
   }
   interface SystemRow {
     name: string;
@@ -54,13 +48,15 @@
 
   const canUpdate = $derived(allowed('containers.upgrade'));
   const canDeploy = $derived(allowed('stacks.deploy'));
+  const canCheck = $derived(allowed('images.create'));
 
   let loading = $state(true);
   let refreshing = $state(false);
   let lastLoaded = $state<number | null>(null);
   let apps = $state<AppRow[]>([]);
-  let swarmTasks = $state<SwarmRow[]>([]);
-  let checks = $state<Record<string, ImageCheck>>({});
+  let checks = $state<ImageUpdateCheck[]>([]);
+  let targets = $state<ImageCheckTarget[]>([]);
+  let checking = $state<Record<string, boolean>>({});
   let system = $state<SystemRow[]>([]);
   let recentOps = $state<Operation[]>([]);
   let selected = $state<Set<string>>(new Set());
@@ -104,36 +100,38 @@
     system = out;
   }
 
-  // Image checks cover the server's own containers, which a caller limited
-  // to agent hosts may not read.
-  const seesLocal = () => hosts.available.length === 0 || hosts.available.some((h) => h.id === 'local');
+  // Tags without one are checked as :latest.
+  const withTag = (ref: string) => (/:[^/]*$/.test(ref) ? ref : ref + ':latest');
 
   async function load() {
     refreshing = true;
     try {
       const info = await api.system.info().catch(() => null);
-      const [list, imgs, ops] = await Promise.all([
-        allowed('containers.view') && seesLocal() ? api.containers.list(true, 'local').catch(() => []) : Promise.resolve([]),
-        allowed('images.view') ? api.images.updates().catch(() => ({})) : Promise.resolve({}),
+      const [list, res, ops] = await Promise.all([
+        allowed('containers.view') ? api.containers.list(true, 'all').catch(() => []) : Promise.resolve([]),
+        allowed('images.view') ? api.images.updateChecks().catch(() => null) : Promise.resolve(null),
         api.operations.list({ kind: 'image.update', limit: 50 }).catch(() => [] as Operation[]),
         loadSystem(info?.version ?? '')
       ]);
       const items = (isFanOut(list) ? list.items : list) as Container[];
-      checks = imgs as Record<string, ImageCheck>;
+      checks = res?.checks ?? [];
+      targets = res?.targets ?? [];
+      const byHost = new Map(checks.filter((c) => c.kind === 'host').map((c) => [`${c.host_id}|${c.image}`, c]));
       apps = items
         .filter((c) => c.image_update_available)
-        .map((c) => ({
-          id: c.Id,
-          name: nameOf(c),
-          stack: c.Labels?.['com.docker.compose.project'] ?? '',
-          image: c.Image,
-          check: checks[c.Image]
-        }))
-        .sort((a, b) => (a.stack || '~').localeCompare(b.stack || '~') || a.name.localeCompare(b.name));
-      swarmTasks = items
-        .filter((c) => c.swarm_service)
-        .map((c) => ({ id: c.Id, name: nameOf(c), image: c.Image, service: c.swarm_service! }))
-        .sort((a, b) => a.service.localeCompare(b.service) || a.name.localeCompare(b.name));
+        .map((c) => {
+          const hostId = c.host_id || 'local';
+          return {
+            id: c.Id,
+            name: nameOf(c),
+            stack: c.Labels?.['com.docker.compose.project'] ?? '',
+            image: c.Image,
+            hostId,
+            hostName: c.host_name || hostId,
+            check: byHost.get(`${hostId}|${withTag(c.Image)}`)
+          };
+        })
+        .sort((a, b) => a.hostName.localeCompare(b.hostName) || (a.stack || '~').localeCompare(b.stack || '~') || a.name.localeCompare(b.name));
       operations.track(ops);
       recentOps = ops
         .filter((o) => o.status === 'succeeded' && o.steps.some((s) => s.key === 'swap' && s.status === 'succeeded'))
@@ -150,6 +148,29 @@
     untrack(load);
   });
   $effect(() => autoRefresh(load, 60_000));
+
+  const targetName = (kind: string, id?: string) => targets.find((t) => t.kind === kind && t.id === id)?.name ?? id ?? '';
+  const swarmRows = $derived(checks.filter((c) => c.kind === 'cluster' && c.update_available));
+  const targetRows = $derived<TargetRow[]>(
+    targets.map((t) => {
+      const mine = checks.filter((c) => c.kind === t.kind && (t.kind === 'cluster' ? c.cluster_id : c.host_id) === t.id);
+      return { ...t, images: mine.length, updates: mine.filter((c) => c.update_available).length, failed: mine.filter((c) => c.error) };
+    })
+  );
+
+  async function checkNow(hostId?: string) {
+    const key = hostId ?? '*';
+    checking = { ...checking, [key]: true };
+    try {
+      await api.images.checkUpdatesNow(hostId);
+      toast.info(m.updates_check_started());
+      setTimeout(() => void load(), 5000);
+    } catch (e) {
+      toast.error(m.updates_check_failed(), e instanceof ApiError ? e.message : undefined);
+    } finally {
+      checking = { ...checking, [key]: false };
+    }
+  }
 
   const rows = $derived.by<AppRow[]>(() => {
     const ids = new Set(apps.map((a) => a.id));
@@ -172,7 +193,7 @@
     if (n < wasActive) void load();
     wasActive = n;
   });
-  const selectable = $derived(rows.filter((r) => !opFor(r.id) || !isActive(opFor(r.id)!)));
+  const selectable = $derived(rows.filter((r) => !denied(r) && (!opFor(r.id) || !isActive(opFor(r.id)!))));
   const allSelected = $derived(selectable.length > 0 && selectable.every((r) => selected.has(r.id)));
   function toggleAll() {
     selected = allSelected ? new Set() : new Set(selectable.map((r) => r.id));
@@ -185,6 +206,7 @@
   }
 
   function denied(r: AppRow): string | null {
+    if (r.hostId !== 'local') return m.updates_agent_host({ host: r.hostName });
     if (!canUpdate) return m.updates_denied_perm();
     if (r.stack && !canDeploy) return m.updates_denied_stack({ stack: r.stack });
     return null;
@@ -229,7 +251,7 @@
   const stats = $derived<Stat[]>([
     { label: m.updates_stat_app_images(), value: apps.length, note: apps.length ? m.updates_stat_newer() : m.updates_stat_all_up_to_date(), tone: apps.length ? 'warn' : '' },
     { label: m.updates_stat_system(), value: system.length, note: system.length ? m.updates_stat_components() : m.updates_stat_all_current() },
-    { label: m.updates_stat_last_check(), value: fmtAgo(Object.values(checks).map((c) => c.checked_at).sort().pop()), note: m.updates_stat_last_check_note() },
+    { label: m.updates_stat_last_check(), value: fmtAgo(targets.map((t) => t.checked_at).sort().pop()), note: m.updates_stat_last_check_note() },
     { label: m.updates_stat_week(), value: recentOps.filter((o) => Date.now() - Date.parse(o.finished_at ?? o.created_at) < 7 * 86400_000).length }
   ]);
 
@@ -240,10 +262,11 @@
     return kind;
   }
 
-  const APP_COLS = '22px minmax(180px, 1.3fr) minmax(200px, 1.6fr) minmax(150px, 1fr) 110px 190px';
+  const APP_COLS = '22px minmax(180px, 1.3fr) minmax(120px, 0.8fr) minmax(200px, 1.6fr) minmax(150px, 1fr) 110px 190px';
   const SYS_COLS = 'minmax(180px, 1.3fr) minmax(200px, 1.4fr) 80px minmax(160px, 1fr) 100px';
   const REC_COLS = 'minmax(180px, 1.3fr) minmax(200px, 1.4fr) 140px';
-  const SWARM_COLS = 'minmax(180px, 1.3fr) minmax(200px, 1.6fr) minmax(200px, 1.4fr)';
+  const SWARM_COLS = 'minmax(140px, 0.9fr) minmax(200px, 1.6fr) minmax(200px, 1.4fr) minmax(150px, 1fr) 110px';
+  const HOST_COLS = 'minmax(160px, 1.2fr) 90px 110px 70px 80px minmax(220px, 2fr) 110px';
 </script>
 
 <section class="dm-page">
@@ -252,6 +275,9 @@
     <span class="dm-sub">{m.updates_sub_apps({ count: apps.length })} · {m.updates_sub_system({ count: system.length })}</span>
     <span class="dm-sp"></span>
     <LiveIndicator updatedAt={lastLoaded} onrefresh={load} busy={refreshing} />
+    {#if canCheck}
+      <button type="button" class="dm-btn" disabled={checking['*']} title={m.updates_check_now_hint()} onclick={() => checkNow()}>{m.updates_check_now()}</button>
+    {/if}
     {#if canUpdate}
       <button type="button" class="dm-btn dm-btn-primary" disabled={!selected.size || bulkBusy} onclick={updateSelected}>
         {m.updates_update_selected()}{selected.size ? ` (${selected.size})` : ''}
@@ -281,9 +307,6 @@
 
   <div>
     <h2 class="dm-h2">{m.updates_apps()}</h2>
-    {#if hosts.id !== 'local' && hosts.id !== 'all'}
-      <p class="dm-sub up-note">{m.updates_agents_note()}</p>
-    {/if}
     {#if loading}
       <div class="dm-tbl">
         {#each Array(4) as _, i (i)}
@@ -299,6 +322,7 @@
             {#if canUpdate}<input type="checkbox" aria-label={m.updates_select_all()} checked={allSelected} onchange={toggleAll} />{/if}
           </span>
           <span role="columnheader">{m.common_container()}</span>
+          <span role="columnheader">{m.common_host()}</span>
           <span role="columnheader">{m.common_image()}</span>
           <span role="columnheader">{m.updates_col_digest()}</span>
           <span role="columnheader">{m.updates_col_checked()}</span>
@@ -317,20 +341,25 @@
               <a href="/containers/{encodeURIComponent(r.id)}">{r.name}</a>
               <small>{r.stack ? m.updates_in_stack({ stack: r.stack }) : m.updates_standalone()}</small>
             </span>
+            <span role="cell" class="dm-trunc" title={r.hostName}>{r.hostName}</span>
             <span role="cell" class="dm-mono up-ver" title={r.image}>{r.image}</span>
-            <span role="cell" class="dm-mono dm-dim" title={r.check ? `${r.check.local_digest ?? ''} → ${r.check.remote_digest ?? ''}` : ''}>
+            <span role="cell" class="dm-mono dm-dim" title={r.check ? `${r.check.local_digest ?? ''} → ${r.check.remote_digest ?? ''}${r.check.platform ? ` (${r.check.platform})` : ''}` : ''}>
               {shortDigest(r.check?.local_digest)} → <b class="up-new">{shortDigest(r.check?.remote_digest)}</b>
             </span>
-            <span role="cell" class="dm-num dm-dim">{fmtAgo(r.check?.checked_at)}</span>
+            <span role="cell" class="dm-num dm-dim">
+              {fmtAgo(r.check?.checked_at)}{#if r.check?.stale} <StatusChip tone="warn" label={m.updates_stale()} title={m.updates_stale_hint()} />{/if}
+            </span>
             <span role="cell" class="up-act">
               {#if op}
                 <OpProgress {op} />
                 <CancelOpButton {op} />
-              {:else if canUpdate}
+              {:else if canUpdate && r.hostId === 'local'}
                 <a class="dm-btn dm-btn-ghost dm-btn-sm" href="/containers/{encodeURIComponent(r.id)}?tab=updates">{m.updates_notes()}</a>
                 <button type="button" class="dm-btn dm-btn-sm" disabled={!!why} title={why ?? m.updates_update_hint({ name: r.name })} onclick={() => updateOne(r)}>{m.updates_update()}</button>
-              {:else}
+              {:else if r.hostId === 'local'}
                 <a class="dm-btn dm-btn-ghost dm-btn-sm" href="/containers/{encodeURIComponent(r.id)}?tab=updates">{m.updates_notes()}</a>
+              {:else}
+                <span class="dm-dim up-hint" title={why ?? ''}>{m.updates_on_host_only()}</span>
               {/if}
             </span>
           </div>
@@ -340,19 +369,75 @@
     {/if}
   </div>
 
-  {#if swarmTasks.length}
+  {#if swarmRows.length}
     <div>
       <h2 class="dm-h2">{m.updates_swarm_title()}</h2>
       <div class="dm-tbl" role="table" aria-label={m.updates_swarm_label()}>
-        {#each swarmTasks as s (s.id)}
+        <div class="dm-tr dm-th" role="row" style="grid-template-columns: {SWARM_COLS}">
+          <span role="columnheader">{m.updates_col_cluster()}</span>
+          <span role="columnheader">{m.common_image()}</span>
+          <span role="columnheader">{m.updates_col_services()}</span>
+          <span role="columnheader">{m.updates_col_digest()}</span>
+          <span role="columnheader">{m.updates_col_checked()}</span>
+        </div>
+        {#each swarmRows as s (`${s.cluster_id}|${s.image}`)}
           <div class="dm-tr" role="row" style="grid-template-columns: {SWARM_COLS}">
-            <span role="cell" class="dm-nm"><a href="/containers/{encodeURIComponent(s.id)}">{s.name}</a></span>
+            <span role="cell" class="dm-trunc"><a href="/clusters/{encodeURIComponent(s.cluster_id ?? '')}">{targetName('cluster', s.cluster_id)}</a></span>
             <span role="cell" class="dm-mono up-ver dm-trunc" title={s.image}>{s.image}</span>
-            <span role="cell" class="dm-dim">{m.updates_swarm_reason({ service: s.service })}</span>
+            <span role="cell" class="dm-trunc" title={(s.services ?? []).join(', ')}>{(s.services ?? []).join(', ')}</span>
+            <span role="cell" class="dm-mono dm-dim" title="{s.local_digest ?? ''} → {s.remote_digest ?? ''}">
+              {shortDigest(s.local_digest)} → <b class="up-new">{shortDigest(s.remote_digest)}</b>
+            </span>
+            <span role="cell" class="dm-num dm-dim">
+              {fmtAgo(s.checked_at)}{#if s.stale} <StatusChip tone="warn" label={m.updates_stale()} title={m.updates_stale_hint()} />{/if}
+            </span>
           </div>
         {/each}
       </div>
       <p class="dm-sub up-note">{m.updates_swarm_note()}</p>
+    </div>
+  {/if}
+
+  {#if targetRows.length}
+    <div>
+      <h2 class="dm-h2">{m.updates_checks_title()}</h2>
+      <div class="dm-tbl" role="table" aria-label={m.updates_checks_title()}>
+        <div class="dm-tr dm-th" role="row" style="grid-template-columns: {HOST_COLS}">
+          <span role="columnheader">{m.common_host()}</span>
+          <span role="columnheader">{m.updates_col_kind()}</span>
+          <span role="columnheader">{m.updates_col_checked()}</span>
+          <span role="columnheader" class="dm-num">{m.updates_col_images()}</span>
+          <span role="columnheader" class="dm-num">{m.updates_col_updates()}</span>
+          <span role="columnheader">{m.updates_col_status()}</span>
+          <span role="columnheader"></span>
+        </div>
+        {#each targetRows as t (`${t.kind}|${t.id}`)}
+          <div class="dm-tr" role="row" style="grid-template-columns: {HOST_COLS}">
+            <span role="cell" class="dm-trunc" title={t.name}>{t.name}</span>
+            <span role="cell" class="dm-dim">{t.kind === 'cluster' ? m.updates_kind_cluster() : m.updates_kind_host()}</span>
+            <span role="cell" class="dm-num dm-dim">{fmtAgo(t.checked_at)}</span>
+            <span role="cell" class="dm-num">{t.images}</span>
+            <span role="cell" class="dm-num">{t.updates}</span>
+            <span role="cell" class="dm-trunc">
+              {#if t.offline}
+                <StatusChip tone="warn" label={m.updates_offline_stale()} title={m.updates_stale_hint()} />
+              {:else if t.error}
+                <span class="up-err" title={t.error}>{t.error}</span>
+              {:else if t.failed.length}
+                <span class="up-err" title={t.failed.map((c) => `${c.image}: ${c.error}`).join('\n')}>{m.updates_lookup_errors({ count: t.failed.length, first: `${t.failed[0].image}: ${t.failed[0].error}` })}</span>
+              {:else}
+                <span class="dm-dim">{m.updates_check_ok()}</span>
+              {/if}
+            </span>
+            <span role="cell" class="up-act">
+              {#if canCheck && t.kind === 'host'}
+                <button type="button" class="dm-btn dm-btn-ghost dm-btn-sm" disabled={checking[t.id] || t.offline} onclick={() => checkNow(t.id)}>{m.updates_check_now()}</button>
+              {/if}
+            </span>
+          </div>
+        {/each}
+      </div>
+      <p class="dm-sub up-note">{m.updates_checks_note()} <InfoTip text={m.updates_checks_tip()} /></p>
     </div>
   {/if}
 
@@ -379,4 +464,6 @@
   .up-new { color: var(--fg); font-weight: 600; }
   .up-act { display: flex; justify-content: flex-end; align-items: center; gap: 6px; overflow: visible; }
   .up-note { margin: 8px 0 0; }
+  .up-err { color: var(--warn, var(--fg)); }
+  .up-hint { font-size: 12px; }
 </style>

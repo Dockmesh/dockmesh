@@ -459,6 +459,37 @@ export interface ContainerSummary {
   }>;
 }
 
+export interface ImageUpdateCheck {
+  kind: 'host' | 'cluster';
+  host_id?: string;
+  cluster_id?: string;
+  image: string;
+  update_available: boolean;
+  local_digest?: string;
+  remote_digest?: string;
+  platform?: string;
+  via_host?: boolean;
+  checked_at: string;
+  error?: string;
+  stale?: boolean;
+  services?: string[];
+}
+
+export interface ImageCheckTarget {
+  kind: 'host' | 'cluster';
+  id: string;
+  name: string;
+  checked_at: string;
+  offline?: boolean;
+  error?: string;
+}
+
+export interface ImageUpdateChecks {
+  checks: ImageUpdateCheck[];
+  targets: ImageCheckTarget[];
+  check_every: number;
+}
+
 export interface UpdateStatus {
   current_version: string;
   latest_version: string;
@@ -3055,18 +3086,17 @@ export const api = {
       request<ScanReport>(`/images/${encodeURIComponent(id)}/scan${hostQs(host)}`, { method: 'POST' }),
     getScan: (id: string, host = 'local') =>
       request<ScanReport>(`/images/${encodeURIComponent(id)}/scan${hostQs(host)}`),
-    // Cached map keyed by image ref from the background update watcher.
-    // Refreshed server-side every 30 min. Empty until the first poll
-    // completes after boot. UI looks up a container's image here to
-    // render the "update available" badge.
-    updates: () => request<Record<string, {
-      image: string;
-      update_available: boolean;
-      local_digest?: string;
-      remote_digest?: string;
-      checked_at: string;
-      error?: string;
-    }>>('/images/updates')
+    // Results of the background update watcher for one host, keyed by
+    // image ref. Refreshed server-side every 30 minutes.
+    updates: (host = 'local') => request<Record<string, ImageUpdateCheck>>(`/images/updates${hostQs(host)}`),
+    // Results of every host and Swarm cluster in the caller's scope.
+    updateChecks: () => request<ImageUpdateChecks>('/images/update-checks'),
+    // Starts a check of one host, or of everything in scope.
+    checkUpdatesNow: (hostId?: string) =>
+      request<{ started: boolean }>('/images/update-checks', {
+        method: 'POST',
+        body: JSON.stringify(hostId ? { host_id: hostId } : {})
+      })
   },
 
   networks: {
