@@ -219,7 +219,7 @@ func TestDrainExecuteAuthorizesTheRunPlan(t *testing.T) {
 // A drain step only moves the stack off the drained host.
 func TestDrainStepRefusesStackMovedMeanwhile(t *testing.T) {
 	e := newMigrationEnv(t)
-	if _, err := e.svc.initiate(context.Background(), "web", "agent5", "agent1", "u1", "", nil); err == nil {
+	if _, err := e.svc.initiate(context.Background(), "web", "agent5", "agent1", "u1", "", nil, nil); err == nil {
 		t.Fatal("initiate from another host succeeded")
 	}
 	if e.source.stops != 0 {

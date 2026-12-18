@@ -58,7 +58,7 @@ func (h *Handlers) InitiateMigration(w http.ResponseWriter, r *http.Request) {
 		confirm = c.Accept
 	}
 	userID := middleware.UserID(r.Context())
-	m, err := h.Migrations.Initiate(r.Context(), name, req.TargetHostID, userID, req.ConfirmHooks, confirm)
+	m, err := h.Migrations.Initiate(r.Context(), name, req.TargetHostID, userID, req.ConfirmHooks, snap, confirm)
 	var unconfirmed *migration.HooksUnconfirmedError
 	if errors.As(err, &unconfirmed) {
 		writeJSON(w, http.StatusConflict, map[string]any{
@@ -71,7 +71,7 @@ func (h *Handlers) InitiateMigration(w http.ResponseWriter, r *http.Request) {
 	if writeMigrationConflict(w, err) {
 		return
 	}
-	if errors.Is(err, migration.ErrNamedVolumes) || errors.Is(err, migration.ErrSwarmStack) || errors.Is(err, migration.ErrSwarmUnclear) {
+	if errors.Is(err, migration.ErrNamedVolumes) || errors.Is(err, migration.ErrFilesChanged) || errors.Is(err, migration.ErrSwarmStack) || errors.Is(err, migration.ErrSwarmUnclear) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}

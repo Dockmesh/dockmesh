@@ -97,7 +97,7 @@ func (s *Service) runPreflight(ctx context.Context, m *Migration) (*PreflightRes
 	}
 
 	// 4. The stack's needs against what the target has free.
-	proj, projErr := s.loadProject(ctx, m.StackName)
+	proj, projErr := s.loadProject(ctx, m)
 	tgtImages, err := target.ListImages(ctx, false)
 	if err != nil {
 		slog.Warn("migration preflight target images", "id", m.ID, "err", err)
@@ -163,16 +163,21 @@ func (s *Service) runPreflight(ctx context.Context, m *Migration) (*PreflightRes
 	return result, nil
 }
 
-func (s *Service) loadProject(ctx context.Context, stackName string) (*types.Project, error) {
-	detail, err := s.stacks.Get(stackName)
+// loadProject parses the stack of m: from the files the migration was
+// started with while it runs, else (a preflight on its own) as they are now.
+func (s *Service) loadProject(ctx context.Context, m *Migration) (*types.Project, error) {
+	if snap := s.startedWith(m.ID); snap != nil {
+		return project(ctx, snap)
+	}
+	detail, err := s.stacks.Get(m.StackName)
 	if err != nil {
 		return nil, err
 	}
-	dir, err := s.stacks.Dir(stackName)
+	dir, err := s.stacks.Dir(m.StackName)
 	if err != nil {
 		return nil, err
 	}
-	return compose.LoadProject(ctx, dir, stackName, detail.Env)
+	return compose.LoadProject(ctx, dir, m.StackName, detail.Env)
 }
 
 // archCheck compares the platforms the two daemons report. A host whose

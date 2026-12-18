@@ -37,8 +37,10 @@ type fakeHost struct {
 	images     []image.Summary
 	containers []container.Summary
 	vols       *fakeVolumes
-	// onDeploy runs at the start of every DeployStack, outside mu.
+	// onDeploy runs at the start of every DeployStack, onStop at the start
+	// of every StopStack, both outside mu.
 	onDeploy func()
+	onStop   func()
 
 	offline atomic.Bool
 	// gone is a deleted agent: offline to Pick and missing from List.
@@ -46,7 +48,8 @@ type fakeHost struct {
 
 	mu       sync.Mutex
 	stops    int
-	deploys  []string // compose + "\n---\n" + env per deploy
+	deploys  []string            // compose + "\n---\n" + env per deploy
+	files    []map[string][]byte // the referenced files per deploy
 	deployed bool
 	execs    []string
 }
@@ -68,6 +71,9 @@ func (f *fakeHost) ListContainers(context.Context, bool) ([]container.Summary, e
 	return f.containers, nil
 }
 func (f *fakeHost) StopStack(context.Context, string) error {
+	if f.onStop != nil {
+		f.onStop()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stops++
@@ -76,13 +82,14 @@ func (f *fakeHost) StopStack(context.Context, string) error {
 	}
 	return f.stopErr
 }
-func (f *fakeHost) DeployStack(_ context.Context, _, composeYAML, env string) (*compose.DeployResult, error) {
+func (f *fakeHost) DeployStack(ctx context.Context, _, composeYAML, env string) (*compose.DeployResult, error) {
 	if f.onDeploy != nil {
 		f.onDeploy()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deploys = append(f.deploys, composeYAML+"\n---\n"+env)
+	f.files = append(f.files, compose.StackFilesOf(ctx))
 	if f.deployErr != nil {
 		return nil, f.deployErr
 	}
@@ -198,7 +205,7 @@ func (e *migrationEnv) migrate(t *testing.T) *Migration {
 // migrateConfirmed is migrate with the digest of confirmed hooks.
 func (e *migrationEnv) migrateConfirmed(t *testing.T, hooks string) *Migration {
 	t.Helper()
-	m, err := e.svc.Initiate(context.Background(), "web", "agent1", "u1", hooks, nil)
+	m, err := e.svc.Initiate(context.Background(), "web", "agent1", "u1", hooks, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,9 +313,8 @@ func TestMigrationRefusesFilesChangedOutside(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("A=evil\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := e.migrate(t)
-	if m.Status != StatusFailed || !strings.Contains(m.ErrorMessage, ".env") {
-		t.Fatalf("status = %s (%s), want failed for .env", m.Status, m.ErrorMessage)
+	if _, err := e.svc.Initiate(context.Background(), "web", "agent1", "u1", "", nil, nil); !errors.Is(err, stacks.ErrModifiedOutside) || !strings.Contains(err.Error(), ".env") {
+		t.Fatalf("err = %v, want refused for .env", err)
 	}
 	if e.source.stops != 0 || len(e.target.deploys) != 0 || len(e.source.deploys) != 0 {
 		t.Errorf("stack touched: source stops %d, target deploys %d, source deploys %d",
@@ -418,9 +424,9 @@ func TestMigrationRefusesMetaAndOverrideChangedOutside(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, file), []byte("{}\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			m := e.migrate(t)
-			if m.Status != StatusFailed || !strings.Contains(m.ErrorMessage, "changed outside") || !strings.Contains(m.ErrorMessage, file) {
-				t.Fatalf("status = %s (%s), want failed for %s", m.Status, m.ErrorMessage, file)
+			_, err = e.svc.Initiate(context.Background(), "web", "agent1", "u1", "", nil, nil)
+			if !errors.Is(err, stacks.ErrModifiedOutside) || !strings.Contains(err.Error(), file) {
+				t.Fatalf("err = %v, want refused for %s", err, file)
 			}
 			if e.source.stops != 0 || len(e.target.deploys) != 0 {
 				t.Errorf("stack touched: source stops %d, target deploys %d", e.source.stops, len(e.target.deploys))
