@@ -604,7 +604,7 @@
   "apierr_env_import_failed": "could not import the .env",
   "apierr_env_readings_unchecked": "the .env readings could not be checked at start; every stack keeps the old reading until Dockmesh restarts without that error",
   "apierr_env_unreadable": "the stack's .env can't be read with docker compose's rules; check the quotes and ${...} on every line",
-  "apierr_project_files_agent_host": "reading project files on agent hosts isn't supported yet",
+  "apierr_project_files_agent_host": "reading project files on this agent host needs a newer agent; update the agent, or paste the files",
   "apierr_project_dir_unknown": "the project's containers don't name one project folder",
   "apierr_project_files_changed": "the project files changed since they were shown; review them again",
   "apierr_project_dir_refused": "the project folder is not one Dockmesh reads from",

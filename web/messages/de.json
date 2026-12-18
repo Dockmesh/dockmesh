@@ -604,7 +604,7 @@
   "apierr_env_import_failed": "Die .env konnte nicht importiert werden",
   "apierr_env_readings_unchecked": "Die .env-Lesarten konnten beim Start nicht geprüft werden; jeder Stack behält die alte Lesart, bis Dockmesh ohne diesen Fehler neu startet",
   "apierr_env_unreadable": "Die .env des Stacks lässt sich nach den Regeln von docker compose nicht lesen; prüfe die Anführungszeichen und ${...} in jeder Zeile",
-  "apierr_project_files_agent_host": "Projektdateien auf Agent-Hosts zu lesen wird noch nicht unterstützt",
+  "apierr_project_files_agent_host": "Für das Lesen von Projektdateien auf diesem Agent-Host ist ein neuerer Agent nötig; aktualisiere den Agent oder füge die Dateien ein",
   "apierr_project_dir_unknown": "Die Container des Projekts nennen keinen eindeutigen Projektordner",
   "apierr_project_files_changed": "Die Projektdateien haben sich seit der Anzeige geändert; bitte erneut prüfen",
   "apierr_project_dir_refused": "Aus diesem Projektordner liest Dockmesh nicht",

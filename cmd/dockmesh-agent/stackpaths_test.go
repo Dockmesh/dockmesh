@@ -40,7 +40,7 @@ func TestAgentResolvesMergedPaths(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(staging, "compose.yaml"), []byte(merged), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	proj, warnings, err := agentLoadStaged(context.Background(), staging, "app", "")
+	proj, warnings, err := agentLoadStaged(context.Background(), staging, "app", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

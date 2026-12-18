@@ -302,7 +302,8 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	if err := h.SetupError(ctx); err != nil {
 		return nil, err
 	}
-	if err := refuseStackFiles(ctx); err != nil {
+	referenced, err := h.referencedFiles(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if err := h.checkReservedLabels(composeYAML); err != nil {
@@ -312,11 +313,7 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	if err != nil {
 		return nil, err
 	}
-	h.resolveInterrupted(ctx, name)
-	if err := h.noteAdoption(ctx, name); err != nil {
-		return nil, err
-	}
-	data, err := h.request(ctx, agents.FrameReqStackDeploy, agents.StackDeployReq{
+	req := agents.StackDeployReq{
 		Name:         name,
 		Compose:      composeYAML,
 		Env:          envContent,
@@ -327,7 +324,16 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 		Files:        files,
 		EnvReading:   string(compose.EnvReadingFor(ctx, name)),
 		KeepReplicas: compose.KeepsReplicas(ctx, name),
-	})
+		Referenced:   referenced,
+	}
+	if err := fitsFrame(req); err != nil {
+		return nil, err
+	}
+	h.resolveInterrupted(ctx, name)
+	if err := h.noteAdoption(ctx, name); err != nil {
+		return nil, err
+	}
+	data, err := h.request(ctx, agents.FrameReqStackDeploy, req)
 	if err != nil {
 		return nil, err
 	}
@@ -345,17 +351,51 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	return &out, nil
 }
 
-// refuseStackFiles refuses a stack whose compose file reads other files
-// of the stack folder: agents load a copy that holds only compose.yaml and
-// .env.
-func refuseStackFiles(ctx context.Context) error {
+// fitsFrame refuses a deploy request larger than one agent frame: the agent
+// would drop the whole connection on it, failing every request in flight.
+func fitsFrame(req agents.StackDeployReq) error {
+	b, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if len(b) > agents.MaxFrameBytes-64<<10 {
+		return fmt.Errorf("%w: compose.yaml, the environment and the stack folder's files are about %d MiB together, more than one deploy carries to an agent (%d MiB)",
+			compose.ErrComposeFileRef, len(b)>>20, agents.MaxFrameBytes>>20)
+	}
+	return nil
+}
+
+// maxReferencedBytes bounds the referenced files sent with one request;
+// they share the frame with the stack folder's file set.
+const maxReferencedBytes = 2 << 20
+
+// referencedFiles are the files besides compose.yaml and .env that the
+// server read and checked for this request (ctx), to send to the agent. An
+// agent that can't stage them refuses the stack, since its copy holds only
+// compose.yaml and .env.
+func (h *RemoteHost) referencedFiles(ctx context.Context) (map[string][]byte, error) {
 	files := compose.StackFilesOf(ctx)
 	if len(files) == 0 {
-		return nil
+		return nil, nil
 	}
-	names := slices.Sorted(maps.Keys(files))
-	return fmt.Errorf("%w: %s: env_file, include, extends and label_file of other files than .env are not supported on agent hosts yet; "+
-		"move the content into compose.yaml and the stack's environment, or run the stack on the server", compose.ErrComposeFileRef, strings.Join(names, ", "))
+	names := strings.Join(slices.Sorted(maps.Keys(files)), ", ")
+	ag, err := h.live()
+	if err != nil {
+		return nil, err
+	}
+	if !ag.Hello.Has(agents.CapReferencedFiles) {
+		return nil, fmt.Errorf("%w: %s: this agent is too old for env_file, include, extends and label_file of other files than .env; "+
+			"update the agent, or move the content into compose.yaml and the stack's environment", compose.ErrComposeFileRef, names)
+	}
+	total := 0
+	for _, b := range files {
+		total += len(b)
+	}
+	if total > maxReferencedBytes {
+		return nil, fmt.Errorf("%w: %s: the files compose.yaml reads are larger than %d MiB together, too large for an agent host",
+			compose.ErrComposeFileRef, names, maxReferencedBytes>>20)
+	}
+	return files, nil
 }
 
 // noteAdoption records a stack whose deploy will take over classic
@@ -1053,7 +1093,8 @@ func (h *RemoteHost) ScaleService(ctx context.Context, name, composeYAML, envCon
 	if err := h.SetupError(ctx); err != nil {
 		return nil, err
 	}
-	if err := refuseStackFiles(ctx); err != nil {
+	referenced, err := h.referencedFiles(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if err := h.checkReservedLabels(composeYAML); err != nil {
@@ -1068,6 +1109,7 @@ func (h *RemoteHost) ScaleService(ctx context.Context, name, composeYAML, envCon
 		Service: service, Replicas: replicas, Engine: h.engine(),
 		Auth:       h.registryAuth(ctx, name, composeYAML, envContent),
 		EnvReading: string(compose.EnvReadingFor(ctx, name)),
+		Referenced: referenced,
 	})
 	if err != nil {
 		return nil, err
@@ -1083,7 +1125,8 @@ func (h *RemoteHost) CheckScale(ctx context.Context, name, composeYAML, envConte
 	if err := h.SetupError(ctx); err != nil {
 		return nil, err
 	}
-	if err := refuseStackFiles(ctx); err != nil {
+	referenced, err := h.referencedFiles(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if err := h.checkReservedLabels(composeYAML); err != nil {
@@ -1093,6 +1136,7 @@ func (h *RemoteHost) CheckScale(ctx context.Context, name, composeYAML, envConte
 		Name: name, Compose: composeYAML, Env: envContent, Service: service, Engine: h.engine(),
 		Auth:       h.registryAuth(ctx, name, composeYAML, envContent),
 		EnvReading: string(compose.EnvReadingFor(ctx, name)),
+		Referenced: referenced,
 	})
 	if err != nil {
 		return nil, err
