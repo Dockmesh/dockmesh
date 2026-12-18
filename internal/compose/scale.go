@@ -263,6 +263,13 @@ func (s *Service) scaleWithLibrary(ctx context.Context, cli *client.Client, proj
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, deployLimit)
 	defer cancel()
+	// The library pulls without Dockmesh's registry credentials, so a
+	// service or hook image removed since the deploy is pulled here.
+	if replicas > current {
+		if err := s.pullNeeded(ctx, cli, proj, []string{service}, true); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.libraryScale(ctx, cli, proj, service, current, replicas); err != nil {
 		return nil, err
 	}
