@@ -1850,11 +1850,26 @@ func (h *Handlers) confirmStack(w http.ResponseWriter, r *http.Request, snap *st
 func (h *Handlers) confirmNowApplied(w http.ResponseWriter, r *http.Request, target host.Host, name, composeYAML, env string) ([]compose.KeyWarning, bool) {
 	applied, err := host.NowApplied(r.Context(), target, name, composeYAML, env)
 	if err != nil {
-		slog.Warn("settings a deploy starts to apply", "stack", name, "err", err)
-		writeError(w, http.StatusBadGateway, "could not check which settings the deploy starts to apply")
+		writeNowAppliedError(w, name, err)
 		return nil, false
 	}
 	return applied, nowAppliedConfirmed(w, r, deployScope(target, name, composeYAML, env), applied)
+}
+
+// writeNowAppliedError answers a failed settings check like the deploy
+// would have failed: 503 while the host's Docker or agent can't be
+// reached, so a client retrying "docker daemon unavailable" after a
+// daemon restart retries here too.
+func writeNowAppliedError(w http.ResponseWriter, name string, err error) {
+	slog.Warn("settings a deploy starts to apply", "stack", name, "err", err)
+	switch {
+	case errors.Is(err, host.ErrNoDocker), client.IsErrConnectionFailed(err):
+		writeError(w, http.StatusServiceUnavailable, host.ErrNoDocker.Error())
+	case errors.Is(err, host.ErrAgentOffline):
+		writeError(w, http.StatusServiceUnavailable, host.ErrAgentOffline.Error())
+	default:
+		writeError(w, http.StatusBadGateway, "could not check which settings the deploy starts to apply")
+	}
 }
 
 // deployScope names what a deploy of name on target runs, for a settings
@@ -1890,8 +1905,7 @@ func (h *Handlers) confirmNowAppliedWithDeps(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	if err != nil {
-		slog.Warn("settings a deploy starts to apply", "stack", name, "err", err)
-		writeError(w, http.StatusBadGateway, "could not check which settings the deploy starts to apply")
+		writeNowAppliedError(w, name, err)
 		return nil, false
 	}
 	return applied, nowAppliedConfirmed(w, r, scope, applied)
