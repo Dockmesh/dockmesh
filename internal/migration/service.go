@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/compose-spec/compose-go/v2/types"
+
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/deploy"
@@ -43,6 +45,9 @@ type Service struct {
 	// hooks are the commands confirmed for each active migration; the
 	// hook phases run these, not what the meta file says by then.
 	hooks map[string]*HookCommands
+	// snaps are the stack files each active migration was started with;
+	// its phases deploy these bytes, not what the folder holds by then.
+	snaps map[string]*stacks.Snapshot
 
 	// finishMu serialises a manual rollback against finalising the same
 	// migration; purging holds the ones being finalised.
@@ -64,6 +69,10 @@ func (s *Service) SetGlobalEnv(g deploy.GlobalVars) { s.globals = g }
 // SetLocks makes migrations hold the stack locks deploys and updates
 // take, on the source and the target host.
 func (s *Service) SetLocks(l *stacklock.Locks) { s.locks = l }
+
+// errNoSnapshot fails a phase of a migration whose files are not held,
+// which only a run that ended has.
+var errNoSnapshot = errors.New("the stack files the migration was started with are gone")
 
 // ErrMigrationActive refuses changing a stack whose migration or
 // migration rollback has not finished.
@@ -122,6 +131,7 @@ func NewService(db *sql.DB, hr Hosts, sm *stacks.Manager, ds *stacks.DeploymentS
 		db:          db,
 		active:      make(map[string]context.CancelFunc),
 		hooks:       make(map[string]*HookCommands),
+		snaps:       make(map[string]*stacks.Snapshot),
 		purging:     make(map[string]bool),
 	}
 }
@@ -225,18 +235,29 @@ func targetMayRun(phase string) bool {
 
 // Initiate starts a new migration. Returns the migration record.
 // The actual work happens asynchronously in a goroutine. A stack with
-// hook commands needs their digest in confirmHooks. confirm, when set,
+// hook commands needs their digest in confirmHooks. snap is the stack's
+// files as the caller checked them, with the referenced files read
+// (nil: read them here); the migration deploys exactly these bytes. Files
+// in snap changed outside Dockmesh need confirm, which records them and
 // runs after every refusal, before anything is written.
-func (s *Service) Initiate(ctx context.Context, stackName, targetHostID, userID, confirmHooks string, confirm func(context.Context) error) (*Migration, error) {
-	return s.initiate(ctx, stackName, "", targetHostID, userID, confirmHooks, confirm)
+func (s *Service) Initiate(ctx context.Context, stackName, targetHostID, userID, confirmHooks string, snap *stacks.Snapshot, confirm func(context.Context) error) (*Migration, error) {
+	return s.initiate(ctx, stackName, "", targetHostID, userID, confirmHooks, snap, confirm)
 }
 
 // initiate is Initiate that, with from set, refuses a stack deployed on
 // any other host.
-func (s *Service) initiate(ctx context.Context, stackName, from, targetHostID, userID, confirmHooks string, confirm func(context.Context) error) (*Migration, error) {
-	// Validate stack exists.
-	if _, err := s.stacks.Get(stackName); err != nil {
-		return nil, fmt.Errorf("stack %q: %w", stackName, err)
+func (s *Service) initiate(ctx context.Context, stackName, from, targetHostID, userID, confirmHooks string, snap *stacks.Snapshot, confirm func(context.Context) error) (*Migration, error) {
+	if snap == nil {
+		var err error
+		if snap, err = s.snapshot(ctx, stackName); err != nil {
+			return nil, fmt.Errorf("stack %q: %w", stackName, err)
+		}
+	}
+	if snap.Name != stackName {
+		return nil, fmt.Errorf("stack %q: the files read are of stack %q", stackName, snap.Name)
+	}
+	if len(snap.Changed) > 0 && confirm == nil {
+		return nil, fmt.Errorf("%w: %s", stacks.ErrModifiedOutside, strings.Join(snap.Changed, ", "))
 	}
 
 	// Look up source host from deployment table.
@@ -304,6 +325,7 @@ func (s *Service) initiate(ctx context.Context, stackName, from, targetHostID, u
 	s.mu.Lock()
 	s.active[m.ID] = cancel
 	s.hooks[m.ID] = hooks
+	s.snaps[m.ID] = snap
 	s.mu.Unlock()
 	launched = true
 	go s.run(mctx, m.ID, release) //nolint:gosec,contextcheck // the migration outlives the request that started it
@@ -339,6 +361,7 @@ func (s *Service) run(ctx context.Context, migrationID string, release func()) {
 		s.mu.Lock()
 		delete(s.active, migrationID)
 		delete(s.hooks, migrationID)
+		delete(s.snaps, migrationID)
 		s.mu.Unlock()
 	}()
 
@@ -438,57 +461,75 @@ func (s *Service) phasePreflight(ctx context.Context, m *Migration) error {
 	return nil
 }
 
-// checkFiles refuses stack files changed outside Dockmesh after the
-// migration was started; Initiate's caller confirms them up front.
-func (s *Service) checkFiles(name string) error {
-	changed, err := s.stacks.ModifiedOutside(name)
+// snapshot reads the stack's files once, with the files besides
+// compose.yaml a host deploy reads (env_file, include, ...), as a manual
+// deploy checks them.
+func (s *Service) snapshot(ctx context.Context, name string) (*stacks.Snapshot, error) {
+	snap, err := s.stacks.Snapshot(name)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(changed) > 0 {
-		return fmt.Errorf("%w: %s", stacks.ErrModifiedOutside, strings.Join(changed, ", "))
+	if err := deploy.AddReferencedFiles(ctx, s.globals, s.stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile); err != nil {
+		return nil, err
 	}
-	return nil
+	return snap, nil
 }
 
-// spec is the compose and env a migration deploys to target: the same
-// globals and default override as a manual deploy.
-func (s *Service) spec(ctx context.Context, name string, target host.Host) (deploy.Spec, error) {
-	detail, err := s.stacks.Get(name)
+// unchangedSnapshot is snapshot for a deploy nobody confirms: it refuses
+// files changed outside Dockmesh.
+func (s *Service) unchangedSnapshot(ctx context.Context, name string) (*stacks.Snapshot, error) {
+	snap, err := s.snapshot(ctx, name)
 	if err != nil {
-		return deploy.Spec{}, err
+		return nil, err
 	}
-	dir, err := s.stacks.Dir(name)
+	if len(snap.Changed) > 0 {
+		return nil, fmt.Errorf("%w: %s", stacks.ErrModifiedOutside, strings.Join(snap.Changed, ", "))
+	}
+	return snap, nil
+}
+
+// startedWith is the snapshot migration id was started with, nil once its
+// run has ended.
+func (s *Service) startedWith(id string) *stacks.Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snaps[id]
+}
+
+// spec is the compose and env a migration deploys to target from snap:
+// the same globals and default override as a manual deploy. The returned
+// ctx carries the referenced files of snap for the host.
+func (s *Service) spec(ctx context.Context, snap *stacks.Snapshot, target host.Host) (context.Context, deploy.Spec, error) {
+	dir, err := s.stacks.Dir(snap.Name)
 	if err != nil {
-		return deploy.Spec{}, err
+		return nil, deploy.Spec{}, err
 	}
-	spec, err := deploy.Resolve(host.WithEngine(ctx, target), s.globals, dir, name, detail.Compose, detail.Env, host.ResolvesStackPaths(target))
+	ctx = deploy.WithSnapshotFiles(ctx, snap)
+	spec, err := deploy.ResolveSnapshot(host.WithEngine(ctx, target), s.globals, s.stacks, dir, snap, host.ResolvesStackPaths(target))
 	if err != nil {
-		return deploy.Spec{}, err
+		return nil, deploy.Spec{}, err
 	}
-	if err := s.stacks.CheckOverride(name, spec.Override); err != nil {
-		return deploy.Spec{}, err
-	}
-	return spec, nil
+	return ctx, spec, nil
+}
+
+// project parses the compose file of snap from a staging copy, with its
+// referenced files, as a deploy does.
+func project(ctx context.Context, snap *stacks.Snapshot) (*types.Project, error) {
+	return host.LoadComposeText(deploy.WithSnapshotFiles(ctx, snap), snap.Name, snap.Detail.Compose, snap.Detail.Env)
 }
 
 func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
 	slog.Info("migration prepare", "id", m.ID)
-	if err := s.checkFiles(m.StackName); err != nil {
-		return err
+	snap := s.startedWith(m.ID)
+	if snap == nil {
+		return errNoSnapshot
 	}
-	if _, err := s.spec(ctx, m.StackName, nil); err != nil {
-		return err
-	}
-	detail, err := s.stacks.Get(m.StackName)
-	if err != nil {
-		return err
-	}
-
-	// Sync compose files to target agent (reuse P.7 stack.sync).
 	target, err := s.hosts.Pick(m.TargetHostID)
 	if err != nil {
 		return fmt.Errorf("target host: %w", err)
+	}
+	if _, _, err := s.spec(ctx, snap, target); err != nil {
+		return err
 	}
 
 	// Deploy stack on target will pull images automatically (compose
@@ -497,8 +538,7 @@ func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
 	// stack.sync frame handles that — but since the handler does it
 	// fire-and-forget during deploy, here we need to be explicit.
 	// For now we just verify images are available by listing them.
-	dir, _ := s.stacks.Dir(m.StackName)
-	proj, err := compose.LoadProject(ctx, dir, m.StackName, detail.Env)
+	proj, err := project(ctx, snap)
 	if err != nil {
 		return fmt.Errorf("parse compose: %w", err)
 	}
@@ -623,14 +663,15 @@ func (s *Service) phaseStarting(ctx context.Context, m *Migration) error {
 	if err != nil {
 		return fmt.Errorf("target host: %w", err)
 	}
-	if err := s.checkFiles(m.StackName); err != nil {
-		return err
+	snap := s.startedWith(m.ID)
+	if snap == nil {
+		return errNoSnapshot
 	}
-	spec, err := s.spec(ctx, m.StackName, target)
+	dctx, spec, err := s.spec(ctx, snap, target)
 	if err != nil {
 		return err
 	}
-	_, err = target.DeployStack(ctx, m.StackName, spec.Compose, spec.Env)
+	_, err = target.DeployStack(dctx, m.StackName, spec.Compose, spec.Env)
 	return err
 }
 
@@ -672,6 +713,16 @@ func (s *Service) phaseHealthCheck(ctx context.Context, m *Migration) error {
 func (s *Service) phaseCommit(ctx context.Context, m *Migration) error {
 	slog.Info("migration commit", "id", m.ID)
 	return s.deployments.Set(ctx, m.StackName, m.TargetHostID, "deployed")
+}
+
+// rollbackSnapshot is the files a rollback of m restores on the source:
+// within the run those it was started with; after it (manual, or after a
+// restart) they are read again and must be unchanged.
+func (s *Service) rollbackSnapshot(ctx context.Context, m *Migration) (*stacks.Snapshot, error) {
+	if snap := s.startedWith(m.ID); snap != nil {
+		return snap, nil
+	}
+	return s.unchangedSnapshot(ctx, m.StackName)
 }
 
 // hostWait is how often rollback asks again for a host that is offline.
@@ -739,13 +790,19 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note("source host unavailable: "+err.Error()))
 		return
 	}
-	if err := s.checkFiles(m.StackName); err != nil {
+	snap, err := s.rollbackSnapshot(ctx, m)
+	if errors.Is(err, stacks.ErrModifiedOutside) {
 		slog.Error("rollback: stack files changed outside Dockmesh", "err", err)
 		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback",
 			note("source not restarted: "+err.Error()+"; review the files and deploy the stack on "+m.SourceHostID))
 		return
 	}
-	spec, err := s.spec(ctx, m.StackName, source)
+	if err != nil {
+		slog.Error("rollback: stack read failed", "err", err)
+		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note("stack read failed: "+err.Error()))
+		return
+	}
+	dctx, spec, err := s.spec(ctx, snap, source)
 	if err != nil {
 		slog.Error("rollback: stack read failed", "err", err)
 		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note("stack read failed: "+err.Error()))
@@ -841,7 +898,7 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note(msg))
 		return
 	}
-	if _, err := source.DeployStack(ctx, m.StackName, spec.Compose, spec.Env); err != nil {
+	if _, err := source.DeployStack(dctx, m.StackName, spec.Compose, spec.Env); err != nil {
 		slog.Error("rollback: restart source failed", "err", err)
 		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note("source restart failed: "+err.Error()))
 		return

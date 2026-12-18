@@ -299,7 +299,7 @@ func volumeEnv(t *testing.T) *migrationEnv {
 // migrateDB runs a migration of stack db to the end.
 func (e *migrationEnv) migrateDB(t *testing.T) *Migration {
 	t.Helper()
-	m, err := e.svc.Initiate(context.Background(), "db", "agent1", "u1", "", nil)
+	m, err := e.svc.Initiate(context.Background(), "db", "agent1", "u1", "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
