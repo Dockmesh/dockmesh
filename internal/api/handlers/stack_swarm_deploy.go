@@ -325,7 +325,7 @@ const (
 // answer is never sent again to another manager: the outcome is read back
 // from the cluster and reported as it is.
 //
-//	POST /api/v1/stacks/{name}/swarm-deploy?cluster=<id>[&environment=<env>][&confirm_external=1]
+//	POST /api/v1/stacks/{name}/swarm-deploy?cluster=<id>[&environment=<env>][&confirm_external=<confirm_token>]
 func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	if h.Clusters == nil || h.Deployments == nil || h.Hosts == nil && h.SwarmOps == nil {
 		writeError(w, http.StatusServiceUnavailable, "clusters are not available")

@@ -70,13 +70,14 @@ func TestConfirmationRecordedOnlyBeforeTheWrite(t *testing.T) {
 		}
 	}
 
+	token := confirmTokenOf(t, e.do(http.MethodPost, "/stacks/app/deploy", tok, nil))
 	refused := []struct {
 		name, method, path string
 		body               any
 		status             int
 	}{
-		{"deploy with a missing override", http.MethodPost, "/stacks/app/deploy?confirm_external=1&environment=nope", nil, http.StatusUnprocessableEntity},
-		{"migrate to its own host", http.MethodPost, "/stacks/app/migrate?confirm_external=1", map[string]any{"target_host_id": "local"}, http.StatusBadRequest},
+		{"deploy with a missing override", http.MethodPost, "/stacks/app/deploy?confirm_external=" + token + "&environment=nope", nil, http.StatusUnprocessableEntity},
+		{"migrate to its own host", http.MethodPost, "/stacks/app/migrate?confirm_external=" + token, map[string]any{"target_host_id": "local"}, http.StatusBadRequest},
 	}
 	for _, tc := range refused {
 		rr := e.do(tc.method, tc.path, tok, tc.body)
@@ -89,7 +90,7 @@ func TestConfirmationRecordedOnlyBeforeTheWrite(t *testing.T) {
 		t.Fatalf("a refused request wrote: %v", calls)
 	}
 
-	rr := e.do(http.MethodPost, "/stacks/app/deploy?confirm_external=1", tok, nil)
+	rr := e.do(http.MethodPost, "/stacks/app/deploy?confirm_external="+token, tok, nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("confirmed deploy: status %d: %s", rr.Code, rr.Body)
 	}

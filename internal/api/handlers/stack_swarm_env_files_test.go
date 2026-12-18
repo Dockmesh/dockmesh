@@ -61,7 +61,8 @@ func TestSwarmDeployEnvFiles(t *testing.T) {
 	if code, _, body := e.deploy("root", "web", e.planHash(t, "web")); code != http.StatusConflict || !strings.Contains(body, "app.env") {
 		t.Fatalf("deploy with unconfirmed env files %d: %s", code, body)
 	}
-	rr = e.do(http.MethodPost, "/api/v1/stacks/web/swarm-deploy?cluster=c1&confirm_external=1", e.login("root").AccessToken, swarmDeployRequest{PlanHash: e.planHash(t, "web")})
+	p := e.preview(t, "web")
+	rr = e.do(http.MethodPost, "/api/v1/stacks/web/swarm-deploy?cluster=c1&confirm_external="+p.ConfirmToken, e.login("root").AccessToken, swarmDeployRequest{PlanHash: p.PlanHash})
 	code, body := rr.Code, rr.Body.String()
 	if code != http.StatusOK || strings.Contains(body, "hunter2") {
 		t.Fatalf("deploy %d: %s", code, body)
@@ -125,7 +126,7 @@ func TestSwarmDeployRefusesEnvFiles(t *testing.T) {
 			if p.Deployable || len(p.Refusals) != 1 || p.Refusals[0].Code != tt.code {
 				t.Fatalf("preview %d: %s", rr.Code, rr.Body)
 			}
-			rr = e.do(http.MethodPost, "/api/v1/stacks/"+tt.name+"/swarm-deploy?cluster=c1&confirm_external=1", e.login("root").AccessToken, swarmDeployRequest{PlanHash: "x"})
+			rr = e.do(http.MethodPost, "/api/v1/stacks/"+tt.name+"/swarm-deploy?cluster=c1&confirm_external="+p.ConfirmToken, e.login("root").AccessToken, swarmDeployRequest{PlanHash: "x"})
 			if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), tt.code) || strings.Contains(rr.Body.String(), "hunter2") {
 				t.Fatalf("deploy %d: %s", rr.Code, rr.Body)
 			}

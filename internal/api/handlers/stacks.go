@@ -3,7 +3,9 @@ package handlers
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1734,7 +1736,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkStack refuses stack files changed outside Dockmesh unless the
-// request confirms them with ?confirm_external=1; confirmStack records the
+// request confirms them with the confirm_token of the 409; confirmStack records the
 // confirmation. A caller that builds containers from the files must use
 // the returned ones, not a later read of the directory.
 func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name string) (*stacks.Snapshot, bool) {
@@ -1782,18 +1784,22 @@ func (h *Handlers) globalVars() deploy.GlobalVars {
 }
 
 // checkChanged answers 409 when snap has outside changes the request
-// doesn't confirm.
+// doesn't confirm. A confirmation is the confirm_token of the 409 that
+// listed them; a request that touches several stacks repeats
+// confirm_external once per stack.
 func (h *Handlers) checkChanged(w http.ResponseWriter, r *http.Request, snap *stacks.Snapshot) bool {
-	if len(snap.Changed) > 0 && r.URL.Query().Get("confirm_external") != "1" {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"error": stacks.ErrModifiedOutside.Error(),
-			"code":  "modified_outside",
-			"stack": snap.Name,
-			"files": snap.Changed,
-		})
-		return false
+	token := snap.ChangeToken()
+	if token == "" || slices.Contains(r.URL.Query()["confirm_external"], token) {
+		return true
 	}
-	return true
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error":         stacks.ErrModifiedOutside.Error(),
+		"code":          "modified_outside",
+		"stack":         snap.Name,
+		"files":         snap.Changed,
+		"confirm_token": token,
+	})
+	return false
 }
 
 // confirmation is the outside changes of snap the request confirmed, nil
@@ -1836,7 +1842,7 @@ func (h *Handlers) confirmStack(w http.ResponseWriter, r *http.Request, snap *st
 
 // confirmNowApplied refuses a deploy that takes over containers of the
 // classic engine until the caller confirmed the settings the compose
-// engine starts to apply (?settings_confirmed=1). It returns them for the
+// engine starts to apply (?settings_confirmed=<settings_token>). It returns them for the
 // audit entry.
 func (h *Handlers) confirmNowApplied(w http.ResponseWriter, r *http.Request, target host.Host, name, composeYAML, env string) ([]compose.KeyWarning, bool) {
 	applied, err := host.NowApplied(r.Context(), target, name, composeYAML, env)
@@ -1845,13 +1851,23 @@ func (h *Handlers) confirmNowApplied(w http.ResponseWriter, r *http.Request, tar
 		writeError(w, http.StatusBadGateway, "could not check which settings the deploy starts to apply")
 		return nil, false
 	}
-	return applied, nowAppliedConfirmed(w, r, applied)
+	return applied, nowAppliedConfirmed(w, r, deployScope(target, name, composeYAML, env), applied)
+}
+
+// deployScope names what a deploy of name on target runs, for a settings
+// token: the same list for another stack, host or content is another
+// confirmation.
+func deployScope(target host.Host, name, composeYAML, env string) []string {
+	c := sha256.Sum256([]byte(composeYAML))
+	e := sha256.Sum256([]byte(env))
+	return []string{target.ID(), name, hex.EncodeToString(c[:]), hex.EncodeToString(e[:])}
 }
 
 // confirmNowAppliedWithDeps is confirmNowApplied for a deploy that also
 // deploys prereqs first; their settings are named "<stack>/<service>".
 func (h *Handlers) confirmNowAppliedWithDeps(w http.ResponseWriter, r *http.Request, target host.Host, name, composeYAML, env string, prereqs []*stacks.Snapshot) ([]compose.KeyWarning, bool) {
 	applied, err := host.NowApplied(r.Context(), target, name, composeYAML, env)
+	scope := deployScope(target, name, composeYAML, env)
 	for _, dep := range prereqs {
 		if err != nil {
 			break
@@ -1860,6 +1876,7 @@ func (h *Handlers) confirmNowAppliedWithDeps(w http.ResponseWriter, r *http.Requ
 		if depEnv, err = h.mergeGlobalEnv(r.Context(), dep.Detail.Env); err != nil {
 			break
 		}
+		scope = append(scope, deployScope(target, dep.Name, dep.Detail.Compose, depEnv)...)
 		var depApplied []compose.KeyWarning
 		if depApplied, err = host.NowApplied(r.Context(), target, dep.Name, dep.Detail.Compose, depEnv); err != nil {
 			break
@@ -1874,21 +1891,40 @@ func (h *Handlers) confirmNowAppliedWithDeps(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadGateway, "could not check which settings the deploy starts to apply")
 		return nil, false
 	}
-	return applied, nowAppliedConfirmed(w, r, applied)
+	return applied, nowAppliedConfirmed(w, r, scope, applied)
 }
 
 // nowAppliedConfirmed answers 409 with the settings unless there are none
-// or the request confirmed them.
-func nowAppliedConfirmed(w http.ResponseWriter, r *http.Request, applied []compose.KeyWarning) bool {
-	if len(applied) == 0 || r.URL.Query().Get("settings_confirmed") == "1" {
+// or the request confirmed them with the settings_token of the 409 that
+// listed exactly these for the same deploy (scope).
+func nowAppliedConfirmed(w http.ResponseWriter, r *http.Request, scope []string, applied []compose.KeyWarning) bool {
+	if len(applied) == 0 {
+		return true
+	}
+	token := settingsToken(scope, applied)
+	if r.URL.Query().Get("settings_confirmed") == token {
 		return true
 	}
 	writeJSON(w, http.StatusConflict, map[string]any{
-		"code":     "settings_now_apply",
-		"error":    "the compose engine applies settings the classic engine ignored; review them and confirm the deploy",
-		"settings": applied,
+		"code":           "settings_now_apply",
+		"error":          "the compose engine applies settings the classic engine ignored; review them and confirm the deploy",
+		"settings":       applied,
+		"settings_token": token,
 	})
 	return false
+}
+
+// settingsToken names a list of settings of a deploy, independent of the
+// list's order.
+func settingsToken(scope []string, applied []compose.KeyWarning) string {
+	sorted := slices.SortedFunc(slices.Values(applied), func(a, b compose.KeyWarning) int {
+		return cmp.Or(cmp.Compare(a.Service, b.Service), cmp.Compare(a.Key, b.Key), cmp.Compare(a.Message, b.Message))
+	})
+	parts := append([]string{"settings", strconv.Itoa(len(scope))}, scope...)
+	for _, w := range sorted {
+		parts = append(parts, w.Service, w.Key, w.Message)
+	}
+	return stacks.ConfirmToken(parts...)
 }
 
 func nowAppliedKeys(ws []compose.KeyWarning) []string {

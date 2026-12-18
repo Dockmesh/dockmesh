@@ -21,7 +21,7 @@
   import { Plus, Terminal, AlertTriangle, ArrowRight, FileCode2 } from 'lucide-svelte';
   import DeleteStackDialog from './_DeleteStackDialog.svelte';
   import { m } from '$lib/paraglide/messages.js';
-  import { confirmNowApplied, confirmOverride, confirmWritableMounts } from '$lib/deployOverride';
+  import { confirmOverride, confirmWritableMounts, retryConfirmed } from '$lib/deployOverride';
   import { summarizeKeyWarnings } from '$lib/composeWarnings';
   import { fmtDateTime } from '$lib/i18n';
 
@@ -480,16 +480,17 @@
     return '—';
   }
 
-  async function confirmExternalChanges(err: unknown, name: string): Promise<boolean> {
-    if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'modified_outside') return false;
+  async function confirmExternalChanges(err: unknown, name: string): Promise<string> {
+    if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'modified_outside') return '';
     const files: string = (err.body.files as string[] | undefined)?.join(', ') || m.stacks_ext_files_fallback();
-    return confirm.ask({
+    const ok = await confirm.ask({
       title: m.stacks_ext_title(),
-      message: m.stacks_ext_message({ files, name }),
+      message: m.stacks_ext_message({ files, name: err.body.stack ?? name }),
       body: m.stacks_ext_body(),
       confirmLabel: m.stacks_ext_confirm(),
       danger: true,
     });
+    return ok ? String(err.body.confirm_token ?? '') : '';
   }
 
   $effect(() => {
@@ -527,19 +528,9 @@
       if (!(await confirmWritableMounts(name))) return;
       const environment = await confirmOverride(name);
       if (environment === null) return;
-      const res = await stackOps.run(host, name, async () => {
-        let external = false;
-        let settings = false;
-        for (;;) {
-          try {
-            return await api.stacks.deploy(name, host, environment || undefined, external, false, settings);
-          } catch (err) {
-            if (!external && (await confirmExternalChanges(err, name))) external = true;
-            else if (!settings && (await confirmNowApplied(err, name))) settings = true;
-            else throw err;
-          }
-        }
-      });
+      const res = await stackOps.run(host, name, () =>
+        retryConfirmed(name, (err) => confirmExternalChanges(err, name), (c) => api.stacks.deploy(name, host, environment || undefined, c))
+      );
       toast.success(m.stacks_deployed(), m.stacks_deployed_services({ name, count: res.services.length }));
       if (res.compose_warnings?.length) {
         toast.warning(m.stacks_d_compose_ignored({ count: res.compose_warnings.length }), summarizeKeyWarnings(res.compose_warnings));

@@ -98,7 +98,7 @@ Classic will be removed in 0.8.0. An agent older than 0.7.0 always uses Classic;
 
 **Switching to Compose.** Nothing happens to running containers until a stack's next deploy. That deploy replaces each container once; names, networks, volumes and the number of replicas stay. Until then the stack page says **Not adopted by the Compose engine yet**. Two things to know before you deploy:
 
-- Settings that had no effect so far start to apply, for example memory limits, `security_opt`, `devices` or `logging`. The stack page lists them while the host is still on Classic. After the switch, **Deploy** and **Roll back** list them again and ask before anything changes (the API answers `409` with `code: settings_now_apply` until the request has `settings_confirmed=1`). A git auto-deploy goes ahead and raises a notice with the list for everyone who may deploy the stack.
+- Settings that had no effect so far start to apply, for example memory limits, `security_opt`, `devices` or `logging`. The stack page lists them while the host is still on Classic. After the switch, **Deploy** and **Roll back** list them again and ask before anything changes (the API answers `409` with `code: settings_now_apply` until the request sends back that answer's `settings_token` as `settings_confirmed`; a different list asks again). A git auto-deploy goes ahead and raises a notice with the list for everyone who may deploy the stack.
 - The number of containers each service runs stays as it is; see [Scaling](../features/scaling.md).
 - A network that Classic created keeps its settings. To apply new ones, such as an `ipam` section, stop the stack and deploy it again. The deploy says so in a warning.
 

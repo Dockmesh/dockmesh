@@ -2,6 +2,8 @@ package stacks
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -37,6 +39,43 @@ type Snapshot struct {
 	// Dockmesh recorded.
 	Changed []string
 	sums    map[string]string
+}
+
+// ChangeToken names the outside changes of s: the listed files with the
+// checksums they had when they were read. A confirmation sends it back, so
+// a file that changed again after the list was shown is not accepted with
+// it. It is "" when nothing changed.
+func (s *Snapshot) ChangeToken() string {
+	if len(s.Changed) == 0 {
+		return ""
+	}
+	parts := []string{"files", s.Name}
+	for _, f := range s.Changed {
+		parts = append(parts, f, s.sums[f], s.sums[envFileRow+f])
+	}
+	return ConfirmToken(parts...)
+}
+
+// tokenKey keys the confirm tokens. A token in a 409 must not let its
+// reader test guesses of a file's content offline; one from before a
+// restart asks again.
+var tokenKey = func() []byte {
+	k := make([]byte, 32)
+	if _, err := rand.Read(k); err != nil {
+		panic(err)
+	}
+	return k
+}()
+
+// ConfirmToken is a keyed checksum over parts, for a 409 whose retry must
+// confirm exactly what it listed.
+func ConfirmToken(parts ...string) string {
+	h := hmac.New(sha256.New, tokenKey)
+	for _, p := range parts {
+		_, _ = fmt.Fprintf(h, "%d:", len(p))
+		_, _ = io.WriteString(h, p)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // Snapshot reads the tracked files of stack name once and compares them

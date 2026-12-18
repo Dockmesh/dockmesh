@@ -677,7 +677,7 @@ paths:
         - name: confirm_external
           in: query
           required: false
-          description: "`1` confirms stack files changed outside Dockmesh."
+          description: "The preview's `confirm_token`; confirms its `modified_outside` files with the content the preview read."
           schema: {type: string}
       requestBody:
         required: true
@@ -1558,7 +1558,7 @@ paths:
         "409":
           description: |
             Stack files changed outside Dockmesh (`code: modified_outside`;
-            repeat with `confirm_external=1` after reviewing `files`), the
+            repeat with `confirm_external=<confirm_token>` after reviewing `files`), the
             stack is on another host (`code: stack_on_other_host`), another
             operation is changing the stack (`code: stack_busy`, with
             `operation` and `since`), the stack has a migration or migration
@@ -1577,6 +1577,7 @@ paths:
                   files:
                     type: array
                     items: {type: string}
+                  confirm_token: {type: string}
                   operation: {type: string}
                   since: {type: string, format: date-time}
                   warning: {type: string, enum: [stateful_service]}
@@ -1747,8 +1748,8 @@ paths:
         "409":
           description: |
             The stack's compose.yaml or .env changed outside Dockmesh
-            (`code: modified_outside`; repeat with `confirm_external=1`
-            after reviewing them), or its hook commands were not confirmed
+            (`code: modified_outside`; repeat with
+            `confirm_external=<confirm_token>` after reviewing them), or its hook commands were not confirmed
             or changed (`code: hooks_unconfirmed`, with the current `hooks`),
             or its containers on the source are Swarm tasks (Swarm places
             them itself), or the source is a Swarm node without a running
@@ -1763,7 +1764,7 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/Error"
                   - type: object
-                    required: [error, code, files]
+                    required: [error, code, files, confirm_token]
                     properties:
                       error: {type: string}
                       code: {type: string, enum: [modified_outside]}
@@ -1771,6 +1772,7 @@ paths:
                       files:
                         type: array
                         items: {type: string}
+                      confirm_token: {type: string}
                   - type: object
                     required: [error, code, hooks]
                     properties:
@@ -2016,8 +2018,8 @@ paths:
         the SHA changed, kicks off a deploy of the stack as well.
 
         If the stack's compose.yaml or .env changed outside Dockmesh, the
-        new commit is not copied (409) until a deploy with
-        `confirm_external=1` accepts the changes.
+        new commit is not copied (409) until a confirmed deploy accepts the
+        changes.
       parameters:
         - $ref: "#/components/parameters/StackNamePath"
       responses:
@@ -2221,7 +2223,7 @@ components:
         modified_outside:
           type: array
           items: {type: string}
-          description: Stack files (compose.yaml, .env, .dockmesh.meta.json, compose.<env>.yaml overrides) changed outside Dockmesh since it last wrote them; the next deploy, migration, scale, rolling update or image update built from them needs `confirm_external=1`.
+          description: Stack files (compose.yaml, .env, .dockmesh.meta.json, compose.<env>.yaml overrides) changed outside Dockmesh since it last wrote them; the next deploy, migration, scale, rolling update or image update built from them answers 409 `modified_outside` until it sends back that answer's `confirm_token`.
         scaler_paused: {$ref: "#/components/schemas/ScalerPause"}
         mounts_stack_dir:
           type: boolean
@@ -2681,6 +2683,9 @@ components:
           type: array
           description: Stack files changed outside Dockmesh since they were last confirmed.
           items: {type: string}
+        confirm_token:
+          type: string
+          description: Set with `modified_outside`; the deploy sends it as `confirm_external` to confirm exactly these files with the content read here.
         changed_outside:
           type: array
           description: Services of the stack on the cluster changed outside Dockmesh; a deploy overwrites them only with `overwrite_outside`.

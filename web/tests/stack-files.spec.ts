@@ -64,17 +64,22 @@ test('scaling asks before it uses stack files changed outside Dockmesh', async (
     route.fulfill({ json: [{ service: 'web', container_id: 'c0ffee', state: 'exited', status: 'Exited (0)', image: 'busybox:1' }] })
   );
   await page.route(`**/api/v1/stacks/${name}/scale*`, (route) => route.fulfill({ json: [{ service: 'web', replicas: 1 }] }));
+  // The retry must send back the token of the server's 409.
+  let token = '';
   let confirmed = false;
-  await page.route(`**/api/v1/stacks/${name}/services/web/scale*`, (route) => {
+  await page.route(`**/api/v1/stacks/${name}/services/web/scale*`, async (route) => {
     const req = route.request();
     if (req.method() === 'GET') {
       return route.fulfill({ json: { service: 'web', current_replicas: 1, has_container_name: false, has_hard_port: false, is_stateful: false, has_volumes: false } });
     }
-    if (req.url().includes('confirm_external=1')) {
-      confirmed = true;
+    const sent = new URL(req.url()).searchParams.get('confirm_external');
+    if (sent) {
+      confirmed = sent === token;
       return route.fulfill({ json: { service: 'web', previous: 1, current: 2 } });
     }
-    return route.continue();
+    const res = await route.fetch();
+    token = (await res.json()).confirm_token ?? '';
+    return route.fulfill({ response: res });
   });
 
   await page.goto(`/stacks/${name}`);

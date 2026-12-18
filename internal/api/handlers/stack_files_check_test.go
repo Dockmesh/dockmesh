@@ -69,6 +69,7 @@ func TestScaleAndRollingUpdateRefuseOutsideChanges(t *testing.T) {
 				var body struct {
 					Code  string   `json:"code"`
 					Files []string `json:"files"`
+					Token string   `json:"confirm_token"`
 				}
 				if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
 					t.Fatal(err)
@@ -77,7 +78,7 @@ func TestScaleAndRollingUpdateRefuseOutsideChanges(t *testing.T) {
 					t.Fatalf("body = %+v", body)
 				}
 
-				rr = e.do(http.MethodPost, rt.path+"?confirm_external=1", tok, rt.body)
+				rr = e.do(http.MethodPost, rt.path+"?confirm_external="+body.Token, tok, rt.body)
 				if rr.Code == http.StatusConflict {
 					t.Fatalf("confirmed: still 409: %s", rr.Body)
 				}
