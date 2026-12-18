@@ -169,8 +169,6 @@ func (r *stackHostRecorder) hostName(ctx context.Context, id string) string {
 	return r.hostNames(ctx, []string{id})
 }
 
-// hostNames joins the names of the hosts ids, an id where the name is
-// unknown.
 func (r *stackHostRecorder) hostNames(ctx context.Context, ids []string) string {
 	names := map[string]string{}
 	if hosts, err := r.hosts(ctx); err == nil {
@@ -187,12 +185,10 @@ func (r *stackHostRecorder) hostNames(ctx context.Context, ids []string) string 
 	return strings.Join(out, ", ")
 }
 
-// syncNotice keeps the admin notice listing the stacks from before the
-// upgrade that still have no host in step with that list, and closes it
-// once the list is empty. A stack that waits for a host that could not be
-// listed counts only once the recorder has looked for a retry interval,
-// so agents that connect right after the start don't make the notice
-// flicker.
+// syncNotice keeps the admin notice in step with HostlessStacks.
+// listing_failed stacks are left out until the recorder has run for a
+// retry interval, so agents connecting right after the start don't make
+// the notice flicker.
 func (r *stackHostRecorder) syncNotice(ctx context.Context) error {
 	list, err := r.deployments.HostlessStacks(ctx, r.stacks)
 	if err != nil {
@@ -217,7 +213,9 @@ func (r *stackHostRecorder) syncNotice(ctx context.Context) error {
 		case stacks.HostlessDeployedElsewhere:
 			items = append(items, i18n.Msg("notice.stacks_hostless.elsewhere", h.Stack, hosts))
 		case stacks.HostlessListingFailed:
-			items = append(items, i18n.Msg("notice.stacks_hostless.unlisted", h.Stack, hosts))
+			// Without the hosts: an agent that fails its listing on and off
+			// would otherwise change the body and bring a dismissed notice back.
+			items = append(items, i18n.Msg("notice.stacks_hostless.unlisted", h.Stack))
 		default:
 			items = append(items, i18n.Msg("notice.stacks_hostless.none", h.Stack))
 		}

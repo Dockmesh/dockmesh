@@ -127,7 +127,7 @@ func hasHost(ctx context.Context, tx *sql.Tx, stack string) (bool, error) {
 
 // UnrecordedHosts returns the listed stacks not decided yet.
 func (s *DeploymentStore) UnrecordedHosts(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT stack FROM stack_host_unrecorded WHERE stack != ? AND outcome IN ('', ?) ORDER BY stack`,
+	rows, err := s.db.QueryContext(ctx, `SELECT stack FROM stack_host_unrecorded WHERE stack != ? AND reason IN ('', ?) ORDER BY stack`,
 		hostScanRow, HostlessListingFailed)
 	if err != nil {
 		return nil, err
@@ -222,7 +222,7 @@ func (s *DeploymentStore) dropUnrecorded(ctx context.Context, stack string) erro
 // leaveHostless records why a stack not decided yet has no host.
 // HostlessListingFailed keeps it waiting; every other reason decides it.
 func (s *DeploymentStore) leaveHostless(ctx context.Context, stack, reason string, hosts []string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE stack_host_unrecorded SET outcome = ?, hosts = ? WHERE stack = ? AND outcome IN ('', ?)`,
+	_, err := s.db.ExecContext(ctx, `UPDATE stack_host_unrecorded SET reason = ?, hosts = ? WHERE stack = ? AND reason IN ('', ?)`,
 		reason, strings.Join(hosts, ","), stack, HostlessListingFailed)
 	return err
 }
@@ -232,8 +232,8 @@ func (s *DeploymentStore) leaveHostless(ctx context.Context, stack, reason strin
 // could not be listed for them.
 func (s *DeploymentStore) HostlessStacks(ctx context.Context, mgr *Manager) ([]HostlessStack, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT u.stack, u.outcome, u.hosts FROM stack_host_unrecorded u
-		 WHERE u.stack != ? AND u.outcome != ''
+		SELECT u.stack, u.reason, u.hosts FROM stack_host_unrecorded u
+		 WHERE u.stack != ? AND u.reason != ''
 		   AND NOT EXISTS (SELECT 1 FROM stack_deployments d WHERE d.stack_name = u.stack AND d.target_id != '')
 		   AND NOT EXISTS (SELECT 1 FROM stack_targets t WHERE t.stack_name = u.stack AND t.host_id != '')
 		 ORDER BY u.stack`, hostScanRow)
@@ -262,20 +262,20 @@ func (s *DeploymentStore) HostlessStacks(ctx context.Context, mgr *Manager) ([]H
 	}), nil
 }
 
-// recordHost stores hostID as the stack's host and removes it from the
-// list, in one transaction. It reports false, leaving the stack as
-// HostlessDeployedElsewhere, when the stack got a host in
-// the meantime, which is kept, or when the stack's last successful deploy
-// in the server's own history was on another host or there is none: an
-// agent's container list alone is not trusted, since whoever controls its
-// Docker daemon can set any label.
+// recordHost stores hostID as the stack's host and takes it off the list,
+// in one transaction. It reports false and marks the stack
+// HostlessDeployedElsewhere when the stack's last successful deploy in the
+// server's own history was on another host or there is none: an agent's
+// container list alone is not trusted, since whoever controls its Docker
+// daemon can set any label. A stack that got a host in the meantime keeps
+// it, and HostlessStacks leaves it out.
 func (s *DeploymentStore) recordHost(ctx context.Context, stack, hostID string, running bool) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE stack_host_unrecorded SET outcome = ?, hosts = ? WHERE stack = ? AND outcome IN ('', ?)`,
+	res, err := tx.ExecContext(ctx, `UPDATE stack_host_unrecorded SET reason = ?, hosts = ? WHERE stack = ? AND reason IN ('', ?)`,
 		HostlessDeployedElsewhere, hostID, stack, HostlessListingFailed)
 	if err != nil {
 		return false, err

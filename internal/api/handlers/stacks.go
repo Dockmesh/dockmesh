@@ -97,10 +97,9 @@ type stackListEntry struct {
 	Hostless *stackHostless `json:"hostless,omitempty"`
 }
 
-// stackHostless says why a stack was left without a host: several_hosts,
-// no_host, deployed_elsewhere, or listing_failed while it still waits.
-// Hosts are where its containers run, or the hosts that could not be
-// listed.
+// stackHostless says why a stack was left without a host. Hosts are where
+// its containers run, or the hosts that could not be listed; only callers
+// without a scope get them, since a stack scope doesn't cover hosts.
 type stackHostless struct {
 	Reason string     `json:"reason"`
 	Hosts  []hostName `json:"hosts"`
@@ -126,7 +125,7 @@ func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("list stacks: target hosts", "err", err)
 		}
 	}
-	hostless := h.hostlessStacks(r.Context())
+	hostless := h.hostlessStacks(r.Context(), h.callerUnscoped(r))
 	h.nameClusterTargets(r.Context(), deps)
 	// One ContainerList → map of compose-project → running count. Cheap
 	// vs N+1 inspect calls. Local-host only for now; stacks deployed
@@ -212,8 +211,8 @@ func (h *Handlers) ListStacks(w http.ResponseWriter, r *http.Request) {
 }
 
 // hostlessStacks returns the stacks left without a host at the upgrade, by
-// name.
-func (h *Handlers) hostlessStacks(ctx context.Context) map[string]*stackHostless {
+// name, with their hosts only when withHosts is set.
+func (h *Handlers) hostlessStacks(ctx context.Context, withHosts bool) map[string]*stackHostless {
 	if h.Deployments == nil {
 		return nil
 	}
@@ -226,7 +225,7 @@ func (h *Handlers) hostlessStacks(ctx context.Context) map[string]*stackHostless
 		return nil
 	}
 	names := map[string]string{}
-	if h.Hosts != nil {
+	if h.Hosts != nil && withHosts {
 		if infos, err := h.Hosts.List(ctx); err == nil {
 			for _, info := range infos {
 				names[info.ID] = info.Name
@@ -238,6 +237,9 @@ func (h *Handlers) hostlessStacks(ctx context.Context) map[string]*stackHostless
 		e := &stackHostless{Reason: s.Reason, Hosts: make([]hostName, 0, len(s.Hosts))}
 		for _, id := range s.Hosts {
 			e.Hosts = append(e.Hosts, hostName{ID: id, Name: cmp.Or(names[id], id)})
+		}
+		if !withHosts {
+			e.Hosts = []hostName{}
 		}
 		out[s.Stack] = e
 	}

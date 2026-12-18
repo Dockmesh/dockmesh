@@ -5414,7 +5414,7 @@
   "stacks_hostless_listing_failed": "{hosts} konnte nicht abgefragt werden; Dockmesh sucht weiter",
   "stacks_deploy_once": "Einmal deployen…",
   "stacks_deploy_once_title": "{name} einmal deployen",
-  "stacks_deploy_once_desc": "Den Host wählen, auf den {name} gehört. Dockmesh deployt ihn dort wie bei jedem Deploy und trägt diesen Host ein. Container davon auf anderen Hosts laufen weiter und werden nicht mehr verwaltet; sie dort stoppen, wenn sie nicht gebraucht werden.",
+  "stacks_deploy_once_desc": "Den Host wählen, auf den {name} gehört. Dockmesh deployt ihn dort wie bei jedem Deploy und trägt diesen Host ein. Seine Container auf anderen Hosts laufen unverwaltet weiter; dort stoppen, wenn sie nicht gebraucht werden.",
   "stacks_deploy_once_host": "Host",
   "stacks_deploy_once_pick": "Host wählen",
   "stacks_redeploy": "Erneut deployen",

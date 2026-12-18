@@ -214,7 +214,7 @@ func (s *DeploymentStore) SetTarget(ctx context.Context, stackName, hostID, crea
 // withoutUnrecorded runs query and takes the stack off the list of stacks
 // from before the upgrade, in one transaction: a stack created or deleted
 // under that name is a new one, whose host its old containers don't decide,
-// and a deployed one has a host.
+// and one with a deployment row has a host.
 func (s *DeploymentStore) withoutUnrecorded(ctx context.Context, stackName, query string, args ...any) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

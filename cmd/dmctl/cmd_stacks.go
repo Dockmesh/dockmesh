@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -41,7 +43,7 @@ type stackHostless struct {
 var hostlessReasons = map[string]string{
 	"several_hosts":      "containers run on several hosts",
 	"no_host":            "no host runs its containers",
-	"deployed_elsewhere": "not deployed there last by Dockmesh",
+	"deployed_elsewhere": "last deployed elsewhere, or never by Dockmesh",
 	"listing_failed":     "host could not be listed, still looking",
 }
 
@@ -86,16 +88,11 @@ func hostlessRows(stacks []stackListEntry) ([]string, [][]string) {
 		if why == "" {
 			why = s.Hostless.Reason
 		}
-		hosts := "-"
-		for i, h := range s.Hostless.Hosts {
-			if i == 0 {
-				hosts = ""
-			} else {
-				hosts += ", "
-			}
-			hosts += h.Name + " (" + h.ID + ")"
+		hosts := make([]string, 0, len(s.Hostless.Hosts))
+		for _, h := range s.Hostless.Hosts {
+			hosts = append(hosts, h.Name+" ("+h.ID+")")
 		}
-		rows = append(rows, []string{s.Name, why, hosts})
+		rows = append(rows, []string{s.Name, why, cmp.Or(strings.Join(hosts, ", "), "-")})
 	}
 	return []string{"NAME", "WHY", "HOSTS"}, rows
 }

@@ -215,7 +215,7 @@ func TestStackHostlessNotice(t *testing.T) {
 	}
 	e.rec.started = time.Now().Add(-hostRecordRetry)
 	e.rec.run(ctx)
-	if body := e.hostlessNotice(t); !strings.Contains(body, "- shop: edge-1 could not be listed") || !strings.Contains(body, "- wiki: edge-1 could not be listed") {
+	if body := e.hostlessNotice(t); !strings.Contains(body, "- shop: a host could not be listed") || !strings.Contains(body, "- wiki: a host could not be listed") {
 		t.Fatalf("notice while edge-1 is offline:\n%s", body)
 	}
 

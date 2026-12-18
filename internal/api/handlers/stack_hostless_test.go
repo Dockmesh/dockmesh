@@ -83,6 +83,14 @@ func TestListStacksHostless(t *testing.T) {
 		t.Errorf("wiki: %+v", h)
 	}
 
+	// A stack scope on any host covers the stack but no host, so the
+	// reason is shown without the hosts.
+	e.role("wiki-viewer", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeStack, Value: "wiki"})
+	e.user("wiki-only", "wiki-viewer")
+	if got := list("wiki-only"); len(got) != 1 || got["wiki"] == nil || got["wiki"].Reason != stacks.HostlessSeveralHosts || len(got["wiki"].Hosts) != 0 {
+		t.Errorf("stack-scoped caller: %+v", got)
+	}
+
 	tagged := e.user("tagged", "viewer")
 	e.scopeUser(tagged.ID, "prod")
 	if got := list("tagged"); len(got) != 0 {

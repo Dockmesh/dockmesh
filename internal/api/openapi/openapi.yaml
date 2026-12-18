@@ -13903,7 +13903,10 @@ components:
             Dockmesh keeps looking.
         hosts:
           type: array
-          description: Where its containers run, or for `listing_failed` the hosts that could not be listed.
+          description: |
+            Where its containers run, or for `listing_failed` the hosts that
+            could not be listed. Empty for callers whose roles are limited to
+            some hosts or stacks.
           items:
             type: object
             required: [id, name]

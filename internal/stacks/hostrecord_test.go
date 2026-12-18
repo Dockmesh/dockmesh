@@ -328,7 +328,7 @@ func dumpHostTables(t *testing.T, database *sql.DB) []string {
 	for _, q := range []string{
 		`SELECT 'target ' || stack_name || ' ' || host_id FROM stack_targets ORDER BY stack_name`,
 		`SELECT 'deployment ' || stack_name || ' ' || target_id || ' ' || status || ' ' || deployed_at FROM stack_deployments ORDER BY stack_name`,
-		`SELECT 'unrecorded ' || stack || ' ' || outcome || ' ' || hosts FROM stack_host_unrecorded ORDER BY stack`,
+		`SELECT 'unrecorded ' || stack || ' ' || reason || ' ' || hosts FROM stack_host_unrecorded ORDER BY stack`,
 	} {
 		rows, err := database.Query(q)
 		if err != nil {

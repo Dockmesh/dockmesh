@@ -87,7 +87,8 @@
   let showCreate = $state(false);
   let showImport = $state(false);
 
-  // The notice about stacks left without a host links here with ?hostless=1.
+  // The notice about stacks left without a host links here with ?hostless=1,
+  // also while the page is open (the effect below).
   let filter = $state<'all' | StackState | 'hostless'>(page.url.searchParams.has('hostless') ? 'hostless' : 'all');
   let deployOnce = $state<{ name: string; host: string } | null>(null);
   let showDeployOnce = $state(false);
@@ -752,12 +753,12 @@
 </section>
 
 {#if deployOnce}
-  {@const once = deployOnce}
-  <Modal bind:open={showDeployOnce} title={m.stacks_deploy_once_title({ name: once.name })} maxWidth="max-w-lg">
+  {@const reason = stackCards.find((s) => s.name === deployOnce?.name)?.hostless}
+  <Modal bind:open={showDeployOnce} title={m.stacks_deploy_once_title({ name: deployOnce.name })} maxWidth="max-w-lg">
     <form id="deploy-once-form" onsubmit={submitDeployOnce} class="space-y-3">
-      <p class="text-sm text-[var(--fg-muted)]">{m.stacks_deploy_once_desc({ name: once.name })}</p>
-      {#if stackCards.find((s) => s.name === once.name)?.hostless}
-        <p class="text-xs text-[var(--fg-subtle)]">{hostlessReason(stackCards.find((s) => s.name === once.name)!.hostless!)}</p>
+      <p class="text-sm text-[var(--fg-muted)]">{m.stacks_deploy_once_desc({ name: deployOnce.name })}</p>
+      {#if reason}
+        <p class="text-xs text-[var(--fg-subtle)]">{hostlessReason(reason)}</p>
       {/if}
       <div>
         <label for="deploy-once-host" class="block text-xs font-medium text-[var(--fg-muted)] mb-1.5">{m.stacks_deploy_once_host()}</label>
@@ -771,7 +772,7 @@
     </form>
     {#snippet footer()}
       <Button variant="secondary" onclick={() => (showDeployOnce = false)}>{m.common_cancel()}</Button>
-      <Button variant="primary" type="submit" form="deploy-once-form" disabled={!once.host}>{m.common_deploy()}</Button>
+      <Button variant="primary" type="submit" form="deploy-once-form" disabled={!deployOnce.host}>{m.common_deploy()}</Button>
     {/snippet}
   </Modal>
 {/if}
