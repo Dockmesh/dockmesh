@@ -132,6 +132,19 @@ func (d *dockmesh) trust(certFile string) error {
 func (d *dockmesh) project(c *testCase) string { return d.prefix + c.Name }
 func (d *dockmesh) dir(c *testCase) string     { return filepath.Join(d.stackDirs, d.project(c)) }
 
+// apiError is an answer of Dockmesh other than a success.
+type apiError struct {
+	status       int
+	where        string
+	Message      string `json:"error"`
+	Code         string `json:"code"`
+	ConfirmToken string `json:"confirm_token"`
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("%s: %d: %s", e.where, e.status, e.Message)
+}
+
 func (d *dockmesh) request(ctx context.Context, method, path string, query url.Values, body, out any) error {
 	var rd io.Reader
 	if body != nil {
@@ -163,13 +176,11 @@ func (d *dockmesh) request(ctx context.Context, method, path string, query url.V
 		return fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	if res.StatusCode >= 300 {
-		var e struct {
-			Error string `json:"error"`
+		e := &apiError{status: res.StatusCode, where: method + " " + path}
+		if json.Unmarshal(b, e) != nil || e.Message == "" {
+			e.Message = tail(string(b), 600)
 		}
-		if json.Unmarshal(b, &e) != nil || e.Error == "" {
-			e.Error = tail(string(b), 600)
-		}
-		return fmt.Errorf("%s %s: %d: %s", method, path, res.StatusCode, e.Error)
+		return e
 	}
 	if out == nil {
 		return nil
@@ -200,8 +211,14 @@ func (d *dockmesh) deploy(ctx context.Context, c *testCase) ([]warning, error) {
 		Warnings []warning `json:"compose_warnings"`
 	}
 	// The case's files were written next to compose.yaml outside Dockmesh;
-	// confirming them is what a user does after reviewing them.
-	err := d.request(ctx, http.MethodPost, "/stacks/"+name+"/deploy", url.Values{"host": {d.host}, "confirm_external": {"1"}}, nil, &out)
+	// confirming the listed ones is what a user does after reviewing them.
+	query := url.Values{"host": {d.host}}
+	err := d.request(ctx, http.MethodPost, "/stacks/"+name+"/deploy", query, nil, &out)
+	var conflict *apiError
+	if errors.As(err, &conflict) && conflict.Code == "modified_outside" && conflict.ConfirmToken != "" {
+		query.Set("confirm_external", conflict.ConfirmToken)
+		err = d.request(ctx, http.MethodPost, "/stacks/"+name+"/deploy", query, nil, &out)
+	}
 	return out.Warnings, err
 }
 

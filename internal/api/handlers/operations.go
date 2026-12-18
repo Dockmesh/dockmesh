@@ -333,6 +333,9 @@ func (h *Handlers) BulkUpdateContainers(w http.ResponseWriter, r *http.Request) 
 	}
 	var skipped []swarmSkip
 	kept := ids[:0]
+	// Each item runs with its own stack's confirmation and checked files;
+	// a context shared by the batch would build one stack from another's.
+	itemCtx := map[string]context.Context{}
 	for _, id := range ids {
 		// Pin the full id, so a name reused before the item runs cannot
 		// redirect the update to another container.
@@ -359,7 +362,7 @@ func (h *Handlers) BulkUpdateContainers(w http.ResponseWriter, r *http.Request) 
 		if !ok {
 			return
 		}
-		r = confirmed
+		itemCtx[id] = context.WithoutCancel(confirmed.Context())
 		kept = append(kept, id)
 	}
 	ids = kept
@@ -389,8 +392,7 @@ func (h *Handlers) BulkUpdateContainers(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	ctx := context.WithoutCancel(r.Context())
-	uid := middleware.UserID(ctx)
+	uid := middleware.UserID(r.Context())
 	go func() {
 		for _, q := range list {
 			if !q.state.CompareAndSwap(0, 1) {
@@ -399,7 +401,7 @@ func (h *Handlers) BulkUpdateContainers(w http.ResponseWriter, r *http.Request) 
 			// Each item is authorised again when it starts: the queue can
 			// run long after the request, and the caller may have been
 			// signed out or lost the permission or scope in between.
-			ictx, err := h.refreshIdentity(ctx)
+			ictx, err := h.refreshIdentity(itemCtx[q.id])
 			rr := r.WithContext(ictx)
 			if err == nil {
 				if why := h.imageUpdateDenied(rr, q.id); why != "" {

@@ -70,7 +70,7 @@
     busy = true;
     error = null;
     try {
-      result = await api.stacks.swarmDeploy(name, preview.cluster_id, preview.plan_hash, prune, preview.modified_outside.length > 0, overwrite);
+      result = await api.stacks.swarmDeploy(name, preview.cluster_id, preview.plan_hash, prune, preview.confirm_token ?? '', overwrite);
     } catch (err) {
       if (err instanceof ApiError && err.body?.outcome) {
         result = err.body as SwarmDeployResult;
