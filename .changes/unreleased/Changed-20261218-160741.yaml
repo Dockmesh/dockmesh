@@ -1,0 +1,3 @@
+kind: Changed
+body: Update checks ask registries with HEAD requests, once per image and credential, which Docker Hub doesn't count as pulls; they back off on 429 and compare multi-arch images by the host's platform, so a rebuild for another architecture no longer shows an update. One notification per image, however many hosts run it.
+time: 2026-12-18T16:07:41.041282089Z
