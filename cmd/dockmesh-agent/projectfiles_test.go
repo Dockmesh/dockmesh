@@ -41,4 +41,8 @@ func TestAgentReadProject(t *testing.T) {
 			t.Errorf("%s: %v", dir, err)
 		}
 	}
+	// The server's own folders, for an agent on the server's machine.
+	if _, err := agentReadProject(agents.ProjectFilesReq{Dir: project, Refused: []string{filepath.Join(project, "server-data")}}, data, dirs); !errors.Is(err, projectfiles.ErrUnsafeDir) {
+		t.Errorf("around a server folder: %v", err)
+	}
 }

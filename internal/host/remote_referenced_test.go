@@ -62,3 +62,19 @@ func TestRemoteSendsReferencedFiles(t *testing.T) {
 	default:
 	}
 }
+
+// A deploy whose request would not fit one frame is refused before the
+// agent is asked; the agent would drop the whole connection on it.
+func TestRemoteDeployFitsFrame(t *testing.T) {
+	reqs := make(chan agents.StackDeployReq, 1)
+	h := deployAgent(t, []string{agents.CapReservedLabels, agents.CapReferencedFiles}, reqs)
+	big := "services:\n  web:\n    image: app\n    labels:\n      pad: \"" + strings.Repeat("x", agents.MaxFrameBytes) + "\"\n"
+	if _, err := h.DeployStack(t.Context(), "demo", big, ""); !errors.Is(err, compose.ErrComposeFileRef) {
+		t.Fatalf("err = %v", err)
+	}
+	select {
+	case <-reqs:
+		t.Error("the agent was asked")
+	default:
+	}
+}

@@ -11,8 +11,8 @@ import (
 	"github.com/dockmesh/dockmesh/internal/projectfiles"
 )
 
-// ErrProjectFilesAgentOld: the agent can't read project folders yet.
-var ErrProjectFilesAgentOld = errors.New("reading project files on this agent host needs a newer agent; update the agent, or paste the files")
+// ErrProjectFilesAgentOld: the agent predates req.project.files.
+var ErrProjectFilesAgentOld =errors.New("reading project files on this agent host needs a newer agent; update the agent, or paste the files")
 
 // ReadProjectFiles reads the folder of a compose project running on the
 // agent's host, with the rules of projectfiles.Read on the agent. The
@@ -27,11 +27,11 @@ func (h *RemoteHost) ReadProjectFiles(ctx context.Context, req agents.ProjectFil
 	}
 	data, err := h.request(ctx, agents.FrameReqProjectFiles, req)
 	if err != nil {
-		// The agent's error is text; give the refusals the caller tells
-		// apart their sentinel back.
+		// The agent's error arrives as text; restore the sentinels the
+		// caller matches on.
 		for _, known := range []error{projectfiles.ErrUnsafeDir, projectfiles.ErrNoComposeFile, projectfiles.ErrWireTooLarge} {
 			if strings.Contains(err.Error(), known.Error()) {
-				return nil, fmt.Errorf("%w (%w)", known, err)
+				return nil, known
 			}
 		}
 		return nil, err

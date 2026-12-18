@@ -196,7 +196,7 @@ const (
 // ProtocolVersion is bumped whenever a frame or capability is added.
 // Agents that report an older version (or none) still work; the server
 // skips what they lack and recommends an update.
-const ProtocolVersion = 11
+const ProtocolVersion = 12
 
 // MaxFrameBytes bounds one inbound frame on either side; the largest
 // legitimate ones are 1 MiB file reads and exec output, base64-encoded.
@@ -439,6 +439,9 @@ type ProjectFilesReq struct {
 	ConfigFiles []string `json:"config_files,omitempty"`
 	EnvFile     string   `json:"env_file,omitempty"`
 	WithEnv     bool     `json:"with_env,omitempty"`
+	// Refused are the server's own folders, refused too in case the agent
+	// runs on the server's machine.
+	Refused []string `json:"refused,omitempty"`
 }
 
 // StackStopReq is StackNameReq with the engine, as in StackDeployReq.

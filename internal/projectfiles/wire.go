@@ -45,7 +45,10 @@ func (p *Project) ToWire() (*Wire, error) {
 		}
 		return out
 	}
-	w := &Wire{Dir: p.Dir, Compose: p.Compose, ComposeFiles: conv(p.ComposeFiles), HasEnv: p.HasEnv, Files: conv(p.Files), Skipped: p.Skipped}
+	w := &Wire{Dir: p.Dir, Compose: p.Compose, ComposeFiles: conv(p.ComposeFiles), HasEnv: p.HasEnv, Files: conv(p.Files), Skipped: capSkipped(p.Skipped)}
+	for _, s := range w.Skipped {
+		total += 6*len(s.Path) + len(s.Reason)
+	}
 	if p.Env != nil {
 		total += len(p.Env.Content)
 		w.Env = &WireFile{Path: p.Env.Path, Content: p.Env.Content}
@@ -54,6 +57,29 @@ func (p *Project) ToWire() (*Wire, error) {
 		return nil, ErrWireTooLarge
 	}
 	return w, nil
+}
+
+// capSkipped drops repeated entries and keeps at most maxFiles, so a
+// compose file that names one path many times can't blow up the answer.
+func capSkipped(in []Skipped) []Skipped {
+	seen := map[Skipped]bool{}
+	var out []Skipped
+	more := 0
+	for _, s := range in {
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		if len(out) == maxFiles {
+			more++
+			continue
+		}
+		out = append(out, s)
+	}
+	if more > 0 {
+		out = append(out, Skipped{Path: "…", Reason: fmt.Sprintf("%d more not listed", more)})
+	}
+	return out
 }
 
 // Project turns an agent's answer back into a Project. Sizes and checksums
@@ -75,7 +101,7 @@ func (w *Wire) Project() (*Project, error) {
 		sum := sha256.Sum256(wf.Content)
 		return File{Path: wf.Path, Size: len(wf.Content), SHA256: hex.EncodeToString(sum[:]), Content: wf.Content}, nil
 	}
-	p := &Project{Dir: w.Dir, Compose: w.Compose, HasEnv: w.HasEnv || w.Env != nil, Skipped: w.Skipped}
+	p := &Project{Dir: w.Dir, Compose: w.Compose, HasEnv: w.HasEnv || w.Env != nil, Skipped: capSkipped(w.Skipped)}
 	for _, wf := range w.ComposeFiles {
 		f, err := conv(wf)
 		if err != nil {

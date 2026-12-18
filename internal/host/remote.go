@@ -313,11 +313,7 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	if err != nil {
 		return nil, err
 	}
-	h.resolveInterrupted(ctx, name)
-	if err := h.noteAdoption(ctx, name); err != nil {
-		return nil, err
-	}
-	data, err := h.request(ctx, agents.FrameReqStackDeploy, agents.StackDeployReq{
+	req := agents.StackDeployReq{
 		Name:         name,
 		Compose:      composeYAML,
 		Env:          envContent,
@@ -329,7 +325,15 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 		EnvReading:   string(compose.EnvReadingFor(ctx, name)),
 		KeepReplicas: compose.KeepsReplicas(ctx, name),
 		Referenced:   referenced,
-	})
+	}
+	if err := fitsFrame(req); err != nil {
+		return nil, err
+	}
+	h.resolveInterrupted(ctx, name)
+	if err := h.noteAdoption(ctx, name); err != nil {
+		return nil, err
+	}
+	data, err := h.request(ctx, agents.FrameReqStackDeploy, req)
 	if err != nil {
 		return nil, err
 	}
@@ -345,6 +349,20 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 		h.afterDeploy(ctx, h.id, name, &out)
 	}
 	return &out, nil
+}
+
+// fitsFrame refuses a deploy request larger than one agent frame: the agent
+// would drop the whole connection on it, failing every request in flight.
+func fitsFrame(req agents.StackDeployReq) error {
+	b, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if len(b) > agents.MaxFrameBytes-64<<10 {
+		return fmt.Errorf("%w: compose.yaml, the environment and the stack folder's files are about %d MiB together, more than one deploy carries to an agent (%d MiB)",
+			compose.ErrComposeFileRef, len(b)>>20, agents.MaxFrameBytes>>20)
+	}
+	return nil
 }
 
 // maxReferencedBytes bounds the referenced files sent with one request;

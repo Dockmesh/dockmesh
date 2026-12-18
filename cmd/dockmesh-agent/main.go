@@ -1520,9 +1520,11 @@ func projectBinds(ctx context.Context, cli *client.Client, proj *composetypes.Pr
 }
 
 // agentReadProject reads a compose project's folder on this host for an
-// adopt, never the agent's own data or stacks folders.
+// adopt, never the agent's own data, config or stacks folders, nor the
+// server's folders the request names.
 func agentReadProject(req agents.ProjectFilesReq, data string, stacksDirs stackDirs) (*projectfiles.Wire, error) {
-	refused := append([]string{data, stacksDirs.current}, stacksDirs.earlier...)
+	refused := append([]string{data, filepath.Dir(agentEnvFile), stacksDirs.current}, stacksDirs.earlier...)
+	refused = append(refused, req.Refused...)
 	p, err := projectfiles.Read(req.Dir, projectfiles.Options{
 		ConfigFiles: req.ConfigFiles,
 		EnvFile:     req.EnvFile,

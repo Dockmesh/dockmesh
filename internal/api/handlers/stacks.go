@@ -1454,7 +1454,10 @@ func (h *Handlers) AdoptStack(w http.ResponseWriter, r *http.Request) {
 	}
 	// The user adopted the project with exactly these files, listed in the
 	// preview and bound by its sum, so a first deploy doesn't ask again.
-	if fromProject != nil {
+	// Files an agent sent were shown by name only and come from a host the
+	// server doesn't trust as much as its own disk, so the first deploy
+	// lists them for review.
+	if fromProject != nil && result.HostID == "local" {
 		for _, f := range fromProject.Files {
 			if err := h.Stacks.RecordEnvFile(req.Name, f.Path, f.Content); err != nil {
 				slog.Warn("record adopted project file", "stack", req.Name, "file", f.Path, "err", err)

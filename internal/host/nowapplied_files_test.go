@@ -8,8 +8,7 @@ import (
 )
 
 // A stack that reads an env_file of its folder lists its settings too: the
-// load gets the checked files. Without them the load failed and nothing
-// was listed, so the deploy went ahead unasked.
+// load gets the checked files.
 func TestNowAppliedWithReferencedFiles(t *testing.T) {
 	const yaml = "services:\n  app:\n    image: busybox\n    mem_limit: 64m\n    env_file: app.env\n"
 	classic := container.Summary{Labels: map[string]string{compose.LabelProject: "demo", compose.LabelManaged: "true"}}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -77,6 +78,13 @@ func TestWireRefuses(t *testing.T) {
 	p, err := w.Project()
 	if err != nil {
 		t.Fatal(err)
+	}
+	w.Skipped = nil
+	for i := range 3 * maxFiles {
+		w.Skipped = append(w.Skipped, Skipped{Path: "$a", Reason: "uses a variable"}, Skipped{Path: fmt.Sprint(i), Reason: "outside"})
+	}
+	if p, err := w.Project(); err != nil || len(p.Skipped) != maxFiles+1 || p.Skipped[0].Path != "$a" || p.Skipped[1].Path != "0" {
+		t.Fatalf("skipped not capped: %d entries, %v", len(p.Skipped), err)
 	}
 	sum := sha256.Sum256(w.ComposeFiles[0].Content)
 	if f := p.ComposeFiles[0]; f.Size != len(f.Content) || f.SHA256 != hex.EncodeToString(sum[:]) {
