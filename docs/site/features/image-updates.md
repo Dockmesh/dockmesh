@@ -127,7 +127,7 @@ After each successful update, only the newest three rollback tags per image tag 
 | Action | Permission |
 |---|---|
 | See available updates | `images.view` on the host or cluster (the **Apps** list also needs `containers.view`) |
-| **Check now** | `images.view` and `containers.update` (Containers: Operate) on the host, as the built-in Operator role has; without a host, every host in your scope |
+| **Check now** | `images.view` and `containers.update` (Stacks: Operate or Containers: Operate) on the host, as the built-in Deployer and Operator roles have; without a host, every host in your scope |
 | Update, update several, roll back, see the update history | `containers.upgrade` on the container's host and stack |
 | Update or roll back a stack container | also `stacks.deploy` on the stack |
 

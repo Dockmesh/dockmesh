@@ -199,3 +199,47 @@ func TestImageUpdateMinAgeSetting(t *testing.T) {
 		t.Errorf("saved %q, want the last valid value \"\"", got)
 	}
 }
+
+// Check now needs images.view and containers.update on the same host:
+// holding each on a different host allows neither.
+func TestCheckImageUpdatesNowNeedsBothOnTheHost(t *testing.T) {
+	h := &Handlers{UpdateWatcher: checkedWatcher(t, "local", "a1")}
+	split := &rbac.Access{Authenticated: true, Grants: []rbac.Grant{
+		{Perms: map[rbac.Perm]bool{rbac.PermImagesView: true}, Scopes: []rbac.Scope{{Type: rbac.ScopeHost, Host: "local"}}},
+		{Perms: map[rbac.Perm]bool{rbac.PermContainersUpdate: true}, Scopes: []rbac.Scope{{Type: rbac.ScopeHost, Host: "a1"}}},
+	}}
+	both := &rbac.Access{Authenticated: true, Grants: []rbac.Grant{
+		{Perms: map[rbac.Perm]bool{rbac.PermImagesView: true, rbac.PermContainersUpdate: true}, Scopes: []rbac.Scope{{Type: rbac.ScopeHost, Host: "local"}}},
+	}}
+	request := func(acc *rbac.Access, body string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/images/update-checks", strings.NewReader(body))
+		ctx := middleware.WithRoutePerm(middleware.WithRoutePerm(r.Context(), rbac.PermImagesView), rbac.PermContainersUpdate)
+		return asCaller(r.WithContext(ctx), acc)
+	}
+	tests := []struct {
+		name    string
+		acc     *rbac.Access
+		host    string
+		want    int
+		missing rbac.Perm
+	}{
+		{"images.view only on local", split, "local", http.StatusForbidden, rbac.PermContainersUpdate},
+		{"containers.update only on a1", split, "a1", http.StatusForbidden, rbac.PermImagesView},
+		{"both on local", both, "local", http.StatusAccepted, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := `{"host_id":"` + tt.host + `"}`
+			rec := httptest.NewRecorder()
+			h.CheckImageUpdatesNow(rec, request(tt.acc, body))
+			if rec.Code != tt.want {
+				t.Fatalf("status %d, want %d: %s", rec.Code, tt.want, rec.Body)
+			}
+			if tt.missing != "" {
+				if got := h.missingOnHost(request(tt.acc, body), tt.host); got != tt.missing {
+					t.Errorf("refusal names %s, want %s", got, tt.missing)
+				}
+			}
+		})
+	}
+}

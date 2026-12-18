@@ -115,7 +115,7 @@ func (h *Handlers) CheckImageUpdatesNow(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if !h.hostVisible(r, req.HostID) {
-			h.denyPerm(w, r, rbac.PermImagesView, "out of scope: none of your assignments covers this host")
+			h.denyPerm(w, r, h.missingOnHost(r, req.HostID), "out of scope: none of your assignments covers this host")
 			return
 		}
 		if !h.knownHost(r.Context(), req.HostID) {
@@ -154,4 +154,17 @@ func (h *Handlers) CheckImageUpdatesNow(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]bool{"started": started})
+}
+
+// missingOnHost names the first route permission the caller lacks on
+// host id, for the audit entry of a refusal.
+func (h *Handlers) missingOnHost(r *http.Request, id string) rbac.Perm {
+	acc := middleware.AccessOf(r.Context())
+	res := h.hostScopeReq(id)
+	for _, p := range scopePerms(r) {
+		if !acc.AllowsOn(p, res) {
+			return p
+		}
+	}
+	return rbac.PermImagesView
 }
