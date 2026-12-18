@@ -2,6 +2,8 @@ package stacks
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -47,10 +49,31 @@ func (s *Snapshot) ChangeToken() string {
 	if len(s.Changed) == 0 {
 		return ""
 	}
-	h := sha256.New()
-	_, _ = io.WriteString(h, s.Name)
+	parts := []string{"files", s.Name}
 	for _, f := range s.Changed {
-		_, _ = fmt.Fprintf(h, "\x00%s\x00%s\x00%s", f, s.sums[f], s.sums[envFileRow+f])
+		parts = append(parts, f, s.sums[f], s.sums[envFileRow+f])
+	}
+	return ConfirmToken(parts...)
+}
+
+// tokenKey keys the confirm tokens. A token in a 409 must not let its
+// reader test guesses of a file's content offline; one from before a
+// restart asks again.
+var tokenKey = func() []byte {
+	k := make([]byte, 32)
+	if _, err := rand.Read(k); err != nil {
+		panic(err)
+	}
+	return k
+}()
+
+// ConfirmToken is a keyed checksum over parts, for a 409 whose retry must
+// confirm exactly what it listed. No part may contain a NUL byte.
+func ConfirmToken(parts ...string) string {
+	h := hmac.New(sha256.New, tokenKey)
+	for _, p := range parts {
+		_, _ = io.WriteString(h, p)
+		_, _ = h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

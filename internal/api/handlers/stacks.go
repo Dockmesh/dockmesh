@@ -1851,13 +1851,23 @@ func (h *Handlers) confirmNowApplied(w http.ResponseWriter, r *http.Request, tar
 		writeError(w, http.StatusBadGateway, "could not check which settings the deploy starts to apply")
 		return nil, false
 	}
-	return applied, nowAppliedConfirmed(w, r, applied)
+	return applied, nowAppliedConfirmed(w, r, deployScope(target, name, composeYAML, env), applied)
+}
+
+// deployScope names what a deploy of name on target runs, for a settings
+// token: the same list for another stack, host or content is another
+// confirmation.
+func deployScope(target host.Host, name, composeYAML, env string) []string {
+	c := sha256.Sum256([]byte(composeYAML))
+	e := sha256.Sum256([]byte(env))
+	return []string{target.ID(), name, hex.EncodeToString(c[:]), hex.EncodeToString(e[:])}
 }
 
 // confirmNowAppliedWithDeps is confirmNowApplied for a deploy that also
 // deploys prereqs first; their settings are named "<stack>/<service>".
 func (h *Handlers) confirmNowAppliedWithDeps(w http.ResponseWriter, r *http.Request, target host.Host, name, composeYAML, env string, prereqs []*stacks.Snapshot) ([]compose.KeyWarning, bool) {
 	applied, err := host.NowApplied(r.Context(), target, name, composeYAML, env)
+	scope := deployScope(target, name, composeYAML, env)
 	for _, dep := range prereqs {
 		if err != nil {
 			break
@@ -1866,6 +1876,7 @@ func (h *Handlers) confirmNowAppliedWithDeps(w http.ResponseWriter, r *http.Requ
 		if depEnv, err = h.mergeGlobalEnv(r.Context(), dep.Detail.Env); err != nil {
 			break
 		}
+		scope = append(scope, deployScope(target, dep.Name, dep.Detail.Compose, depEnv)...)
 		var depApplied []compose.KeyWarning
 		if depApplied, err = host.NowApplied(r.Context(), target, dep.Name, dep.Detail.Compose, depEnv); err != nil {
 			break
@@ -1880,17 +1891,17 @@ func (h *Handlers) confirmNowAppliedWithDeps(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadGateway, "could not check which settings the deploy starts to apply")
 		return nil, false
 	}
-	return applied, nowAppliedConfirmed(w, r, applied)
+	return applied, nowAppliedConfirmed(w, r, scope, applied)
 }
 
 // nowAppliedConfirmed answers 409 with the settings unless there are none
 // or the request confirmed them with the settings_token of the 409 that
-// listed exactly these.
-func nowAppliedConfirmed(w http.ResponseWriter, r *http.Request, applied []compose.KeyWarning) bool {
+// listed exactly these for the same deploy (scope).
+func nowAppliedConfirmed(w http.ResponseWriter, r *http.Request, scope []string, applied []compose.KeyWarning) bool {
 	if len(applied) == 0 {
 		return true
 	}
-	token := settingsToken(applied)
+	token := settingsToken(scope, applied)
 	if r.URL.Query().Get("settings_confirmed") == token {
 		return true
 	}
@@ -1903,15 +1914,17 @@ func nowAppliedConfirmed(w http.ResponseWriter, r *http.Request, applied []compo
 	return false
 }
 
-// settingsToken names a list of settings independent of its order.
-func settingsToken(applied []compose.KeyWarning) string {
-	rows := make([]string, 0, len(applied))
-	for _, w := range applied {
-		rows = append(rows, w.Service+"\x00"+w.Key+"\x00"+w.Message)
+// settingsToken names a list of settings of a deploy, independent of the
+// list's order.
+func settingsToken(scope []string, applied []compose.KeyWarning) string {
+	sorted := slices.SortedFunc(slices.Values(applied), func(a, b compose.KeyWarning) int {
+		return cmp.Or(cmp.Compare(a.Service, b.Service), cmp.Compare(a.Key, b.Key), cmp.Compare(a.Message, b.Message))
+	})
+	parts := append([]string{"settings", strconv.Itoa(len(scope))}, scope...)
+	for _, w := range sorted {
+		parts = append(parts, w.Service, w.Key, w.Message)
 	}
-	slices.Sort(rows)
-	sum := sha256.Sum256([]byte(strings.Join(rows, "\x01")))
-	return hex.EncodeToString(sum[:])
+	return stacks.ConfirmToken(parts...)
 }
 
 func nowAppliedKeys(ws []compose.KeyWarning) []string {
