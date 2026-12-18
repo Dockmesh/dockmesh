@@ -9411,6 +9411,12 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The target host answered, but the settings the deploy starts to apply could not be checked (`now_applied_check_failed`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/HostUnavailable"}
   /stacks/{name}/deployments:
     get:
       operationId: stacks.deployments_list
@@ -9503,6 +9509,12 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The target host answered, but the settings the redeploy starts to apply could not be checked (`now_applied_check_failed`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/HostUnavailable"}
   /stacks/{name}/dependencies:
     parameters:
       - $ref: "#/components/parameters/StackNamePath"

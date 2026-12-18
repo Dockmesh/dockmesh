@@ -1,12 +1,19 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
+
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/host"
 )
 
 func TestNowAppliedConfirmed(t *testing.T) {
@@ -46,6 +53,73 @@ func TestNowAppliedConfirmed(t *testing.T) {
 			if rr.Code != http.StatusConflict || json.Unmarshal(rr.Body.Bytes(), &body) != nil || body.Code != "settings_now_apply" ||
 				len(body.Settings) != len(tt.applied) || body.Token != settingsToken(scope, tt.applied) {
 				t.Errorf("answer %d %s", rr.Code, rr.Body)
+			}
+		})
+	}
+}
+
+type listErrHost struct {
+	recordingHost
+	err error
+}
+
+func (f *listErrHost) ListContainers(context.Context, bool) ([]container.Summary, error) {
+	return nil, f.err
+}
+
+// A deploy right after a Docker restart must answer like the deploy itself
+// (503 "docker daemon unavailable"), not 502 from the settings check.
+func TestConfirmNowAppliedDaemonUnavailable(t *testing.T) {
+	cli, err := client.New(client.WithHost("unix://" + filepath.Join(t.TempDir(), "no-docker.sock")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
+	_, connErr := cli.Ping(context.Background(), client.PingOptions{})
+	if !client.IsErrConnectionFailed(connErr) {
+		t.Fatalf("ping of a missing socket: %v is not a connection failure", connErr)
+	}
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantError  string
+	}{
+		{"daemon marked down", host.ErrNoDocker, http.StatusServiceUnavailable, "docker daemon unavailable"},
+		{"daemon not answering yet", connErr, http.StatusServiceUnavailable, "docker daemon unavailable"},
+		{"agent offline", host.ErrAgentOffline, http.StatusServiceUnavailable, "agent offline"},
+		{"anything else", errors.New("permission denied"), http.StatusBadGateway, "could not check which settings the deploy starts to apply"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &Handlers{}
+			target := &listErrHost{recordingHost: recordingHost{id: "local"}, err: tt.err}
+			ctx := compose.WithEngine(context.Background(), compose.EngineCompose)
+			req := httptest.NewRequest(http.MethodPost, "/stacks/app/deploy", nil).WithContext(ctx)
+			for _, call := range []struct {
+				name string
+				run  func(http.ResponseWriter) bool
+			}{
+				{"single", func(w http.ResponseWriter) bool {
+					_, ok := h.confirmNowApplied(w, req, target, "app", "services: {web: {image: busybox}}\n", "")
+					return ok
+				}},
+				{"with dependencies", func(w http.ResponseWriter) bool {
+					_, ok := h.confirmNowAppliedWithDeps(w, req, target, "app", "services: {web: {image: busybox}}\n", "", nil)
+					return ok
+				}},
+			} {
+				rr := httptest.NewRecorder()
+				if call.run(rr) {
+					t.Fatalf("%s: deploy allowed although the check failed", call.name)
+				}
+				var body struct {
+					Error string `json:"error"`
+				}
+				_ = json.Unmarshal(rr.Body.Bytes(), &body)
+				if rr.Code != tt.wantStatus || body.Error != tt.wantError {
+					t.Errorf("%s: %d %q, want %d %q", call.name, rr.Code, body.Error, tt.wantStatus, tt.wantError)
+				}
 			}
 		})
 	}
