@@ -71,7 +71,7 @@ func (h *Handlers) InitiateMigration(w http.ResponseWriter, r *http.Request) {
 	if writeMigrationConflict(w, err) {
 		return
 	}
-	if errors.Is(err, migration.ErrNamedVolumes) || errors.Is(err, migration.ErrSwarmStack) || errors.Is(err, migration.ErrSwarmUnclear) {
+	if errors.Is(err, migration.ErrNamedVolumes) || errors.Is(err, migration.ErrFilesChanged) || errors.Is(err, migration.ErrSwarmStack) || errors.Is(err, migration.ErrSwarmUnclear) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}

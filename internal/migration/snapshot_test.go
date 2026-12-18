@@ -163,3 +163,21 @@ func mustSnapshot(t *testing.T, e *migrationEnv) *stacks.Snapshot {
 	}
 	return snap
 }
+
+// Files saved between the request's check and the migration's locks must
+// not be undone by deploying the bytes read before.
+func TestMigrationRefusesFilesChangedBeforeTheStart(t *testing.T) {
+	e := newMigrationEnv(t)
+	dir := e.withEnvFile(t)
+	snap := mustSnapshot(t, e)
+	if err := os.WriteFile(filepath.Join(dir, "app.env"), []byte("SECRET=saved-meanwhile\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	confirm := func(ctx context.Context) error { return e.mgr.AcceptSnapshot(ctx, snap) }
+	if _, err := e.svc.Initiate(context.Background(), "web", "agent1", "u1", "", snap, confirm); !errors.Is(err, ErrFilesChanged) {
+		t.Fatalf("err = %v, want ErrFilesChanged", err)
+	}
+	if e.source.stops != 0 || len(e.target.deploys) != 0 {
+		t.Errorf("stack touched: source stops %d, target deploys %d", e.source.stops, len(e.target.deploys))
+	}
+}

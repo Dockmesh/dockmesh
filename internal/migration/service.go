@@ -70,6 +70,10 @@ func (s *Service) SetGlobalEnv(g deploy.GlobalVars) { s.globals = g }
 // take, on the source and the target host.
 func (s *Service) SetLocks(l *stacklock.Locks) { s.locks = l }
 
+// ErrFilesChanged refuses a migration whose stack files changed between
+// the check of the request and its start.
+var ErrFilesChanged = errors.New("the stack files changed while the migration was being started; review them and try again")
+
 // errNoSnapshot fails a phase of a migration whose files are not held,
 // which only a run that ended has.
 var errNoSnapshot = errors.New("the stack files the migration was started with are gone")
@@ -312,6 +316,15 @@ func (s *Service) initiate(ctx context.Context, stackName, from, targetHostID, u
 			release()
 		}
 	}()
+	// snap was read before the locks; a save in between would otherwise
+	// be undone by deploying the older bytes.
+	now, err := s.snapshot(ctx, stackName)
+	if err != nil {
+		return nil, fmt.Errorf("stack %q: %w", stackName, err)
+	}
+	if !now.SameFiles(snap) {
+		return nil, ErrFilesChanged
+	}
 
 	// finishMu: a manual rollback checks for an active migration of the
 	// stack before it claims its own.
