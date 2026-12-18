@@ -437,6 +437,13 @@ func isPlatform(img client.ImageInspectResult, p ocispec.Platform) bool {
 // Runs before any container is stopped, so an abort here leaves the existing
 // deployment intact.
 func (s *Service) prePullImages(ctx context.Context, cli *client.Client, proj *composetypes.Project, names []string) error {
+	return s.pullNeeded(ctx, cli, proj, names, false)
+}
+
+// pullNeeded is prePullImages; with missingOnly it pulls only images that
+// are not on the host, so a scale gives new replicas the image the running
+// ones have.
+func (s *Service) pullNeeded(ctx context.Context, cli *client.Client, proj *composetypes.Project, names []string, missingOnly bool) error {
 	for _, img := range neededImages(proj, names, EngineOf(ctx)) {
 		opts := client.ImagePullOptions{}
 		local, localErr := cli.ImageInspect(ctx, img.ref)
@@ -453,7 +460,7 @@ func (s *Service) prePullImages(ctx context.Context, cli *client.Client, proj *c
 			opts.Platforms = []ocispec.Platform{p}
 			otherPlatform = !localMissing && !isPlatform(local, p)
 		}
-		if !localMissing && !otherPlatform && !ForcePullRequested(ctx) && !img.always {
+		if !localMissing && (missingOnly || !otherPlatform && !ForcePullRequested(ctx) && !img.always) {
 			continue
 		}
 		if s.tracker != nil {
