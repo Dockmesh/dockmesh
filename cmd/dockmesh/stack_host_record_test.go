@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 
@@ -78,6 +80,25 @@ func newRecorderEnv(t *testing.T, names ...string) *recorderEnv {
 	return e
 }
 
+// hostlessNotice returns the body of the open stacks without a host
+// notice, "" when it is closed.
+func (e *recorderEnv) hostlessNotice(t *testing.T) string {
+	t.Helper()
+	open, err := e.notices.Open(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range open {
+		if n.Key == hostlessNoticeKey {
+			if n.Severity != notices.SevWarning || n.Link != "/stacks?hostless=1" {
+				t.Errorf("stacks without a host notice %+v", n)
+			}
+			return n.Body
+		}
+	}
+	return ""
+}
+
 func (e *recorderEnv) auditEntries(t *testing.T) []audit.Entry {
 	t.Helper()
 	entries, err := e.audit.ListFiltered(t.Context(), audit.ListFilter{Limit: 50})
@@ -131,9 +152,14 @@ func TestStackHostRecorderWaitsForOfflineAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(open) != 1 || open[0].Key != hostRecordedNoticePrefix+"shop" || open[0].Severity != notices.SevInfo ||
-		!strings.Contains(open[0].Title, "edge-1") || open[0].Link != "/stacks/shop" {
+	recorded := slices.DeleteFunc(slices.Clone(open), func(n notices.Notice) bool { return n.Key == hostlessNoticeKey })
+	if len(recorded) != 1 || recorded[0].Key != hostRecordedNoticePrefix+"shop" || recorded[0].Severity != notices.SevInfo ||
+		!strings.Contains(recorded[0].Title, "edge-1") || recorded[0].Link != "/stacks/shop" {
 		t.Errorf("notices %+v", open)
+	}
+	if body := e.hostlessNotice(t); !strings.Contains(body, "- blog: no host runs") || !strings.Contains(body, "- wiki: its containers run on several hosts (edge-1, Local)") ||
+		strings.Contains(body, "shop") {
+		t.Errorf("stacks without a host notice:\n%s", body)
 	}
 
 	if e.rec.run(t.Context()) || len(e.auditEntries(t)) != 1 {
@@ -170,5 +196,52 @@ func TestStackHostRecorderFoldsCalls(t *testing.T) {
 	}
 	if n := listings.Load(); n != 2 {
 		t.Errorf("%d passes, want 2", n)
+	}
+}
+
+// The notice names a stack that waits for an unlisted host only after a
+// retry interval, follows the list as stacks get a host and closes once
+// none is left.
+func TestStackHostlessNotice(t *testing.T) {
+	ctx := t.Context()
+	e := newRecorderEnv(t, "shop", "wiki")
+	e.hosts = []host.Info{{ID: "local", Name: "Local", Kind: "local", Status: "online"}, {ID: "agent-1", Name: "edge-1", Kind: "agent", Status: "offline"}}
+	e.running["local"] = nil
+	e.notices.RegisterRefresh(hostlessNoticeKey, func(ctx context.Context, _ *notices.Service) error { return e.rec.syncNotice(ctx) })
+	e.rec.started = time.Now()
+	e.rec.run(ctx)
+	if body := e.hostlessNotice(t); body != "" {
+		t.Fatalf("notice right after the start:\n%s", body)
+	}
+	e.rec.started = time.Now().Add(-hostRecordRetry)
+	e.rec.run(ctx)
+	if body := e.hostlessNotice(t); !strings.Contains(body, "- shop: edge-1 could not be listed") || !strings.Contains(body, "- wiki: edge-1 could not be listed") {
+		t.Fatalf("notice while edge-1 is offline:\n%s", body)
+	}
+
+	e.hosts[1].Status = "online"
+	e.running["agent-1"] = nil
+	e.rec.run(ctx)
+	if body := e.hostlessNotice(t); !strings.Contains(body, "- shop: no host runs") || !strings.Contains(body, "- wiki: no host runs") {
+		t.Fatalf("notice once edge-1 is listed:\n%s", body)
+	}
+
+	if err := e.ds.Set(ctx, "shop", "agent-1", "deployed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.notices.ForViewer(ctx, notices.Viewer{UserID: "u1", Allowed: func(string) bool { return true }}); err != nil {
+		t.Fatal(err)
+	}
+	if body := e.hostlessNotice(t); strings.Contains(body, "shop") || !strings.Contains(body, "- wiki: no host runs") {
+		t.Fatalf("notice after shop was deployed:\n%s", body)
+	}
+	if err := e.ds.SetTarget(ctx, "wiki", "local", "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.notices.ForViewer(ctx, notices.Viewer{UserID: "u1", Allowed: func(string) bool { return true }}); err != nil {
+		t.Fatal(err)
+	}
+	if body := e.hostlessNotice(t); body != "" {
+		t.Fatalf("notice open with no stack left:\n%s", body)
 	}
 }

@@ -59,7 +59,9 @@ func TestRecordUnrecordedHosts(t *testing.T) {
 		before     func(t *testing.T, ds *DeploymentStore, mgr *Manager)
 		wantHost   string // recorded host, "" for none
 		wantStatus string
-		wantWait   bool // still listed afterwards
+		wantWait   bool   // still listed afterwards
+		wantReason string // why it was left without a host, "" when it has one or isn't listed
+		wantHosts  []string
 	}{
 		{name: "exactly one host", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app", "agent-1", true), ownContainer("app", "agent-1", false)},
 			wantHost: "agent-1", wantStatus: "deployed"},
@@ -69,20 +71,27 @@ func TestRecordUnrecordedHosts(t *testing.T) {
 			containers: []ContainerInfo{ownContainer("app", "agent-1", true)}, wantHost: "agent-1", wantStatus: "deployed"},
 		// Whoever controls an agent's Docker daemon can label containers as
 		// they like; only the server's own history says where it deployed.
-		{name: "last deployed on another host", history: []string{"agent-1", "local"}, containers: []ContainerInfo{ownContainer("app", "agent-1", true)}},
-		{name: "never deployed by Dockmesh", containers: []ContainerInfo{ownContainer("app", "agent-1", true)}},
-		{name: "several hosts", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app", "local", true), ownContainer("app", "agent-1", true)}},
+		{name: "last deployed on another host", history: []string{"agent-1", "local"}, containers: []ContainerInfo{ownContainer("app", "agent-1", true)},
+			wantReason: HostlessDeployedElsewhere, wantHosts: []string{"agent-1"}},
+		{name: "never deployed by Dockmesh", containers: []ContainerInfo{ownContainer("app", "agent-1", true)},
+			wantReason: HostlessDeployedElsewhere, wantHosts: []string{"agent-1"}},
+		{name: "several hosts", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app", "local", true), ownContainer("app", "agent-1", true)},
+			wantReason: HostlessSeveralHosts, wantHosts: []string{"agent-1", "local"}},
 		{name: "several hosts, one not listed", incomplete: true,
-			containers: []ContainerInfo{ownContainer("app", "local", true), ownContainer("app", "agent-1", true)}},
-		{name: "no host", history: []string{"agent-1"}},
-		{name: "no host, one not listed", incomplete: true, wantWait: true},
-		{name: "one host, another not listed", history: []string{"agent-1"}, incomplete: true, containers: []ContainerInfo{ownContainer("app", "agent-1", true)}, wantWait: true},
-		{name: "same name started outside Dockmesh", history: []string{"agent-1"}, containers: []ContainerInfo{foreignContainer("app", "agent-1")}},
+			containers: []ContainerInfo{ownContainer("app", "local", true), ownContainer("app", "agent-1", true)},
+			wantReason: HostlessSeveralHosts, wantHosts: []string{"agent-1", "local"}},
+		{name: "no host", history: []string{"agent-1"}, wantReason: HostlessNoHost},
+		{name: "no host, one not listed", incomplete: true, wantWait: true, wantReason: HostlessListingFailed, wantHosts: []string{"agent-2"}},
+		{name: "one host, another not listed", history: []string{"agent-1"}, incomplete: true, containers: []ContainerInfo{ownContainer("app", "agent-1", true)},
+			wantWait: true, wantReason: HostlessListingFailed, wantHosts: []string{"agent-2"}},
+		{name: "same name started outside Dockmesh", history: []string{"agent-1"}, containers: []ContainerInfo{foreignContainer("app", "agent-1")},
+			wantReason: HostlessNoHost},
 		{name: "same name outside Dockmesh next to the stack's own", history: []string{"local"},
 			containers: []ContainerInfo{foreignContainer("app", "agent-1"), ownContainer("app", "local", true)}, wantHost: "local", wantStatus: "deployed"},
 		{name: "Dockmesh helper with the project label", history: []string{"agent-1"}, containers: []ContainerInfo{{HostID: "agent-1", Labels: map[string]string{
-			labelComposeProject: "app", labelManaged: "true", labelComponent: "backup-helper"}}}},
-		{name: "other stack's containers", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app2", "agent-1", true)}},
+			labelComposeProject: "app", labelManaged: "true", labelComponent: "backup-helper"}}}, wantReason: HostlessNoHost},
+		{name: "other stack's containers", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app2", "agent-1", true)},
+			wantReason: HostlessNoHost},
 		{name: "host chosen in the meantime", history: []string{"agent-1"}, containers: []ContainerInfo{ownContainer("app", "agent-1", true)},
 			before: func(t *testing.T, ds *DeploymentStore, _ *Manager) {
 				if err := ds.SetTarget(t.Context(), "app", "agent-2", "u1"); err != nil {
@@ -137,9 +146,21 @@ func TestRecordUnrecordedHosts(t *testing.T) {
 			if tt.before != nil {
 				tt.before(t, ds, mgr)
 			}
-			recorded, err := ds.RecordUnrecordedHosts(ctx, mgr, HostListing{Containers: tt.containers, Complete: !tt.incomplete})
+			l := HostListing{Containers: tt.containers, Complete: !tt.incomplete}
+			if tt.incomplete {
+				l.Unlisted = []string{"agent-2"}
+			}
+			recorded, err := ds.RecordUnrecordedHosts(ctx, mgr, l)
 			if err != nil {
 				t.Fatal(err)
+			}
+			hostless, err := ds.HostlessStacks(ctx, mgr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantReason == "" && len(hostless) != 0 ||
+				tt.wantReason != "" && (len(hostless) != 1 || hostless[0].Stack != "app" || hostless[0].Reason != tt.wantReason || !slices.Equal(hostless[0].Hosts, tt.wantHosts)) {
+				t.Errorf("left without a host %+v, want %q on %v", hostless, tt.wantReason, tt.wantHosts)
 			}
 			got, err := ds.HostOf(ctx, "app")
 			if err != nil || got != tt.wantHost {
@@ -203,6 +224,9 @@ func TestMarkUnrecordedHostsOnce(t *testing.T) {
 		t.Fatalf("first start recorded %+v", rec)
 	}
 	before := dumpHostTables(t, database)
+	if !slices.Contains(before, "unrecorded no-compose-yet no_host ") {
+		t.Errorf("no-compose-yet is not kept as left without a host: %v", before)
+	}
 
 	if _, err := mgr.Create("later", "services:\n  web:\n    image: nginx\n", ""); err != nil {
 		t.Fatal(err)
@@ -215,6 +239,61 @@ func TestMarkUnrecordedHostsOnce(t *testing.T) {
 	}
 	if got, err := ds.HostOf(ctx, "later"); err != nil || got != "" {
 		t.Errorf("stack created after the upgrade got host %q (%v)", got, err)
+	}
+}
+
+// A stack leaves the list for good once it has a host, however it got one:
+// a later stop or removal of its deployment row doesn't bring back the
+// old reason.
+func TestHostlessStacksLeaveOnceTheyHaveAHost(t *testing.T) {
+	ctx := t.Context()
+	_, ds, mgr := hostRecordEnv(t, "deployed", "on-cluster", "chosen", "deleted", "left")
+	if err := ds.MarkUnrecordedHosts(ctx, mgr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.RecordUnrecordedHosts(ctx, mgr, HostListing{Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	names := func() []string {
+		t.Helper()
+		list, err := ds.HostlessStacks(ctx, mgr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, h := range list {
+			out = append(out, h.Stack)
+		}
+		return out
+	}
+	if got := names(); !slices.Equal(got, []string{"chosen", "deleted", "deployed", "left", "on-cluster"}) {
+		t.Fatalf("left without a host: %v", got)
+	}
+	if err := ds.Set(ctx, "deployed", "agent-1", "deployed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.SetCluster(ctx, "on-cluster", "c1", "deployed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.SetTarget(ctx, "chosen", "agent-2", "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Delete(ctx, "deleted"); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); !slices.Equal(got, []string{"left"}) {
+		t.Fatalf("after deploy, host choice and delete: %v", got)
+	}
+	for _, s := range []string{"deployed", "on-cluster"} {
+		if err := ds.Delete(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ds.DeleteTarget(ctx, "chosen"); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); !slices.Equal(got, []string{"left"}) {
+		t.Errorf("stacks came back after losing their host again: %v", got)
 	}
 }
 
@@ -249,7 +328,7 @@ func dumpHostTables(t *testing.T, database *sql.DB) []string {
 	for _, q := range []string{
 		`SELECT 'target ' || stack_name || ' ' || host_id FROM stack_targets ORDER BY stack_name`,
 		`SELECT 'deployment ' || stack_name || ' ' || target_id || ' ' || status || ' ' || deployed_at FROM stack_deployments ORDER BY stack_name`,
-		`SELECT 'unrecorded ' || stack FROM stack_host_unrecorded ORDER BY stack`,
+		`SELECT 'unrecorded ' || stack || ' ' || outcome || ' ' || hosts FROM stack_host_unrecorded ORDER BY stack`,
 	} {
 		rows, err := database.Query(q)
 		if err != nil {
