@@ -161,6 +161,18 @@
 
   const targetName = (kind: string, id?: string) => targets.find((t) => t.kind === kind && t.id === id)?.name ?? id ?? '';
   const swarmRows = $derived(checks.filter((c) => c.kind === 'cluster' && c.update_available));
+  // Updates found but younger than the minimum age, and newer version
+  // tags of containers that watch them; neither is announced yet or is
+  // only shown.
+  const pendingRows = $derived(checks.filter((c) => c.announce_at || c.newer_tag || c.ignored_labels?.length));
+  const targetOf = (c: ImageUpdateCheck) => (c.kind === 'cluster' ? targetName('cluster', c.cluster_id) : targetName('host', c.host_id));
+  // "in 3 days", "in 5 h", or "soon" for less than an hour.
+  function fmtIn(ts?: string): string {
+    const s = ts ? (Date.parse(ts) - Date.now()) / 1000 : 0;
+    if (s >= 86400) return m.updates_in_days({ n: Math.ceil(s / 86400) });
+    if (s >= 3600) return m.updates_in_hours({ n: Math.ceil(s / 3600) });
+    return m.updates_in_soon();
+  }
   const targetRows = $derived<TargetRow[]>(
     targets.map((t) => {
       const mine = checks.filter((c) => c.kind === t.kind && (t.kind === 'cluster' ? c.cluster_id : c.host_id) === t.id);
@@ -276,6 +288,7 @@
   const SYS_COLS = 'minmax(180px, 1.3fr) minmax(200px, 1.4fr) 80px minmax(160px, 1fr) 100px';
   const REC_COLS = 'minmax(180px, 1.3fr) minmax(200px, 1.4fr) 140px';
   const SWARM_COLS = 'minmax(140px, 0.9fr) minmax(200px, 1.6fr) minmax(200px, 1.4fr) minmax(150px, 1fr) 110px';
+  const PEND_COLS = 'minmax(140px, 0.9fr) minmax(200px, 1.6fr) minmax(200px, 1.4fr) minmax(200px, 1.4fr) 110px';
   const HOST_COLS = 'minmax(160px, 1.2fr) 90px 110px 70px 80px minmax(220px, 2fr) 110px';
 </script>
 
@@ -408,6 +421,40 @@
     </div>
   {/if}
 
+  {#if pendingRows.length}
+    <div>
+      <h2 class="dm-h2">{m.updates_pending_title()}</h2>
+      <div class="dm-tbl" role="table" aria-label={m.updates_pending_title()}>
+        <div class="dm-tr dm-th" role="row" style="grid-template-columns: {PEND_COLS}">
+          <span role="columnheader">{m.common_host()}</span>
+          <span role="columnheader">{m.common_image()}</span>
+          <span role="columnheader">{m.updates_col_found()}</span>
+          <span role="columnheader">{m.updates_col_announced()}</span>
+          <span role="columnheader">{m.updates_col_checked()}</span>
+        </div>
+        {#each pendingRows as c (`${c.kind}|${c.host_id ?? c.cluster_id}|${c.image}`)}
+          <div class="dm-tr" role="row" style="grid-template-columns: {PEND_COLS}">
+            <span role="cell" class="dm-trunc" title={targetOf(c)}>{targetOf(c)}</span>
+            <span role="cell" class="dm-mono up-ver dm-trunc" title={c.image}>{c.image}</span>
+            <span role="cell" class="up-found">
+              {#if c.announce_at}<span class="dm-mono dm-dim" title="{c.local_digest ?? ''} → {c.remote_digest ?? ''}">{shortDigest(c.local_digest)} → <b class="up-new">{shortDigest(c.remote_digest)}</b></span>{/if}
+              {#if c.newer_tag}<span>{m.updates_newer_tag()} <b class="dm-mono up-new">{c.newer_tag}</b></span>{/if}
+              {#if c.ignored_labels?.length}<span class="up-err" title={c.ignored_labels.join(', ')}>{m.updates_ignored_labels({ labels: c.ignored_labels.join(', ') })}</span>{/if}
+            </span>
+            <span role="cell" class="up-found">
+              {#if c.announce_at}<span title={c.announce_at}>{m.updates_announced_in({ when: fmtIn(c.announce_at), days: c.min_age_days })}</span>{/if}
+              {#if c.newer_tag}<span class="dm-dim" title={c.newer_tag_announce_at ?? ''}>{c.newer_tag_announce_at ? m.updates_announced_in({ when: fmtIn(c.newer_tag_announce_at), days: c.min_age_days }) : m.updates_tag_announced()}</span>{/if}
+            </span>
+            <span role="cell" class="dm-num dm-dim">
+              {fmtAgo(c.checked_at)}{#if c.stale} <StatusChip tone="warn" label={m.updates_stale()} title={m.updates_stale_hint()} />{/if}
+            </span>
+          </div>
+        {/each}
+      </div>
+      <p class="dm-sub up-note">{m.updates_pending_note()} <InfoTip text={m.updates_pending_tip()} /></p>
+    </div>
+  {/if}
+
   {#if targetRows.length}
     <div>
       <h2 class="dm-h2">{m.updates_checks_title()}</h2>
@@ -476,4 +523,5 @@
   .up-note { margin: 8px 0 0; }
   .up-err { color: var(--warn, var(--fg)); }
   .up-hint { font-size: 12px; }
+  .up-found { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 </style>

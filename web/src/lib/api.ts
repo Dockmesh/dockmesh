@@ -465,6 +465,11 @@ export interface ImageUpdateCheck {
   cluster_id?: string;
   image: string;
   update_available: boolean;
+  announce_at?: string;
+  newer_tag?: string;
+  newer_tag_announce_at?: string;
+  min_age_days: number;
+  ignored_labels?: string[];
   local_digest?: string;
   remote_digest?: string;
   platform?: string;

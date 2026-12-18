@@ -557,6 +557,11 @@ paths:
                       type: {type: string}
                       name: {type: string}
                       config: {type: object, additionalProperties: true}
+                image_updates:
+                  type: object
+                  description: How image updates are announced. Saved as the setting `image_update_min_age_days`; refused for a restore.
+                  properties:
+                    min_age_days: {type: integer, minimum: 0, maximum: 365, description: Days a found image update waits before it is announced; unset is 0.}
                 proxy:
                   type: object
                   description: "The reverse proxy step. TLS mode caddy turns it on, needs `acme_email` and an https base URL with a DNS name, and stores a route for that name to this server."

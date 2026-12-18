@@ -802,6 +802,11 @@
     next();
   }
 
+  // New installs get a short wait before image updates are announced;
+  // upgrades and restores keep their setting.
+  let minAgeDays = $state<number | null>(3);
+  const minAgeValue = $derived(Number.isInteger(minAgeDays) && minAgeDays! >= 0 && minAgeDays! <= 365 ? minAgeDays : null);
+
   // ----- N6 review ------------------------------------------------------------
   const tlsName = $derived(
     { internal: m.sw_tls_internal(), file: m.sw_tls_file(), caddy: m.sw_tls_caddy(), proxy: m.sw_tls_proxy() }[tls]
@@ -868,6 +873,7 @@
           data_dir: dataDir.trim(),
           stacks_dir: legacy || !stacksCustom ? undefined : stacksDir,
           notifications: legacy || !chWanted || !chActive ? undefined : [{ type: chActive.id, name: chActive.label, config: chConfig() }],
+          image_updates: legacy || minAgeValue === null ? undefined : { min_age_days: minAgeValue },
           proxy: legacy || !proxyWanted ? undefined : { enabled: true, acme_email: acmeEmail.trim() || undefined },
           agent: legacy ? undefined : {
             listen: `:${agentPort}`,
@@ -1616,7 +1622,7 @@
         {:else if step === 'N5'}
           <div class="col">
             {@render head(m.sw_n5_title(), m.sw_n5_text())}
-            <form class="panel" novalidate onsubmit={(e) => { e.preventDefault(); next(); }}>
+            <form class="panel" novalidate onsubmit={(e) => { e.preventDefault(); if (legacy || minAgeValue !== null) next(); }}>
               {@render bannerBox()}
               <div class="field">
                 <label class="lbl" for="ch-type">{m.sw_n5_type()}</label>
@@ -1639,6 +1645,17 @@
                   </button>
                   {#if chTest.state === 'ok'}<span class="result"><span class="ok">✓</span> {m.sw_n5_test_ok()}</span>
                   {:else if chTest.state === 'fail'}<span class="err">{m.sw_n5_test_fail({ reason: chTest.reason ?? '' })}</span>{/if}
+                </div>
+              {/if}
+              {#if !legacy}
+                <div class="field">
+                  <label class="lbl" for="min-age">{m.sw_n5_min_age()}</label>
+                  <div class="row">
+                    <input id="min-age" class="inp min-age" type="number" min="0" max="365" inputmode="numeric" bind:value={minAgeDays}
+                      aria-invalid={minAgeValue === null} aria-describedby="min-age-hint" />
+                    <span>{m.sw_n5_min_age_days()}</span>
+                  </div>
+                  <p class="hint plain" id="min-age-hint">{m.sw_n5_min_age_hint()}</p>
                 </div>
               {/if}
               <div class="foot">
@@ -1685,6 +1702,7 @@
                 {@render row('Caddy', proxyWanted ? (acmeEmail.trim() ? m.sw_n6_proxy_on_email({ email: acmeEmail.trim() }) : m.sw_n6_proxy_on()) : m.sw_n6_off(), 'N4')}
                 <div class="sect">{m.sw_step_notifications()}</div>
                 {@render row(m.sw_n6_channel(), chWanted && chActive ? chActive.label : m.sw_n6_none(), 'N5')}
+                {#if !legacy}{@render row(m.sw_n6_min_age(), minAgeValue ? m.sw_n6_min_age_value({ n: minAgeValue }) : m.sw_n6_min_age_now(), 'N5')}{/if}
               </div>
               <p class="hint plain final">{legacy ? m.sw_n6_final_legacy() : m.sw_n6_final({ data: dataDir.trim() })}</p>
               <div class="foot">
@@ -2075,6 +2093,7 @@
     font-family: var(--font-mono);
     font-size: 13px;
   }
+  .inp.min-age { width: 90px; }
   .inp.big {
     font-family: var(--font-mono);
     font-size: 20px;
