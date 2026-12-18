@@ -20,6 +20,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/layout"
 	"github.com/dockmesh/dockmesh/internal/notify"
 	"github.com/dockmesh/dockmesh/internal/proxy"
+	"github.com/dockmesh/dockmesh/internal/updater"
 	"github.com/dockmesh/dockmesh/internal/webtls"
 )
 
@@ -79,6 +80,9 @@ type ApplyValues struct {
 	// Notifications are channels to create, with their secrets: the state
 	// dir file holding them is removed after the apply.
 	Notifications []NotificationValues `json:"notifications,omitempty"`
+	// ImageUpdateMinAgeDays is the days a found image update waits
+	// before it is announced; nil leaves the setting unset (0).
+	ImageUpdateMinAgeDays *int `json:"image_update_min_age_days,omitempty"`
 	// Restore restores the system backup the service left as
 	// RestoreArchiveFile (and RestoreKeyFile) in the state dir instead of
 	// creating an admin.
@@ -200,6 +204,9 @@ func (v *ApplyValues) ValidateServer() error {
 	if err := v.validateNotifications(); err != nil {
 		return err
 	}
+	if err := v.validateImageUpdates(); err != nil {
+		return err
+	}
 	return v.validateTrustedProxies(mode)
 }
 
@@ -285,6 +292,19 @@ type NotificationValues struct {
 	Type   string          `json:"type"`
 	Name   string          `json:"name"`
 	Config json.RawMessage `json:"config"`
+}
+
+func (v *ApplyValues) validateImageUpdates() error {
+	n := v.ImageUpdateMinAgeDays
+	switch {
+	case n == nil:
+		return nil
+	case v.Restore:
+		return errors.New("a restore brings its image update settings from the backup")
+	case *n < 0 || *n > updater.MaxMinAgeDays:
+		return fmt.Errorf("the minimum age of image updates must be 0 to %d days", updater.MaxMinAgeDays)
+	}
+	return nil
 }
 
 // maxNotifications bounds the channels a setup creates.

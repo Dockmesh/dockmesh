@@ -19,6 +19,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/selfupdate"
 	"github.com/dockmesh/dockmesh/internal/settings"
+	"github.com/dockmesh/dockmesh/internal/updater"
 )
 
 // ListSettings returns all DB-backed settings for the System tab.
@@ -131,6 +132,12 @@ func (h *Handlers) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if e.Key == audit.RetentionLocalDir && !h.checkAuditLocalDir(w, r, e.Value) {
 			return
+		}
+		if e.Key == settings.KeyImageUpdateMinAge && e.Value != "" {
+			if _, ok := updater.ParseMinAgeDays(e.Value); !ok {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("image_update_min_age_days must be a number of days from 0 to %d", updater.MaxMinAgeDays))
+				return
+			}
 		}
 		if e.Key == settings.KeyTrustedProxies {
 			if _, err := clientip.ParseList(e.Value); err != nil {

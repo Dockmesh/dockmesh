@@ -32,7 +32,15 @@ type File struct {
 	// Notifications are channels to create: type, name and the channel's
 	// fields; a secret field only as <field>_file.
 	Notifications []map[string]any `yaml:"notifications"`
+	ImageUpdates  FileImageUpdates `yaml:"image_updates"`
 	Restore       *FileRestore     `yaml:"restore"`
+}
+
+// FileImageUpdates sets how image updates are announced.
+type FileImageUpdates struct {
+	// MinAgeDays is the days a found update waits before it is
+	// announced; unset is 0.
+	MinAgeDays *int `yaml:"min_age_days"`
 }
 
 // FileAdmin is the admin account of a new install.

@@ -19,6 +19,9 @@ const (
 	// KeyTrustedProxies lists the proxy CIDRs whose forwarding headers
 	// are believed (see internal/clientip).
 	KeyTrustedProxies = "trusted_proxies"
+	// KeyImageUpdateMinAge is the days a found image update waits before
+	// it is announced; empty or "0" announces at once.
+	KeyImageUpdateMinAge = "image_update_min_age_days"
 )
 
 // Entry is one row in the settings table.

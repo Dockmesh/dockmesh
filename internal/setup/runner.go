@@ -56,6 +56,10 @@ type CommitInput struct {
 	} `json:"proxy,omitempty"`
 	// Notifications are channels to create, at most one from the wizard.
 	Notifications []NotificationValues `json:"notifications,omitempty"`
+	// ImageUpdates is the image update step.
+	ImageUpdates struct {
+		MinAgeDays *int `json:"min_age_days,omitempty"`
+	} `json:"image_updates,omitempty"`
 }
 
 // Validate returns the first user-input issue or nil. Cheaper than the

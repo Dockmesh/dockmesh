@@ -206,9 +206,9 @@ func NewWatcher(db *sql.DB, interval time.Duration) *Watcher {
 		interval = 30 * time.Minute
 	}
 	return &Watcher{
-		db:       db,
-		interval: interval,
-		registry: imagecheck.NewClient(),
+		db:          db,
+		interval:    interval,
+		registry:    imagecheck.NewClient(),
 		cache:       make(map[checkKey]UpdateInfo),
 		notified:    make(map[checkKey]string),
 		notifiedTag: make(map[checkKey]string),

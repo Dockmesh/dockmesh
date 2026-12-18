@@ -36,6 +36,10 @@ func TestApplyValuesNetworkFields(t *testing.T) {
 		{name: "agent URL", edit: func(v *ApplyValues) { v.AgentURL = "wss://agents.example.org:443/connect" }, ok: true,
 			deny: []string{"agents.example.org"}},
 		{name: "agent URL over https", edit: func(v *ApplyValues) { v.AgentURL = "https://agents.example.org/connect" }},
+		{name: "image update minimum age", edit: func(v *ApplyValues) { n := 3; v.ImageUpdateMinAgeDays = &n }, ok: true,
+			deny: []string{"MIN_AGE"}},
+		{name: "image update minimum age too long", edit: func(v *ApplyValues) { n := 400; v.ImageUpdateMinAgeDays = &n }},
+		{name: "image update minimum age negative", edit: func(v *ApplyValues) { n := -1; v.ImageUpdateMinAgeDays = &n }},
 		{name: "agent URL with a space", edit: func(v *ApplyValues) { v.AgentURL = "wss://a b/connect" }},
 		{name: "trusted proxies", edit: func(v *ApplyValues) {
 			v.TLSMode, v.TrustedProxies = "proxy", "127.0.0.1, 10.0.0.0/24;fd00::1"
