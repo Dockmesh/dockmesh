@@ -136,7 +136,8 @@ func (w *Watcher) readHost(ctx context.Context, s *scan) error {
 	}
 	digests := make(map[string][]string, len(images))
 	for _, img := range images {
-		digests[img.ID] = img.RepoDigests
+		// The containerd image store lists one entry per image name.
+		digests[img.ID] = append(digests[img.ID], img.RepoDigests...)
 	}
 	if di, err := w.hosts.DaemonInfo(ctx, s.id); err == nil && di != nil && di.OS != "" && di.Arch != "" {
 		arch, variant, _ := strings.Cut(di.Arch, "/")

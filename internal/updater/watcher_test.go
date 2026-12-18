@@ -335,6 +335,30 @@ func TestWatcherComparesHostPlatform(t *testing.T) {
 	}
 }
 
+// The containerd image store lists an image once per name with the same
+// ID; each name's digest counts.
+func TestWatcherMergesImageEntries(t *testing.T) {
+	h := &fakeHost{id: "local"}
+	h.images = []image.Summary{
+		{ID: "sha256:same", RepoDigests: []string{"reg.example/a@" + d("a")}},
+		{ID: "sha256:same", RepoDigests: []string{"reg.example/b@" + d("a")}},
+	}
+	h.containers = []container.Summary{
+		{ID: "c1", Image: "reg.example/a:1", ImageID: "sha256:same"},
+		{ID: "c2", Image: "reg.example/b:1", ImageID: "sha256:same"},
+	}
+	reg := newFakeRegistry()
+	reg.tags["reg.example/a:1"] = imagecheck.Manifest{Digest: d("a")}
+	reg.tags["reg.example/b:1"] = imagecheck.Manifest{Digest: d("a")}
+	w, _ := newTestWatcher(t, newFakeHosts(h), reg)
+	w.poll(context.Background(), nil)
+	for _, ref := range []string{"reg.example/a:1", "reg.example/b:1"} {
+		if info := mustGet(t, w, "local", ref); info.Error != "" || info.LocalDigest != d("a") {
+			t.Errorf("%s = %+v", ref, info)
+		}
+	}
+}
+
 // A host that pulled a single platform's manifest runs that digest; it is
 // current when the index lists it for the host's platform.
 func TestWatcherPlatformManifestDigest(t *testing.T) {
