@@ -244,7 +244,7 @@ var routeGates = []struct {
 	{"POST", "/api/v1/containers/{id}/rollback", rbac.PermContainersUpgrade},
 	{"GET", "/api/v1/containers/{id}/update-history", rbac.PermContainersUpgrade},
 	{"POST", "/api/v1/images/pull", rbac.PermImagesCreate},
-	{"POST", "/api/v1/images/update-checks", rbac.PermImagesCreate},
+	{"POST", "/api/v1/images/update-checks", rbac.PermImagesView},
 	{"DELETE", "/api/v1/images/{id}", rbac.PermImagesDelete},
 	{"POST", "/api/v1/images/prune", rbac.PermImagesDelete},
 	{"POST", "/api/v1/images/{id}/scan", rbac.PermImagesScan},
@@ -582,6 +582,7 @@ func login(t *testing.T, authSvc *auth.Service, name string) string {
 var alsoNeeds = map[string]rbac.Perm{
 	"POST /api/v1/containers/{id}/files":              rbac.PermContainersExec,
 	"DELETE /api/v1/containers/{id}/files":            rbac.PermContainersExec,
+	"POST /api/v1/images/update-checks":               rbac.PermContainersUpdate,
 	"GET /api/v1/clusters/{id}/stacks/{stack}/adopt":  rbac.PermContainersEnv,
 	"POST /api/v1/clusters/{id}/stacks/{stack}/adopt": rbac.PermContainersEnv,
 }
