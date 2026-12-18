@@ -94,7 +94,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "503":
-          description: The host is offline.
+          description: The host is offline, or the request ended before the check finished.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}

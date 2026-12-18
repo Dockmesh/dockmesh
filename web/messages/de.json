@@ -568,6 +568,7 @@
   "apierr_host_id_required": "host_id ist erforderlich",
   "apierr_host_not_found": "Host nicht gefunden",
   "apierr_host_offline": "Host ist offline",
+  "apierr_check_cancelled": "Prüfung abgebrochen",
   "apierr_host_containers_unlisted": "Container des Hosts konnten nicht gelesen werden",
   "apierr_cluster_exclusive": "cluster kann nicht mit Host, Host-Tag oder Stack kombiniert werden",
   "apierr_host_tag_exclusive": "host_tag kann nicht mit Host oder Stack kombiniert werden",

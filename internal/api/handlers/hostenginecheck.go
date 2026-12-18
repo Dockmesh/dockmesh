@@ -94,11 +94,11 @@ func (h *Handlers) CheckComposeSwitch(w http.ResponseWriter, r *http.Request) {
 		if !middleware.AllowedOn(r.Context(), rbac.PermStacksView, res) {
 			continue
 		}
-		if err := switchCheckLoads.Acquire(r.Context(), 1); err != nil {
+		out.Stacks = append(out.Stacks, h.checkStackSwitch(r, s.Name, res, cs))
+		if r.Context().Err() != nil {
+			writeError(w, http.StatusServiceUnavailable, "the check was cancelled")
 			return
 		}
-		out.Stacks = append(out.Stacks, h.checkStackSwitch(r, s.Name, res, cs))
-		switchCheckLoads.Release(1)
 	}
 	h.audit(r, audit.ActionHostComposeEngineCheck, "host:"+id, map[string]any{"stacks": len(out.Stacks)})
 	writeJSON(w, http.StatusOK, out)
@@ -139,6 +139,10 @@ func (h *Handlers) checkStackSwitch(r *http.Request, name string, res rbac.Resou
 		out.Error = err.Error()
 		return out
 	}
+	if err := switchCheckLoads.Acquire(ctx, 1); err != nil {
+		return fail(err)
+	}
+	defer switchCheckLoads.Release(1)
 	if d, err := h.Stacks.Get(name); err == nil && len(d.Compose) > maxWarningsYAML {
 		out.Error = "the compose file is too large to check here"
 		return out
