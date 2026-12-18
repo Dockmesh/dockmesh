@@ -130,7 +130,7 @@ func lastLine(s string) string {
 		s = s[i+1:]
 	}
 	if len(s) > 200 {
-		s = s[:200]
+		s = strings.ToValidUTF8(s[:200], "")
 	}
 	return s
 }

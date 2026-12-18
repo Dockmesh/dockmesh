@@ -57,7 +57,7 @@ func (r *caseResult) summary() string {
 		s += fmt.Sprintf(", %d listed differences that no longer occur", len(r.Stale))
 	}
 	if len(r.PullRetries) > 0 {
-		s += fmt.Sprintf(", images pulled after %d retries", len(r.PullRetries))
+		s += fmt.Sprintf(", images pulled after %d attempts", len(r.PullRetries)+1)
 	}
 	return s
 }

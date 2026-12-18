@@ -48,7 +48,7 @@ type caseResult struct {
 	Fields   []fieldCount `json:"fields,omitempty"`
 	Probes   int          `json:"probes"`
 	Warnings []warning    `json:"dockmesh_warnings,omitempty"`
-	// PullRetries are the transient pull failures the case got past.
+	// PullRetries are the transient pull failures that led to a repeated pull.
 	PullRetries []string `json:"pull_retries,omitempty"`
 
 	compared bool

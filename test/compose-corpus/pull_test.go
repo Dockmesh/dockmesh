@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,9 +40,9 @@ func fakeCompose(t *testing.T, failures ...string) (*dockerCompose, string) {
 	dir := t.TempDir()
 	count := filepath.Join(dir, "calls")
 	var script strings.Builder
-	script.WriteString("#!/bin/sh\necho x >> " + count + "\nn=$(wc -l < " + count + ")\n")
+	script.WriteString("#!/bin/sh\necho x >> '" + count + "'\nn=$(wc -l < '" + count + "')\n")
 	for i, f := range failures {
-		script.WriteString("[ \"$n\" -eq " + string(rune('1'+i)) + " ] && { echo '" + f + "' >&2; exit 1; }\n")
+		script.WriteString("[ \"$n\" -eq " + strconv.Itoa(i+1) + " ] && { echo '" + f + "' >&2; exit 1; }\n")
 	}
 	script.WriteString("exit 0\n")
 	bin := filepath.Join(dir, "compose")
@@ -82,7 +83,7 @@ func TestPullRetriesTransientFailures(t *testing.T) {
 		t.Errorf("missing image: retried %q, err %v, %d calls; want one failed call", retried, err, calls(t, count))
 	}
 
-	d, count = fakeCompose(t, "unexpected EOF", "unexpected EOF", "unexpected EOF", "unexpected EOF", "unexpected EOF")
+	d, count = fakeCompose(t, "unexpected EOF", "unexpected EOF", "unexpected EOF", "unexpected EOF")
 	retried, err = d.pull(context.Background(), c)
 	if err == nil || len(retried) != 3 || calls(t, count) != 4 {
 		t.Errorf("lasting EOF: retried %q, err %v, %d calls; want a failure after 4", retried, err, calls(t, count))
