@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -79,16 +80,59 @@ func (d *dockerCompose) remove(ctx context.Context, c *testCase) {
 	sweepProject(ctx, d.project(c))
 }
 
-// pull gets the missing images; registries time out now and then.
-func (d *dockerCompose) pull(ctx context.Context, c *testCase) error {
-	var err error
-	for range 3 {
+// pullWaits are the pauses before each repeated pull. A registry or the
+// mirror in front of it can cut transfers off for minutes, not seconds.
+var pullWaits = []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute}
+
+// pull gets the missing images. Transient failures are retried and each one
+// is returned, so the report shows that the case needed them; any other
+// failure ends it at once.
+func (d *dockerCompose) pull(ctx context.Context, c *testCase) (retried []string, err error) {
+	for i := 0; ; i++ {
 		if _, err = d.run(ctx, c, "pull", "--quiet", "--policy", "missing", "--ignore-buildable"); err == nil || ctx.Err() != nil {
-			return err
+			return retried, err
 		}
-		time.Sleep(10 * time.Second)
+		if i == len(pullWaits) || !transientPull(err) {
+			return retried, err
+		}
+		retried = append(retried, lastLine(err.Error()))
+		select {
+		case <-ctx.Done():
+			return retried, ctx.Err()
+		case <-time.After(pullWaits[i]):
+		}
 	}
-	return err
+}
+
+// transientPull reports whether a failed pull may work when repeated: a
+// transfer cut off, a timeout, a rate limit or a server error. A missing
+// image or refused credentials stay as they are.
+func transientPull(err error) bool {
+	msg := strings.ToLower(err.Error())
+	for _, s := range []string{"manifest unknown", "not found", "denied", "unauthorized"} {
+		if strings.Contains(msg, s) {
+			return false
+		}
+	}
+	for _, s := range []string{"unexpected eof", "short read", "connection reset", "connection refused", "broken pipe",
+		"timeout", "toomanyrequests", "429 too many requests", "500 internal server error", "502 bad gateway",
+		"503 service unavailable", "504 gateway timeout"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return s
 }
 
 // resolved is the project as docker compose reads it.

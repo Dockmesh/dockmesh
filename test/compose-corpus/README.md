@@ -43,7 +43,7 @@ deletes the stacks and compose projects named `corpus-dm-<case>` (see
 |---|---|
 | PASS | Compared; no difference, or only intended ones. |
 | FAIL | At least one gap, or one side could not deploy the case. |
-| INCONCLUSIVE | Nothing to compare: the case can't be prepared, the Dockmesh API doesn't answer, an image can't be pulled, or a probe fails after `docker compose` too. |
+| INCONCLUSIVE | Nothing to compare: the case can't be prepared, the Dockmesh API doesn't answer, an image can't be pulled, or a probe fails after `docker compose` too. A pull cut off by the registry (EOF, timeout, rate limit, 5xx) is tried up to five times over about four minutes first; the case's `pull_retries` and the report line say when a case needed that. |
 | SKIPPED | Interrupted, out of time (`-limit`), or `-stacks-root` is missing. |
 
 Each difference is either **intended**, when `intended-differences.yaml`
