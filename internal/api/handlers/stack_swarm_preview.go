@@ -35,6 +35,9 @@ type swarmPreviewResponse struct {
 	Networks         []network.CreateRequest `json:"networks"`
 	ExternalNetworks []string                `json:"external_networks"`
 	ModifiedOutside  []string                `json:"modified_outside"`
+	// ConfirmToken is what a deploy sends as confirm_external to confirm
+	// exactly the ModifiedOutside files with the content shown here.
+	ConfirmToken string `json:"confirm_token,omitempty"`
 	// ChangedOutside are the stack's services on the cluster changed
 	// outside Dockmesh; a deploy overwrites them only when confirmed.
 	ChangedOutside        []swarmChangedService `json:"changed_outside"`
@@ -104,6 +107,7 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		Networks:         []network.CreateRequest{},
 		ExternalNetworks: []string{},
 		ModifiedOutside:  nonNil(snap.Changed),
+		ConfirmToken:     snap.ChangeToken(),
 		ChangedOutside:   []swarmChangedService{},
 	}
 	if out.Deployable && len(b.req.ContainerOptions()) > 0 && (h.Hosts != nil || h.SwarmOps != nil) {

@@ -65,27 +65,34 @@ func TestDeployConfirmsReferencedFiles(t *testing.T) {
 	writeOutside(t, dir, "db.env", "PW=one\n")
 
 	steps := []struct {
-		name, path string
-		edit       string
-		status     int
-		want       string
+		name    string
+		confirm bool
+		edit    string
+		status  int
+		want    string
 	}{
-		{"a new env_file", "/stacks/app/deploy", "", http.StatusConflict, ""},
-		{"confirmed", "/stacks/app/deploy?confirm_external=1", "", http.StatusOK, "PW=one\n"},
-		{"unchanged", "/stacks/app/deploy", "", http.StatusOK, "PW=one\n"},
-		{"changed by a container", "/stacks/app/deploy", "PW=two\n", http.StatusConflict, ""},
-		{"confirmed again", "/stacks/app/deploy?confirm_external=1", "", http.StatusOK, "PW=two\n"},
+		{"a new env_file", false, "", http.StatusConflict, ""},
+		{"confirmed", true, "", http.StatusOK, "PW=one\n"},
+		{"unchanged", false, "", http.StatusOK, "PW=one\n"},
+		{"changed by a container", false, "PW=two\n", http.StatusConflict, ""},
+		{"confirmed again", true, "", http.StatusOK, "PW=two\n"},
 	}
+	token := ""
 	for _, s := range steps {
 		if s.edit != "" {
 			writeOutside(t, dir, "db.env", s.edit)
 		}
 		before := len(local.got)
-		rr := e.do(http.MethodPost, s.path, tok, nil)
+		path := "/stacks/app/deploy"
+		if s.confirm {
+			path += "?confirm_external=" + token
+		}
+		rr := e.do(http.MethodPost, path, tok, nil)
 		if rr.Code != s.status {
 			t.Fatalf("%s: status %d, want %d: %s", s.name, rr.Code, s.status, rr.Body)
 		}
 		if s.status != http.StatusOK {
+			token = confirmTokenOf(t, rr)
 			if len(local.got) != before {
 				t.Fatalf("%s: deployed although refused", s.name)
 			}
@@ -135,11 +142,11 @@ func TestDeployConfirmsFilesOfOverride(t *testing.T) {
 	writeOutside(t, dir, "compose.prod.yaml", "services:\n  web:\n    extends: {file: base.yaml, service: base}\n")
 	writeOutside(t, dir, "base.yaml", "services:\n  base:\n    image: x\n")
 
-	if rr := e.do(http.MethodPost, "/stacks/app/deploy?environment=prod", tok, nil); rr.Code != http.StatusConflict ||
-		!strings.Contains(rr.Body.String(), "base.yaml") || !strings.Contains(rr.Body.String(), "compose.prod.yaml") {
+	rr := e.do(http.MethodPost, "/stacks/app/deploy?environment=prod", tok, nil)
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "base.yaml") || !strings.Contains(rr.Body.String(), "compose.prod.yaml") {
 		t.Fatalf("unconfirmed override and extends target, both listed: %d %s", rr.Code, rr.Body)
 	}
-	if rr := e.do(http.MethodPost, "/stacks/app/deploy?environment=prod&confirm_external=1", tok, nil); rr.Code != http.StatusOK {
+	if rr := e.do(http.MethodPost, "/stacks/app/deploy?environment=prod&confirm_external="+confirmTokenOf(t, rr), tok, nil); rr.Code != http.StatusOK {
 		t.Fatalf("confirmed: %d %s", rr.Code, rr.Body)
 	}
 	writeOutside(t, dir, "base.yaml", "services:\n  base:\n    image: x\n    privileged: true\n")

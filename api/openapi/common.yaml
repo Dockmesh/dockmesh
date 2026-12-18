@@ -65,7 +65,7 @@ components:
         digest: {type: string, description: SHA-256 hex of the commands.}
     ModifiedOutsideError:
       type: object
-      description: An error, or with `code` `modified_outside` the stack files changed outside Dockmesh (`files`).
+      description: An error, or with `code` `modified_outside` the stack files changed outside Dockmesh (`files`) and the `confirm_token` that confirms them.
       required: [error]
       properties:
         error: {type: string}
@@ -74,6 +74,7 @@ components:
         files:
           type: array
           items: {type: string}
+        confirm_token: {type: string}
     StackBusyError:
       type: object
       description: Another operation is changing the stack's containers (`code` `stack_busy`); retry when it has finished.

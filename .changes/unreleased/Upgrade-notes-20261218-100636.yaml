@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: API clients that confirm outside changes or newly applied settings send back the confirm_token or settings_token of the 409 answer as confirm_external or settings_confirmed; the value 1 is no longer accepted
+time: 2026-12-18T10:06:36.299488686Z
+custom:
+    Audience: admins
+    Gate: none - only 409 answers gain a token field and no stored data or containers change
+    Id: confirm-token

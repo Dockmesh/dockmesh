@@ -1,0 +1,3 @@
+kind: Security
+body: 'A confirmation of stack files changed outside Dockmesh, or of settings that start to apply, now covers only what the dialog listed: if a file changes again before the confirmed deploy, Dockmesh asks again with the new list'
+time: 2026-12-18T10:06:32.376869189Z
