@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-// A service with pre_start and post_start hooks and a secret and a config without a file
-// deploys on the compose engine as with docker compose, and a scale gives
-// every new replica the same content and runs its post_start hook.
+// A service with hooks and a secret and a config without a file deploys on
+// the compose engine, and a scale gives every new replica the same content
+// and runs its post_start hook.
 func TestDockerHooksAndInlineSecretsScale(t *testing.T) {
 	s := newRealStack(t)
 	const file = `services:
@@ -56,8 +56,14 @@ volumes:
 		t.Fatalf("scale: %v", err)
 	}
 	s.wantNames("web-1", "web-2", "web-3")
+	files := map[string]string{
+		"/run/secrets/token": "s3cret",
+		"/etc/settings.conf": "mode=inline",
+		"/shared/hook":       "ran",
+		"/tmp/post":          "post",
+	}
 	for name := range s.containers() {
-		for path, want := range map[string]string{"/run/secrets/token": "s3cret", "/etc/settings.conf": "mode=inline", "/shared/hook": "ran", "/tmp/post": "post"} {
+		for path, want := range files {
 			if got := s.exec(name, "cat", path); strings.TrimSpace(got) != want {
 				t.Errorf("%s %s = %q, want %q", name, path, got, want)
 			}
