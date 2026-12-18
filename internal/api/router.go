@@ -771,6 +771,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Get("/agents", h.ListAgents)
 				r.Get("/agents/{id}", h.GetAgent)
 				r.Get("/agents/upgrade-policy", h.GetAgentUpgradePolicy)
+				r.Get("/hosts/{id}/compose-engine/check", h.CheckComposeSwitch)
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermHostsCreate))

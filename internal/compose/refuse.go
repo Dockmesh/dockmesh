@@ -36,29 +36,33 @@ var RefusedKeys = []RefusedKey{
 // checkRefused returns an error naming the first refused key of proj.
 func checkRefused(proj *composetypes.Project) error {
 	for _, name := range slices.Sorted(maps.Keys(proj.Services)) {
-		svc := proj.Services[name]
-		key := ""
-		switch {
-		case svc.Build != nil:
-			key = "build"
-		case svc.Provider != nil:
-			key = "provider"
-		case len(svc.Models) > 0:
-			key = "models"
-		}
-		if key == "" {
-			key = refusedInSpec(&svc.ContainerSpec)
-		}
-		for i := range svc.PreStart {
-			if key == "" {
-				key = refusedInSpec(&svc.PreStart[i].ContainerSpec)
-			}
-		}
-		if key != "" {
+		if key := refusedInService(proj.Services[name]); key != "" {
 			return refusedKeyError(name, key)
 		}
 	}
 	return nil
+}
+
+// refusedInService returns the first refused key of svc, empty when it has
+// none.
+func refusedInService(svc composetypes.ServiceConfig) string {
+	switch {
+	case svc.Build != nil:
+		return "build"
+	case svc.Provider != nil:
+		return "provider"
+	case len(svc.Models) > 0:
+		return "models"
+	}
+	if key := refusedInSpec(&svc.ContainerSpec); key != "" {
+		return key
+	}
+	for i := range svc.PreStart {
+		if key := refusedInSpec(&svc.PreStart[i].ContainerSpec); key != "" {
+			return key
+		}
+	}
+	return ""
 }
 
 func refusedInSpec(spec *composetypes.ContainerSpec) string {
@@ -87,10 +91,8 @@ func readsSeccompFile(opt string) bool {
 }
 
 func refusedKeyError(service, key string) error {
-	for _, k := range RefusedKeys {
-		if k.Key == key {
-			return fmt.Errorf("%w: service %s: %s is not supported. %s", ErrNotDeployable, service, key, k.Message)
-		}
+	if msg := refusedMessage(key); msg != "" {
+		return fmt.Errorf("%w: service %s: %s is not supported. %s", ErrNotDeployable, service, key, msg)
 	}
 	return fmt.Errorf("%w: service %s: %s is not supported", ErrNotDeployable, service, key)
 }

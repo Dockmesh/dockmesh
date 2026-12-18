@@ -91,6 +91,7 @@ var categories = map[string]string{
 	ActionAgentDelete:               CategoryChanges,
 	ActionAgentUpgrade:              CategoryChanges,
 	ActionHostComposeEngine:         CategoryChanges,
+	ActionHostComposeEngineCheck:    CategoryAccess,
 	ActionHostDrain:                 CategoryChanges,
 	ActionHostDrainAbort:            CategoryChanges,
 	ActionClusterCreate:             CategoryChanges,

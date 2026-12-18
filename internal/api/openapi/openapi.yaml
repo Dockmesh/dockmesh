@@ -4454,6 +4454,45 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /hosts/{id}/compose-engine/check:
+    get:
+      operationId: hosts.checkComposeSwitch
+      tags: [hosts]
+      summary: Check what switching a host to the compose engine would change
+      description: |
+        Needs `hosts.view` on the host. Lists, for every stack of the host the
+        caller may view, what its first deploy with the compose engine would
+        change: settings that start to apply, refused keys (the deploy would
+        fail), replica counts that stay as they run, and for stacks that keep
+        the legacy `.env` reading the keys that read differently under
+        compose's rules. Key names only, never values; they and error texts
+        need `stacks.deploy` or `containers.env` on the stack. Changes
+        nothing; recorded in the audit log as `host.compose_engine_check`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+          description: '"local" or an agent UUID.'
+      responses:
+        "200":
+          description: The check.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ComposeSwitchCheck"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "502":
+          description: The host's containers could not be listed.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The host is offline.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /hosts/{id}/stacks-dir:
     put:
       operationId: hosts.setStacksDir
@@ -12831,6 +12870,53 @@ components:
           type: boolean
           description: The host waits for setup and refuses deploys; host pickers list it disabled.
         compose_engine: {$ref: "#/components/schemas/HostComposeEngine"}
+    ComposeSwitchCheck:
+      type: object
+      required: [host_id, engine, stacks]
+      properties:
+        host_id: {type: string}
+        engine: {$ref: "#/components/schemas/HostComposeEngine"}
+        stacks:
+          type: array
+          items: {$ref: "#/components/schemas/ComposeSwitchStack"}
+    ComposeSwitchStack:
+      type: object
+      required: [name, state, now_applied, refused, replicas, env_reading, env_keys]
+      properties:
+        name: {type: string}
+        state:
+          type: string
+          enum: [classic, adopted, not_running]
+          description: |
+            `classic`: runs containers of the classic engine, which the next
+            deploy with compose replaces once. `adopted`: its containers carry
+            compose's labels already. `not_running`: no containers on the host.
+        now_applied:
+          type: array
+          description: Settings the classic engine left out and compose applies.
+          items: {$ref: '#/components/schemas/ComposeKeyWarning'}
+        refused:
+          type: array
+          description: Keys the compose engine refuses; a deploy would fail.
+          items: {$ref: '#/components/schemas/ComposeKeyWarning'}
+        replicas:
+          type: array
+          description: Services whose file asks for another count than runs. The running count stays until someone chooses to follow the file.
+          items:
+            type: object
+            required: [service, file, running]
+            properties:
+              service: {type: string}
+              file: {type: integer}
+              running: {type: integer}
+        env_reading: {type: string, enum: [compose, legacy]}
+        env_keys:
+          type: array
+          description: With the legacy reading, the `.env` keys that read differently under compose's rules.
+          items: {type: string}
+        env_unreadable: {type: boolean, description: "The `.env` can't be read with compose's rules."}
+        env_hidden: {type: boolean, description: The caller may not see the keys.}
+        error: {type: string, description: Why the stack could not be checked.}
     HostComposeEngine:
       type: object
       required: [setting, active]
