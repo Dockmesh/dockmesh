@@ -375,6 +375,27 @@ export interface HostInfo {
 
 export type ComposeEngine = 'classic' | 'compose';
 
+// What the first deploy of a stack with the compose engine would change
+// (GET /hosts/{id}/compose-engine/check). env_keys are names only.
+export interface ComposeSwitchStack {
+  name: string;
+  state: 'classic' | 'adopted' | 'not_running';
+  now_applied: ComposeKeyWarning[];
+  refused: ComposeKeyWarning[];
+  replicas: { service: string; file: number; running: number }[];
+  env_reading: 'compose' | 'legacy';
+  env_keys: string[];
+  env_unreadable?: boolean;
+  env_hidden?: boolean;
+  error?: string;
+}
+
+export interface ComposeSwitchCheck {
+  host_id: string;
+  engine: HostComposeEngine;
+  stacks: ComposeSwitchStack[];
+}
+
 // active is what a deploy uses now, setting what was chosen; issue says why
 // they differ.
 export interface HostComposeEngine {
@@ -2824,6 +2845,8 @@ export const api = {
     list: () => request<HostInfo[]>('/hosts'),
     setComposeEngine: (hostId: string, engine: ComposeEngine) =>
       request<HostComposeEngine>(`/hosts/${encodeURIComponent(hostId)}/compose-engine`, { method: 'PUT', body: JSON.stringify({ engine }) }),
+    checkComposeSwitch: (hostId: string) =>
+      request<ComposeSwitchCheck>(`/hosts/${encodeURIComponent(hostId)}/compose-engine/check`),
     // 200: the current directory was confirmed; 202: sent to the host.
     setStacksDir: (hostId: string, path: string) =>
       request<Agent>(`/hosts/${encodeURIComponent(hostId)}/stacks-dir`, { method: 'PUT', body: JSON.stringify({ path }) }),

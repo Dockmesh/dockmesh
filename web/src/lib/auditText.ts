@@ -87,6 +87,7 @@ const ACTIONS: Record<string, [Phrase, Sentence]> = {
   'host.tag_add': [m.audit_act_host_tag_add, m.audit_sen_host_tag_add],
   'host.tag_remove': [m.audit_act_host_tag_remove, m.audit_sen_host_tag_remove],
   'host.compose_engine': [m.audit_act_host_compose_engine, m.audit_sen_host_compose_engine],
+  'host.compose_engine_check': [m.audit_act_host_compose_engine_check, m.audit_sen_host_compose_engine_check],
   'host.tags_set': [m.audit_act_host_tags_set, m.audit_sen_host_tags_set],
   'image.prune': [m.audit_act_image_prune, m.audit_sen_image_prune],
   'image.pull': [m.audit_act_image_pull, m.audit_sen_image_pull],

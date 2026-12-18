@@ -5,6 +5,7 @@
   import { docsUrl } from '$lib/docs';
   import { hosts } from '$lib/stores/host.svelte';
   import { toast } from '$lib/stores/toast.svelte';
+  import ComposeSwitchCheck from './_ComposeSwitchCheck.svelte';
 
   interface Props {
     hostId: string;
@@ -59,6 +60,9 @@
             <span class="dm-sub">{e === 'compose' ? m.hosts_engine_compose_hint() : m.hosts_engine_classic_hint()}</span></span>
         </label>
       {/each}
+      {#if engine.setting === 'classic'}
+        <ComposeSwitchCheck {hostId} />
+      {/if}
       {#if engine.issue}
         <p class="dm-sub" role="status" data-testid="compose-engine-issue">{engine.issue === 'agent_outdated' ? m.hosts_engine_agent_outdated() : m.hosts_engine_agent_offline()}</p>
       {/if}
