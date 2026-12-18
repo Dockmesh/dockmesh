@@ -263,7 +263,7 @@ func runAgent(ctx context.Context, args []string) error {
 	auth := &tunnel.Authorizer{ServerKey: pub, Self: *id, Resolver: tunnel.DockerResolver{Client: cli}, DockerSocket: *dockerSock}
 	hdr := http.Header{"Authorization": {"Bearer " + *token}, "X-Agent-ID": {*id}}
 	if *lib == tunnel.LibRD {
-		(&tunnel.RDAgent{URL: *url, Header: hdr, TLS: pinnedTLS(*pin), Conns: *conns, Auth: auth}).Run(ctx)
+		(&tunnel.RDAgent{URL: *url, Header: hdr, TLS: pinnedTLS(*pin), Conns: *conns, Auth: auth, Congestion: *cc}).Run(ctx)
 		return nil
 	}
 	(&tunnel.Agent{URL: *url, Header: hdr, TLS: pinnedTLS(*pin), Mux: tunnel.MuxConfig{Lib: *lib, Window: *window}, Conns: *conns, Auth: auth, NotSentLowat: *lowat, Congestion: *cc}).Run(ctx)

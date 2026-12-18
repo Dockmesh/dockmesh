@@ -41,10 +41,20 @@ func runClient(ctx context.Context, args []string) error {
 	res := map[string]any{"test": test, "label": *label, "url": *base}
 	var err error
 	switch test {
-	case "dl":
-		err = transfer(ctx, *base, *size, *par, false, res)
-	case "ul":
-		err = transfer(ctx, *base, *size, *par, true, res)
+	case "dl", "ul":
+		tctx := ctx
+		if *size == 0 {
+			// -n 0: transfer without end for -dur and count what arrived.
+			var cancel context.CancelFunc
+			tctx, cancel = context.WithTimeout(ctx, *dur)
+			defer cancel()
+			*size = 1 << 40
+			res["timed"] = true
+		}
+		err = transfer(tctx, *base, *size, *par, test == "ul", res)
+		if res["timed"] == true && errors.Is(err, context.DeadlineExceeded) {
+			err = nil
+		}
 	case "lat":
 		err = latency(ctx, *base, *count, *interval, *fresh, res)
 	case "hol":
@@ -83,7 +93,8 @@ func transfer(ctx context.Context, base string, size int64, par int, upload bool
 			var req *http.Request
 			var err error
 			if upload {
-				req, err = http.NewRequestWithContext(ctx, http.MethodPost, base+"/upload", io.LimitReader(repeat{}, size))
+				body := io.TeeReader(io.LimitReader(repeat{}, size), counter{&total})
+				req, err = http.NewRequestWithContext(ctx, http.MethodPost, base+"/upload", body)
 				req.ContentLength = size
 			} else {
 				req, err = http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/bytes?n=%d", base, size), nil)
@@ -98,15 +109,14 @@ func transfer(ctx context.Context, base string, size int64, par int, upload bool
 				return
 			}
 			defer resp.Body.Close()
-			n, err := readAll(resp.Body)
+			if upload {
+				_, err = readAll(resp.Body)
+			} else {
+				_, err = io.Copy(counter{&total}, resp.Body)
+			}
 			if err != nil {
 				errs <- err
-				return
 			}
-			if upload {
-				n = size
-			}
-			total.Add(n)
 		}()
 	}
 	wg.Wait()

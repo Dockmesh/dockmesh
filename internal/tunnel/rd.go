@@ -69,6 +69,8 @@ type RDAgent struct {
 	TLS    *tls.Config
 	Conns  int
 	Auth   *Authorizer
+	// Congestion sets the tunnel socket's congestion control (e.g. "bbr").
+	Congestion string
 }
 
 func (a *RDAgent) Run(ctx context.Context) {
@@ -88,7 +90,8 @@ func (a *RDAgent) Run(ctx context.Context) {
 func (a *RDAgent) slot(ctx context.Context, i int) {
 	h := a.Header.Clone()
 	h.Set("X-Tunnel-Slot", strconv.Itoa(i))
-	d := &websocket.Dialer{TLSClientConfig: a.TLS, HandshakeTimeout: 10 * time.Second}
+	d := &websocket.Dialer{TLSClientConfig: a.TLS, HandshakeTimeout: 10 * time.Second,
+		NetDialContext: (&net.Dialer{Control: SocketControl(0, a.Congestion)}).DialContext}
 	dial := func(ctx context.Context, _, token string) (net.Conn, error) {
 		network, addr, err := a.Auth.Authorize(ctx, token)
 		if err != nil {
