@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'Image updates are still announced as soon as they are found: the new minimum age is 0 on existing installs, and updates announced before keep their state. Set it under Settings, Updates.'
+time: 2026-12-18T17:08:07.178135148Z
+custom:
+    Audience: all
+    Gate: image-updates-min-age
+    Id: image-update-min-age

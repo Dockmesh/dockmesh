@@ -159,6 +159,7 @@ Both steps are optional, and **Skip for now** leaves them for later.
 
 - **Reverse proxy** turns on the managed Caddy for your stacks. Ports 80 and 443 must be free, and Docker must be able to pull the Caddy image. Caddy starts together with the server after the setup. See [Reverse proxy](../features/reverse-proxy.md).
 - **Notifications** adds one channel, for example email or ntfy. **Send test** sends a message right away. The values stay in your browser until you install. See [Notifications](../features/notifications.md).
+  The same step sets how many days a new image waits before Dockmesh announces it as an update, 3 by default (0 announces at once). Change it later under **Settings → Updates**. See [Minimum age](../features/image-updates.md#minimum-age).
 
 ## What setup writes
 
@@ -169,7 +170,7 @@ Both steps are optional, and **Skip for now** leaves them for later.
 3. writes `/etc/dockmesh/dockmesh.env` (owner root, group `dockmesh`, mode 640) and the service unit `/etc/systemd/system/dockmesh.service`,
 4. restarts Dockmesh once and opens the sign-in page at the base URL, or shows the link if your browser can't reach the new address yet.
 
-The base URL, the agent URL, the proxy choice and the notification channel go into the database. Change the two URLs under **Settings → General**, without a restart, unless `DOCKMESH_BASE_URL` or `DOCKMESH_AGENT_PUBLIC_URL` in `dockmesh.env` overrides them. Ports and the TLS option are in `dockmesh.env`; edit the file and run `sudo systemctl restart dockmesh`. The directories are there too, but moving one also means moving its files and running `sudo dockmesh system write-unit` before the restart. All variables are in [Environment variables](../reference/environment-variables.md), all paths in [Filesystem layout](../reference/filesystem-layout.md).
+The base URL, the agent URL, the proxy choice, the notification channel and the minimum age of image updates go into the database. Change the two URLs under **Settings → General**, without a restart, unless `DOCKMESH_BASE_URL` or `DOCKMESH_AGENT_PUBLIC_URL` in `dockmesh.env` overrides them. Ports and the TLS option are in `dockmesh.env`; edit the file and run `sudo systemctl restart dockmesh`. The directories are there too, but moving one also means moving its files and running `sudo dockmesh system write-unit` before the restart. All variables are in [Environment variables](../reference/environment-variables.md), all paths in [Filesystem layout](../reference/filesystem-layout.md).
 
 Don't edit the service unit. Every upgrade writes it again from the template of the new version. Put your changes into a drop-in, which Dockmesh never touches:
 
