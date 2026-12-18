@@ -13,8 +13,8 @@ func TestEngineCheckRows(t *testing.T) {
 		 "now_applied": [{"service": "web", "key": "mem_limit"}], "refused": [{"service": "db", "key": "use_api_socket"}],
 		 "replicas": [{"service": "web", "file": 3, "running": 1}]},
 		{"name": "blog", "state": "adopted", "env_reading": "compose", "env_keys": [], "now_applied": [], "refused": [], "replicas": []},
-		{"name": "wiki", "state": "not_running", "env_reading": "legacy", "env_hidden": true, "env_keys": [],
-		 "now_applied": [], "refused": [], "replicas": [], "error": "the stack could not be checked"},
+		{"name": "wiki", "state": "not_running", "env_reading": "legacy", "env_hidden": true, "checks_hidden": true, "env_keys": [],
+		 "now_applied": [], "refused": [], "replicas": []},
 		{"name": "old", "state": "classic", "env_reading": "legacy", "env_unreadable": true, "env_keys": [], "now_applied": [], "refused": [], "replicas": []},
 		{"name": "same", "state": "classic", "env_reading": "legacy", "env_keys": [], "now_applied": [], "refused": [], "replicas": []}
 	]}`), &c)
@@ -25,7 +25,7 @@ func TestEngineCheckRows(t *testing.T) {
 	want := [][]string{
 		{"shop", "classic", "web: mem_limit", "db: use_api_socket", "web: keeps 1 (file 3)", "legacy: PASSWORD", "-"},
 		{"blog", "adopted", "-", "-", "-", "-", "-"},
-		{"wiki", "not_running", "-", "-", "-", "legacy (keys hidden)", "the stack could not be checked"},
+		{"wiki", "not_running", "-", "-", "-", "legacy (keys hidden)", "not shown: depends on .env values you may not see"},
 		{"old", "classic", "-", "-", "-", "legacy (unreadable with compose's rules)", "-"},
 		{"same", "classic", "-", "-", "-", "legacy", "-"},
 	}

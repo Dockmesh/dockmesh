@@ -2787,6 +2787,7 @@
   "hosts_engine_check_env_hidden": "Legacy; keys hidden",
   "hosts_engine_check_env_unreadable": "Legacy; unreadable with compose's rules",
   "hosts_engine_check_error": "Not checked: {error}",
+  "hosts_engine_check_hidden": "Not shown: it depends on .env values you may not see",
   "hosts_dur_dh": "{d} d {h} h",
   "hosts_edit_tags": "Edit tags",
   "hosts_empty_hint": "Add a remote host to spread workload.",

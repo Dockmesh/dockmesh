@@ -125,6 +125,8 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"host not found", "host_not_found"},
 	{"host tags unavailable", "host_tags_unavailable"},
 	{"compose engine settings unavailable", "compose_engine_unavailable"},
+	{"the host is offline", "host_offline"},
+	{"cannot list the host's containers", "host_containers_unlisted"},
 	{"host_tag can't be combined with host or stack", "host_tag_exclusive"},
 	{"image required", "image_required"},
 	{"install runner not wired", "install_runner_not_wired"},

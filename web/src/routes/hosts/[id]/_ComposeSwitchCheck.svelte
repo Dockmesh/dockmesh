@@ -63,7 +63,7 @@
     </button>
     <span class="dm-sub">{m.hosts_engine_check_hint()}</span>
   </div>
-  {#if check && summary}
+  {#if summary && check}
     <p class="dm-sub" role="status">{m.hosts_engine_check_summary(summary)}</p>
     <div class="dm-tbl" role="table" aria-label={m.hosts_engine_check()}>
       <div class="dm-tr dm-th cols" role="row">
@@ -78,7 +78,9 @@
         <div class="dm-tr cols" role="row" data-testid="compose-switch-row">
           <span role="cell"><a href={`/stacks/${encodeURIComponent(s.name)}`}>{s.name}</a></span>
           <span role="cell" class="dm-dim">{stateLabel(s)}</span>
-          {#if s.error}
+          {#if s.checks_hidden}
+            <span role="cell" class="dm-dim wrap span4">{m.hosts_engine_check_hidden()}</span>
+          {:else if s.error}
             <span role="cell" class="bad wrap span4" title={s.error}>{m.hosts_engine_check_error({ error: s.error })}</span>
           {:else}
             <span role="cell" class="wrap" class:bad={s.refused.length > 0} title={why(s.refused)}>{keys(s.refused) || '—'}</span>

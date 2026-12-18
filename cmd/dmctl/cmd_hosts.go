@@ -35,6 +35,7 @@ type engineCheckStack struct {
 	EnvKeys       []string `json:"env_keys"`
 	EnvUnreadable bool     `json:"env_unreadable,omitempty"`
 	EnvHidden     bool     `json:"env_hidden,omitempty"`
+	ChecksHidden  bool     `json:"checks_hidden,omitempty"`
 	Error         string   `json:"error,omitempty"`
 }
 
@@ -98,7 +99,11 @@ func engineCheckRows(c engineCheck) ([]string, [][]string) {
 		default:
 			env = "legacy"
 		}
-		rows = append(rows, []string{s.Name, s.State, joinOrDash(applied), joinOrDash(refused), joinOrDash(replicas), env, cmp.Or(s.Error, "-")})
+		errText := cmp.Or(s.Error, "-")
+		if s.ChecksHidden {
+			errText = "not shown: depends on .env values you may not see"
+		}
+		rows = append(rows, []string{s.Name, s.State, joinOrDash(applied), joinOrDash(refused), joinOrDash(replicas), env, errText})
 	}
 	return []string{"STACK", "STATE", "NOW APPLIES", "REFUSED", "REPLICAS", ".ENV READING", "ERROR"}, rows
 }

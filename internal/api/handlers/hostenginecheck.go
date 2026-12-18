@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/moby/moby/api/types/container"
+	"golang.org/x/sync/semaphore"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
@@ -35,6 +36,8 @@ type composeSwitchStack struct {
 	EnvKeys       []string `json:"env_keys"`
 	EnvUnreadable bool     `json:"env_unreadable,omitempty"`
 	EnvHidden     bool     `json:"env_hidden,omitempty"`
+	// ChecksHidden: the lists depend on .env values the caller may not see.
+	ChecksHidden bool `json:"checks_hidden,omitempty"`
 	// Error says why the stack could not be checked.
 	Error string `json:"error,omitempty"`
 }
@@ -91,7 +94,11 @@ func (h *Handlers) CheckComposeSwitch(w http.ResponseWriter, r *http.Request) {
 		if !middleware.AllowedOn(r.Context(), rbac.PermStacksView, res) {
 			continue
 		}
+		if err := switchCheckLoads.Acquire(r.Context(), 1); err != nil {
+			return
+		}
 		out.Stacks = append(out.Stacks, h.checkStackSwitch(r, s.Name, res, cs))
+		switchCheckLoads.Release(1)
 	}
 	h.audit(r, audit.ActionHostComposeEngineCheck, "host:"+id, map[string]any{"stacks": len(out.Stacks)})
 	writeJSON(w, http.StatusOK, out)
@@ -113,18 +120,27 @@ func (h *Handlers) stackOnHost(ctx context.Context, name, id string) bool {
 	return hostID == id
 }
 
+// switchCheckLoads bounds the compose loads of all checks running at once.
+var switchCheckLoads = semaphore.NewWeighted(2)
+
 func (h *Handlers) checkStackSwitch(r *http.Request, name string, res rbac.Resource, cs []container.Summary) composeSwitchStack {
 	ctx := compose.WithEngine(r.Context(), compose.EngineCompose)
 	out := composeSwitchStack{Name: name, State: switchState(cs, name), EnvKeys: []string{},
 		SwitchCheck: compose.SwitchCheck{NowApplied: []compose.KeyWarning{}, Refused: []compose.KeyWarning{}, Replicas: []compose.ReplicaCount{}}}
 	out.EnvReading = string(h.Stacks.EnvReading(ctx, name))
-	// Load errors can quote values of .env.
+	// The lists and load errors can reveal values of .env and globals.
 	readsEnv := middleware.AllowedOn(ctx, rbac.PermStacksDeploy, res) || middleware.AllowedOn(ctx, rbac.PermContainersEnv, res)
+	if !readsEnv {
+		out.ChecksHidden = true
+		out.EnvHidden = out.EnvReading == string(envfile.Legacy)
+		return out
+	}
 	fail := func(err error) composeSwitchStack {
-		out.Error = "the stack could not be checked"
-		if readsEnv {
-			out.Error = err.Error()
-		}
+		out.Error = err.Error()
+		return out
+	}
+	if d, err := h.Stacks.Get(name); err == nil && len(d.Compose) > maxWarningsYAML {
+		out.Error = "the compose file is too large to check here"
 		return out
 	}
 	snap, err := h.hostSnapshot(ctx, name)
@@ -135,18 +151,10 @@ func (h *Handlers) checkStackSwitch(r *http.Request, name string, res rbac.Resou
 		return fail(err)
 	}
 	if out.EnvReading == string(envfile.Legacy) {
-		if readsEnv {
-			out.EnvKeys, out.EnvUnreadable = envfile.Diff(snap.Detail.Env)
-			if out.EnvKeys == nil {
-				out.EnvKeys = []string{}
-			}
-		} else {
-			out.EnvHidden = true
+		out.EnvKeys, out.EnvUnreadable = envfile.Diff(snap.Detail.Env)
+		if out.EnvKeys == nil {
+			out.EnvKeys = []string{}
 		}
-	}
-	if len(snap.Detail.Compose) > maxWarningsYAML {
-		out.Error = "the compose file is too large to check here"
-		return out
 	}
 	dir, err := h.Stacks.Dir(name)
 	if err != nil {
@@ -155,6 +163,10 @@ func (h *Handlers) checkStackSwitch(r *http.Request, name string, res rbac.Resou
 	spec, err := deploy.ResolveSnapshot(ctx, h.globalVars(), h.Stacks, dir, snap, true)
 	if err != nil {
 		return fail(err)
+	}
+	if len(snap.Detail.Compose) > maxWarningsYAML || len(spec.Compose) > maxWarningsYAML {
+		out.Error = "the compose file is too large to check here"
+		return out
 	}
 	proj, err := host.LoadComposeText(deploy.WithSnapshotFiles(ctx, snap), name, spec.Compose, spec.Env)
 	if err != nil {

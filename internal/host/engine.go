@@ -22,7 +22,7 @@ type EngineStore struct {
 	changed func(context.Context)
 }
 
-// OnChange registers fn to run after every Set.
+// OnChange registers fn to run after every Set and Forget.
 func (s *EngineStore) OnChange(fn func(context.Context)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

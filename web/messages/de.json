@@ -2787,6 +2787,7 @@
   "hosts_engine_check_env_hidden": "Alt; Schlüssel verborgen",
   "hosts_engine_check_env_unreadable": "Alt; nach den Compose-Regeln nicht lesbar",
   "hosts_engine_check_error": "Nicht geprüft: {error}",
+  "hosts_engine_check_hidden": "Nicht angezeigt: hängt von .env-Werten ab, die du nicht sehen darfst",
   "hosts_dur_dh": "{d} T {h} h",
   "hosts_edit_tags": "Tags bearbeiten",
   "hosts_empty_hint": "Einen Remote-Host hinzufügen, um die Last zu verteilen.",

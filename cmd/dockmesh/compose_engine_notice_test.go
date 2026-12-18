@@ -56,6 +56,12 @@ func TestClassicEngineNotice(t *testing.T) {
 		}
 	}
 	got := notice()
+	for range 2 {
+		n.RunChecks(ctx)
+		if again := notice(); again == nil || again.ID != got.ID || again.Body != got.Body {
+			t.Fatalf("a start replaced the notice: %+v, was %+v", again, got)
+		}
+	}
 	if got == nil || got.Severity != notices.SevInfo || got.Link != "/hosts" || !strings.Contains(got.Title, ": 2") {
 		t.Fatalf("notice with two classic hosts: %+v", got)
 	}

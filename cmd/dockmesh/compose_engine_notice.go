@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
+	"sync"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/host"
@@ -61,11 +62,17 @@ func syncClassicEngineNotice(ctx context.Context, n *notices.Service, reg *host.
 // watchClassicEngineNotice syncs the notice at start, after every engine
 // change and whenever open notices are listed.
 func watchClassicEngineNotice(n *notices.Service, reg *host.Registry, engines *host.EngineStore) {
-	sync := func(ctx context.Context, n *notices.Service) error { return syncClassicEngineNotice(ctx, n, reg) }
-	n.Register(classicEngineNoticeKey, sync)
-	n.RegisterRefresh(classicEngineNoticeKey, sync)
+	// Two engine changes at once must not leave the older host list.
+	var mu sync.Mutex
+	syncNotice := func(ctx context.Context, n *notices.Service) error {
+		mu.Lock()
+		defer mu.Unlock()
+		return syncClassicEngineNotice(ctx, n, reg)
+	}
+	n.Register(classicEngineNoticeKey, syncNotice)
+	n.RegisterRefresh(classicEngineNoticeKey, syncNotice)
 	engines.OnChange(func(ctx context.Context) {
-		if err := sync(context.WithoutCancel(ctx), n); err != nil {
+		if err := syncNotice(context.WithoutCancel(ctx), n); err != nil {
 			slog.Warn("classic engine notice", "err", err)
 		}
 	})

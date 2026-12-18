@@ -11,15 +11,7 @@ The reference for both engines, including every compose field each one applies, 
 
 ## What changes with Compose
 
-| | Classic | Compose |
-|---|---|---|
-| Compose fields | [A fixed set](../concepts/stacks.md#compose-fields-that-are-honoured); the others are ignored | Everything `docker compose` applies, except [the refused fields](#refused-fields) |
-| A deploy replaces | Every container | Only containers of services that changed (**Deploy and recreate all containers** replaces all) |
-| **Stop** removes | Containers | Containers and the stack's networks |
-| `scale`, `deploy.replicas` | Ignored | Applied to new stacks; a stack Compose takes over keeps its counts until you choose otherwise |
-| `pre_start` / `post_start` hooks, `secrets`, `configs` | Ignored | Run and mounted, also on scale and on replica-by-replica updates |
-
-Names, networks, named volumes, the data in them and the containers' environment stay the same. Settings that Classic ignored start to apply, which is the part to look at before you switch (see [Settings that start to apply](#settings-that-start-to-apply)).
+Compose applies nearly every field `docker compose` does, replaces only the services that changed, runs hooks and mounts `secrets` and `configs`. Names, networks, named volumes, the data in them and the containers' environment stay the same. What matters before a switch are the settings Classic ignored, which start to apply, and the [refused fields](#refused-fields). The full comparison is in [Stacks and the filesystem](../concepts/stacks.md#compose-engine).
 
 ## Check before switching
 
@@ -35,7 +27,7 @@ On a host that deploys with Classic, the host's page, **Maintenance** tab, has *
 
 The check reads the same files a deploy would, including the active environment override and files such as `env_file`. It changes nothing, and it does not touch the host's containers. It is written to the audit log as `host.compose_engine_check`.
 
-It needs **Hosts: View** on the host, and lists only stacks you may view there. The `.env` keys and the reason a stack could not be checked are shown only to users who may deploy the stack or hold the **See environment values** extra on it, because a load error can quote a value.
+It needs **Hosts: View** on the host and lists only stacks you may view there. Everything but the **Containers** column is shown only for stacks you may deploy or whose environment values you may see (the **See environment values** extra): which fields are set can depend on `.env` values.
 
 The same check from the command line, as a table or with `-o json`:
 
@@ -55,7 +47,7 @@ Nothing happens to running containers until each stack's next deploy. Until then
 
 ### Settings that start to apply
 
-The first deploy of a stack after the switch lists the settings that start to apply and asks before anything changes. A container can then hit a memory limit it never had, lose a capability through `security_opt`, or log to another driver. A git auto-deploy can't ask: it goes ahead and raises a notice with the list for everyone who may deploy the stack.
+The first deploy of a stack after the switch lists them again and asks before anything changes ([details](../concepts/stacks.md#compose-engine)). A container can then hit a memory limit it never had, lose a capability through `security_opt`, or log to another driver.
 
 With Compose, fields such as `devices`, `pid: host` or `gpus` work. Someone who may deploy a stack could already mount any host directory or run a container `privileged`, so this is no new boundary, but give **Stacks: Deploy** only to people you would give a root shell on the host (see [Permissions](../concepts/permissions.md)).
 
@@ -71,11 +63,11 @@ Such a stack shows the keys that would get another value and a **Use compose's r
 
 ### Files in the stack folder
 
-With both engines, `env_file:`, `label_file:`, `include:` and `extends.file` may name files inside the stack folder, on the server's host and on agent hosts. Dockmesh records their checksums like those of `compose.yaml`, and a file nobody confirmed yet, or one that changed outside Dockmesh, makes the deploy ask first. See [Other files next to compose.yaml](../concepts/stacks.md#other-files-next-to-composeyaml).
+Files that `env_file:`, `label_file:`, `include:` or `extends.file` name inside the stack folder work the same with both engines, on the server and on agents; see [Other files next to compose.yaml](../concepts/stacks.md#other-files-next-to-composeyaml).
 
 ### Projects started with docker compose
 
-A project started with `docker compose up` on a host can be adopted as a stack. Dockmesh reads its compose file, override files, referenced files and, if you tick it, its `.env` from the project's folder; see [Adopting a running project](../features/stacks.md#adopting-a-running-project). Its containers are taken over by the first deploy, as above.
+An [adopted project](../features/stacks.md#adopting-a-running-project) is taken over by its first deploy in the same way.
 
 ### Refused fields
 
@@ -104,10 +96,3 @@ The Compose engine refuses these fields before anything changes: `build`, `provi
 ## What 0.8.0 changes
 
 0.8.0 removes the Classic engine, and with it the code that lets Compose take over containers Classic created. Hosts still on Classic are switched to Compose by that upgrade. Before it, run **Check before switching** on each host the notice lists, and deploy each stack once with Compose, so every stack has been taken over and checked by you rather than by the upgrade.
-
-## Upgrade notes of 0.7.0 about the engine
-
-- Existing hosts keep deploying with Classic. Switch a host when you are ready and upgrade its agent first.
-- Stacks whose `.env` reads differently under compose's rules keep the old reading until someone switches; global variables only fill in `${VAR}`.
-- Stacks that Compose takes over keep the number of containers each service runs; **Follow the file** lets them use `scale` and `deploy.replicas`.
-- Admins get an info notice that lists the hosts still on Classic. It goes away once every host deploys with Compose.

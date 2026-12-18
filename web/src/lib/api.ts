@@ -387,6 +387,7 @@ export interface ComposeSwitchStack {
   env_keys: string[];
   env_unreadable?: boolean;
   env_hidden?: boolean;
+  checks_hidden?: boolean;
   error?: string;
 }
 

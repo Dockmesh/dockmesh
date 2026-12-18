@@ -15,6 +15,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/hosttags"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
@@ -50,6 +51,7 @@ func TestCheckComposeSwitch(t *testing.T) {
 		{"broken", "services:\n  app:\n    image: busybox:${TAG\n", "", "agent1"},
 		{"local-app", "services:\n  app:\n    image: busybox\n", "", "local"},
 		{"nowhere", "services:\n  app:\n    image: busybox\n", "", ""},
+		{"swarm-app", "services:\n  app:\n    image: busybox\n", "", ""},
 	} {
 		if _, err := mgr.Create(s.name, s.compose, s.env); err != nil {
 			t.Fatal(err)
@@ -60,6 +62,17 @@ func TestCheckComposeSwitch(t *testing.T) {
 			}
 		}
 	}
+	if err := e.h.Deployments.SetCluster(ctx, "swarm-app", "agent1", "deployed"); err != nil {
+		t.Fatal(err)
+	}
+	tags := hosttags.New(e.db)
+	if err := tags.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tags.Set(ctx, "agent1", []string{"prod"}); err != nil {
+		t.Fatal(err)
+	}
+	e.h.HostTags = tags
 	if err := mgr.SetEnvReading(ctx, "shop", envfile.Legacy); err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +95,10 @@ func TestCheckComposeSwitch(t *testing.T) {
 	e.user("local-viewer", "local-viewer")
 	e.role("hosts-only", []rbac.Perm{rbac.PermHostsView}, rbac.Scope{Type: rbac.ScopeHost, Host: "agent1"})
 	e.user("hosts-only", "hosts-only")
+	e.role("prod-viewer", scoped, rbac.Scope{Type: rbac.ScopeHostTag, Value: "prod"})
+	e.user("prod-viewer", "prod-viewer")
+	e.role("blog-viewer", scoped, rbac.Scope{Type: rbac.ScopeStack, Host: "agent1", Value: "blog"})
+	e.user("blog-viewer", "blog-viewer")
 
 	get := func(user, id string) (int, composeSwitchAnswer) {
 		t.Helper()
@@ -124,6 +141,10 @@ func TestCheckComposeSwitch(t *testing.T) {
 		{"local-viewer", "agent1", http.StatusForbidden, nil},
 		{"local-viewer", "local", http.StatusOK, []string{"local-app"}},
 		{"hosts-only", "agent1", http.StatusOK, nil},
+		{"prod-viewer", "agent1", http.StatusOK, []string{"blog", "broken", "shop"}},
+		{"prod-viewer", "local", http.StatusForbidden, nil},
+		{"blog-viewer", "agent1", http.StatusForbidden, nil},
+		{"blog-viewer", "local", http.StatusForbidden, nil},
 	}
 	for _, tt := range tests {
 		code, out := get(tt.user, tt.id)
@@ -154,12 +175,13 @@ func TestCheckComposeSwitch(t *testing.T) {
 	}
 
 	_, out = get("agent-viewer", "agent1")
-	shop = byName(out, "shop")
-	if !shop.EnvHidden || len(shop.EnvKeys) != 0 {
-		t.Errorf("a viewer sees the .env keys: %+v", shop)
+	for _, s := range out.Stacks {
+		if !s.ChecksHidden || len(s.EnvKeys) != 0 || len(s.NowApplied) != 0 || len(s.Refused) != 0 || len(s.Replicas) != 0 || s.Error != "" {
+			t.Errorf("a viewer sees what depends on .env values: %+v", s)
+		}
 	}
-	if broken := byName(out, "broken"); broken.Error != "the stack could not be checked" {
-		t.Errorf("a viewer sees the load error: %q", broken.Error)
+	if shop := byName(out, "shop"); !shop.EnvHidden || shop.State != switchStateClassic {
+		t.Errorf("shop for a viewer: %+v", shop)
 	}
 	if _, out = get("boss", "local"); byName(out, "local-app").State != switchStateNotRunning {
 		t.Errorf("local-app: %+v", out.Stacks)
@@ -169,8 +191,8 @@ func TestCheckComposeSwitch(t *testing.T) {
 	if err := e.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action = ?`, audit.ActionHostComposeEngineCheck).Scan(&audited); err != nil {
 		t.Fatal(err)
 	}
-	if audited != 8 {
-		t.Errorf("%d audit entries, want one per answered check (8)", audited)
+	if audited != 9 {
+		t.Errorf("%d audit entries, want one per answered check (9)", audited)
 	}
 	if got := agent.calls; len(got) != 0 {
 		t.Errorf("the check called the host: %v", got)
