@@ -38,25 +38,34 @@ func (s *Service) libraryRollout(ctx context.Context, cli *client.Client, proj *
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, deployLimit)
 	defer cancel()
-	// The library pulls without Dockmesh's registry credentials, so a hook
-	// image removed since the deploy is pulled here.
+	// The library pulls without Dockmesh's registry credentials, so images
+	// missing on the host are pulled here.
 	if err := s.pullNeeded(ctx, cli, proj, []string{service}, true); err != nil {
 		return err
+	}
+	canRollBack := opts.FailureAction == FailureRollback && rollbackImage != "" && rollbackImage != proj.Services[service].Image
+	if canRollBack {
+		if _, err := cli.ImageInspect(ctx, rollbackImage); err != nil {
+			return fmt.Errorf("the image to roll back to, %s, is not on this host: %w", rollbackImage, err)
+		}
 	}
 	replaced, err := s.rolloutRuns(ctx, cli, proj, service, opts, res)
 	if err == nil || opts.FailureAction != FailureRollback {
 		return err
 	}
-	res.RolledBack = true
-	if rollbackImage == "" || rollbackImage == proj.Services[service].Image {
+	if !canRollBack {
 		return fmt.Errorf("%w (nothing to roll back to)", err)
 	}
+	res.RolledBack = true
 	back, perr := withServiceImage(proj, service, rollbackImage)
 	if perr != nil {
 		return errors.Join(err, perr)
 	}
 	rb := &RollingResult{}
-	if _, rerr := s.rolloutRuns(context.WithoutCancel(ctx), cli, back, service, RollingOptions{Parallelism: 1, FailureAction: FailurePause}.limit(replaced), rb); rerr != nil {
+	// Its own limit: a hook that hangs must not hold the stack forever.
+	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), deployLimit)
+	defer rcancel()
+	if _, rerr := s.rolloutRuns(rctx, cli, back, service, RollingOptions{}.limit(replaced), rb); rerr != nil {
 		slog.Error("rolling update: roll back failed", "stack", proj.Name, "service", service, "err", rerr)
 		return fmt.Errorf("%w; rolling back: %w (rolled back %d)", err, rerr, rb.Updated)
 	}
@@ -126,12 +135,16 @@ func withServiceImage(proj *composetypes.Project, service, image string) (*compo
 // When one fails, those already replaced go back to fallback.
 func (s *Service) ReplaceService(ctx context.Context, proj *composetypes.Project, service, image, fallback string) (*RollingResult, error) {
 	if s.docker == nil {
-		return nil, errors.New("docker unavailable")
-	}
-	p, err := withServiceImage(proj, service, image)
-	if err != nil {
-		return nil, err
+		return &RollingResult{Service: service}, errors.New("docker unavailable")
 	}
 	res := &RollingResult{Service: service, NewImage: image, PreviousImage: fallback}
-	return res, s.libraryRollout(ctx, s.docker.Raw(), p, service, RollingOptions{FailureAction: FailureRollback}, fallback, res)
+	p, err := withServiceImage(proj, service, image)
+	if err != nil {
+		return res, err
+	}
+	cli := s.docker.Raw()
+	if err := checkBeforeReplace(ctx, cli, p, p.Services[service]); err != nil {
+		return res, err
+	}
+	return res, s.libraryRollout(ctx, cli, p, service, RollingOptions{FailureAction: FailureRollback}, fallback, res)
 }

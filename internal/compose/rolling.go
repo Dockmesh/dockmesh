@@ -60,8 +60,7 @@ type RollingOptions struct {
 	Order         UpdateOrder   // default OrderStopFirst
 	FailureAction FailureAction // default FailurePause
 
-	// only, when limited, is how many replicas a compose-engine rollout
-	// replaces, from the first: a roll back covers those it replaced.
+	// Set by limit.
 	only    int
 	limited bool
 }

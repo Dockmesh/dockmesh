@@ -3,9 +3,6 @@
 package compose
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -41,13 +38,7 @@ volumes:
 `
 	const env = "TOKEN=s3cret\n"
 	ctx := WithEngine(s.ctx, EngineCompose)
-	if err := os.WriteFile(filepath.Join(s.dir, "compose.yaml"), []byte(strings.ReplaceAll(file, "IMAGE", testImage)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	proj, err := LoadProject(ctx, s.dir, s.name, env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	proj := s.load(file, env)
 	if _, err := s.svc.DeployProject(ctx, proj); err != nil {
 		t.Fatalf("deploy: %v", err)
 	}
@@ -56,17 +47,5 @@ volumes:
 		t.Fatalf("scale: %v", err)
 	}
 	s.wantNames("web-1", "web-2", "web-3")
-	files := map[string]string{
-		"/run/secrets/token": "s3cret",
-		"/etc/settings.conf": "mode=inline",
-		"/shared/hook":       "ran",
-		"/tmp/post":          "post",
-	}
-	for name := range s.containers() {
-		for path, want := range files {
-			if got := s.exec(name, "cat", path); strings.TrimSpace(got) != want {
-				t.Errorf("%s %s = %q, want %q", name, path, got, want)
-			}
-		}
-	}
+	s.wantInline()
 }

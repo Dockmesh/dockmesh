@@ -721,7 +721,7 @@ func (s *Service) swapWithLibrary(ctx context.Context, cli *client.Client, st *s
 	}
 	var picked string
 	for _, c := range cs {
-		if containerNameOf(c) == name || picked == "" {
+		if !compose.IsParked(c) && (containerNameOf(c) == name || picked == "") {
 			picked = c.ID
 		}
 	}
