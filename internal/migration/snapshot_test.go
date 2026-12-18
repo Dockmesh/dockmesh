@@ -26,7 +26,8 @@ func (e *migrationEnv) withEnvFile(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(dir, "app.env"), []byte("SECRET=confirmed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The fake hosts don't stage referenced files, which an override needs.
+	// No default override: with one, env_file needs a host that stages the
+	// referenced files, which the fakes are not.
 	if err := scaling.SaveMeta(dir, &scaling.MetaFile{}); err != nil {
 		t.Fatal(err)
 	}

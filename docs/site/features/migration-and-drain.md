@@ -79,7 +79,7 @@ The stack is down from `stopping` until the target containers are running.
 | `stopping`, `syncing` | Removes the volumes it created on the target and deploys the stack on the source again. |
 | `starting`, `post_restore`, `health_check`, `committing` | Stops the stack on the target, removes the volumes it created there, then deploys the stack on the source again. |
 
-While Dockmesh restores the stack the status is `rolling_back`. If the source host is offline, it stays that way until the host is back. After a successful rollback it is `rolled_back`. The rollback deploys the stack files as they are; if they were changed outside Dockmesh in the meantime, it doesn't restart the source and the error says so. Review the files and deploy the stack on the source yourself.
+While Dockmesh restores the stack the status is `rolling_back`. If the source host is offline, it stays that way until the host is back. After a successful rollback it is `rolled_back`. A rollback of a running migration deploys the files read at its start. A rollback after a server restart, or of a completed migration, reads the stack files again, including the ones `compose.yaml` names; if any was changed outside Dockmesh in the meantime, it doesn't restart the source and the error says so. Review the files and deploy the stack on the source yourself.
 
 A running migration can't be cancelled. Until it or its rollback has finished, other changes to the stack are refused with 409 `migration_active`. After a server restart, a migration that had not stopped the source yet ends as `failed` with the stack still running there. One that had stopped it is rolled back, and one that had already moved the stack is recorded as completed.
 

@@ -256,8 +256,10 @@ func (s *Service) initiate(ctx context.Context, stackName, from, targetHostID, u
 	if snap.Name != stackName {
 		return nil, fmt.Errorf("stack %q: the files read are of stack %q", stackName, snap.Name)
 	}
-	if len(snap.Changed) > 0 && confirm == nil {
-		return nil, fmt.Errorf("%w: %s", stacks.ErrModifiedOutside, strings.Join(snap.Changed, ", "))
+	if confirm == nil {
+		if err := unchanged(snap); err != nil {
+			return nil, err
+		}
 	}
 
 	// Look up source host from deployment table.
@@ -482,10 +484,18 @@ func (s *Service) unchangedSnapshot(ctx context.Context, name string) (*stacks.S
 	if err != nil {
 		return nil, err
 	}
-	if len(snap.Changed) > 0 {
-		return nil, fmt.Errorf("%w: %s", stacks.ErrModifiedOutside, strings.Join(snap.Changed, ", "))
+	if err := unchanged(snap); err != nil {
+		return nil, err
 	}
 	return snap, nil
+}
+
+// unchanged refuses snap when its files changed outside Dockmesh.
+func unchanged(snap *stacks.Snapshot) error {
+	if len(snap.Changed) > 0 {
+		return fmt.Errorf("%w: %s", stacks.ErrModifiedOutside, strings.Join(snap.Changed, ", "))
+	}
+	return nil
 }
 
 // startedWith is the snapshot migration id was started with, nil once its
@@ -532,12 +542,7 @@ func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
 		return err
 	}
 
-	// Deploy stack on target will pull images automatically (compose
-	// executor does image-pull-if-missing). We just need the compose
-	// files on the target for the deploy in phaseStarting. The P.7
-	// stack.sync frame handles that — but since the handler does it
-	// fire-and-forget during deploy, here we need to be explicit.
-	// For now we just verify images are available by listing them.
+	// Images are pulled by the deploy in phaseStarting; count them for progress.
 	proj, err := project(ctx, snap)
 	if err != nil {
 		return fmt.Errorf("parse compose: %w", err)
@@ -725,6 +730,15 @@ func (s *Service) rollbackSnapshot(ctx context.Context, m *Migration) (*stacks.S
 	return s.unchangedSnapshot(ctx, m.StackName)
 }
 
+// rollbackSpec is spec on the files of rollbackSnapshot.
+func (s *Service) rollbackSpec(ctx context.Context, m *Migration, source host.Host) (context.Context, deploy.Spec, error) {
+	snap, err := s.rollbackSnapshot(ctx, m)
+	if err != nil {
+		return nil, deploy.Spec{}, err
+	}
+	return s.spec(ctx, snap, source)
+}
+
 // hostWait is how often rollback asks again for a host that is offline.
 var hostWait = 5 * time.Second
 
@@ -790,19 +804,13 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note("source host unavailable: "+err.Error()))
 		return
 	}
-	snap, err := s.rollbackSnapshot(ctx, m)
+	dctx, spec, err := s.rollbackSpec(ctx, m, source)
 	if errors.Is(err, stacks.ErrModifiedOutside) {
 		slog.Error("rollback: stack files changed outside Dockmesh", "err", err)
 		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback",
 			note("source not restarted: "+err.Error()+"; review the files and deploy the stack on "+m.SourceHostID))
 		return
 	}
-	if err != nil {
-		slog.Error("rollback: stack read failed", "err", err)
-		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note("stack read failed: "+err.Error()))
-		return
-	}
-	dctx, spec, err := s.spec(ctx, snap, source)
 	if err != nil {
 		slog.Error("rollback: stack read failed", "err", err)
 		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note("stack read failed: "+err.Error()))
