@@ -73,6 +73,11 @@ func (h *Handlers) finishStackDelete(ctx context.Context, name string, missingOK
 	if err := h.Stacks.Delete(ctx, name); err != nil && (!missingOK || !errors.Is(err, stacks.ErrNotFound)) {
 		return err
 	}
+	if h.Unfinished != nil {
+		if err := h.Unfinished.ClearStack(ctx, name); err != nil {
+			slog.Warn("delete the stack's unfinished operations", "stack", name, "err", err)
+		}
+	}
 	if h.Deployments != nil {
 		if err := h.Deployments.Delete(ctx, name); err != nil {
 			slog.Warn("delete stack deployment row", "stack", name, "err", err)

@@ -10,6 +10,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/envfile"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/dockmesh/dockmesh/internal/system"
 	"github.com/dockmesh/dockmesh/internal/topology"
 	"github.com/moby/moby/api/types/container"
@@ -44,6 +45,7 @@ type LocalHost struct {
 
 	afterDeploy   DeployHook
 	onInterrupted InterruptedHook
+	ops           OpRecorder
 	engines       *EngineStore
 }
 
@@ -209,7 +211,10 @@ func (h *LocalHost) DeployStack(ctx context.Context, name, composeYAML, envConte
 		return nil, err
 	}
 	h.resolveInterrupted(ctx, name)
+	end := beginOp(ctx, h.ops, h.ID(), name, stacks.OpDeploy)
+	defer EndOnPanic(end)
 	res, err := h.newComposeSvc().DeployProject(ctx, proj)
+	end(err)
 	if res != nil {
 		res.Warnings = append(res.Warnings, warnings...)
 	}
@@ -223,7 +228,11 @@ func (h *LocalHost) StopStack(ctx context.Context, name string) error {
 	if h.cli == nil || !h.cli.Connected() {
 		return ErrNoDocker
 	}
-	return h.newComposeSvc().Stop(h.withEngine(ctx), name)
+	if err := h.newComposeSvc().Stop(h.withEngine(ctx), name); err != nil {
+		return err
+	}
+	clearOps(ctx, h.ops, h.ID(), name)
+	return nil
 }
 
 func (h *LocalHost) StackStatus(ctx context.Context, name string) ([]compose.StatusEntry, error) {
@@ -563,7 +572,11 @@ func (h *LocalHost) ScaleService(ctx context.Context, name, composeYAML, envCont
 		return nil, err
 	}
 	h.resolveInterrupted(ctx, name)
-	return h.newComposeSvc().ScaleService(ctx, proj, service, replicas)
+	end := beginOp(ctx, h.ops, h.ID(), name, stacks.OpScale)
+	defer EndOnPanic(end)
+	res, err := h.newComposeSvc().ScaleService(ctx, proj, service, replicas)
+	end(err)
+	return res, err
 }
 
 func (h *LocalHost) CheckScale(ctx context.Context, name, composeYAML, envContent, service string) (*compose.ScaleCheck, error) {
@@ -602,7 +615,11 @@ func (h *LocalHost) RollingReplace(ctx context.Context, name, composeYAML, envCo
 		return nil, err
 	}
 	h.resolveInterrupted(ctx, name)
-	return h.newComposeSvc().RollingReplace(ctx, proj, service, opts)
+	end := beginOp(ctx, h.ops, h.ID(), name, stacks.OpRollingUpdate)
+	defer EndOnPanic(end)
+	res, err := h.newComposeSvc().RollingReplace(ctx, proj, service, opts)
+	end(err)
+	return res, err
 }
 
 // SystemMetrics reads host-level CPU / memory / disk / uptime via the

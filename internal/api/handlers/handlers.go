@@ -67,6 +67,7 @@ type Handlers struct {
 	Deployments   *stacks.DeploymentStore
 	DeployHistory *stacks.HistoryStore
 	DeployTracker *deploy.Tracker
+	Unfinished    *stacks.UnfinishedStore
 	Notifications *notifications.Service
 	Notices       *notices.Service
 	Dependencies  *stacks.DependencyStore
@@ -176,6 +177,7 @@ type Deps struct {
 	Deployments    *stacks.DeploymentStore
 	DeployHistory  *stacks.HistoryStore
 	DeployTracker  *deploy.Tracker
+	Unfinished     *stacks.UnfinishedStore
 	Notifications  *notifications.Service
 	Notices        *notices.Service
 	Dependencies   *stacks.DependencyStore
@@ -240,6 +242,7 @@ func New(d Deps) *Handlers {
 		Stacks:            d.Stacks,
 		Deployments:       d.Deployments,
 		DeployHistory:     d.DeployHistory,
+		Unfinished:        d.Unfinished,
 		DeployTracker:     d.DeployTracker,
 		Notifications:     d.Notifications,
 		Notices:           d.Notices,

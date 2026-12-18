@@ -1013,6 +1013,9 @@ func main() {
 		os.Exit(1)
 	}
 	hostRegistry.SetEngines(hostEngines)
+	unfinishedOps := stacks.NewUnfinishedStore(database)
+	hostRegistry.SetOpRecorder(unfinishedOps)
+	updaterSvc.SetOps(unfinishedOps)
 	updaterSvc.SetEngine(func() compose.Engine { return hostEngines.Get("local") })
 	hostRegistry.SetRegistryAuth(registriesSvc)
 	hostRegistry.Local().SetStackDirResolver(stacksMgr.Dir)
@@ -1338,6 +1341,7 @@ func main() {
 		Stacks:            stacksMgr,
 		Deployments:       deployStore,
 		DeployHistory:     deployHistoryStore,
+		Unfinished:        unfinishedOps,
 		DeployTracker:     deployTracker,
 		Notifications:     notifSvc,
 		Notices:           noticesSvc,
