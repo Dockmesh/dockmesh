@@ -101,6 +101,7 @@ var routeGates = []struct {
 	{"GET", "/api/v1/stacks/discovered", rbac.PermStacksView},
 	{"GET", "/api/v1/stacks/{name}", rbac.PermStacksView},
 	{"GET", "/api/v1/stacks/{name}/status", rbac.PermStacksView},
+	{"GET", "/api/v1/stacks/{name}/unfinished", rbac.PermStacksView},
 	{"GET", "/api/v1/stacks/{name}/deploy/progress", rbac.PermStacksView},
 	{"GET", "/api/v1/containers", rbac.PermContainersView},
 	{"GET", "/api/v1/containers/summary", rbac.PermContainersView},

@@ -881,6 +881,25 @@ function setConfirmations(params: URLSearchParams, c?: Confirmations) {
   if (c?.settings) params.set('settings_confirmed', c.settings);
 }
 
+// GET /stacks/{name}/unfinished: a deploy, scale, rolling update or image
+// update of the stack that did not finish, and how far it got.
+export interface UnfinishedOp {
+  unfinished: {
+    id: number;
+    host_id: string;
+    stack: string;
+    op: 'deploy' | 'scale' | 'rolling update' | 'image update';
+    started_at: string;
+    ended_at?: string;
+    error?: string;
+    running: boolean;
+  } | null;
+  replaced: number;
+  total: number;
+  rollback_to?: number;
+  rollback_version?: number;
+}
+
 function stackQuery(host: string, confirmed?: Confirmations): string {
   const params = new URLSearchParams();
   if (host && host !== 'local') params.set('host', host);
@@ -2525,6 +2544,10 @@ export const api = {
     stop: (name: string, host = 'local') => {
       const qs = host && host !== 'local' ? '?host=' + encodeURIComponent(host) : '';
       return request<void>(`/stacks/${encodeURIComponent(name)}/stop${qs}`, { method: 'POST' });
+    },
+    unfinished: (name: string, host = 'local') => {
+      const qs = host && host !== 'local' ? '?host=' + encodeURIComponent(host) : '';
+      return request<UnfinishedOp>(`/stacks/${encodeURIComponent(name)}/unfinished${qs}`);
     },
     status: (name: string, host = 'local') => {
       const qs = host && host !== 'local' ? '?host=' + encodeURIComponent(host) : '';

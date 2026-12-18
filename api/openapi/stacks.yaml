@@ -1458,6 +1458,66 @@ paths:
                       description: The compose engine created the container. Otherwise the first deploy with that engine replaces it once.
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+  /stacks/{name}/unfinished:
+    get:
+      operationId: stacks.unfinished
+      tags: [stacks]
+      summary: A deploy, scale, rolling update or image update that did not finish
+      description: |
+        Every operation that replaces the stack's containers on a host is
+        recorded from its start until it succeeds. One that failed halfway,
+        lost its agent, or was cut off by a server restart stays, and the
+        earliest one is returned with how many of the stack's containers
+        were created since it started. A deploy of the stack, or a roll
+        back to `rollback_to` (the last successful deploy before it, through
+        the deployments rollback endpoint), brings the stack to one state
+        and clears it; so does stopping the stack. `running` is true while
+        the operation still runs in this server process.
+      parameters:
+        - $ref: "#/components/parameters/StackNamePath"
+        - $ref: "#/components/parameters/StackHostQuery"
+      responses:
+        "200":
+          description: The unfinished operation, or `unfinished` null.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unfinished, replaced, total]
+                properties:
+                  unfinished:
+                    oneOf:
+                      - type: "null"
+                      - type: object
+                        required: [id, host_id, stack, op, started_at, running]
+                        properties:
+                          id: {type: integer, format: int64}
+                          host_id: {type: string}
+                          stack: {type: string}
+                          op: {type: string, enum: [deploy, scale, rolling update, image update]}
+                          started_at: {type: string, format: date-time}
+                          ended_at:
+                            type: string
+                            format: date-time
+                            description: When it failed. Missing for one that still runs or was cut off by a restart.
+                          error: {type: string}
+                          running: {type: boolean}
+                  replaced:
+                    type: integer
+                    description: Containers of the stack created since the operation started.
+                  total:
+                    type: integer
+                    description: Containers of the stack's services on the host (hooks left out).
+                  rollback_to:
+                    type: integer
+                    format: int64
+                    description: ID of the last successful deploy before it, for `POST /stacks/{name}/deployments/{id}/rollback`.
+                  rollback_version:
+                    type: integer
+                    description: Its per-stack version number.
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /stacks/{name}/scale:
     get:
       operationId: stacks.scale_overview

@@ -20,6 +20,7 @@ type Registry struct {
 
 	onInterrupted InterruptedHook
 	engines       *EngineStore
+	ops           OpRecorder
 
 	fixed []Host
 }
@@ -88,6 +89,7 @@ func (r *Registry) Pick(id string) (Host, error) {
 	rh.stackFiles = r.stackFiles
 	rh.onInterrupted = r.onInterrupted
 	rh.engines = r.engines
+	rh.ops = r.ops
 	return rh, nil
 }
 

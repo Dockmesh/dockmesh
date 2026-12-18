@@ -989,6 +989,12 @@ func restartPolicy(restart string) (container.RestartPolicy, error) {
 // an image can bring one along.
 func isHook(c container.Summary) bool { return c.Labels[composeapi.HookIndexLabel] != "" }
 
+// IsReplica reports whether c is a replica of a service of stack, not a
+// hook or a one-off container.
+func IsReplica(c container.Summary, stack string) bool {
+	return c.Labels[LabelProject] == stack && c.Labels[LabelService] != "" && !isHook(c) && c.Labels[composeapi.OneoffLabel] != "True"
+}
+
 func listProjectContainers(ctx context.Context, cli *client.Client, stackName string) ([]container.Summary, error) {
 	list, err := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", LabelProject+"="+stackName)})
 	if err != nil {

@@ -124,6 +124,17 @@ Containers are named `container_name` if set, otherwise `<stack>-<service>-1`. N
 
 **Stop** removes all of the stack's containers, dependents before what they depend on. Volumes stay, and with Classic the networks too. Containers deployed before 0.6.1 don't record their dependencies and are removed in no particular order.
 
+### Deploys that didn't finish
+
+A deploy, scale, rolling update or image update replaces a stack's containers one service, and for scaled services one replica, at a time. Each of them is recorded from its start until it succeeds. If it fails halfway, the agent's connection drops, or the server is restarted while it runs, the stack page shows **The last deploy didn't finish: n of m containers replaced**, with the error if there was one. The count is the stack's containers created since that operation started.
+
+Containers the operation was replacing at the moment of a crash are finished or put back when the server starts again, so each container is either the old or the new one. The stack as a whole can still run some old and some new containers. One action brings it to one state:
+
+- **Finish** deploys the stack's current files, like **Deploy**.
+- **Roll back** deploys the last successful deploy before the unfinished one again, from the deploy history (shown when there is one).
+
+Both need `stacks.deploy`. The notice goes away after the next successful deploy of the stack on that host, or when the stack is stopped. A successful scale, rolling or image update clears only its own record, because it leaves the rest of the stack as it was. `GET /api/v1/stacks/{name}/unfinished?host=<id>` returns the same information.
+
 ### Start order and depends_on
 
 `depends_on` works as in `docker compose`, in the short form (`depends_on: [db]`) and the long one:

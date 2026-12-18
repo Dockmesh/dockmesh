@@ -228,6 +228,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Get("/stacks/discovered", h.DiscoverStacks)
 				r.Get("/stacks/{name}", h.GetStack)
 				r.Get("/stacks/{name}/status", h.StackStatus)
+				r.Get("/stacks/{name}/unfinished", h.StackUnfinished)
 				r.Get("/stacks/{name}/deploy/progress", h.GetDeployProgress)
 			})
 

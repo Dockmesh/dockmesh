@@ -97,6 +97,7 @@ type Service struct {
 	migrating func(ctx context.Context, stack string) (bool, error)
 	target    func(ctx context.Context, stack string) (stacks.Target, error)
 	engine    func() compose.Engine
+	ops       host.OpRecorder
 
 	mu   sync.Mutex
 	busy map[string]bool
@@ -208,6 +209,18 @@ func (s *Service) ManagedStack(ctx context.Context, containerID string) string {
 		return info.Config.Labels[compose.LabelProject]
 	}
 	return stack
+}
+
+// SetOps makes image updates of stack containers record themselves until
+// they succeed, like deploys do.
+func (s *Service) SetOps(o host.OpRecorder) { s.ops = o }
+
+// beginOp records an image update of st's stack on the server's host.
+func (s *Service) beginOp(ctx context.Context, st *stackTarget) func(error) {
+	if s.ops == nil || st == nil {
+		return func(error) {}
+	}
+	return s.ops.Begin(ctx, "local", st.stack, stacks.OpImageUpdate)
 }
 
 // SetEngine tells which compose engine stacks of the server's own host use.
@@ -370,7 +383,9 @@ func (s *Service) Update(ctx context.Context, containerID, userID string) (*Resu
 
 	var newContainerID string
 	if st != nil {
+		end := s.beginOp(ctx, st)
 		newContainerID, err = s.swapService(ctx, cli, st, containerName, image, rollbackTag)
+		end(err)
 	} else {
 		oldCfg := imageConfig(ctx, cli, oldImageID)
 		spec := standaloneSpec(&info, ref, oldCfg, newInfo.Config)
@@ -490,7 +505,9 @@ func (s *Service) Rollback(ctx context.Context, containerID string, historyID in
 
 	var newID string
 	if st != nil {
+		end := s.beginOp(ctx, st)
 		newID, err = s.swapService(ctx, cli, st, e.ContainerName, e.RollbackTag, info.Image)
+		end(err)
 	} else {
 		rbInfo, ierr := cli.ImageInspect(ctx, e.RollbackTag)
 		if ierr != nil {

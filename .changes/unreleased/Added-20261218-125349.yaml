@@ -1,0 +1,3 @@
+kind: Added
+body: The stack page reports a deploy, scale, rolling update or image update that didn't finish (an error halfway, a lost agent connection or a server restart) with how many containers were replaced, and offers to finish it or roll back to the last successful deploy
+time: 2026-12-18T12:53:49.912898314Z

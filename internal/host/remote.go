@@ -46,6 +46,7 @@ type RemoteHost struct {
 	stackFiles  StackFilesFunc
 
 	onInterrupted InterruptedHook
+	ops           OpRecorder
 	engines       *EngineStore
 }
 
@@ -333,7 +334,9 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	if err := h.noteAdoption(ctx, name); err != nil {
 		return nil, err
 	}
+	end := beginOp(ctx, h.ops, h.ID(), name, stacks.OpDeploy)
 	data, err := h.request(ctx, agents.FrameReqStackDeploy, req)
+	end(err)
 	if err != nil {
 		return nil, err
 	}
@@ -446,8 +449,11 @@ func outdatedAgentWarnings(ctx context.Context, name, composeYAML, envContent st
 }
 
 func (h *RemoteHost) StopStack(ctx context.Context, name string) error {
-	_, err := h.request(ctx, agents.FrameReqStackStop, agents.StackStopReq{Name: name, Engine: h.engine()})
-	return err
+	if _, err := h.request(ctx, agents.FrameReqStackStop, agents.StackStopReq{Name: name, Engine: h.engine()}); err != nil {
+		return err
+	}
+	clearOps(ctx, h.ops, h.ID(), name)
+	return nil
 }
 
 func (h *RemoteHost) StackStatus(ctx context.Context, name string) ([]compose.StatusEntry, error) {
@@ -1104,6 +1110,7 @@ func (h *RemoteHost) ScaleService(ctx context.Context, name, composeYAML, envCon
 		return nil, err
 	}
 	h.resolveInterrupted(ctx, name)
+	end := beginOp(ctx, h.ops, h.ID(), name, stacks.OpScale)
 	data, err := h.request(ctx, agents.FrameReqStackScale, agents.StackScaleReq{
 		Name: name, Compose: composeYAML, Env: envContent,
 		Service: service, Replicas: replicas, Engine: h.engine(),
@@ -1111,6 +1118,7 @@ func (h *RemoteHost) ScaleService(ctx context.Context, name, composeYAML, envCon
 		EnvReading: string(compose.EnvReadingFor(ctx, name)),
 		Referenced: referenced,
 	})
+	end(err)
 	if err != nil {
 		return nil, err
 	}

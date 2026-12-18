@@ -4,7 +4,7 @@
   import { goto } from '$app/navigation';
   import { untrack } from 'svelte';
   import HookCommandsConfirm from '$lib/components/HookCommandsConfirm.svelte';
-  import { api, ApiError, runRestorable, type ScalerPause, type StackDetail, type ScaleCheck, type PreflightResult, type Migration, type DeployHistoryEntry, type StackDependencies, type StackEnvironments, type StackFileNote, type StackDirMount, type SwarmChanges, type SwarmService } from '$lib/api';
+  import { api, ApiError, runRestorable, type ScalerPause, type StackDetail, type ScaleCheck, type PreflightResult, type Migration, type DeployHistoryEntry, type StackDependencies, type StackEnvironments, type StackFileNote, type StackDirMount, type SwarmChanges, type SwarmService, type UnfinishedOp } from '$lib/api';
   import { Button, Badge, Skeleton, Modal } from '$lib/components/ui';
   import StatusChip, { type Tone } from '$lib/components/ui/StatusChip.svelte';
   import Tabs, { type TabItem } from '$lib/components/ui/Tabs.svelte';
@@ -1020,6 +1020,9 @@
   let migrateBusy = $state(false);
   let migrateHooksConfirmed = $state(false);
   let activeMigration = $state<Migration | null>(null);
+  // A deploy, scale, rolling or image update of the stack that didn't finish.
+  let unfinished = $state<UnfinishedOp | null>(null);
+  const unfinishedOp = $derived(unfinished?.unfinished && !unfinished.unfinished.running ? unfinished.unfinished : null);
 
   async function openMigrate() {
     migrateTarget = '';
@@ -1304,6 +1307,11 @@
     try {
       services = await api.stacks.status(name, stackHost);
     } catch { /* ignore */ }
+    try {
+      unfinished = await api.stacks.unfinished(name, stackHost);
+    } catch {
+      unfinished = null;
+    }
   }
 
   // Re-load whenever the resolved host changes.
@@ -1901,6 +1909,24 @@
         {#each swarmNames as w (w)}<span>{w}</span>{/each}
         <span>{m.stacks_d_swarm_names_hint()}</span>
       </div>
+    </div>
+  {/if}
+
+  {#if unfinishedOp && unfinished}
+    <div class="stk-notice warn stk-notice-row" data-testid="stack-unfinished">
+      <AlertTriangle size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_d_unfinished_title({ op: unfinishedOp.op, replaced: unfinished.replaced, total: unfinished.total })}</b>
+        <span>{unfinishedOp.error ? m.stacks_d_unfinished_failed({ error: unfinishedOp.error }) : m.stacks_d_unfinished_interrupted()}</span>
+        <span>{unfinished.rollback_to ? m.stacks_d_unfinished_hint({ version: unfinished.rollback_version ?? unfinished.rollback_to }) : m.stacks_d_unfinished_hint_no_rollback()}</span>
+      </div>
+      {#if canDeploy}
+        <Button size="sm" variant="secondary" disabled={anyBusy} onclick={() => deploy()}>{m.stacks_d_unfinished_finish()}</Button>
+        {#if unfinished.rollback_to}
+          {@const target = unfinished.rollback_to}
+          <Button size="sm" variant="ghost" disabled={anyBusy} onclick={() => openRollbackConfirm(target)}>{m.stacks_d_unfinished_rollback()}</Button>
+        {/if}
+      {/if}
     </div>
   {/if}
 
