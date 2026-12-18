@@ -26,6 +26,9 @@ type Session interface {
 	Close() error
 }
 
+// MaxWindow caps the per-stream window; every stream may buffer this much.
+const MaxWindow = 16 << 20
+
 // MuxConfig tunes the multiplexer. Window is the per-stream receive window in
 // bytes; it caps one stream's throughput at about Window/RTT.
 type MuxConfig struct {
@@ -43,7 +46,7 @@ func NewSession(conn io.ReadWriteCloser, cfg MuxConfig, opener bool) (Session, e
 		c.KeepAliveInterval = 10 * time.Second
 		c.ConnectionWriteTimeout = 10 * time.Second
 		if cfg.Window > 0 {
-			c.MaxStreamWindowSize = uint32(cfg.Window) //nolint:gosec // flag value, bounded by caller
+			c.MaxStreamWindowSize = uint32(min(cfg.Window, MaxWindow)) //nolint:gosec // bounded by MaxWindow
 		}
 		var s *yamux.Session
 		var err error
@@ -62,10 +65,9 @@ func NewSession(conn io.ReadWriteCloser, cfg MuxConfig, opener bool) (Session, e
 		c.KeepAliveInterval = 5 * time.Second
 		c.KeepAliveTimeout = 20 * time.Second
 		if cfg.Window > 0 {
-			c.MaxStreamBuffer = cfg.Window
-			if c.MaxReceiveBuffer < 16*cfg.Window {
-				c.MaxReceiveBuffer = 16 * cfg.Window
-			}
+			w := min(cfg.Window, MaxWindow)
+			c.MaxStreamBuffer = w
+			c.MaxReceiveBuffer = max(c.MaxReceiveBuffer, 16*w)
 		}
 		var s *smux.Session
 		var err error

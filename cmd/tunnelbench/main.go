@@ -18,7 +18,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"math/big"
 	"net"
@@ -81,22 +80,25 @@ func runServer(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("server", flag.ExitOnError)
 	lib := fs.String("lib", tunnel.LibYamux, "yamux|smux|remotedialer")
 	listen := fs.String("listen", ":18443", "agent listener (TLS)")
-	token := fs.String("token", "", "shared agent token")
-	seedHex := fs.String("seed", "", "ed25519 seed (hex) that signs routes")
+	token := os.Getenv("TB_TOKEN")
+	seedHex := os.Getenv("TB_SEED")
 	agent := fs.String("agent", "a1", "agent ID the forwards go to")
 	window := fs.Int("window", 0, "per-stream window bytes (0 = library default)")
 	slots := fs.Int("slots", 4, "remotedialer pool slots to look for")
-	fwd := fs.String("fwd", "", "comma list addr=container:<name>:<port> or addr=docker")
+	fwd := fs.String("fwd", "", "comma list addr=container:<name>:<port> or addr=docker (unauthenticated: bind to 127.0.0.1)")
 	ctl := fs.String("ctl", "127.0.0.1:18090", "control listener (/kick, /pool)")
 	cc := fs.String("cc", "", "congestion control for accepted tunnel sockets (e.g. bbr)")
 	_ = fs.Parse(args)
 
-	seed, err := hex.DecodeString(*seedHex)
+	seed, err := hex.DecodeString(seedHex)
 	if err != nil || len(seed) != ed25519.SeedSize {
-		return errors.New("-seed must be 32 bytes hex")
+		return errors.New("TB_SEED must be 32 bytes hex")
+	}
+	if len(token) < 16 {
+		return errors.New("TB_TOKEN must be at least 16 characters")
 	}
 	key := ed25519.NewKeyFromSeed(seed)
-	authn := tunnel.AuthenticateBearer(*token)
+	authn := tunnel.AuthenticateBearer(token)
 
 	var handler http.Handler
 	var dial dialFunc
@@ -241,7 +243,7 @@ func runAgent(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("agent", flag.ExitOnError)
 	lib := fs.String("lib", tunnel.LibYamux, "yamux|smux|remotedialer")
 	url := fs.String("url", "", "wss://server:18443/")
-	token := fs.String("token", "", "shared agent token")
+	token := os.Getenv("TB_TOKEN")
 	id := fs.String("id", "a1", "agent ID")
 	pubHex := fs.String("pub", "", "server route key (hex)")
 	pin := fs.String("pin", "", "server certificate sha256 (hex)")
@@ -261,7 +263,7 @@ func runAgent(ctx context.Context, args []string) error {
 		return err
 	}
 	auth := &tunnel.Authorizer{ServerKey: pub, Self: *id, Resolver: tunnel.DockerResolver{Client: cli}, DockerSocket: *dockerSock}
-	hdr := http.Header{"Authorization": {"Bearer " + *token}, "X-Agent-ID": {*id}}
+	hdr := http.Header{"Authorization": {"Bearer " + token}, "X-Agent-ID": {*id}}
 	if *lib == tunnel.LibRD {
 		(&tunnel.RDAgent{URL: *url, Header: hdr, TLS: pinnedTLS(*pin), Conns: *conns, Auth: auth, Congestion: *cc}).Run(ctx)
 		return nil
@@ -274,5 +276,3 @@ func emit(v map[string]any) {
 	b, _ := json.Marshal(v)
 	fmt.Println(string(b))
 }
-
-func readAll(r io.Reader) (int64, error) { return io.Copy(io.Discard, r) }

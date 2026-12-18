@@ -5,9 +5,11 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -21,8 +23,17 @@ type ContainerInfo struct {
 	NetworkMode string
 	// ExposedTCP holds the TCP ports from EXPOSE / --expose / published ports.
 	ExposedTCP map[int]bool
-	IPs        []netip.Addr
+	// IPs holds only addresses on Docker-managed bridge or overlay networks
+	// that lie inside the network's IPAM subnet; macvlan/ipvlan addresses are
+	// LAN addresses and never a dial target.
+	IPs []netip.Addr
+	// OptIn is true when the container carries TunnelLabel=true.
+	OptIn bool
 }
+
+// TunnelLabel marks a container as a tunnel target. EXPOSE alone is chosen by
+// the image author, so it does not count as consent.
+const TunnelLabel = "dockmesh.tunnel"
 
 // ContainerResolver looks a container up on the agent's own Docker daemon.
 type ContainerResolver interface {
@@ -50,6 +61,7 @@ var (
 	ErrPortNotExposed  = errors.New("port not exposed by container")
 	ErrHostNetwork     = errors.New("container uses the host network")
 	ErrNoContainerIP   = errors.New("container has no reachable address")
+	ErrNotOptedIn      = errors.New("container is not marked as a tunnel target")
 )
 
 var containerRef = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
@@ -91,6 +103,9 @@ func (a *Authorizer) container(ctx context.Context, r Route) (string, string, er
 	if err != nil {
 		return "", "", fmt.Errorf("inspect %s: %w", r.Container, err)
 	}
+	if !info.OptIn {
+		return "", "", ErrNotOptedIn
+	}
 	if !info.Running {
 		return "", "", ErrNotRunning
 	}
@@ -129,15 +144,39 @@ func (d DockerResolver) Inspect(ctx context.Context, ref string) (ContainerInfo,
 		for p := range c.Config.ExposedPorts {
 			addPort(info.ExposedTCP, p)
 		}
+		info.OptIn = c.Config.Labels[TunnelLabel] == "true"
 	}
 	if c.NetworkSettings != nil {
-		for _, ep := range c.NetworkSettings.Networks {
-			if ep != nil && ep.IPAddress.IsValid() {
+		names := slices.Sorted(maps.Keys(c.NetworkSettings.Networks))
+		for _, name := range names {
+			ep := c.NetworkSettings.Networks[name]
+			if ep == nil || !ep.IPAddress.IsValid() || ep.NetworkID == "" {
+				continue
+			}
+			if d.managedSubnet(ctx, ep.NetworkID, ep.IPAddress) {
 				info.IPs = append(info.IPs, ep.IPAddress)
 			}
 		}
 	}
 	return info, nil
+}
+
+// managedSubnet reports whether ip is on a bridge or overlay network and
+// inside one of its IPAM subnets.
+func (d DockerResolver) managedSubnet(ctx context.Context, id string, ip netip.Addr) bool {
+	n, err := d.Client.NetworkInspect(ctx, id, client.NetworkInspectOptions{})
+	if err != nil {
+		return false
+	}
+	if n.Network.Driver != "bridge" && n.Network.Driver != "overlay" {
+		return false
+	}
+	for _, c := range n.Network.IPAM.Config {
+		if c.Subnet.IsValid() && c.Subnet.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func addPorts(dst map[int]bool, pm network.PortMap) {

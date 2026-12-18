@@ -44,10 +44,12 @@ func TestAuthorize(t *testing.T) {
 	exp := now.Add(time.Minute).Unix()
 	ip := netip.MustParseAddr("172.17.0.5")
 	res := fakeResolver{
-		"web":     {Running: true, ExposedTCP: map[int]bool{80: true}, IPs: []netip.Addr{ip}},
-		"stopped": {Running: false, ExposedTCP: map[int]bool{80: true}, IPs: []netip.Addr{ip}},
-		"hostnet": {Running: true, NetworkMode: "host", ExposedTCP: map[int]bool{80: true}},
-		"noip":    {Running: true, ExposedTCP: map[int]bool{80: true}, IPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}},
+		"web":      {OptIn: true, Running: true, ExposedTCP: map[int]bool{80: true}, IPs: []netip.Addr{ip}},
+		"stopped":  {OptIn: true, Running: false, ExposedTCP: map[int]bool{80: true}, IPs: []netip.Addr{ip}},
+		"hostnet":  {OptIn: true, Running: true, NetworkMode: "host", ExposedTCP: map[int]bool{80: true}},
+		"no-label": {Running: true, ExposedTCP: map[int]bool{80: true}, IPs: []netip.Addr{ip}},
+		"no-ip":    {OptIn: true, Running: true, ExposedTCP: map[int]bool{80: true}},
+		"loopback": {OptIn: true, Running: true, ExposedTCP: map[int]bool{80: true}, IPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}},
 	}
 	tests := []struct {
 		name     string
@@ -63,7 +65,9 @@ func TestAuthorize(t *testing.T) {
 		{name: "port zero", route: Route{Agent: "a1", Kind: KindContainer, Container: "web", Port: 0, Exp: exp}, wantErr: ErrPortNotExposed},
 		{name: "stopped", route: Route{Agent: "a1", Kind: KindContainer, Container: "stopped", Port: 80, Exp: exp}, wantErr: ErrNotRunning},
 		{name: "host network", route: Route{Agent: "a1", Kind: KindContainer, Container: "hostnet", Port: 80, Exp: exp}, wantErr: ErrHostNetwork},
-		{name: "loopback only", route: Route{Agent: "a1", Kind: KindContainer, Container: "noip", Port: 80, Exp: exp}, wantErr: ErrNoContainerIP},
+		{name: "loopback only", route: Route{Agent: "a1", Kind: KindContainer, Container: "loopback", Port: 80, Exp: exp}, wantErr: ErrNoContainerIP},
+		{name: "no usable network", route: Route{Agent: "a1", Kind: KindContainer, Container: "no-ip", Port: 80, Exp: exp}, wantErr: ErrNoContainerIP},
+		{name: "not opted in", route: Route{Agent: "a1", Kind: KindContainer, Container: "no-label", Port: 80, Exp: exp}, wantErr: ErrNotOptedIn},
 		{name: "ref with slash", route: Route{Agent: "a1", Kind: KindContainer, Container: "../web", Port: 80, Exp: exp}, wantErr: ErrBadContainerRef},
 		{name: "other agent", route: Route{Agent: "a2", Kind: KindContainer, Container: "web", Port: 80, Exp: exp}, wantErr: ErrRouteAgent},
 		{name: "expired", route: Route{Agent: "a1", Kind: KindContainer, Container: "web", Port: 80, Exp: now.Unix()}, wantErr: ErrRouteExpired},
@@ -140,7 +144,7 @@ func TestTunnelEndToEnd(t *testing.T) {
 			port := echoTarget(t)
 			auth := &Authorizer{
 				ServerKey: pub, Self: "a1", allowLoopback: true,
-				Resolver: fakeResolver{"web": {Running: true, ExposedTCP: map[int]bool{port: true}, IPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}},
+				Resolver: fakeResolver{"web": {OptIn: true, Running: true, ExposedTCP: map[int]bool{port: true}, IPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}},
 			}
 			authn := AuthenticateBearer("secret")
 			var d dialer

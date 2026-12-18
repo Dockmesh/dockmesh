@@ -74,22 +74,12 @@ type RDAgent struct {
 }
 
 func (a *RDAgent) Run(ctx context.Context) {
-	n := max(a.Conns, 1)
-	done := make(chan struct{}, n)
-	for i := range n {
-		go func() {
-			a.slot(ctx, i)
-			done <- struct{}{}
-		}()
-	}
-	for range n {
-		<-done
-	}
+	runSlots(ctx, a.Conns, a.once)
 }
 
-func (a *RDAgent) slot(ctx context.Context, i int) {
+func (a *RDAgent) once(ctx context.Context, slot int) error {
 	h := a.Header.Clone()
-	h.Set("X-Tunnel-Slot", strconv.Itoa(i))
+	h.Set("X-Tunnel-Slot", strconv.Itoa(slot))
 	d := &websocket.Dialer{TLSClientConfig: a.TLS, HandshakeTimeout: 10 * time.Second,
 		NetDialContext: (&net.Dialer{Control: SocketControl(0, a.Congestion)}).DialContext}
 	dial := func(ctx context.Context, _, token string) (net.Conn, error) {
@@ -101,26 +91,8 @@ func (a *RDAgent) slot(ctx context.Context, i int) {
 		var nd net.Dialer
 		return nd.DialContext(ctx, network, addr)
 	}
-	// remotedialer asks the authorizer first; the real check happens in dial,
-	// which sees the same address.
+	// remotedialer asks this callback first; the real check is in dial, which
+	// sees the same address. dial must keep re-authorizing.
 	allow := func(proto, address string) bool { return proto == "tcp" && address != "" }
-	backoff := 250 * time.Millisecond
-	for ctx.Err() == nil {
-		started := time.Now()
-		err := remotedialer.ConnectToProxyWithDialer(ctx, a.URL, h, allow, d, dial, nil)
-		if ctx.Err() != nil {
-			return
-		}
-		if time.Since(started) > 10*time.Second {
-			backoff = 250 * time.Millisecond
-		}
-		slog.Info("tunnel slot reconnecting", "slot", i, "err", err, "in", backoff)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
-		}
-		backoff = min(backoff*2, 10*time.Second)
-	}
+	return remotedialer.ConnectToProxyWithDialer(ctx, a.URL, h, allow, d, dial, nil)
 }
-

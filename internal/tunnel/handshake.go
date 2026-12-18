@@ -3,13 +3,15 @@ package tunnel
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"sync"
 )
 
-const maxTokenLen = 4096
+const (
+	maxTokenLen = 4096
+	maxReplyLen = 512
+)
 
 // writeRequest sends the signed route at the start of a stream.
 func writeRequest(w io.Writer, token string) error {
@@ -41,8 +43,8 @@ func readRequest(r io.Reader) (string, error) {
 
 // writeReply answers a dial request; an empty msg means success.
 func writeReply(w io.Writer, msg string) error {
-	if len(msg) > 512 {
-		msg = msg[:512]
+	if len(msg) > maxReplyLen {
+		msg = msg[:maxReplyLen]
 	}
 	buf := make([]byte, 3+len(msg))
 	if msg != "" {
@@ -65,7 +67,7 @@ func readReply(r io.Reader) error {
 		return err
 	}
 	n := int(binary.BigEndian.Uint16(hdr[1:]))
-	if n > 512 {
+	if n > maxReplyLen {
 		return errors.New("reply too long")
 	}
 	msg := make([]byte, n)
@@ -99,5 +101,3 @@ func Splice(a, b net.Conn) {
 	}()
 	wg.Wait()
 }
-
-func refusal(err error) string { return fmt.Sprint(err) }

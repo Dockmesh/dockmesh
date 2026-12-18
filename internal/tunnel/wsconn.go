@@ -1,21 +1,13 @@
-// Package tunnel is an experimental stream tunnel between the server and an
-// agent: the agent's outbound WebSocket carries a stream multiplexer, and the
-// server opens one stream per dial. Nothing in the shipped binaries imports it;
-// it only runs when DOCKMESH_EXPERIMENTAL_TUNNEL=1.
 package tunnel
 
 import (
 	"io"
 	"net"
-	"os"
 	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
-
-// Enabled reports whether the experimental tunnel may run.
-func Enabled() bool { return os.Getenv("DOCKMESH_EXPERIMENTAL_TUNNEL") == "1" }
 
 // wsConn turns a WebSocket into a byte stream for a multiplexer. Every Write
 // becomes one binary message; reads drain messages in order.

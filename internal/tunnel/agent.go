@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"log/slog"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"time"
@@ -30,39 +29,7 @@ type Agent struct {
 
 // Run blocks until ctx ends, reconnecting every pool slot on its own.
 func (a *Agent) Run(ctx context.Context) {
-	n := max(a.Conns, 1)
-	done := make(chan struct{}, n)
-	for i := range n {
-		go func() {
-			a.slot(ctx, i)
-			done <- struct{}{}
-		}()
-	}
-	for range n {
-		<-done
-	}
-}
-
-func (a *Agent) slot(ctx context.Context, i int) {
-	backoff := 250 * time.Millisecond
-	for ctx.Err() == nil {
-		started := time.Now()
-		err := a.once(ctx)
-		if ctx.Err() != nil {
-			return
-		}
-		if time.Since(started) > 10*time.Second {
-			backoff = 250 * time.Millisecond
-		}
-		wait := backoff/2 + rand.N(backoff/2+1) //nolint:gosec // jitter
-		slog.Info("tunnel slot reconnecting", "slot", i, "err", err, "in", wait)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-		backoff = min(backoff*2, 10*time.Second)
-	}
+	runSlots(ctx, a.Conns, func(ctx context.Context, _ int) error { return a.once(ctx) })
 }
 
 func (a *Agent) once(ctx context.Context) error {
@@ -107,7 +74,7 @@ func (a *Agent) serve(ctx context.Context, st net.Conn) {
 	network, addr, err := a.Auth.Authorize(ctx, token)
 	if err != nil {
 		slog.Warn("tunnel dial refused", "err", err)
-		_ = writeReply(st, refusal(err))
+		_ = writeReply(st, err.Error())
 		_ = st.Close()
 		return
 	}

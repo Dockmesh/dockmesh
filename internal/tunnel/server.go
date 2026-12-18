@@ -22,8 +22,7 @@ var ErrNoSession = errors.New("agent has no tunnel session")
 type Server struct {
 	Mux MuxConfig
 	Key ed25519.PrivateKey
-	// Authenticate maps the upgrade request to an agent ID. The product
-	// would use the verified mTLS client certificate here.
+	// Authenticate maps the upgrade request to an agent ID.
 	Authenticate func(*http.Request) (string, bool)
 
 	mu    sync.Mutex
@@ -156,10 +155,14 @@ func (s *Server) Dial(ctx context.Context, r Route) (net.Conn, error) {
 }
 
 // AuthenticateBearer is the spike's agent authentication: a shared token plus
-// the agent ID in a header. Not for production use.
+// the agent ID in a header, so anyone with the token can claim any agent. Not
+// for production use; an empty token rejects everything.
 func AuthenticateBearer(token string) func(*http.Request) (string, bool) {
 	want := []byte("Bearer " + token)
 	return func(r *http.Request) (string, bool) {
+		if token == "" {
+			return "", false
+		}
 		got := []byte(r.Header.Get("Authorization"))
 		if subtle.ConstantTimeCompare(got, want) != 1 {
 			return "", false

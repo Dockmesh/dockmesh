@@ -95,7 +95,9 @@ func transfer(ctx context.Context, base string, size int64, par int, upload bool
 			if upload {
 				body := io.TeeReader(io.LimitReader(repeat{}, size), counter{&total})
 				req, err = http.NewRequestWithContext(ctx, http.MethodPost, base+"/upload", body)
-				req.ContentLength = size
+				if err == nil {
+					req.ContentLength = size
+				}
 			} else {
 				req, err = http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/bytes?n=%d", base, size), nil)
 			}
@@ -110,7 +112,7 @@ func transfer(ctx context.Context, base string, size int64, par int, upload bool
 			}
 			defer resp.Body.Close()
 			if upload {
-				_, err = readAll(resp.Body)
+				_, err = io.Copy(io.Discard, resp.Body)
 			} else {
 				_, err = io.Copy(counter{&total}, resp.Body)
 			}
@@ -156,7 +158,7 @@ func getSmall(ctx context.Context, cl *http.Client, base string) (time.Duration,
 	if err != nil {
 		return 0, err
 	}
-	_, err = readAll(resp.Body)
+	_, err = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 	if err == nil && resp.StatusCode != http.StatusOK {
 		err = fmt.Errorf("status %d", resp.StatusCode)
