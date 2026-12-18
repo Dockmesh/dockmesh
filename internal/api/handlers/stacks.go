@@ -3,7 +3,9 @@ package handlers
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1782,18 +1784,22 @@ func (h *Handlers) globalVars() deploy.GlobalVars {
 }
 
 // checkChanged answers 409 when snap has outside changes the request
-// doesn't confirm.
+// doesn't confirm. A confirmation is the confirm_token of the 409 that
+// listed them; a request that touches several stacks repeats
+// confirm_external once per stack.
 func (h *Handlers) checkChanged(w http.ResponseWriter, r *http.Request, snap *stacks.Snapshot) bool {
-	if len(snap.Changed) > 0 && r.URL.Query().Get("confirm_external") != "1" {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"error": stacks.ErrModifiedOutside.Error(),
-			"code":  "modified_outside",
-			"stack": snap.Name,
-			"files": snap.Changed,
-		})
-		return false
+	token := snap.ChangeToken()
+	if token == "" || slices.Contains(r.URL.Query()["confirm_external"], token) {
+		return true
 	}
-	return true
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error":         stacks.ErrModifiedOutside.Error(),
+		"code":          "modified_outside",
+		"stack":         snap.Name,
+		"files":         snap.Changed,
+		"confirm_token": token,
+	})
+	return false
 }
 
 // confirmation is the outside changes of snap the request confirmed, nil
@@ -1878,17 +1884,34 @@ func (h *Handlers) confirmNowAppliedWithDeps(w http.ResponseWriter, r *http.Requ
 }
 
 // nowAppliedConfirmed answers 409 with the settings unless there are none
-// or the request confirmed them.
+// or the request confirmed them with the settings_token of the 409 that
+// listed exactly these.
 func nowAppliedConfirmed(w http.ResponseWriter, r *http.Request, applied []compose.KeyWarning) bool {
-	if len(applied) == 0 || r.URL.Query().Get("settings_confirmed") == "1" {
+	if len(applied) == 0 {
+		return true
+	}
+	token := settingsToken(applied)
+	if r.URL.Query().Get("settings_confirmed") == token {
 		return true
 	}
 	writeJSON(w, http.StatusConflict, map[string]any{
-		"code":     "settings_now_apply",
-		"error":    "the compose engine applies settings the classic engine ignored; review them and confirm the deploy",
-		"settings": applied,
+		"code":           "settings_now_apply",
+		"error":          "the compose engine applies settings the classic engine ignored; review them and confirm the deploy",
+		"settings":       applied,
+		"settings_token": token,
 	})
 	return false
+}
+
+// settingsToken names a list of settings independent of its order.
+func settingsToken(applied []compose.KeyWarning) string {
+	rows := make([]string, 0, len(applied))
+	for _, w := range applied {
+		rows = append(rows, w.Service+"\x00"+w.Key+"\x00"+w.Message)
+	}
+	slices.Sort(rows)
+	sum := sha256.Sum256([]byte(strings.Join(rows, "\x01")))
+	return hex.EncodeToString(sum[:])
 }
 
 func nowAppliedKeys(ws []compose.KeyWarning) []string {

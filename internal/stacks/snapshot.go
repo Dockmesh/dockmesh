@@ -39,6 +39,22 @@ type Snapshot struct {
 	sums    map[string]string
 }
 
+// ChangeToken names the outside changes of s: the listed files with the
+// checksums they had when they were read. A confirmation sends it back, so
+// a file that changed again after the list was shown is not accepted with
+// it. It is "" when nothing changed.
+func (s *Snapshot) ChangeToken() string {
+	if len(s.Changed) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	_, _ = io.WriteString(h, s.Name)
+	for _, f := range s.Changed {
+		_, _ = fmt.Fprintf(h, "\x00%s\x00%s\x00%s", f, s.sums[f], s.sums[envFileRow+f])
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // Snapshot reads the tracked files of stack name once and compares them
 // with the recorded checksums. A stack without any recorded checksum is
 // recorded as it is now, as ModifiedOutside does.

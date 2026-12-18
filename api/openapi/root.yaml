@@ -201,14 +201,18 @@ components:
       name: confirm_external
       in: query
       required: false
-      schema: {type: string, enum: ["1"]}
-      description: Use stack files changed outside Dockmesh as they are and record them as reviewed.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: {type: string}
+      description: The `confirm_token` of the `modified_outside` answer whose `files` were reviewed; uses them as they are and records them as reviewed. It confirms exactly those files with the content they had then; if one changed since, or another joined the list, the answer is `modified_outside` again with a new token. A request that also deploys dependencies repeats the parameter once per stack.
     SettingsConfirmedQuery:
       name: settings_confirmed
       in: query
       required: false
-      schema: {type: string, enum: ["1"]}
-      description: Deploy although the compose engine starts to apply settings the classic engine ignored (see `settings_now_apply`).
+      schema: {type: string}
+      description: The `settings_token` of the `settings_now_apply` answer whose `settings` were reviewed; deploys although the compose engine starts to apply them. A different list answers `settings_now_apply` again with a new token.
     DrainIDPath:
       name: drain_id
       in: path
@@ -219,12 +223,12 @@ components:
       description: Drain run id.
   responses:
     StackModifiedOutside:
-      description: Stack files (compose.yaml, .env, .dockmesh.meta.json or a compose.<env>.yaml override) changed outside Dockmesh; repeat with `confirm_external=1` after reviewing them.
+      description: Stack files (compose.yaml, .env, .dockmesh.meta.json or a compose.<env>.yaml override) changed outside Dockmesh; repeat with `confirm_external=<confirm_token>` after reviewing them.
       content:
         application/json:
           schema:
             type: object
-            required: [error, code, files]
+            required: [error, code, files, confirm_token]
             properties:
               error: {type: string}
               code: {type: string, enum: [modified_outside]}
@@ -232,6 +236,7 @@ components:
               files:
                 type: array
                 items: {type: string}
+              confirm_token: {type: string, description: "Names `files` with their current content; send it back as `confirm_external`."}
     StackOnOtherHost:
       description: The stack is deployed, stopped or migrating on another host. `host_id` is set only when the caller may see that host.
       content:
@@ -261,7 +266,7 @@ components:
               - $ref: "#/components/schemas/StackBusyError"
               - $ref: "#/components/schemas/Error"
     StackDeployConflict:
-      description: Stack files (compose.yaml, .env, .dockmesh.meta.json or a compose.<env>.yaml override) changed outside Dockmesh (`modified_outside`; repeat with `confirm_external=1` after reviewing `files`), the stack is on another host (`stack_on_other_host`; `host_id` is set only when the caller may see that host), or another operation is changing the stack (`stack_busy`, with `operation` and `since`; a running migration shows as `migration`). A deploy, deployment rollback or rolling update of a stack whose migration or migration rollback has not finished is refused with `migration_active`. A scale or rolling update is also refused, without one of these codes, while a service it depends on is not ready. A deploy or deployment rollback that would take over containers of the classic engine on a host with the compose engine is refused with `settings_now_apply` and the list in `settings` (the keys the classic engine ignored and the compose engine applies); repeat with `settings_confirmed=1` after reviewing them.
+      description: Stack files (compose.yaml, .env, .dockmesh.meta.json or a compose.<env>.yaml override) changed outside Dockmesh (`modified_outside`; repeat with `confirm_external=<confirm_token>` after reviewing `files`), the stack is on another host (`stack_on_other_host`; `host_id` is set only when the caller may see that host), or another operation is changing the stack (`stack_busy`, with `operation` and `since`; a running migration shows as `migration`). A deploy, deployment rollback or rolling update of a stack whose migration or migration rollback has not finished is refused with `migration_active`. A scale or rolling update is also refused, without one of these codes, while a service it depends on is not ready. A deploy or deployment rollback that would take over containers of the classic engine on a host with the compose engine is refused with `settings_now_apply` and the list in `settings` (the keys the classic engine ignored and the compose engine applies); repeat with `settings_confirmed=<settings_token>` after reviewing them.
       content:
         application/json:
           schema:
@@ -277,10 +282,12 @@ components:
               files:
                 type: array
                 items: {type: string}
+              confirm_token: {type: string, description: "With `modified_outside`: send it back as `confirm_external`."}
               settings:
                 type: array
                 description: "With `settings_now_apply`: the settings that start to apply."
                 items: {$ref: '#/components/schemas/ComposeKeyWarning'}
+              settings_token: {type: string, description: "With `settings_now_apply`: send it back as `settings_confirmed`."}
     Unauthorized:
       description: Missing or invalid bearer token.
       content:

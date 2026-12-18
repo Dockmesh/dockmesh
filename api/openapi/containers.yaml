@@ -233,7 +233,7 @@ paths:
         one also needs `stacks.deploy`.
         Stack files changed outside Dockmesh are refused like a deploy
         (`code: modified_outside`) until the request confirms them with
-        `confirm_external=1`.
+        `confirm_external=<confirm_token>`.
         A task container of a Swarm service (label
         `com.docker.swarm.service.id`) is refused with 409 `swarm_managed`:
         replacing it would leave a copy outside Swarm next to the task
@@ -277,7 +277,7 @@ paths:
         the image compose.yaml names again.
         Stack files changed outside Dockmesh are refused like a deploy
         (`code: modified_outside`) until the request confirms them with
-        `confirm_external=1`. Swarm task containers are refused with 409
+        `confirm_external=<confirm_token>`. Swarm task containers are refused with 409
         `swarm_managed`, as for an update.
       parameters:
         - $ref: "#/components/parameters/ContainerIDPath"
@@ -733,7 +733,8 @@ paths:
         right before it runs; an item that is no longer allowed fails with
         "not started". Stack files changed outside Dockmesh reject the
         request with 409 `modified_outside` unless it confirms them with
-        `confirm_external=1`; an item whose files change after that fails.
+        `confirm_external=<confirm_token>`, once per stack; an item whose
+        files change after that fails.
         Swarm task containers are not queued: they are listed under
         `skipped` with code `swarm_managed`. When every container is one,
         the request is refused with 409 `swarm_managed`.
@@ -773,7 +774,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
-          description: "Stack files changed outside Dockmesh (`modified_outside`; repeat with `confirm_external=1` after reviewing `files`), or every container is a Swarm task (`swarm_managed`, all of them under `skipped`)."
+          description: "Stack files changed outside Dockmesh (`modified_outside`; repeat with `confirm_external=<confirm_token>` after reviewing `files`), or every container is a Swarm task (`swarm_managed`, all of them under `skipped`)."
           content:
             application/json:
               schema:

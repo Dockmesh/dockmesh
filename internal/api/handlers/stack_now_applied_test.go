@@ -11,6 +11,7 @@ import (
 
 func TestNowAppliedConfirmed(t *testing.T) {
 	applied := []compose.KeyWarning{{Service: "db", Key: "mem_limit", Message: "The container runs without this limit."}}
+	more := append([]compose.KeyWarning{{Service: "db", Key: "privileged", Message: "The container runs unprivileged."}}, applied...)
 	tests := []struct {
 		name    string
 		query   string
@@ -19,7 +20,10 @@ func TestNowAppliedConfirmed(t *testing.T) {
 	}{
 		{"nothing applies", "", nil, true},
 		{"not confirmed", "", applied, false},
-		{"confirmed", "?settings_confirmed=1", applied, true},
+		{"confirmed", "?settings_confirmed=" + settingsToken(applied), applied, true},
+		{"same list in another order", "?settings_confirmed=" + settingsToken([]compose.KeyWarning{more[1], more[0]}), more, true},
+		{"confirmed without the token", "?settings_confirmed=1", applied, false},
+		{"a setting added after the 409", "?settings_confirmed=" + settingsToken(applied), more, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -33,9 +37,10 @@ func TestNowAppliedConfirmed(t *testing.T) {
 			var body struct {
 				Code     string               `json:"code"`
 				Settings []compose.KeyWarning `json:"settings"`
+				Token    string               `json:"settings_token"`
 			}
 			if rr.Code != http.StatusConflict || json.Unmarshal(rr.Body.Bytes(), &body) != nil || body.Code != "settings_now_apply" ||
-				len(body.Settings) != 1 || body.Settings[0].Key != "mem_limit" {
+				len(body.Settings) != len(tt.applied) || body.Token != settingsToken(tt.applied) {
 				t.Errorf("answer %d %s", rr.Code, rr.Body)
 			}
 		})

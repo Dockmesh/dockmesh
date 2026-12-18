@@ -695,6 +695,7 @@ export interface SwarmPreview {
   networks: Array<Record<string, unknown> & { Name?: string }>;
   external_networks: string[];
   modified_outside: string[];
+  confirm_token?: string;
   plan_hash?: string;
   prune?: SwarmPrune;
   prune_unknown?: string;
@@ -863,10 +864,27 @@ export interface ScalerPause {
   error?: string;
 }
 
-function stackQuery(host: string, confirmExternal: boolean): string {
+// Confirmations a retry sends after 409s the user agreed to: the
+// confirm_token of each modified_outside answer (one per stack) and the
+// settings_token of a settings_now_apply answer.
+export interface Confirmations {
+  external: string[];
+  settings: string;
+}
+
+export function noConfirmations(): Confirmations {
+  return { external: [], settings: '' };
+}
+
+function setConfirmations(params: URLSearchParams, c?: Confirmations) {
+  for (const t of c?.external ?? []) params.append('confirm_external', t);
+  if (c?.settings) params.set('settings_confirmed', c.settings);
+}
+
+function stackQuery(host: string, confirmed?: Confirmations): string {
   const params = new URLSearchParams();
   if (host && host !== 'local') params.set('host', host);
-  if (confirmExternal) params.set('confirm_external', '1');
+  setConfirmations(params, confirmed);
   return params.toString() ? '?' + params.toString() : '';
 }
 
@@ -2419,9 +2437,9 @@ export const api = {
       request<ClusterStackRemoval>(`/stacks/${encodeURIComponent(name)}/cleanup-preview`),
     swarmPreview: (name: string, cluster: string) =>
       request<SwarmPreview>(`/stacks/${encodeURIComponent(name)}/swarm-preview?cluster=${encodeURIComponent(cluster)}`),
-    swarmDeploy: (name: string, cluster: string, planHash: string, prune: boolean, confirmExternal = false, overwriteOutside = false) => {
+    swarmDeploy: (name: string, cluster: string, planHash: string, prune: boolean, confirmToken = '', overwriteOutside = false) => {
       const params = new URLSearchParams({ cluster });
-      if (confirmExternal) params.set('confirm_external', '1');
+      if (confirmToken) params.set('confirm_external', confirmToken);
       return request<SwarmDeployResult>(`/stacks/${encodeURIComponent(name)}/swarm-deploy?${params}`, {
         method: 'POST',
         body: JSON.stringify({ plan_hash: planHash, prune, overwrite_outside: overwriteOutside })
@@ -2488,13 +2506,12 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, host_id: hostId, with_env: withEnv })
       }),
-    deploy: (name: string, host = 'local', environment?: string, confirmExternal = false, recreate = false, settingsConfirmed = false) => {
+    deploy: (name: string, host = 'local', environment?: string, confirmed?: Confirmations, recreate = false) => {
       const params = new URLSearchParams();
       if (host && host !== 'local') params.set('host', host);
       if (environment) params.set('environment', environment);
-      if (confirmExternal) params.set('confirm_external', '1');
       if (recreate) params.set('recreate', '1');
-      if (settingsConfirmed) params.set('settings_confirmed', '1');
+      setConfirmations(params, confirmed);
       const qs = params.toString() ? '?' + params.toString() : '';
       return request<{
         stack: string;
@@ -2524,8 +2541,8 @@ export const api = {
       const qs = host && host !== 'local' ? '?host=' + encodeURIComponent(host) : '';
       return request<ScaleCheck>(`/stacks/${encodeURIComponent(name)}/services/${encodeURIComponent(service)}/scale${qs}`);
     },
-    scale: (name: string, service: string, replicas: number, force = false, host = 'local', confirmExternal = false) => {
-      const qs = stackQuery(host, confirmExternal);
+    scale: (name: string, service: string, replicas: number, force = false, host = 'local', confirmed?: Confirmations) => {
+      const qs = stackQuery(host, confirmed);
       return request<ScaleResult>(
         `/stacks/${encodeURIComponent(name)}/services/${encodeURIComponent(service)}/scale${qs}`,
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ replicas, force }) }
@@ -2537,8 +2554,8 @@ export const api = {
       parallelism?: number;
       delay_seconds?: number;
       failure_action?: 'pause' | 'continue' | 'rollback';
-    }, host = 'local', confirmExternal = false) => {
-      const qs = stackQuery(host, confirmExternal);
+    }, host = 'local', confirmed?: Confirmations) => {
+      const qs = stackQuery(host, confirmed);
       return request<any>(
         `/stacks/${encodeURIComponent(name)}/services/${encodeURIComponent(service)}/rolling-update${qs}`,
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(opts) }
@@ -2562,9 +2579,8 @@ export const api = {
       request<DeployHistoryEntry[]>(`/stacks/${encodeURIComponent(name)}/deployments?limit=${limit}`),
     getDeployment: (name: string, id: number) =>
       request<DeployHistoryEntry>(`/stacks/${encodeURIComponent(name)}/deployments/${id}`),
-    rollback: (name: string, id: number, host = 'local', confirmExternal = false, settingsConfirmed = false) => {
-      let qs = stackQuery(host, confirmExternal);
-      if (settingsConfirmed) qs += (qs ? '&' : '?') + 'settings_confirmed=1';
+    rollback: (name: string, id: number, host = 'local', confirmed?: Confirmations) => {
+      const qs = stackQuery(host, confirmed);
       return request<RollbackResult>(
         `/stacks/${encodeURIComponent(name)}/deployments/${id}/rollback${qs}`,
         { method: 'POST' }
@@ -2615,8 +2631,8 @@ export const api = {
     active: () => request<Migration[]>('/migrations/active'),
     get: (name: string, id: string) =>
       request<Migration>(`/stacks/${encodeURIComponent(name)}/migrate/${id}`),
-    initiate: (name: string, targetHostId: string, confirmExternal = false, confirmHooks?: string) =>
-      request<Migration>(`/stacks/${encodeURIComponent(name)}/migrate${confirmExternal ? '?confirm_external=1' : ''}`, {
+    initiate: (name: string, targetHostId: string, confirmed?: Confirmations, confirmHooks?: string) =>
+      request<Migration>(`/stacks/${encodeURIComponent(name)}/migrate${stackQuery('local', confirmed)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ target_host_id: targetHostId, confirm_hooks: confirmHooks })
       }),

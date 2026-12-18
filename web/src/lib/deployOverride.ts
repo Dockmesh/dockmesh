@@ -1,4 +1,4 @@
-import { api, ApiError, type ComposeKeyWarning, type StackDirMount } from '$lib/api';
+import { api, ApiError, noConfirmations, type ComposeKeyWarning, type Confirmations, type StackDirMount } from '$lib/api';
 import { summarizeKeyWarnings } from '$lib/composeWarnings';
 import { confirm } from '$lib/stores/confirm.svelte';
 import { m } from '$lib/paraglide/messages.js';
@@ -41,16 +41,47 @@ export async function confirmWritableMounts(name: string, mounts?: StackDirMount
 
 // confirmNowApplied asks after a deploy answered settings_now_apply: the
 // compose engine takes over the stack's containers from the classic engine
-// and starts to apply settings that were ignored so far. Any other error
-// returns false.
-export async function confirmNowApplied(err: unknown, name: string): Promise<boolean> {
-  if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'settings_now_apply') return false;
+// and starts to apply settings that were ignored so far. It returns the
+// answer's settings_token when the user agreed, '' otherwise and for any
+// other error.
+export async function confirmNowApplied(err: unknown, name: string): Promise<string> {
+  if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'settings_now_apply') return '';
   const settings = (err.body.settings as ComposeKeyWarning[] | undefined) ?? [];
-  return confirm.ask({
+  const ok = await confirm.ask({
     title: m.stacks_now_applied_title({ name }),
     message: m.stacks_now_applied_message({ settings: summarizeKeyWarnings(settings) }),
     body: m.stacks_now_applied_body(),
     confirmLabel: m.stacks_now_applied_confirm(),
     danger: true
   });
+  return ok ? String(err.body.settings_token ?? '') : '';
+}
+
+// retryConfirmed runs call until it succeeds. A 409 that askExternal or
+// confirmNowApplied gets the user's OK for adds its token, and call runs
+// again; a token the server already had means the list changed in a way the
+// user can't confirm here, so that error is thrown like any other.
+export async function retryConfirmed<T>(
+  name: string,
+  askExternal: (err: unknown) => Promise<string>,
+  call: (c: Confirmations) => Promise<T>
+): Promise<T> {
+  const c = noConfirmations();
+  for (;;) {
+    try {
+      return await call(c);
+    } catch (err) {
+      const ext = await askExternal(err);
+      if (ext && !c.external.includes(ext)) {
+        c.external.push(ext);
+        continue;
+      }
+      const settings = ext ? '' : await confirmNowApplied(err, name);
+      if (settings && settings !== c.settings) {
+        c.settings = settings;
+        continue;
+      }
+      throw err;
+    }
+  }
 }

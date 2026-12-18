@@ -38,7 +38,7 @@
   import { clusterStackState, taskTotals } from '$lib/cluster';
   import { isSecretKey } from '$lib/envSecrets';
   import { type EnvLine, envLineText, parseEnvLines, serializeEnvLines, setDisabled } from '$lib/envLines';
-  import { confirmNowApplied, confirmOverride, confirmWritableMounts, formatMounts } from '$lib/deployOverride';
+  import { confirmOverride, confirmWritableMounts, formatMounts, retryConfirmed } from '$lib/deployOverride';
   import { summarizeKeyWarnings } from '$lib/composeWarnings';
   import { m } from '$lib/paraglide/messages.js';
   import { containerStateLabel } from '$lib/labels';
@@ -208,16 +208,18 @@
     }
   }
 
-  // An action built from stack files changed outside Dockmesh needs an explicit OK.
-  async function confirmExternalChanges(err: unknown): Promise<boolean> {
-    if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'modified_outside') return false;
+  // An action built from stack files changed outside Dockmesh needs an
+  // explicit OK; it returns the answer's confirm_token, '' when refused.
+  async function confirmExternalChanges(err: unknown): Promise<string> {
+    if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'modified_outside') return '';
     const files: string = (err.body.files as string[] | undefined)?.join(', ') || m.stacks_ext_files_fallback();
-    return confirm.ask({
+    const ok = await confirm.ask({
       title: m.stacks_ext_title(),
       message: m.stacks_ext_message({ files, name: err.body.stack ?? name }),
       body: m.stacks_d_ext_body(),
       confirmLabel: m.stacks_ext_confirm(), danger: true,
     });
+    return ok ? String(err.body.confirm_token ?? '') : '';
   }
   let dirty = $state(false);
   // The versions of compose.yaml and .env the editor holds; a save sends
@@ -715,19 +717,7 @@
     rollbackBusy = true;
     try {
       const entryId = rollbackEntry.id;
-      let res;
-      let external = false;
-      let settings = false;
-      for (;;) {
-        try {
-          res = await api.stacks.rollback(name, entryId, stackHost, external, settings);
-          break;
-        } catch (err) {
-          if (!external && (await confirmExternalChanges(err))) external = true;
-          else if (!settings && (await confirmNowApplied(err, name))) settings = true;
-          else throw err;
-        }
-      }
+      const res = await retryConfirmed(name, confirmExternalChanges, (c) => api.stacks.rollback(name, entryId, stackHost, c));
       toast.success(
         m.stacks_d_rolled_back({ version: res.rolled_back_to }),
         m.stacks_d_services_redeployed({ count: res.result.services.length })
@@ -961,14 +951,8 @@
     rollingErr = null;
     try {
       const opts = { order: rollingOrder, parallelism: rollingParallel, failure_action: rollingFailure };
-      let res;
-      try {
-        res = await api.stacks.rollingUpdate(name, rollingTarget, opts, stackHost);
-      } catch (err) {
-        if (!(await confirmExternalChanges(err))) throw err;
-        res = await api.stacks.rollingUpdate(name, rollingTarget, opts, stackHost, true);
-        modifiedOutside = [];
-      }
+      const res = await retryConfirmed(name, confirmExternalChanges, (c) => api.stacks.rollingUpdate(name, rollingTarget, opts, stackHost, c));
+      modifiedOutside = [];
       toast.success(m.stacks_d_rolling_done(), `${m.stacks_d_rolling_detail({ service: rollingTarget, updated: res.updated, total: res.total_replicas })}${res.rolled_back ? m.stacks_d_rolled_back_suffix() : ''}`);
       showRolling = false;
       await loadReplicaCounts();
@@ -1005,14 +989,8 @@
   async function doScale() {
     scaleBusy = true;
     try {
-      let res;
-      try {
-        res = await api.stacks.scale(name, scaleTarget, scaleValue, scaleForce, stackHost);
-      } catch (err) {
-        if (!(await confirmExternalChanges(err))) throw err;
-        res = await api.stacks.scale(name, scaleTarget, scaleValue, scaleForce, stackHost, true);
-        modifiedOutside = [];
-      }
+      const res = await retryConfirmed(name, confirmExternalChanges, (c) => api.stacks.scale(name, scaleTarget, scaleValue, scaleForce, stackHost, c));
+      modifiedOutside = [];
       toast.success(m.stacks_d_scaled(), `${scaleTarget}: ${res.previous} → ${res.current}`);
       showScale = false;
       await loadReplicaCounts();
@@ -1066,14 +1044,8 @@
   async function startMigration() {
     migrateBusy = true;
     try {
-      let mig;
       const hooks = migrateHooksConfirmed ? migratePreflight?.hooks?.digest : undefined;
-      try {
-        mig = await api.migrations.initiate(name, migrateTarget, false, hooks);
-      } catch (err) {
-        if (!(await confirmExternalChanges(err))) throw err;
-        mig = await api.migrations.initiate(name, migrateTarget, true, hooks);
-      }
+      const mig = await retryConfirmed(name, confirmExternalChanges, (c) => api.migrations.initiate(name, migrateTarget, c, hooks));
       activeMigration = mig;
       showMigrate = false;
       toast.success(m.stacks_d_migration_started(), `${name} → ${migrateTarget}`);
@@ -1407,19 +1379,9 @@
       if (!(await confirmWritableMounts(name, writableMounts))) return;
       const environment = await confirmOverride(name);
       if (environment === null) return;
-      const res = await stackOps.run(stackHost, name, async () => {
-        let external = false;
-        let settings = false;
-        for (;;) {
-          try {
-            return await api.stacks.deploy(name, stackHost, environment || undefined, external, recreate, settings);
-          } catch (err) {
-            if (!external && (await confirmExternalChanges(err))) external = true;
-            else if (!settings && (await confirmNowApplied(err, name))) settings = true;
-            else throw err;
-          }
-        }
-      });
+      const res = await stackOps.run(stackHost, name, () =>
+        retryConfirmed(name, confirmExternalChanges, (c) => api.stacks.deploy(name, stackHost, environment || undefined, c, recreate))
+      );
       modifiedOutside = [];
       if (scalerPaused && scalerPaused.reason !== 'invalid_rules') scalerPaused = null;
       toast.success(m.stacks_deployed(), m.stacks_d_deployed_on({ count: res.services.length, host: hosts.selected?.name ?? m.common_local() }));
