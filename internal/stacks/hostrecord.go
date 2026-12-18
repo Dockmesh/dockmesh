@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 const hostScanRow = "@scan"
@@ -24,10 +25,29 @@ const (
 )
 
 // HostListing is the containers of every host that could be listed.
-// Complete is false when a host a stack may run on could not be.
+// Complete is false when a host a stack may run on could not be; Unlisted
+// names those hosts.
 type HostListing struct {
 	Containers []ContainerInfo
 	Complete   bool
+	Unlisted   []string
+}
+
+// Why a stack from before the upgrade still has no host.
+const (
+	HostlessListingFailed     = "listing_failed"
+	HostlessSeveralHosts      = "several_hosts"
+	HostlessNoHost            = "no_host"
+	HostlessDeployedElsewhere = "deployed_elsewhere"
+)
+
+// HostlessStack is a stack from before the upgrade that still has no
+// host. Hosts are where its containers run, or for HostlessListingFailed
+// the hosts that could not be listed.
+type HostlessStack struct {
+	Stack  string
+	Reason string
+	Hosts  []string
 }
 
 // RecordedHost is a stack whose host was recorded from its containers.
@@ -107,7 +127,8 @@ func hasHost(ctx context.Context, tx *sql.Tx, stack string) (bool, error) {
 
 // UnrecordedHosts returns the listed stacks not decided yet.
 func (s *DeploymentStore) UnrecordedHosts(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT stack FROM stack_host_unrecorded WHERE stack != ? ORDER BY stack`, hostScanRow)
+	rows, err := s.db.QueryContext(ctx, `SELECT stack FROM stack_host_unrecorded WHERE stack != ? AND outcome IN ('', ?) ORDER BY stack`,
+		hostScanRow, HostlessListingFailed)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +149,8 @@ func (s *DeploymentStore) UnrecordedHosts(ctx context.Context) ([]string, error)
 // nothing when they run on several or, with
 // a complete listing, on none. Without a complete listing a stack seen on
 // one host or on none waits, since an unlisted host may run it as well.
-// A stack that got a host in the meantime keeps it.
+// A stack that got a host in the meantime keeps it. Every stack left
+// without a host keeps its row with the reason, for HostlessStacks.
 func (s *DeploymentStore) RecordUnrecordedHosts(ctx context.Context, mgr *Manager, l HostListing) ([]RecordedHost, error) {
 	pending, err := s.UnrecordedHosts(ctx)
 	if err != nil || len(pending) == 0 {
@@ -167,12 +189,12 @@ func (s *DeploymentStore) RecordUnrecordedHosts(ctx context.Context, mgr *Manage
 		switch {
 		case len(hosts) > 1:
 			slog.Info("stack runs on several hosts, its host is left for an admin to choose", "stack", stack, "hosts", slices.Sorted(maps.Keys(hosts)))
-			err = s.dropUnrecorded(ctx, stack)
+			err = s.leaveHostless(ctx, stack, HostlessSeveralHosts, slices.Sorted(maps.Keys(hosts)))
 		case !l.Complete:
-			continue
+			err = s.leaveHostless(ctx, stack, HostlessListingFailed, l.Unlisted)
 		case len(hosts) == 0:
 			slog.Info("stack runs on no host, its host is left for an admin to choose", "stack", stack)
-			err = s.dropUnrecorded(ctx, stack)
+			err = s.leaveHostless(ctx, stack, HostlessNoHost, nil)
 		default:
 			for hostID, h := range hosts {
 				var ok bool
@@ -197,8 +219,52 @@ func (s *DeploymentStore) dropUnrecorded(ctx context.Context, stack string) erro
 	return err
 }
 
+// leaveHostless records why a stack not decided yet has no host.
+// HostlessListingFailed keeps it waiting; every other reason decides it.
+func (s *DeploymentStore) leaveHostless(ctx context.Context, stack, reason string, hosts []string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE stack_host_unrecorded SET outcome = ?, hosts = ? WHERE stack = ? AND outcome IN ('', ?)`,
+		reason, strings.Join(hosts, ","), stack, HostlessListingFailed)
+	return err
+}
+
+// HostlessStacks returns the stacks from before the upgrade that were left
+// without a host and still have none, waiting ones included once a host
+// could not be listed for them.
+func (s *DeploymentStore) HostlessStacks(ctx context.Context, mgr *Manager) ([]HostlessStack, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT u.stack, u.outcome, u.hosts FROM stack_host_unrecorded u
+		 WHERE u.stack != ? AND u.outcome != ''
+		   AND NOT EXISTS (SELECT 1 FROM stack_deployments d WHERE d.stack_name = u.stack AND d.target_id != '')
+		   AND NOT EXISTS (SELECT 1 FROM stack_targets t WHERE t.stack_name = u.stack AND t.host_id != '')
+		 ORDER BY u.stack`, hostScanRow)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HostlessStack
+	for rows.Next() {
+		var h HostlessStack
+		var hosts string
+		if err := rows.Scan(&h.Stack, &h.Reason, &hosts); err != nil {
+			return nil, err
+		}
+		if hosts != "" {
+			h.Hosts = strings.Split(hosts, ",")
+		}
+		out = append(out, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(out, func(h HostlessStack) bool {
+		_, err := os.Stat(filepath.Join(mgr.rootAbs, h.Stack))
+		return err != nil
+	}), nil
+}
+
 // recordHost stores hostID as the stack's host and removes it from the
-// list, in one transaction. It reports false when the stack got a host in
+// list, in one transaction. It reports false, leaving the stack as
+// HostlessDeployedElsewhere, when the stack got a host in
 // the meantime, which is kept, or when the stack's last successful deploy
 // in the server's own history was on another host or there is none: an
 // agent's container list alone is not trusted, since whoever controls its
@@ -209,7 +275,8 @@ func (s *DeploymentStore) recordHost(ctx context.Context, stack, hostID string, 
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `DELETE FROM stack_host_unrecorded WHERE stack = ?`, stack)
+	res, err := tx.ExecContext(ctx, `UPDATE stack_host_unrecorded SET outcome = ?, hosts = ? WHERE stack = ? AND outcome IN ('', ?)`,
+		HostlessDeployedElsewhere, hostID, stack, HostlessListingFailed)
 	if err != nil {
 		return false, err
 	}
@@ -233,6 +300,9 @@ func (s *DeploymentStore) recordHost(ctx context.Context, stack, hostID string, 
 		return false, err
 	}
 	if n > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM stack_host_unrecorded WHERE stack = ?`, stack); err != nil {
+			return false, err
+		}
 		status := "stopped"
 		if running {
 			status = "deployed"

@@ -1,8 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,6 +22,13 @@ import (
 
 const hostRecordedNoticePrefix = "stacks.host-recorded:"
 
+const (
+	hostlessNoticeKey = "stacks.hostless"
+	// hostlessNoticeMax caps the stacks named in the notice; the Stacks
+	// page lists all of them.
+	hostlessNoticeMax = 20
+)
+
 // hostRecordRetry is how often the stacks still waiting are looked at
 // again, for a Docker daemon that came up after the server.
 const hostRecordRetry = 5 * time.Minute
@@ -31,6 +42,7 @@ type stackHostRecorder struct {
 	containers  func(ctx context.Context, hostID string) ([]container.Summary, error)
 	audit       *audit.Service
 	notices     *notices.Service
+	started     time.Time
 
 	mu      sync.Mutex
 	again   atomic.Bool
@@ -51,6 +63,7 @@ func newStackHostRecorder(ds *stacks.DeploymentStore, mgr *stacks.Manager, reg *
 		},
 		audit:   a,
 		notices: n,
+		started: time.Now(),
 	}
 }
 
@@ -76,6 +89,11 @@ func (r *stackHostRecorder) run(ctx context.Context) bool {
 }
 
 func (r *stackHostRecorder) pass(ctx context.Context) bool {
+	defer func() {
+		if err := r.syncNotice(ctx); err != nil {
+			slog.Warn("stacks without a host notice", "err", err)
+		}
+	}()
 	pending, err := r.deployments.UnrecordedHosts(ctx)
 	if err != nil {
 		slog.Warn("stacks without a host", "err", err)
@@ -117,6 +135,7 @@ func (r *stackHostRecorder) list(ctx context.Context) (stacks.HostListing, error
 		if err != nil {
 			slog.Debug("stacks without a host: list containers", "host", h.ID, "err", err)
 			l.Complete = false
+			l.Unlisted = append(l.Unlisted, h.ID)
 			continue
 		}
 		for _, c := range cs {
@@ -147,15 +166,79 @@ func (r *stackHostRecorder) report(ctx context.Context, rec stacks.RecordedHost)
 }
 
 func (r *stackHostRecorder) hostName(ctx context.Context, id string) string {
-	hosts, err := r.hosts(ctx)
-	if err == nil {
+	return r.hostNames(ctx, []string{id})
+}
+
+// hostNames joins the names of the hosts ids, an id where the name is
+// unknown.
+func (r *stackHostRecorder) hostNames(ctx context.Context, ids []string) string {
+	names := map[string]string{}
+	if hosts, err := r.hosts(ctx); err == nil {
 		for _, h := range hosts {
-			if h.ID == id && h.Name != "" {
-				return h.Name
+			if h.Name != "" {
+				names[h.ID] = h.Name
 			}
 		}
 	}
-	return id
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, cmp.Or(names[id], id))
+	}
+	return strings.Join(out, ", ")
+}
+
+// syncNotice keeps the admin notice listing the stacks from before the
+// upgrade that still have no host in step with that list, and closes it
+// once the list is empty. A stack that waits for a host that could not be
+// listed counts only once the recorder has looked for a retry interval,
+// so agents that connect right after the start don't make the notice
+// flicker.
+func (r *stackHostRecorder) syncNotice(ctx context.Context) error {
+	list, err := r.deployments.HostlessStacks(ctx, r.stacks)
+	if err != nil {
+		return err
+	}
+	if time.Since(r.started) < hostRecordRetry {
+		list = slices.DeleteFunc(list, func(h stacks.HostlessStack) bool { return h.Reason == stacks.HostlessListingFailed })
+	}
+	if len(list) == 0 {
+		return r.notices.Resolve(ctx, hostlessNoticeKey)
+	}
+	items := make([]i18n.Text, 0, min(len(list), hostlessNoticeMax+1))
+	for i, h := range list {
+		if i == hostlessNoticeMax {
+			items = append(items, i18n.Msg("notice.and_more", len(list)-i))
+			break
+		}
+		hosts := r.hostNames(ctx, h.Hosts)
+		switch h.Reason {
+		case stacks.HostlessSeveralHosts:
+			items = append(items, i18n.Msg("notice.stacks_hostless.several", h.Stack, hosts))
+		case stacks.HostlessDeployedElsewhere:
+			items = append(items, i18n.Msg("notice.stacks_hostless.elsewhere", h.Stack, hosts))
+		case stacks.HostlessListingFailed:
+			items = append(items, i18n.Msg("notice.stacks_hostless.unlisted", h.Stack, hosts))
+		default:
+			items = append(items, i18n.Msg("notice.stacks_hostless.none", h.Stack))
+		}
+	}
+	body := i18n.Msg("notice.stacks_hostless.body", notices.Bullets(items))
+	same, err := r.notices.OpenWithBody(ctx, hostlessNoticeKey, body)
+	if err != nil || same {
+		return err
+	}
+	// Raise leaves an open notice as it is, so a changed list replaces it.
+	if err := r.notices.Resolve(ctx, hostlessNoticeKey); err != nil {
+		return err
+	}
+	return r.notices.Raise(ctx, notices.RaiseInput{
+		Key:      hostlessNoticeKey,
+		Audience: notices.Admins(),
+		Severity: notices.SevWarning,
+		Title:    i18n.Msg("notice.stacks_hostless.title", strconv.Itoa(len(list))),
+		Body:     body,
+		Link:     "/stacks?hostless=1",
+	})
 }
 
 // retry runs the recorder until no stack waits any more.
