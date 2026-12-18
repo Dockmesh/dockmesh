@@ -4727,7 +4727,9 @@ paths:
         once a minute per host, and per caller for a check of everything
         (once for all unscoped callers); the scheduled checks run
         regardless. Checks run one after another. Poll
-        `GET /images/update-checks` for the result.
+        `GET /images/update-checks` for the result. Needs `images.view`
+        and `containers.update` on the host, so operators can start one
+        and read-only roles can't.
       requestBody:
         required: false
         content:
