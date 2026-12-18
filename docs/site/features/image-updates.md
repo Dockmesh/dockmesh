@@ -41,7 +41,7 @@ services:
       dev.dockmesh.update.min-age: "7"
 ```
 
-When several containers on one host run the same image, possibly in different stacks, the shortest wait applies (an unlabelled container counts with the global value), so a label can make an announcement come sooner but never hide it from the other containers. Swarm services use the global value. Hosts that reach the age at different times each get their notification when they do. A `min-age` label with an invalid value is ignored and listed on the **Updates** page.
+When several containers on one host run the same image, possibly in different stacks, the shortest wait applies (an unlabelled container counts with the global value), so a label can make an announcement come sooner but never hide it from the other containers. A label can therefore also shorten the global wait for other stacks on that host that run the same image. Swarm services use the global value. Hosts that reach the age at different times each get their notification when they do. A `min-age` label with an invalid value is ignored and listed on the **Updates** page.
 
 ## Newer versions of pinned tags
 

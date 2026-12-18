@@ -516,7 +516,7 @@ func (w *Watcher) record(ctx context.Context, fresh []UpdateInfo) {
 		info.tagFailed = false
 		switch {
 		case info.RemoteDigest == "":
-		case had && prev.RemoteDigest == info.RemoteDigest:
+		case had && prev.RemoteDigest == info.RemoteDigest && prev.ViaHost == info.ViaHost:
 			info.seen = prev.seen
 		default:
 			info.seen = firstSeen(seen, [2]string{info.Image, info.RemoteDigest}, info.ViaHost)
