@@ -308,4 +308,3 @@ func (h *Handlers) PruneImages(w http.ResponseWriter, r *http.Request) {
 	})
 	writeJSON(w, http.StatusOK, report)
 }
-

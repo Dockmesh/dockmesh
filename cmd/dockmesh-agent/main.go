@@ -51,9 +51,9 @@ import (
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	"github.com/dockmesh/dockmesh/internal/agents"
-	"github.com/dockmesh/dockmesh/internal/imagecheck"
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/imagecheck"
 	"github.com/dockmesh/dockmesh/internal/projectfiles"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"

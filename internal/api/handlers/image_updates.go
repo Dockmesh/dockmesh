@@ -144,4 +144,3 @@ func (h *Handlers) CheckImageUpdatesNow(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, http.StatusAccepted, map[string]bool{"started": started})
 }
-

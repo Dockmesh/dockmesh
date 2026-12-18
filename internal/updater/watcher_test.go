@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/moby/moby/api/types/container"
-	"github.com/opencontainers/go-digest"
 	"github.com/moby/moby/api/types/image"
+	"github.com/opencontainers/go-digest"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
