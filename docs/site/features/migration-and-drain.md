@@ -30,7 +30,7 @@ An assignment on the stack that names a host covers the stack only on that host,
 2. Pick the **Target host**. Dockmesh runs the **Pre-flight checks** and shows the result.
 3. If all checks pass, click **Start migration**.
 
-You need `stacks.migrate` on the stack on both hosts and `stacks.deploy` on the target. If the stack files were changed outside Dockmesh, you are asked to confirm the changes first, like a deploy does.
+You need `stacks.migrate` on the stack on both hosts and `stacks.deploy` on the target. If the stack files were changed outside Dockmesh, you are asked to confirm the changes first, like a deploy does. The files are read once when the migration starts, including the ones `compose.yaml` names (`env_file`, `include`, …): the target, and the source if the migration is rolled back, get exactly these bytes, even if a file in the stack folder changes while the migration runs. A drain can't ask, so a stack with unconfirmed changes is refused and the drain pauses.
 
 The migration runs in the background. The stack page shows the target and the current phase, the active-migration indicator in the top bar opens a list of running and recent migrations, and the host's **Migrations** tab lists the migrations involving it. A notification is posted when the migration completes or fails.
 
@@ -60,11 +60,11 @@ The capacity checks look at the stack, not the whole source host. Each service c
 | Phase | What happens |
 |---|---|
 | `preflight` | The checks above run again |
-| `preparing` | Stack files changed outside Dockmesh since the start stop the migration. The compose file is parsed; images are pulled later, during the deploy |
+| `preparing` | The compose file read at the start is parsed; images are pulled later, during the deploy |
 | `pre_dump` | Optional pre-dump hook runs in a container on the source |
 | `stopping` | The stack's containers are stopped and removed on the source |
 | `syncing` | Named volumes are copied to the target and compared with the source |
-| `starting` | The files are checked for outside changes again, then the stack is deployed on the target |
+| `starting` | The stack is deployed on the target from the files read at the start |
 | `post_restore` | Optional post-restore hook runs on the target |
 | `health_check` | Waits up to 5 minutes for every container to be running |
 | `committing` | The stack is recorded as deployed on the target |
@@ -79,7 +79,7 @@ The stack is down from `stopping` until the target containers are running.
 | `stopping`, `syncing` | Removes the volumes it created on the target and deploys the stack on the source again. |
 | `starting`, `post_restore`, `health_check`, `committing` | Stops the stack on the target, removes the volumes it created there, then deploys the stack on the source again. |
 
-While Dockmesh restores the stack the status is `rolling_back`. If the source host is offline, it stays that way until the host is back. After a successful rollback it is `rolled_back`. The rollback deploys the stack files as they are; if they were changed outside Dockmesh in the meantime, it doesn't restart the source and the error says so. Review the files and deploy the stack on the source yourself.
+While Dockmesh restores the stack the status is `rolling_back`. If the source host is offline, it stays that way until the host is back. After a successful rollback it is `rolled_back`. A rollback of a running migration deploys the files read at its start. A rollback after a server restart, or of a completed migration, reads the stack files again, including the ones `compose.yaml` names; if any was changed outside Dockmesh in the meantime, it doesn't restart the source and the error says so. Review the files and deploy the stack on the source yourself.
 
 A running migration can't be cancelled. Until it or its rollback has finished, other changes to the stack are refused with 409 `migration_active`. After a server restart, a migration that had not stopped the source yet ends as `failed` with the stack still running there. One that had stopped it is rolled back, and one that had already moved the stack is recorded as completed.
 

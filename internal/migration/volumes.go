@@ -37,8 +37,8 @@ type stackVolume struct {
 }
 
 // stackVolumes returns the stack's named volumes by Docker name.
-func (s *Service) stackVolumes(ctx context.Context, stackName string) ([]stackVolume, error) {
-	proj, err := s.loadProject(ctx, stackName)
+func (s *Service) stackVolumes(ctx context.Context, m *Migration) ([]stackVolume, error) {
+	proj, err := s.loadProject(ctx, m)
 	if err != nil {
 		return nil, fmt.Errorf("parse compose: %w", err)
 	}
@@ -80,7 +80,7 @@ type volumeToCopy struct {
 // returns the ones to copy. External volumes are not copied; they must
 // exist on the target.
 func (s *Service) volumePlan(ctx context.Context, m *Migration, source, target host.Host) ([]volumeToCopy, error) {
-	vols, err := s.stackVolumes(ctx, m.StackName)
+	vols, err := s.stackVolumes(ctx, m)
 	if err != nil {
 		return nil, err
 	}

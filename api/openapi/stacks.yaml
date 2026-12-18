@@ -1708,9 +1708,11 @@ paths:
         variables and the stack's default environment override (only one
         the last manual deploy used with the same file). Stack
         files changed outside Dockmesh are refused (409
-        `modified_outside`) until the request confirms them. A change
-        after the start fails the migration, and a stopped source is not
-        redeployed with the changed files.
+        `modified_outside`) until the request confirms them. The files,
+        including those compose.yaml names (env_file, include, ...), are
+        read once: the target, and the source on a rollback during the
+        run, get exactly those bytes. Files saved between the check and
+        the start refuse the migration (409, nothing runs).
 
         A stack with hook commands (`pre_dump`, `post_restore`) needs
         `confirm_hooks` set to their digest from the preflight; without it,

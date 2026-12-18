@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,6 +55,12 @@ func (s *Snapshot) ChangeToken() string {
 		parts = append(parts, f, s.sums[f], s.sums[envFileRow+f])
 	}
 	return ConfirmToken(parts...)
+}
+
+// SameFiles reports whether o read the same files with the same content
+// as s.
+func (s *Snapshot) SameFiles(o *Snapshot) bool {
+	return s.Name == o.Name && maps.Equal(s.sums, o.sums)
 }
 
 // tokenKey keys the confirm tokens. A token in a 409 must not let its
