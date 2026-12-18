@@ -244,6 +244,7 @@ var routeGates = []struct {
 	{"POST", "/api/v1/containers/{id}/rollback", rbac.PermContainersUpgrade},
 	{"GET", "/api/v1/containers/{id}/update-history", rbac.PermContainersUpgrade},
 	{"POST", "/api/v1/images/pull", rbac.PermImagesCreate},
+	{"POST", "/api/v1/images/update-checks", rbac.PermImagesCreate},
 	{"DELETE", "/api/v1/images/{id}", rbac.PermImagesDelete},
 	{"POST", "/api/v1/images/prune", rbac.PermImagesDelete},
 	{"POST", "/api/v1/images/{id}/scan", rbac.PermImagesScan},

@@ -1,0 +1,171 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	"github.com/opencontainers/go-digest"
+
+	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/api/middleware"
+	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/imagecheck"
+	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/updater"
+)
+
+// checkHost runs one container of nginx:1 pulled at an old digest.
+type checkHost struct {
+	host.Host
+	id string
+}
+
+func (h checkHost) ID() string { return h.id }
+func (h checkHost) ListContainers(context.Context, bool) ([]container.Summary, error) {
+	return []container.Summary{{ID: "c-" + h.id, Image: "nginx:1", ImageID: "sha256:i"}}, nil
+}
+func (h checkHost) ListImages(context.Context, bool) ([]image.Summary, error) {
+	return []image.Summary{{ID: "sha256:i", RepoDigests: []string{"nginx@" + digest.FromString("old").String()}}}, nil
+}
+
+type checkHosts []string
+
+func (c checkHosts) List(context.Context) ([]host.Info, error) {
+	var out []host.Info
+	for _, id := range c {
+		out = append(out, host.Info{ID: id, Name: "name-" + id, Status: "online"})
+	}
+	return out, nil
+}
+func (checkHosts) Pick(id string) (host.Host, error) { return checkHost{id: id}, nil }
+func (checkHosts) DaemonInfo(context.Context, string) (*agents.DaemonInfo, error) {
+	return nil, nil
+}
+func (checkHosts) ImageDigests(context.Context, string, agents.SwarmImageCheckReq) (agents.SwarmImageCheckResp, error) {
+	return agents.SwarmImageCheckResp{}, host.ErrAgentNoImageDigests
+}
+func (checkHosts) SwarmServices(context.Context, string) (agents.SwarmServicesResp, error) {
+	return agents.SwarmServicesResp{}, nil
+}
+
+type newDigestRegistry struct{}
+
+func (newDigestRegistry) Head(context.Context, string, string) (imagecheck.Manifest, error) {
+	return imagecheck.Manifest{Digest: digest.FromString("new").String()}, nil
+}
+func (newDigestRegistry) Platforms(context.Context, string, string, string) (map[string]string, error) {
+	return nil, nil
+}
+
+func checkedWatcher(t *testing.T, hosts ...string) *updater.Watcher {
+	t.Helper()
+	w := updater.NewWatcher(nil, 0)
+	w.SetHosts(checkHosts(hosts))
+	w.SetRegistry(newDigestRegistry{})
+	t.Cleanup(w.Stop)
+	if _, started := w.CheckNow("setup", nil); !started {
+		t.Fatal("check did not start")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, targets := w.Results(func(string, string) bool { return true }); len(targets) == len(hosts) {
+			return w
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("check did not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func imagesAccess(scopes ...rbac.Scope) *rbac.Access {
+	return &rbac.Access{Authenticated: true, Grants: []rbac.Grant{{
+		Perms:  map[rbac.Perm]bool{rbac.PermImagesView: true, rbac.PermImagesCreate: true},
+		Scopes: scopes,
+	}}}
+}
+
+func asCaller(r *http.Request, acc *rbac.Access) *http.Request {
+	return r.WithContext(middleware.WithIdentity(r.Context(), middleware.Identity{UserID: "u1", Access: acc}))
+}
+
+func TestImageUpdateChecksByScope(t *testing.T) {
+	h := &Handlers{UpdateWatcher: checkedWatcher(t, "local", "a1")}
+	tests := []struct {
+		name  string
+		acc   *rbac.Access
+		hosts []string
+	}{
+		{"unscoped", imagesAccess(), []string{"a1", "local"}},
+		{"host a1", imagesAccess(rbac.Scope{Type: rbac.ScopeHost, Host: "a1"}), []string{"a1"}},
+		{"other host", imagesAccess(rbac.Scope{Type: rbac.ScopeHost, Host: "a9"}), nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.ListImageUpdateChecks(rec, asCaller(httptest.NewRequest(http.MethodGet, "/api/v1/images/update-checks", nil), tt.acc))
+			var out imageUpdateChecks
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, c := range out.Checks {
+				if !c.UpdateAvailable {
+					t.Errorf("%s shows no update", c.HostID)
+				}
+				got = append(got, c.HostID)
+			}
+			if strings.Join(got, ",") != strings.Join(tt.hosts, ",") || len(out.Targets) != len(tt.hosts) {
+				t.Errorf("checks on %v, %d targets; want %v", got, len(out.Targets), tt.hosts)
+			}
+
+			rec = httptest.NewRecorder()
+			h.ListImageUpdates(rec, asCaller(httptest.NewRequest(http.MethodGet, "/api/v1/images/updates?host=a1", nil), tt.acc))
+			var byRef map[string]updater.UpdateInfo
+			if err := json.Unmarshal(rec.Body.Bytes(), &byRef); err != nil {
+				t.Fatal(err)
+			}
+			wantA1 := strings.Contains(strings.Join(tt.hosts, ","), "a1")
+			if _, ok := byRef["nginx:1"]; ok != wantA1 {
+				t.Errorf("results of a1 visible = %v, want %v", ok, wantA1)
+			}
+		})
+	}
+}
+
+func TestCheckImageUpdatesNow(t *testing.T) {
+	h := &Handlers{UpdateWatcher: checkedWatcher(t, "local")}
+	post := func(acc *rbac.Access, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/images/update-checks", strings.NewReader(body))
+		h.CheckImageUpdatesNow(rec, asCaller(r, acc))
+		return rec
+	}
+	scoped := imagesAccess(rbac.Scope{Type: rbac.ScopeHost, Host: "local"})
+	if rec := post(scoped, `{"host_id":"a1"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("host out of scope: %d %s", rec.Code, rec.Body)
+	}
+	if rec := post(imagesAccess(), `{"host_id":"nope"}`); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown host: %d %s", rec.Code, rec.Body)
+	}
+	if rec := post(imagesAccess(), `{"host_id":"local"}`); rec.Code != http.StatusAccepted {
+		t.Errorf("first check: %d %s", rec.Code, rec.Body)
+	}
+	rec := post(scoped, `{"host_id":"local"}`)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("second check within a minute: %d %s", rec.Code, rec.Body)
+	}
+	if rec := post(imagesAccess(), ``); rec.Code != http.StatusAccepted {
+		t.Errorf("global check: %d %s", rec.Code, rec.Body)
+	}
+	if rec := post(imagesAccess(), `{`); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad body: %d", rec.Code)
+	}
+}

@@ -25,17 +25,17 @@ paths:
     get:
       operationId: images.updates
       tags: [images]
-      summary: Map of cached image-update availability
+      summary: Image-update results of one host, keyed by image ref
       description: |
-        Returns the snapshot of the background update watcher: for every
-        image reference a running container on the local host used in the
-        last 30 days, whether a newer manifest is available upstream.
-        Refreshed every 30 minutes and kept across restarts. Private
-        images are checked with the matching registry credential. Images
-        without a registry digest (built or loaded locally) report an
-        `error` instead of an update. Map key is the normalized image ref
-        (e.g. `nginx:1.27`).
-        Empty for callers whose scope does not include the server host.
+        Returns the background update watcher's results for the host named
+        by `host` (default: the server host): for every image reference a
+        running container on that host used in the last 30 days, whether
+        the registry publishes a newer manifest. Map key is the normalized
+        image ref (e.g. `nginx:1.27`). Empty for callers whose scope does
+        not include the host. `GET /images/update-checks` returns every
+        host and Swarm cluster at once.
+      parameters:
+        - $ref: "#/components/parameters/HostQuery"
       responses:
         "200":
           description: Update info per image ref.
@@ -43,16 +43,85 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties:
-                  type: object
-                  properties:
-                    image: {type: string}
-                    update_available: {type: boolean}
-                    local_digest: {type: string}
-                    remote_digest: {type: string}
-                    checked_at: {type: string, format: date-time}
-                    error: {type: string}
+                additionalProperties: {$ref: "#/components/schemas/ImageUpdateCheck"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /images/update-checks:
+    get:
+      operationId: images.updateChecks
+      tags: [images]
+      summary: Image-update results of every host and Swarm cluster
+      description: |
+        The server checks the images running on every host and the services
+        of every Swarm cluster every 30 minutes (and on "Check now"). Each
+        image is looked up once per registry credential with a HEAD request
+        and compared per host: a multi-arch image is compared by the
+        manifest of the host's platform. A registry the server can't reach
+        is looked up through the host's own Docker daemon (`via_host`).
+        Results of offline hosts or unreadable clusters keep their last
+        value and carry `stale`. Only hosts and clusters in the caller's
+        scope are listed; images no longer running on a host are left out.
+      responses:
+        "200":
+          description: Results and the state of each host's and cluster's last check.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [checks, targets, check_every]
+                properties:
+                  checks:
+                    type: array
+                    items: {$ref: "#/components/schemas/ImageUpdateCheck"}
+                  targets:
+                    type: array
+                    items: {$ref: "#/components/schemas/ImageCheckTarget"}
+                  check_every: {type: integer, description: Seconds between scheduled checks.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      operationId: images.checkUpdatesNow
+      tags: [images]
+      summary: Check for image updates now
+      description: |
+        Starts a check in the background: of the host `host_id`, or without
+        it of every host and cluster in the caller's scope. A check of the
+        same host (or of everything) starts at most once a minute; the
+        scheduled checks run regardless. Poll `GET /images/update-checks`
+        for the result.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                host_id: {type: string, maxLength: 128}
+      responses:
+        "202":
+          description: Accepted; `started` is false when a check was already running.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  started: {type: boolean}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "429":
+          description: A check of this target started less than a minute ago. `Retry-After` gives the wait.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: {type: string}
+                  retry_after: {type: integer}
+        "503":
+          description: Image update checks are not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /images/pull:
     post:
       operationId: images.pull
@@ -294,6 +363,36 @@ paths:
               schema: {$ref: "#/components/schemas/Error"}
 components:
   schemas:
+    ImageUpdateCheck:
+      type: object
+      required: [kind, image, update_available, checked_at]
+      properties:
+        kind: {type: string, enum: [host, cluster]}
+        host_id: {type: string, description: Set for kind `host`.}
+        cluster_id: {type: string, description: Set for kind `cluster`.}
+        image: {type: string}
+        update_available: {type: boolean}
+        local_digest: {type: string, description: The digest the host runs; for a cluster the digest its services are pinned to.}
+        remote_digest: {type: string, description: The digest the registry publishes for the tag (the image index for multi-arch images).}
+        platform: {type: string, description: "The host's platform (`linux/arm/v7`) when its own manifest was compared."}
+        via_host: {type: boolean, description: The host's Docker daemon looked the digest up because the server can't reach the registry.}
+        checked_at: {type: string, format: date-time}
+        error: {type: string, description: Why the check failed; a failed lookup keeps the last known answer.}
+        stale: {type: boolean, description: The host or cluster could not be read in the last check.}
+        services:
+          type: array
+          description: For a cluster, the services that run the image.
+          items: {type: string}
+    ImageCheckTarget:
+      type: object
+      required: [kind, id, name, checked_at]
+      properties:
+        kind: {type: string, enum: [host, cluster]}
+        id: {type: string}
+        name: {type: string}
+        checked_at: {type: string, format: date-time}
+        offline: {type: boolean}
+        error: {type: string, description: Why the host or cluster could not be read.}
     ImageHistoryEntry:
       type: object
       required: [created, created_by, size]
