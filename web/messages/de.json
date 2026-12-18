@@ -511,6 +511,7 @@
   "apierr_base_url_needs_users_create": "Zum Ändern der Basis-URL ist zusätzlich die Berechtigung users.create nötig, weil Einladungslinks und Anmelde-Callbacks sie verwenden",
   "apierr_agent_url_needs_hosts_create": "Zum Ändern der öffentlichen Agent-URL ist zusätzlich die Berechtigung hosts.create nötig, weil Installationsbefehle sie verwenden",
   "apierr_caddyfile_required": "Caddyfile erforderlich",
+  "apierr_image_checks_unavailable": "Image-Update-Prüfungen sind nicht verfügbar",
   "apierr_ldap_no_email": "Dein Verzeichniskonto hat keine E-Mail-Adresse. Bitte deinen Admin, eine einzutragen oder das E-Mail-Attribut des Anbieters zu prüfen.",
   "apierr_ldap_signin_failed": "Das Verzeichnis konnte deine Anmeldung nicht prüfen. Bitte deinen Admin, das Server-Log zu prüfen.",
   "apierr_sso_auto_create_off": "Mit deinem Verzeichniskonto ist kein Dockmesh-Konto verknüpft, und neue Konten werden nicht automatisch angelegt. Wende dich an deinen Admin.",

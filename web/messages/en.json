@@ -511,6 +511,7 @@
   "apierr_base_url_needs_users_create": "Changing the Base URL also needs the users.create permission, because invite links and sign-in callbacks use it",
   "apierr_agent_url_needs_hosts_create": "Changing the agent public URL also needs the hosts.create permission, because install commands use it",
   "apierr_caddyfile_required": "caddyfile required",
+  "apierr_image_checks_unavailable": "image update checks are not available",
   "apierr_ldap_no_email": "Your directory account has no email address. Ask your admin to add one or to check the provider's email attribute.",
   "apierr_ldap_signin_failed": "The directory could not check your sign-in. Ask your admin to check the server log.",
   "apierr_sso_auto_create_off": "No Dockmesh account is linked to your directory account, and new accounts are not created automatically. Ask your admin.",

@@ -103,7 +103,7 @@ func (h *Handlers) CheckImageUpdatesNow(w http.ResponseWriter, r *http.Request) 
 	var req imageCheckNowReq
 	if r.ContentLength != 0 {
 		if err := decodeJSON(r, &req); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid request body")
+			writeError(w, http.StatusBadRequest, "invalid body")
 			return
 		}
 	}
@@ -111,7 +111,7 @@ func (h *Handlers) CheckImageUpdatesNow(w http.ResponseWriter, r *http.Request) 
 	switch {
 	case req.HostID != "":
 		if len(req.HostID) > 128 {
-			writeError(w, http.StatusBadRequest, "invalid host id")
+			writeError(w, http.StatusNotFound, "host not found")
 			return
 		}
 		if !h.hostVisible(r, req.HostID) {
@@ -119,7 +119,7 @@ func (h *Handlers) CheckImageUpdatesNow(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if !h.knownHost(r.Context(), req.HostID) {
-			writeError(w, http.StatusNotFound, "unknown host")
+			writeError(w, http.StatusNotFound, "host not found")
 			return
 		}
 		key, only = "host:"+req.HostID, &updater.Targets{Hosts: []string{req.HostID}}
