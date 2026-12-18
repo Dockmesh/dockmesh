@@ -24,6 +24,8 @@ type Agent struct {
 	// NotSentLowat sets TCP_NOTSENT_LOWAT on the tunnel socket when > 0, so
 	// the kernel does not queue megabytes of one stream ahead of the others.
 	NotSentLowat int
+	// Congestion sets the tunnel socket's congestion control (e.g. "bbr").
+	Congestion string
 }
 
 // Run blocks until ctx ends, reconnecting every pool slot on its own.
@@ -69,7 +71,7 @@ func (a *Agent) once(ctx context.Context) error {
 		HandshakeTimeout: 10 * time.Second,
 		ReadBufferSize:   64 << 10,
 		WriteBufferSize:  64 << 10,
-		NetDialContext:   (&net.Dialer{Control: lowatControl(a.NotSentLowat)}).DialContext,
+		NetDialContext:   (&net.Dialer{Control: SocketControl(a.NotSentLowat, a.Congestion)}).DialContext,
 	}
 	ws, resp, err := d.DialContext(ctx, a.URL, a.Header)
 	if resp != nil && resp.Body != nil {

@@ -88,6 +88,7 @@ func runServer(ctx context.Context, args []string) error {
 	slots := fs.Int("slots", 4, "remotedialer pool slots to look for")
 	fwd := fs.String("fwd", "", "comma list addr=container:<name>:<port> or addr=docker")
 	ctl := fs.String("ctl", "127.0.0.1:18090", "control listener (/kick, /pool)")
+	cc := fs.String("cc", "", "congestion control for accepted tunnel sockets (e.g. bbr)")
 	_ = fs.Parse(args)
 
 	seed, err := hex.DecodeString(*seedHex)
@@ -120,8 +121,13 @@ func runServer(ctx context.Context, args []string) error {
 	fmt.Printf("fingerprint=%s\n", fp)
 	hs := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second,
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}}
+	lc := net.ListenConfig{Control: tunnel.SocketControl(0, *cc)}
+	ln, err := lc.Listen(ctx, "tcp", *listen)
+	if err != nil {
+		return err
+	}
 	go func() {
-		if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := hs.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("listener", "err", err)
 		}
 	}()
@@ -243,6 +249,7 @@ func runAgent(ctx context.Context, args []string) error {
 	window := fs.Int("window", 0, "per-stream window bytes (0 = library default)")
 	dockerSock := fs.String("docker", "", "allow Docker API routes to this socket")
 	lowat := fs.Int("lowat", 0, "TCP_NOTSENT_LOWAT bytes on the tunnel socket (0 = off)")
+	cc := fs.String("cc", "", "congestion control for the tunnel socket (e.g. bbr)")
 	_ = fs.Parse(args)
 
 	pub, err := hex.DecodeString(*pubHex)
@@ -259,7 +266,7 @@ func runAgent(ctx context.Context, args []string) error {
 		(&tunnel.RDAgent{URL: *url, Header: hdr, TLS: pinnedTLS(*pin), Conns: *conns, Auth: auth}).Run(ctx)
 		return nil
 	}
-	(&tunnel.Agent{URL: *url, Header: hdr, TLS: pinnedTLS(*pin), Mux: tunnel.MuxConfig{Lib: *lib, Window: *window}, Conns: *conns, Auth: auth, NotSentLowat: *lowat}).Run(ctx)
+	(&tunnel.Agent{URL: *url, Header: hdr, TLS: pinnedTLS(*pin), Mux: tunnel.MuxConfig{Lib: *lib, Window: *window}, Conns: *conns, Auth: auth, NotSentLowat: *lowat, Congestion: *cc}).Run(ctx)
 	return nil
 }
 

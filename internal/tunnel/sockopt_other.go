@@ -4,4 +4,4 @@ package tunnel
 
 import "syscall"
 
-func lowatControl(int) func(string, string, syscall.RawConn) error { return nil }
+func SocketControl(int, string) func(string, string, syscall.RawConn) error { return nil }
