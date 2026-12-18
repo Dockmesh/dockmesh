@@ -59,6 +59,11 @@ type RollingOptions struct {
 	Delay         time.Duration // wait between batches, default 0
 	Order         UpdateOrder   // default OrderStopFirst
 	FailureAction FailureAction // default FailurePause
+
+	// only, when limited, is how many replicas a compose-engine rollout
+	// replaces, from the first: a roll back covers those it replaced.
+	only    int
+	limited bool
 }
 
 // Defaults applies safe fallbacks to zero-valued fields.
@@ -233,6 +238,13 @@ func (s *Service) RollingReplace(ctx context.Context, proj *composetypes.Project
 	// Capture rollback image from the first existing container — all
 	// replicas should be on the same image, so this is safe.
 	res.PreviousImage = existing[0].Image
+	if EngineOf(ctx) == EngineCompose && libraryRolls(opts) {
+		if err := s.libraryRollout(ctx, cli, proj, serviceName, opts, res.PreviousImage, res); err != nil {
+			span.SetStatus(codes.Error, "stopped")
+			return res, err
+		}
+		return res, nil
+	}
 
 	// Resolve networks once — reused for every new-container create.
 	netNames := projectNetworkNames(proj)

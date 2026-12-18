@@ -731,7 +731,7 @@ func libraryContainerConfig(ctx context.Context, cli *client.Client, proj *compo
 		return nil, err
 	}
 	if deployStarts(proj, svc) {
-		return nil, fmt.Errorf("%w: service %s has hooks, or secrets or configs without a file, which only a deploy of the stack sets up on a host with the compose engine; redeploy the stack instead", ErrNotDeployable, svc.Name)
+		return nil, fmt.Errorf("%w: service %s has hooks, or secrets or configs without a file, which only the compose engine itself sets up: a rolling update needs order stop-first and failure action pause or rollback, else redeploy the stack", ErrNotDeployable, svc.Name)
 	}
 	one, err := proj.WithServicesTransform(func(name string, s composetypes.ServiceConfig) (composetypes.ServiceConfig, error) {
 		if name == svc.Name {

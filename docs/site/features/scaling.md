@@ -46,6 +46,8 @@ Things to know:
 
 The dialog always sends its own **Order**, **Parallelism** and **On failure** values (preset to **stop-first**, 1, **pause**), so from the UI only the delay comes from `deploy.update_config`. API calls that leave fields out fall back to `deploy.update_config` on the service, then to those defaults. Each new container must pass its health check, as in a normal deploy. The service's `depends_on` conditions are checked first. Afterwards, services that share its network are recreated and services that depend on it with `restart: true` are restarted. **start-first** is refused for services with `container_name` or a fixed host port, because two containers would collide. With **start-first**, the new container starts with empty anonymous volumes, because both containers run at the same time; use **stop-first** to keep them. Rolling updates don't pull images either.
 
+On a host with the Compose engine, a **stop-first** rolling update with **pause** or **rollback** goes through Docker Compose itself, one replica at a time: each new container must pass its health check before the next is replaced, and the update stops at the first one that doesn't. The replicas after it keep running what they ran. Hooks run and secrets and configs without a `file:` are copied in as on a deploy, and a hook image missing on the host is pulled with the registry credentials. With **rollback**, the replicas already replaced go back to the image they ran before. **start-first** and **continue** create the containers from the service definition directly and refuse services with hooks or such secrets and configs.
+
 Rolling updates work on the server host only. On an agent host the request fails with an error.
 
 ## Auto-scaling rules

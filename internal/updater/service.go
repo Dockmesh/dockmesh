@@ -632,6 +632,9 @@ func loadChecked(ctx context.Context, stackDir, stack string, d *stacks.Detail) 
 // on fallback so the service doesn't end up split across two images.
 // Returns the new ID of the container called name.
 func (s *Service) swapService(ctx context.Context, cli *client.Client, st *stackTarget, name, image, fallback string) (string, error) {
+	if compose.EngineOf(ctx) == compose.EngineCompose {
+		return s.swapWithLibrary(ctx, cli, st, name, image, fallback)
+	}
 	cs, err := compose.ServiceContainers(ctx, cli, st.stack, st.svc.Name)
 	if err != nil {
 		return "", err
@@ -681,6 +684,46 @@ func (s *Service) swapService(ctx context.Context, cli *client.Client, st *stack
 	}
 	if picked == "" && len(done) > 0 {
 		picked = done[0]
+	}
+	return picked, nil
+}
+
+// swapWithLibrary is swapService on a host with the compose engine. The
+// library replaces the replicas, so hooks and secrets or configs without a
+// file are set up as a deploy does.
+func (s *Service) swapWithLibrary(ctx context.Context, cli *client.Client, st *stackTarget, name, image, fallback string) (string, error) {
+	op := operations.FromContext(ctx)
+	dependents, err := compose.FindDependents(ctx, cli, st.proj, st.svc.Name)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err := dependents.Renew(ctx, cli); err != nil {
+			op.Logf("error", "%s", err)
+			slog.Error("updater: renew dependents failed", "stack", st.stack, "service", st.svc.Name, "err", err)
+		}
+	}()
+	engine := compose.NewService(s.docker, s.stacks)
+	if s.auth != nil {
+		engine.SetAuthResolver(s.auth)
+	}
+	op.Logf("info", "replacing the replicas of %s one by one", st.svc.Name)
+	res, err := engine.ReplaceService(ctx, st.proj, st.svc.Name, image, fallback)
+	for _, e := range res.Errors {
+		op.Logf("error", "%s", e)
+	}
+	if err != nil {
+		return "", err
+	}
+	cs, err := compose.ServiceContainers(ctx, cli, st.stack, st.svc.Name)
+	if err != nil {
+		return "", err
+	}
+	var picked string
+	for _, c := range cs {
+		if containerNameOf(c) == name || picked == "" {
+			picked = c.ID
+		}
 	}
 	return picked, nil
 }
