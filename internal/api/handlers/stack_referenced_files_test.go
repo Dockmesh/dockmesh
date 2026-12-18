@@ -65,16 +65,17 @@ func TestDeployConfirmsReferencedFiles(t *testing.T) {
 	writeOutside(t, dir, "db.env", "PW=one\n")
 
 	steps := []struct {
-		name, path string
-		edit       string
-		status     int
-		want       string
+		name    string
+		confirm bool
+		edit    string
+		status  int
+		want    string
 	}{
-		{"a new env_file", "/stacks/app/deploy", "", http.StatusConflict, ""},
-		{"confirmed", "/stacks/app/deploy?confirm_external=", "", http.StatusOK, "PW=one\n"},
-		{"unchanged", "/stacks/app/deploy", "", http.StatusOK, "PW=one\n"},
-		{"changed by a container", "/stacks/app/deploy", "PW=two\n", http.StatusConflict, ""},
-		{"confirmed again", "/stacks/app/deploy?confirm_external=", "", http.StatusOK, "PW=two\n"},
+		{"a new env_file", false, "", http.StatusConflict, ""},
+		{"confirmed", true, "", http.StatusOK, "PW=one\n"},
+		{"unchanged", false, "", http.StatusOK, "PW=one\n"},
+		{"changed by a container", false, "PW=two\n", http.StatusConflict, ""},
+		{"confirmed again", true, "", http.StatusOK, "PW=two\n"},
 	}
 	token := ""
 	for _, s := range steps {
@@ -82,9 +83,9 @@ func TestDeployConfirmsReferencedFiles(t *testing.T) {
 			writeOutside(t, dir, "db.env", s.edit)
 		}
 		before := len(local.got)
-		path := s.path
-		if strings.HasSuffix(path, "=") {
-			path += token
+		path := "/stacks/app/deploy"
+		if s.confirm {
+			path += "?confirm_external=" + token
 		}
 		rr := e.do(http.MethodPost, path, tok, nil)
 		if rr.Code != s.status {

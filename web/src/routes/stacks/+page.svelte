@@ -480,8 +480,6 @@
     return '—';
   }
 
-  // confirmExternalChanges returns the answer's confirm_token when the user
-  // agreed, '' otherwise.
   async function confirmExternalChanges(err: unknown, name: string): Promise<string> {
     if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'modified_outside') return '';
     const files: string = (err.body.files as string[] | undefined)?.join(', ') || m.stacks_ext_files_fallback();

@@ -1736,7 +1736,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkStack refuses stack files changed outside Dockmesh unless the
-// request confirms them with ?confirm_external=1; confirmStack records the
+// request confirms them with the confirm_token of the 409; confirmStack records the
 // confirmation. A caller that builds containers from the files must use
 // the returned ones, not a later read of the directory.
 func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name string) (*stacks.Snapshot, bool) {
@@ -1842,7 +1842,7 @@ func (h *Handlers) confirmStack(w http.ResponseWriter, r *http.Request, snap *st
 
 // confirmNowApplied refuses a deploy that takes over containers of the
 // classic engine until the caller confirmed the settings the compose
-// engine starts to apply (?settings_confirmed=1). It returns them for the
+// engine starts to apply (?settings_confirmed=<settings_token>). It returns them for the
 // audit entry.
 func (h *Handlers) confirmNowApplied(w http.ResponseWriter, r *http.Request, target host.Host, name, composeYAML, env string) ([]compose.KeyWarning, bool) {
 	applied, err := host.NowApplied(r.Context(), target, name, composeYAML, env)

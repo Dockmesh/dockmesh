@@ -2631,11 +2631,15 @@ export const api = {
     active: () => request<Migration[]>('/migrations/active'),
     get: (name: string, id: string) =>
       request<Migration>(`/stacks/${encodeURIComponent(name)}/migrate/${id}`),
-    initiate: (name: string, targetHostId: string, confirmed?: Confirmations, confirmHooks?: string) =>
-      request<Migration>(`/stacks/${encodeURIComponent(name)}/migrate${stackQuery('local', confirmed)}`, {
+    initiate: (name: string, targetHostId: string, confirmed?: Confirmations, confirmHooks?: string) => {
+      const params = new URLSearchParams();
+      setConfirmations(params, confirmed);
+      const qs = params.toString() ? '?' + params.toString() : '';
+      return request<Migration>(`/stacks/${encodeURIComponent(name)}/migrate${qs}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ target_host_id: targetHostId, confirm_hooks: confirmHooks })
-      }),
+      });
+    },
     preflight: (name: string, targetHostId: string) =>
       request<PreflightResult>(`/stacks/${encodeURIComponent(name)}/migrate/preflight`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
