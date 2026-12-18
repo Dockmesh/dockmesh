@@ -48,7 +48,7 @@
 
   const canUpdate = $derived(allowed('containers.upgrade'));
   const canDeploy = $derived(allowed('stacks.deploy'));
-  const canCheck = $derived(allowed('images.create'));
+  const canCheck = $derived(allowed('images.view') && allowed('containers.update'));
 
   let loading = $state(true);
   let refreshing = $state(false);

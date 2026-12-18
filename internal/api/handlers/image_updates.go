@@ -115,7 +115,7 @@ func (h *Handlers) CheckImageUpdatesNow(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if !h.hostVisible(r, req.HostID) {
-			h.denyPerm(w, r, rbac.PermImagesCreate, "out of scope: none of your assignments covers this host")
+			h.denyPerm(w, r, rbac.PermImagesView, "out of scope: none of your assignments covers this host")
 			return
 		}
 		if !h.knownHost(r.Context(), req.HostID) {

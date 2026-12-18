@@ -258,6 +258,9 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Get("/images", h.ListImages)
 				r.Get("/images/updates", h.ListImageUpdates)
 				r.Get("/images/update-checks", h.ListImageUpdateChecks)
+				// A check only reads registries, but it is still an action:
+				// operators may start one, read-only roles may not.
+				r.With(middleware.RequirePerm(rbac.PermContainersUpdate)).Post("/images/update-checks", h.CheckImageUpdatesNow)
 				r.Get("/images/{id}", h.InspectImage)
 				r.Get("/images/{id}/history", h.ImageHistory)
 			})
@@ -547,7 +550,6 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermImagesCreate))
 				r.Post("/images/pull", h.PullImage)
-				r.Post("/images/update-checks", h.CheckImageUpdatesNow)
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermImagesDelete))
