@@ -114,6 +114,16 @@ Requests time out after 60 seconds, except `stacks deploy`, which waits as long 
 
 Containers keep running after adoption, but the next deploy from Dockmesh recreates all of them. See [Stacks](../features/stacks.md#adopting-a-running-project).
 
+## hosts
+
+`host` works as an alias.
+
+| Command | Flags | Calls | Needs |
+|---|---|---|---|
+| `hosts engine-check [host-id]` | none | `GET /hosts/{id}/compose-engine/check` | `hosts.view` on the host |
+
+`hosts engine-check` checks the host given as argument, else `--host`, else the server's own. It prints, per stack of the host you may view, what its first deploy with the Compose engine would change: settings that start to apply, refused fields, replica counts that stay, and for stacks on the old `.env` reading the keys that read differently (names only). It changes nothing. See [Switch to the Compose engine](../operations/compose-engine.md#check-before-switching).
+
 ## containers
 
 | Command | Flags | Needs |

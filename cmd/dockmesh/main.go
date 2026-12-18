@@ -1013,6 +1013,7 @@ func main() {
 		os.Exit(1)
 	}
 	hostRegistry.SetEngines(hostEngines)
+	watchClassicEngineNotice(noticesSvc, hostRegistry, hostEngines)
 	unfinishedOps := stacks.NewUnfinishedStore(database)
 	hostRegistry.SetOpRecorder(unfinishedOps)
 	updaterSvc.SetOps(unfinishedOps)

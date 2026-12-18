@@ -338,6 +338,7 @@ var routeGates = []struct {
 	{"POST", "/api/v1/agents/{id}/upgrade", rbac.PermHostsUpdate},
 	{"PUT", "/api/v1/hosts/{id}/stacks-dir", rbac.PermHostsUpdate},
 	{"PUT", "/api/v1/hosts/{id}/compose-engine", rbac.PermHostsUpdate},
+	{"GET", "/api/v1/hosts/{id}/compose-engine/check", rbac.PermHostsView},
 	{"POST", "/api/v1/hosts/{id}/stacks-dir/check", rbac.PermHostsUpdate},
 	{"GET", "/api/v1/hosts/{id}/stacks-dir/disks", rbac.PermHostsUpdate},
 	{"PUT", "/api/v1/agents/upgrade-policy", rbac.PermHostsUpdate},

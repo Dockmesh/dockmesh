@@ -13,7 +13,7 @@ There are three ways to upgrade the server:
 | The installer one-liner | Any install made by `install.sh` | No |
 | By hand | Air-gapped hosts, custom setups | No |
 
-Agents are upgraded separately; see [Upgrading agents](#upgrading-agents).
+Agents are upgraded separately; see [Upgrading agents](#upgrading-agents). Upgrades to 0.7.x keep deploying with the Classic engine until you switch a host; see [Switch to the Compose engine](./compose-engine.md).
 
 ## Find out what changed
 
