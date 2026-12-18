@@ -309,17 +309,3 @@ func (h *Handlers) PruneImages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, report)
 }
 
-// ListImageUpdates returns the cache from the background update watcher
-// as a map keyed by image reference. UI uses this both for the "updates
-// available" badge per container and for the resources/images-tab
-// drawer that lists which images have newer manifests upstream.
-//
-//	GET /api/v1/images/updates
-func (h *Handlers) ListImageUpdates(w http.ResponseWriter, r *http.Request) {
-	// The watcher checks the server's own containers only.
-	if h.UpdateWatcher == nil || !h.hostVisible(r, "local") {
-		writeJSON(w, http.StatusOK, map[string]any{})
-		return
-	}
-	writeJSON(w, http.StatusOK, h.UpdateWatcher.Snapshot())
-}

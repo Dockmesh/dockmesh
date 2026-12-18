@@ -1,0 +1,556 @@
+package updater
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/opencontainers/go-digest"
+	"github.com/moby/moby/api/types/image"
+
+	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/db/dbtest"
+	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/imagecheck"
+	"github.com/dockmesh/dockmesh/internal/notifications"
+)
+
+// d is a well-formed digest named after s.
+func d(s string) string {
+	return digest.FromString(s).String()
+}
+
+// fakeHost runs containers of the given images, each image pulled with
+// the given repo digest.
+type fakeHost struct {
+	host.Host
+	id         string
+	containers []container.Summary
+	images     []image.Summary
+}
+
+func (h *fakeHost) ID() string { return h.id }
+func (h *fakeHost) ListContainers(context.Context, bool) ([]container.Summary, error) {
+	return h.containers, nil
+}
+func (h *fakeHost) ListImages(context.Context, bool) ([]image.Summary, error) { return h.images, nil }
+
+// run adds a container of ref whose image was pulled at digest.
+func (h *fakeHost) run(ref, digest string, labels map[string]string) *fakeHost {
+	id := fmt.Sprintf("sha256:img%d", len(h.images))
+	repo := ref[:strings.LastIndex(ref, ":")]
+	var repoDigests []string
+	if digest != "" {
+		repoDigests = []string{repo + "@" + digest}
+	}
+	h.images = append(h.images, image.Summary{ID: id, RepoDigests: repoDigests})
+	h.containers = append(h.containers, container.Summary{ID: "c" + id, Image: ref, ImageID: id, Labels: labels})
+	return h
+}
+
+type fakeHosts struct {
+	mu       sync.Mutex
+	hosts    map[string]*fakeHost
+	offline  map[string]bool
+	platform map[string]string
+	// digests answer ImageDigests per host; nil host = too old an agent.
+	digests  map[string]map[string]string
+	asked    []string
+	services map[string][]agents.SwarmService
+}
+
+func newFakeHosts(hosts ...*fakeHost) *fakeHosts {
+	f := &fakeHosts{hosts: map[string]*fakeHost{}, offline: map[string]bool{}, platform: map[string]string{},
+		digests: map[string]map[string]string{}, services: map[string][]agents.SwarmService{}}
+	for _, h := range hosts {
+		f.hosts[h.id] = h
+	}
+	return f
+}
+
+func (f *fakeHosts) List(context.Context) ([]host.Info, error) {
+	var out []host.Info
+	for id := range f.hosts {
+		st := "online"
+		if f.offline[id] {
+			st = "offline"
+		}
+		out = append(out, host.Info{ID: id, Name: id, Status: st})
+	}
+	slices.SortFunc(out, func(a, b host.Info) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
+}
+
+func (f *fakeHosts) Pick(id string) (host.Host, error) {
+	if f.offline[id] {
+		return nil, host.ErrAgentOffline
+	}
+	h, ok := f.hosts[id]
+	if !ok {
+		return nil, host.ErrUnknownHost
+	}
+	return h, nil
+}
+
+func (f *fakeHosts) DaemonInfo(_ context.Context, id string) (*agents.DaemonInfo, error) {
+	p := f.platform[id]
+	if p == "" {
+		p = "linux/amd64"
+	}
+	os, arch, _ := strings.Cut(p, "/")
+	return &agents.DaemonInfo{OS: os, Arch: arch}, nil
+}
+
+func (f *fakeHosts) ImageDigests(_ context.Context, id string, req agents.SwarmImageCheckReq) (agents.SwarmImageCheckResp, error) {
+	f.mu.Lock()
+	f.asked = append(f.asked, id)
+	f.mu.Unlock()
+	d, ok := f.digests[id]
+	if !ok {
+		return agents.SwarmImageCheckResp{}, host.ErrAgentNoImageDigests
+	}
+	var out agents.SwarmImageCheckResp
+	for _, i := range req.Images {
+		out.Results = append(out.Results, agents.SwarmImageDigest{Image: i.Image, Digest: d[i.Image]})
+	}
+	return out, nil
+}
+
+func (f *fakeHosts) SwarmServices(_ context.Context, id string) (agents.SwarmServicesResp, error) {
+	return agents.SwarmServicesResp{Services: f.services[id]}, nil
+}
+
+type fakeClusters map[string]string // cluster id → read host
+
+func (c fakeClusters) ClusterIDs(context.Context) ([]string, error) {
+	var ids []string
+	for id := range c {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+func (c fakeClusters) ReadHost(_ context.Context, id string) (string, error) { return c[id], nil }
+
+// fakeRegistry publishes a digest per image and, for multi-arch images,
+// an index per digest.
+type fakeRegistry struct {
+	mu        sync.Mutex
+	tags      map[string]imagecheck.Manifest
+	indexes   map[string]map[string]string
+	err       map[string]error
+	heads     []string
+	platforms int
+}
+
+func newFakeRegistry() *fakeRegistry {
+	return &fakeRegistry{tags: map[string]imagecheck.Manifest{}, indexes: map[string]map[string]string{}, err: map[string]error{}}
+}
+
+func (r *fakeRegistry) Head(_ context.Context, ref, auth string) (imagecheck.Manifest, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.heads = append(r.heads, ref+" "+auth)
+	if err := r.err[ref]; err != nil {
+		return imagecheck.Manifest{}, err
+	}
+	m, ok := r.tags[ref]
+	if !ok {
+		return imagecheck.Manifest{}, imagecheck.ErrNotFound
+	}
+	return m, nil
+}
+
+func (r *fakeRegistry) Platforms(_ context.Context, _, digest, _ string) (map[string]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.platforms++
+	idx, ok := r.indexes[digest]
+	if !ok {
+		return nil, imagecheck.ErrNotFound
+	}
+	return idx, nil
+}
+
+type fakeAuth map[string]string // host id → blob for every image
+
+func (a fakeAuth) AuthForImages(_ context.Context, hostID string, images []string) (map[string]string, error) {
+	out := map[string]string{}
+	if b := a[hostID]; b != "" {
+		for _, i := range images {
+			out[i] = b
+		}
+	}
+	return out, nil
+}
+
+type fakeNotifier struct {
+	mu   sync.Mutex
+	sent []notifications.EmitInput
+}
+
+func (n *fakeNotifier) Emit(_ context.Context, in notifications.EmitInput) (int64, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.sent = append(n.sent, in)
+	return 1, nil
+}
+
+func (n *fakeNotifier) count() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return len(n.sent)
+}
+
+func newTestWatcher(t *testing.T, hosts *fakeHosts, reg *fakeRegistry) (*Watcher, *fakeNotifier) {
+	t.Helper()
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	w := NewWatcher(database, 0)
+	w.SetHosts(hosts)
+	w.SetRegistry(reg)
+	n := &fakeNotifier{}
+	w.SetNotifier(n)
+	return w, n
+}
+
+func mustGet(t *testing.T, w *Watcher, hostID, ref string) UpdateInfo {
+	t.Helper()
+	info, ok := w.Get(hostID, ref)
+	if !ok {
+		t.Fatalf("%s on %s not checked", ref, hostID)
+	}
+	return info
+}
+
+// The same tag can run different digests on two hosts: each host gets
+// its own answer from one registry lookup.
+func TestWatcherChecksEveryHost(t *testing.T) {
+	hosts := newFakeHosts(
+		(&fakeHost{id: "local"}).run("nginx:1.27", d("new"), nil),
+		(&fakeHost{id: "a1"}).run("nginx:1.27", d("old"), nil).run("redis:7", d("r"), nil),
+	)
+	reg := newFakeRegistry()
+	reg.tags["nginx:1.27"] = imagecheck.Manifest{Digest: d("new")}
+	reg.tags["redis:7"] = imagecheck.Manifest{Digest: d("r")}
+	w, n := newTestWatcher(t, hosts, reg)
+	w.poll(context.Background(), nil)
+
+	if mustGet(t, w, "local", "nginx:1.27").UpdateAvailable {
+		t.Error("local runs the published digest but shows an update")
+	}
+	if !mustGet(t, w, "a1", "nginx:1.27").UpdateAvailable {
+		t.Error("agent host runs an old digest but shows no update")
+	}
+	if mustGet(t, w, "a1", "redis:7").UpdateAvailable {
+		t.Error("redis shows an update")
+	}
+	if len(reg.heads) != 2 {
+		t.Errorf("registry asked %d times (%v), want once per image", len(reg.heads), reg.heads)
+	}
+	if n.count() != 1 {
+		t.Fatalf("notifications = %d, want 1", n.count())
+	}
+	if got := n.sent[0].AnyOf; len(got) != 1 || got[0].HostID != "a1" {
+		t.Errorf("notification reaches %+v, want host a1", got)
+	}
+
+	w.poll(context.Background(), nil)
+	if n.count() != 1 {
+		t.Error("second check notified again")
+	}
+
+	hosts.hosts["a1"].containers = hosts.hosts["a1"].containers[:1]
+	w.poll(context.Background(), nil)
+	checks, _ := w.Results(func(_, id string) bool { return id == "a1" })
+	if len(checks) != 1 || checks[0].Image != "nginx:1.27" {
+		t.Errorf("results after redis stopped = %+v", checks)
+	}
+}
+
+// Hosts with different credentials for the same image ask the registry
+// once each; hosts that share them ask once.
+func TestWatcherLooksUpOncePerCredential(t *testing.T) {
+	hosts := newFakeHosts(
+		(&fakeHost{id: "local"}).run("ghcr.io/o/app:1", d("a"), nil),
+		(&fakeHost{id: "a1"}).run("ghcr.io/o/app:1", d("a"), nil),
+		(&fakeHost{id: "a2"}).run("ghcr.io/o/app:1", d("a"), nil),
+	)
+	reg := newFakeRegistry()
+	reg.tags["ghcr.io/o/app:1"] = imagecheck.Manifest{Digest: d("a")}
+	w, _ := newTestWatcher(t, hosts, reg)
+	w.SetAuth(fakeAuth{"a1": "team-a", "a2": "team-a"})
+	w.poll(context.Background(), nil)
+	slices.Sort(reg.heads)
+	want := []string{"ghcr.io/o/app:1 ", "ghcr.io/o/app:1 team-a"}
+	if !slices.Equal(reg.heads, want) {
+		t.Errorf("lookups = %q, want %q", reg.heads, want)
+	}
+}
+
+// A multi-arch image rebuilt for another architecture is no update; a
+// new manifest for the host's own platform is.
+func TestWatcherComparesHostPlatform(t *testing.T) {
+	tests := []struct {
+		name     string
+		platform string
+		want     bool
+	}{
+		{"amd64 unchanged", "linux/amd64", false},
+		{"arm/v7 rebuilt", "linux/arm/v7", true},
+		{"arm64 unchanged", "linux/arm64", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hosts := newFakeHosts((&fakeHost{id: "local"}).run("app:1", d("idx-old"), nil))
+			hosts.platform["local"] = tt.platform
+			reg := newFakeRegistry()
+			reg.tags["app:1"] = imagecheck.Manifest{Digest: d("idx-new"), MediaType: "application/vnd.oci.image.index.v1+json"}
+			reg.indexes[d("idx-old")] = map[string]string{"linux/amd64": d("amd"), "linux/arm/v7": d("arm-old"), "linux/arm64/v8": d("a64")}
+			reg.indexes[d("idx-new")] = map[string]string{"linux/amd64": d("amd"), "linux/arm/v7": d("arm-new"), "linux/arm64/v8": d("a64")}
+			w, n := newTestWatcher(t, hosts, reg)
+			w.poll(context.Background(), nil)
+			info := mustGet(t, w, "local", "app:1")
+			if info.UpdateAvailable != tt.want {
+				t.Errorf("update = %v, want %v (%+v)", info.UpdateAvailable, tt.want, info)
+			}
+			if info.Platform == "" {
+				t.Error("platform not recorded")
+			}
+			if tt.want != (n.count() == 1) {
+				t.Errorf("notifications = %d", n.count())
+			}
+		})
+	}
+}
+
+// A host that pulled a single platform's manifest runs that digest; it is
+// current when the index lists it for the host's platform.
+func TestWatcherPlatformManifestDigest(t *testing.T) {
+	hosts := newFakeHosts((&fakeHost{id: "local"}).run("app:1", d("amd"), nil))
+	reg := newFakeRegistry()
+	reg.tags["app:1"] = imagecheck.Manifest{Digest: d("idx"), MediaType: "application/vnd.docker.distribution.manifest.list.v2+json"}
+	reg.indexes[d("idx")] = map[string]string{"linux/amd64": d("amd")}
+	w, _ := newTestWatcher(t, hosts, reg)
+	w.poll(context.Background(), nil)
+	if mustGet(t, w, "local", "app:1").UpdateAvailable {
+		t.Error("platform digest listed in the index shows an update")
+	}
+}
+
+// A rate-limited registry leaves the last answer in place and raises no
+// notification; the error is shown on the result.
+func TestWatcherKeepsResultWhenRateLimited(t *testing.T) {
+	hosts := newFakeHosts((&fakeHost{id: "local"}).run("nginx:1", d("old"), nil))
+	reg := newFakeRegistry()
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("new")}
+	w, n := newTestWatcher(t, hosts, reg)
+	w.poll(context.Background(), nil)
+	reg.err["nginx:1"] = imagecheck.ErrRateLimited
+	w.poll(context.Background(), nil)
+	info := mustGet(t, w, "local", "nginx:1")
+	if !info.UpdateAvailable || info.RemoteDigest != d("new") || info.Error != imagecheck.ErrRateLimited.Error() {
+		t.Errorf("after 429: %+v", info)
+	}
+	if n.count() != 1 {
+		t.Errorf("notifications = %d, want 1", n.count())
+	}
+}
+
+// Only a registry the server can't reach is looked up by the host's
+// daemon; an agent too old for that says so.
+func TestWatcherFallsBackToHost(t *testing.T) {
+	hosts := newFakeHosts(
+		(&fakeHost{id: "a1"}).run("lan.example:5000/app:1", d("old"), nil),
+		(&fakeHost{id: "a2"}).run("lan.example:5000/app:1", d("old"), nil),
+		(&fakeHost{id: "a3"}).run("nginx:1", d("n"), nil),
+	)
+	hosts.digests["a1"] = map[string]string{"lan.example:5000/app:1": d("new")}
+	reg := newFakeRegistry()
+	reg.err["lan.example:5000/app:1"] = fmt.Errorf("%w: dial tcp: no route", imagecheck.ErrUnreachable)
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("n")}
+	w, _ := newTestWatcher(t, hosts, reg)
+	w.poll(context.Background(), nil)
+
+	a1 := mustGet(t, w, "a1", "lan.example:5000/app:1")
+	if !a1.UpdateAvailable || !a1.ViaHost || a1.RemoteDigest != d("new") {
+		t.Errorf("a1 = %+v", a1)
+	}
+	a2 := mustGet(t, w, "a2", "lan.example:5000/app:1")
+	if a2.UpdateAvailable || !strings.Contains(a2.Error, "too old") {
+		t.Errorf("a2 = %+v", a2)
+	}
+	slices.Sort(hosts.asked)
+	if !slices.Equal(hosts.asked, []string{"a1", "a2"}) {
+		t.Errorf("hosts asked = %v, want a1 and a2 only", hosts.asked)
+	}
+}
+
+// An offline host keeps its last result, marked stale.
+func TestWatcherOfflineHostIsStale(t *testing.T) {
+	hosts := newFakeHosts((&fakeHost{id: "a1"}).run("nginx:1", d("old"), nil))
+	reg := newFakeRegistry()
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("new")}
+	w, _ := newTestWatcher(t, hosts, reg)
+	w.poll(context.Background(), nil)
+	hosts.offline["a1"] = true
+	w.poll(context.Background(), nil)
+	info := mustGet(t, w, "a1", "nginx:1")
+	if !info.UpdateAvailable || !info.Stale {
+		t.Errorf("offline host result = %+v", info)
+	}
+	_, targets := w.Results(func(string, string) bool { return true })
+	if len(targets) != 1 || !targets[0].Offline {
+		t.Errorf("targets = %+v", targets)
+	}
+}
+
+// Swarm tasks are checked through their cluster's services, which are
+// pinned to the digest of the whole image index.
+func TestWatcherChecksClusterServices(t *testing.T) {
+	hosts := newFakeHosts((&fakeHost{id: "m1"}).run("app:1", d("idx-old"), swarmLabels))
+	hosts.services["m1"] = []agents.SwarmService{
+		{Name: "web_app", Image: "app:1@" + d("idx-old")},
+		{Name: "web_cache", Image: "redis:7@" + d("r")},
+	}
+	reg := newFakeRegistry()
+	reg.tags["app:1"] = imagecheck.Manifest{Digest: d("idx-new"), MediaType: "application/vnd.oci.image.index.v1+json"}
+	reg.tags["redis:7"] = imagecheck.Manifest{Digest: d("r")}
+	w, n := newTestWatcher(t, hosts, reg)
+	w.SetClusters(fakeClusters{"swarm1": "m1"})
+	w.poll(context.Background(), nil)
+
+	if _, ok := w.Get("m1", "app:1"); ok {
+		t.Error("swarm task checked as a host container")
+	}
+	checks, _ := w.Results(func(kind, _ string) bool { return kind == KindCluster })
+	if len(checks) != 2 {
+		t.Fatalf("cluster checks = %+v", checks)
+	}
+	app := checks[0]
+	if app.Image != "app:1" || !app.UpdateAvailable || app.ClusterID != "swarm1" || !slices.Equal(app.Services, []string{"web_app"}) {
+		t.Errorf("app = %+v", app)
+	}
+	if reg.platforms != 0 {
+		t.Error("cluster check compared a platform")
+	}
+	if n.count() != 1 || n.sent[0].AnyOf[0].ClusterID != "swarm1" {
+		t.Errorf("notifications = %+v", n.sent)
+	}
+}
+
+// One notification per image however many hosts got the update.
+func TestWatcherGroupsNotifications(t *testing.T) {
+	hosts := newFakeHosts(
+		(&fakeHost{id: "local"}).run("nginx:1", d("old"), nil),
+		(&fakeHost{id: "a1"}).run("nginx:1", d("old"), nil),
+		(&fakeHost{id: "a2"}).run("nginx:1", d("old"), nil).run("redis:7", d("old"), nil),
+	)
+	reg := newFakeRegistry()
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("new")}
+	reg.tags["redis:7"] = imagecheck.Manifest{Digest: d("new")}
+	w, n := newTestWatcher(t, hosts, reg)
+	w.poll(context.Background(), nil)
+	if n.count() != 2 {
+		t.Fatalf("notifications = %d, want one per image", n.count())
+	}
+	for _, in := range n.sent {
+		if strings.HasPrefix(in.Title, "Image update available: nginx:1") && len(in.AnyOf) != 3 {
+			t.Errorf("nginx notification reaches %+v", in.AnyOf)
+		}
+		if in.HostID != "" {
+			t.Errorf("grouped notification names host %s", in.HostID)
+		}
+	}
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("newer")}
+	w.poll(context.Background(), nil)
+	if n.count() != 3 {
+		t.Errorf("a newer release raised %d notifications in total, want 3", n.count())
+	}
+}
+
+// Check now runs at most once a minute per key.
+func TestWatcherCheckNowRateLimited(t *testing.T) {
+	hosts := newFakeHosts((&fakeHost{id: "local"}).run("nginx:1", d("a"), nil))
+	reg := newFakeRegistry()
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("a")}
+	w, _ := newTestWatcher(t, hosts, reg)
+	defer w.Stop()
+	if _, started := w.CheckNow("", nil); !started {
+		t.Fatal("first check did not start")
+	}
+	wait, started := w.CheckNow("", nil)
+	if started || wait <= 0 || wait > ManualCheckEvery {
+		t.Errorf("second check: started %v, wait %v", started, wait)
+	}
+	if _, started := w.CheckNow("host:local", []string{"local"}); !started {
+		t.Error("check of one host blocked by the global one")
+	}
+	w.Stop()
+	if _, ok := w.Get("local", "nginx:1"); !ok {
+		t.Error("manual check stored nothing")
+	}
+	if _, started := w.CheckNow("host:other", []string{"other"}); started {
+		t.Error("check started after Stop")
+	}
+}
+
+// Results and notified state survive a restart; an upgrade from the
+// single-host table does not notify again.
+func TestWatcherRestartDoesNotNotifyAgain(t *testing.T) {
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	hosts := newFakeHosts((&fakeHost{id: "local"}).run("nginx:1", d("old"), nil))
+	reg := newFakeRegistry()
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("new")}
+	if _, err := database.Exec(`INSERT INTO image_update_results
+		(target_kind, target_id, image, update_available, local_digest, remote_digest, notified_digest, checked_at)
+		VALUES ('host', 'local', 'nginx:1', 1, ?, ?, ?, ?)`, d("old"), d("new"), d("new"), time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		w := NewWatcher(database, 0)
+		w.SetHosts(hosts)
+		w.SetRegistry(reg)
+		n := &fakeNotifier{}
+		w.SetNotifier(n)
+		w.load(context.Background())
+		w.poll(context.Background(), nil)
+		if n.count() != 0 {
+			t.Fatalf("restart notified again: %+v", n.sent)
+		}
+		if !mustGet(t, w, "local", "nginx:1").UpdateAvailable {
+			t.Fatal("update lost")
+		}
+	}
+}
+
+func TestWatcherHostListError(t *testing.T) {
+	hosts := newFakeHosts(&fakeHost{id: "local"})
+	reg := newFakeRegistry()
+	w, _ := newTestWatcher(t, hosts, reg)
+	w.SetHosts(errHosts{hosts})
+	w.poll(context.Background(), nil)
+	_, targets := w.Results(func(string, string) bool { return true })
+	if len(targets) != 1 || targets[0].Error == "" {
+		t.Errorf("targets = %+v", targets)
+	}
+}
+
+type errHosts struct{ *fakeHosts }
+
+func (e errHosts) Pick(string) (host.Host, error) { return nil, errors.New("docker unavailable") }

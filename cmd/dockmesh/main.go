@@ -715,12 +715,13 @@ func main() {
 	updaterSvc.SetLocks(stackLocks)
 	updaterSvc.SetMigrating(migrationStore.HasActive)
 	updaterSvc.SetRollbackKeep(cfg.UpdateRollbackKeep)
-	// Background image-update watcher: every 30 minutes asks each
-	// running container's registry for a fresher manifest. Result is
-	// surfaced via /api/v1/images/updates and as image_update_available
-	// on the container list. Local host only. Started once the notifier
-	// and registry credentials are wired.
-	updateWatcher := updater.NewWatcher(dockerCli, database, 30*time.Minute)
+	// Background image-update watcher: every 30 minutes asks the
+	// registries whether the images running on each host and Swarm
+	// cluster have a fresher manifest. Result is surfaced via
+	// /api/v1/images/update-checks and as image_update_available on the
+	// container list. Started once hosts, the notifier and registry
+	// credentials are wired.
+	updateWatcher := updater.NewWatcher(database, 30*time.Minute)
 	defer updateWatcher.Stop()
 	oidcSvc := oidc.NewService(database, authSvc, secretsSvc, cfg.BaseURL)
 	samlSvc := saml.NewService(database, authSvc, secretsSvc, cfg.BaseURL)
@@ -1005,7 +1006,9 @@ func main() {
 	localAuth := registriesSvc.ForHost("local")
 	composeSvc.SetAuthResolver(localAuth)
 	updaterSvc.SetAuthResolver(localAuth)
-	updateWatcher.SetAuthResolver(localAuth)
+	updateWatcher.SetAuth(registriesSvc)
+	updateWatcher.SetHosts(hostRegistry)
+	updateWatcher.SetClusters(clustersSvc)
 	hostRegistry.Local().SetAuthResolver(localAuth)
 	hostEngines, err := host.LoadEngines(ctx, database)
 	if err != nil {

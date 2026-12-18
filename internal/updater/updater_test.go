@@ -97,33 +97,36 @@ func TestWatcherPersistsChecks(t *testing.T) {
 	t.Cleanup(func() { database.Close() })
 	ctx := context.Background()
 
-	w := NewWatcher(nil, database, 0)
-	info := UpdateInfo{Image: "nginx:1.27", UpdateAvailable: true, LocalDigest: "l", RemoteDigest: "r", CheckedAt: time.Now()}
+	w := NewWatcher(database, 0)
+	info := UpdateInfo{Kind: KindHost, HostID: "a1", Image: "nginx:1.27", UpdateAvailable: true, LocalDigest: "l", RemoteDigest: "r", CheckedAt: time.Now()}
 	w.store(ctx, info, "r")
-	stale := UpdateInfo{Image: "old:1", CheckedAt: time.Now().Add(-2 * checkRetention)}
+	stale := UpdateInfo{Kind: KindHost, HostID: "a1", Image: "old:1", CheckedAt: time.Now().Add(-2 * checkRetention)}
 	w.store(ctx, stale, "")
 
-	restarted := NewWatcher(nil, database, 0)
+	restarted := NewWatcher(database, 0)
 	restarted.load(ctx)
-	got, ok := restarted.Get("nginx:1.27")
+	got, ok := restarted.Get("a1", "nginx:1.27")
 	if !ok || !got.UpdateAvailable || got.RemoteDigest != "r" {
 		t.Fatalf("restored info = %+v, %v", got, ok)
 	}
-	if shouldNotify(got, restarted.notified["nginx:1.27"]) {
+	if _, ok := restarted.Get("local", "nginx:1.27"); ok {
+		t.Fatal("result of host a1 shows on local")
+	}
+	if shouldNotify(got, restarted.notified[keyOf(got)]) {
 		t.Fatal("restart would notify again")
 	}
 
-	restarted.MarkUpdated(ctx, "nginx:1.27")
-	if got, _ := restarted.Get("nginx:1.27"); got.UpdateAvailable {
+	restarted.MarkUpdated(ctx, "a1", "nginx:1.27")
+	if got, _ := restarted.Get("a1", "nginx:1.27"); got.UpdateAvailable {
 		t.Fatal("MarkUpdated left the flag set")
 	}
 
 	restarted.expire(ctx)
-	if _, ok := restarted.Get("old:1"); ok {
+	if _, ok := restarted.Get("a1", "old:1"); ok {
 		t.Fatal("stale entry not expired from cache")
 	}
 	var n int
-	if err := database.QueryRow(`SELECT COUNT(*) FROM image_update_checks`).Scan(&n); err != nil {
+	if err := database.QueryRow(`SELECT COUNT(*) FROM image_update_results`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {

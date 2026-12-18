@@ -115,6 +115,7 @@ var routeGates = []struct {
 	{"DELETE", "/api/v1/containers/{id}/files", rbac.PermContainersFiles},
 	{"GET", "/api/v1/images", rbac.PermImagesView},
 	{"GET", "/api/v1/images/updates", rbac.PermImagesView},
+	{"GET", "/api/v1/images/update-checks", rbac.PermImagesView},
 	{"GET", "/api/v1/images/{id}", rbac.PermImagesView},
 	{"GET", "/api/v1/images/{id}/history", rbac.PermImagesView},
 	{"GET", "/api/v1/networks", rbac.PermNetworksView},

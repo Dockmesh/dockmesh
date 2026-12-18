@@ -416,7 +416,7 @@ func (h *Handlers) BulkUpdateContainers(w http.ResponseWriter, r *http.Request) 
 			res, err := h.Updater.Update(operations.WithOp(ictx, q.op), q.id, uid)
 			q.op.Finish(err)
 			if err == nil && res.Updated {
-				h.UpdateWatcher.MarkUpdated(ictx, res.Image)
+				h.UpdateWatcher.MarkUpdated(ictx, "local", res.Image)
 				h.audit(rr, audit.ActionContainerUpdate, res.ContainerName, map[string]string{
 					"image":    res.Image,
 					"from":     trim(res.OldDigest),
