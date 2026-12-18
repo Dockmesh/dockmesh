@@ -200,7 +200,7 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	nowApplied, ok := h.confirmNowApplied(w, r, target, name, deployYAML, mergedEnv)
+	nowApplied, ok := h.confirmNowApplied(w, r.WithContext(deploy.WithSnapshotFiles(r.Context(), snap)), target, name, deployYAML, mergedEnv)
 	if !ok {
 		return
 	}

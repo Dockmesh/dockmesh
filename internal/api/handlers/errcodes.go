@@ -88,7 +88,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"could not save the language", "language_save_failed"},
 	{"could not save the replica setting", "replica_setting_save_failed"},
 	{"could not save the .env reading", "env_reading_save_failed"},
-	{"reading project files on agent hosts isn't supported yet", "project_files_agent_host"},
+	{"reading project files on this agent host needs a newer agent; update the agent, or paste the files", "project_files_agent_host"},
 	{"the project's containers don't name one project folder", "project_dir_unknown"},
 	{"the project files changed since they were shown; review them again", "project_files_changed"},
 	{"the project folder is not one Dockmesh reads from", "project_dir_refused"},

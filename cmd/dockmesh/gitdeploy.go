@@ -137,7 +137,7 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 		if spec, err = deploy.ResolveSnapshot(deploy.WithSnapshotFiles(host.WithEngine(ctx, target), snap), g.globals, g.stacks, dir, snap, host.ResolvesStackPaths(target)); err != nil {
 			return err
 		}
-		applied, err := host.NowApplied(ctx, target, stackName, spec.Compose, spec.Env)
+		applied, err := host.NowApplied(deploy.WithSnapshotFiles(ctx, snap), target, stackName, spec.Compose, spec.Env)
 		if err != nil {
 			return err
 		}

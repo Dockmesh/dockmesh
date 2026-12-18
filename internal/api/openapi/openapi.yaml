@@ -8267,7 +8267,9 @@ paths:
         Every file is read below the folder with symlinks that leave it
         refused and size limits; files outside are listed in `skipped` and
         not read. The server's own folders and system folders are refused.
-        Only on the server's host; agent hosts answer 422
+        On an agent host the agent reads the folder with the same rules and
+        refuses its own data and stacks folders; the files of one project
+        are limited to 8 MiB there. An agent too old for this answers 422
         `project_files_agent_host`. Needs what `POST /stacks/adopt` needs.
       requestBody:
         required: true

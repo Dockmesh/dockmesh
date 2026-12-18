@@ -1639,7 +1639,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if mergedYAML != "" {
 		composeYAML = mergedYAML
 	}
-	nowApplied, ok := h.confirmNowAppliedWithDeps(w, r, target, name, composeYAML, mergedEnv, prereqs)
+	nowApplied, ok := h.confirmNowAppliedWithDeps(w, r.WithContext(deploy.WithSnapshotFiles(r.Context(), snap)), target, name, composeYAML, mergedEnv, prereqs)
 	if !ok {
 		return
 	}
@@ -1861,7 +1861,7 @@ func (h *Handlers) confirmNowAppliedWithDeps(w http.ResponseWriter, r *http.Requ
 			break
 		}
 		var depApplied []compose.KeyWarning
-		if depApplied, err = host.NowApplied(r.Context(), target, dep.Name, dep.Detail.Compose, depEnv); err != nil {
+		if depApplied, err = host.NowApplied(deploy.WithSnapshotFiles(r.Context(), dep), target, dep.Name, dep.Detail.Compose, depEnv); err != nil {
 			break
 		}
 		for _, w := range depApplied {

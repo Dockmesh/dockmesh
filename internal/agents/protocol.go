@@ -163,6 +163,10 @@ const (
 	FrameReqStackSync   = "req.stack.sync"
 	FrameReqStackDelete = "req.stack.delete"
 
+	// FrameReqProjectFiles reads the folder of a compose project that runs
+	// on the agent's host, for adopting it (CapProjectFiles).
+	FrameReqProjectFiles = "req.project.files"
+
 	// FrameReqCancel tells the agent to abandon the in-flight request
 	// carrying the same ID (the server stopped waiting for it).
 	FrameReqCancel = "req.cancel"
@@ -236,6 +240,12 @@ const (
 	// its stack directory, and resolves a deployed compose file's
 	// relative paths against that directory.
 	CapStackFiles = "stacks.files"
+	// CapReferencedFiles, agent: takes the Referenced files of stack
+	// deploy, scale and check-scale requests and stages them next to the
+	// compose file before it loads it.
+	CapReferencedFiles = "compose.referenced_files"
+	// CapProjectFiles, agent: answers req.project.files.
+	CapProjectFiles = "projects.files"
 	// CapComposeDependsOn, agent: deploys in depends_on order, resolves
 	// network_mode: service: and reports DeployResult.ComposeWarnings.
 	CapComposeDependsOn = "compose.depends_on"
@@ -413,6 +423,22 @@ type StackDeployReq struct {
 	// EnvReading is how Env is read for ${VAR}; empty is the legacy
 	// reading, the only one older servers know.
 	EnvReading string `json:"env_reading,omitempty"`
+	// Referenced are the env_file, label_file, include and extends
+	// targets the server read and checked, by path in the stack folder.
+	// The agent loads exactly these bytes, never its own copy of them.
+	// Sent only to agents with CapReferencedFiles.
+	Referenced map[string][]byte `json:"referenced,omitempty"`
+}
+
+// ProjectFilesReq names a compose project's folder and files as its
+// containers' compose labels give them. The agent reads them with the
+// rules of projectfiles.Read and refuses its own data and stacks folders;
+// the answer is a projectfiles.Wire.
+type ProjectFilesReq struct {
+	Dir         string   `json:"dir"`
+	ConfigFiles []string `json:"config_files,omitempty"`
+	EnvFile     string   `json:"env_file,omitempty"`
+	WithEnv     bool     `json:"with_env,omitempty"`
 }
 
 // StackStopReq is StackNameReq with the engine, as in StackDeployReq.
@@ -435,8 +461,9 @@ type StackScaleReq struct {
 	Replicas int               `json:"replicas"`
 	Auth     map[string]string `json:"auth,omitempty"`
 	Engine   string            `json:"engine,omitempty"`
-	// EnvReading: see StackDeployReq.
-	EnvReading string `json:"env_reading,omitempty"`
+	// EnvReading, Referenced: see StackDeployReq.
+	EnvReading string            `json:"env_reading,omitempty"`
+	Referenced map[string][]byte `json:"referenced,omitempty"`
 }
 
 // StackCheckScaleReq is the pre-flight check variant. P.8.
@@ -447,8 +474,9 @@ type StackCheckScaleReq struct {
 	Service string            `json:"service"`
 	Auth    map[string]string `json:"auth,omitempty"`
 	Engine  string            `json:"engine,omitempty"`
-	// EnvReading: see StackDeployReq.
-	EnvReading string `json:"env_reading,omitempty"`
+	// EnvReading, Referenced: see StackDeployReq.
+	EnvReading string            `json:"env_reading,omitempty"`
+	Referenced map[string][]byte `json:"referenced,omitempty"`
 }
 
 // VolumeTarReq identifies the volume for tar export/import.

@@ -53,6 +53,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/projectfiles"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -1278,6 +1279,15 @@ func handleRequest(ctx context.Context, conn *websocket.Conn, cli *client.Client
 		res, err := agentDeployStack(ctx, cli, cs, req)
 		respond(conn, f.ID, res, err)
 
+	case agents.FrameReqProjectFiles:
+		var req agents.ProjectFilesReq
+		if err := json.Unmarshal(f.Payload, &req); err != nil {
+			respond(conn, f.ID, nil, err)
+			return
+		}
+		res, err := agentReadProject(req, dataDir(), agentStackDirs())
+		respond(conn, f.ID, res, err)
+
 	case agents.FrameReqStackStop:
 		var req agents.StackStopReq
 		_ = json.Unmarshal(f.Payload, &req)
@@ -1455,7 +1465,7 @@ func agentDeployStack(ctx context.Context, cli *client.Client, cs *compose.Servi
 		}
 		files = &rep
 	}
-	proj, warnings, err := agentLoadStaged(ctx, dir, req.Name, req.Env)
+	proj, warnings, err := agentLoadStaged(ctx, dir, req.Name, req.Env, req.Referenced)
 	if err != nil {
 		return nil, err
 	}
@@ -1509,11 +1519,31 @@ func projectBinds(ctx context.Context, cli *client.Client, proj *composetypes.Pr
 	return out, nil
 }
 
-// agentLoadStaged parses the staged compose file and points relative
-// paths at the agent's persistent copy of the stack directory; the
-// warnings name those that leave it.
-func agentLoadStaged(ctx context.Context, dir, name, env string) (*composetypes.Project, []string, error) {
+// agentReadProject reads a compose project's folder on this host for an
+// adopt, never the agent's own data or stacks folders.
+func agentReadProject(req agents.ProjectFilesReq, data string, stacksDirs stackDirs) (*projectfiles.Wire, error) {
+	refused := append([]string{data, stacksDirs.current}, stacksDirs.earlier...)
+	p, err := projectfiles.Read(req.Dir, projectfiles.Options{
+		ConfigFiles: req.ConfigFiles,
+		EnvFile:     req.EnvFile,
+		WithEnv:     req.WithEnv,
+		Refused:     refused,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return p.ToWire()
+}
+
+// agentLoadStaged parses the staged compose file with the referenced files
+// the server checked staged next to it, and points relative paths at the
+// agent's persistent copy of the stack directory; the warnings name those
+// that leave it.
+func agentLoadStaged(ctx context.Context, dir, name, env string, referenced map[string][]byte) (*composetypes.Project, []string, error) {
 	if err := stacks.ValidateName(name); err != nil {
+		return nil, nil, err
+	}
+	if err := compose.StageStackFiles(compose.WithStackFiles(ctx, referenced), dir); err != nil {
 		return nil, nil, err
 	}
 	proj, err := compose.LoadProject(ctx, dir, name, env)
@@ -1549,7 +1579,7 @@ func agentScaleService(ctx context.Context, cs *compose.Service, req agents.Stac
 		return nil, err
 	}
 	defer cleanup()
-	proj, _, err := agentLoadStaged(ctx, dir, req.Name, req.Env)
+	proj, _, err := agentLoadStaged(ctx, dir, req.Name, req.Env, req.Referenced)
 	if err != nil {
 		return nil, err
 	}
@@ -1572,7 +1602,7 @@ func agentCheckScale(ctx context.Context, cs *compose.Service, req agents.StackC
 		return nil, err
 	}
 	defer cleanup()
-	proj, _, err := agentLoadStaged(ctx, dir, req.Name, req.Env)
+	proj, _, err := agentLoadStaged(ctx, dir, req.Name, req.Env, req.Referenced)
 	if err != nil {
 		return nil, err
 	}
