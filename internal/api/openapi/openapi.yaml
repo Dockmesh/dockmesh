@@ -8254,6 +8254,48 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /stacks/adopt/preview:
+    post:
+      operationId: stacks.adoptPreview
+      tags: [stacks]
+      summary: Read a running compose project's files for the adopt dialog
+      description: |
+        Reads the compose file, override files and, with `with_env`, the
+        `.env` from the folder the project's containers name in their
+        compose labels (`working_dir`, `config_files`, `environment_file`),
+        plus the files the compose file references inside that folder.
+        Every file is read below the folder with symlinks that leave it
+        refused and size limits; files outside are listed in `skipped` and
+        not read. The server's own folders and system folders are refused.
+        Only on the server's host; agent hosts answer 422
+        `project_files_agent_host`. Needs what `POST /stacks/adopt` needs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/StackAdoptPreviewInput"}
+      responses:
+        "200":
+          description: The files read.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StackAdoptPreview"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: A stack with this name exists or the name is reserved.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: |
+            The files can't be read: an agent host, no running containers,
+            no or several project folders, a refused or invisible folder,
+            no compose file, or a file over the limits.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /stacks/{name}:
     parameters:
       - $ref: "#/components/parameters/StackNamePath"
@@ -13930,6 +13972,72 @@ components:
             explicitly acknowledged (e.g. "build-context", "relative-paths",
             "config-drift"). Recorded in the audit log so the adoption
             decision is reviewable after the fact.
+        from_project:
+          type: object
+          description: |
+            Take `.env` (with `with_env`) and the files the compose file
+            references from the project folder, re-read on the server. `sum`
+            is the one `POST /stacks/adopt/preview` returned; when the files
+            differ the adopt is refused with 409 `project_files_changed`.
+            Can't be combined with `env` or `bundle`. The referenced files
+            count as confirmed for the first deploy.
+          required: [sum]
+          properties:
+            with_env: {type: boolean}
+            sum: {type: string}
+    StackAdoptPreviewInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, description: The compose project name.}
+        host_id: {type: string, description: Host the project runs on; empty is the server's host.}
+        with_env: {type: boolean, description: Also read the project's .env.}
+    StackProjectFile:
+      type: object
+      properties:
+        path: {type: string, description: Relative to the project folder.}
+        size: {type: integer}
+        sha256: {type: string}
+    StackAdoptPreview:
+      type: object
+      properties:
+        dir: {type: string, description: "The project folder, symlinks resolved."}
+        compose:
+          type: string
+          description: |
+            The compose file as it is, or the compose files merged the
+            way docker compose merges them.
+        compose_files:
+          type: array
+          items: {$ref: "#/components/schemas/StackProjectFile"}
+        has_env: {type: boolean, description: "The project has a .env, read or not."}
+        env:
+          type: array
+          description: |
+            The .env as docker compose reads it, with `with_env` only. Keys
+            whose name or value looks like a secret (a password in a URL),
+            and values that use `${...}`, have `secret` set and no `value`.
+            Every preview is audited as `stack.adopt_preview`.
+          items:
+            type: object
+            properties:
+              key: {type: string}
+              value: {type: string}
+              secret: {type: boolean}
+        env_unreadable: {type: boolean, description: docker compose's rules can't read the .env.}
+        files:
+          type: array
+          description: env_file, label_file, include and extends targets inside the folder.
+          items: {$ref: "#/components/schemas/StackProjectFile"}
+        skipped:
+          type: array
+          description: Files the project names that were not read, outside the folder for example.
+          items:
+            type: object
+            properties:
+              path: {type: string}
+              reason: {type: string}
+        sum: {type: string, description: Checksum of every file read; send it back with the adopt.}
     StackAdoptResult:
       type: object
       required: [name, host_id, bound_containers]

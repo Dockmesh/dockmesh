@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/dockmesh/dockmesh/internal/projectfiles"
 	"github.com/dockmesh/dockmesh/internal/secrets"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
@@ -50,6 +51,8 @@ type importResult struct {
 	action string // "created" | "skipped" | "failed" | "would-create" | "would-skip" | "would-fail"
 	reason string // for skipped/failed
 	hasEnv bool
+	files  []string // referenced files copied along
+	notes  []string // files the project names that were not read
 }
 
 func importComposeDir(args []string) error {
@@ -121,19 +124,21 @@ func importComposeDir(args []string) error {
 			continue
 		}
 
-		composeBytes, readErr := os.ReadFile(composePath)
+		project, readErr := projectfiles.Read(subdir, projectfiles.Options{WithEnv: true, Refused: []string{cfg.StacksRoot, cfg.DataDir}})
 		if readErr != nil {
 			res.action = failAction(*dryRun)
-			res.reason = "read compose: " + readErr.Error()
+			res.reason = "read project: " + readErr.Error()
 			results = append(results, res)
 			continue
 		}
-
-		envPath := filepath.Join(subdir, ".env")
+		composeBytes := project.Compose
 		var envContent string
-		if b, err := os.ReadFile(envPath); err == nil {
-			envContent = string(b)
+		if project.Env != nil {
+			envContent = string(project.Env.Content)
 			res.hasEnv = true
+		}
+		for _, s := range project.Skipped {
+			res.notes = append(res.notes, s.Path+": "+s.Reason)
 		}
 
 		if *dryRun {
@@ -168,19 +173,47 @@ func importComposeDir(args []string) error {
 					continue
 				}
 				res.action = "overwrote"
+			} else {
+				res.action = "failed"
+				res.reason = err.Error()
 				results = append(results, res)
 				continue
 			}
-			res.action = "failed"
-			res.reason = err.Error()
-			results = append(results, res)
-			continue
+		} else {
+			res.action = "created"
 		}
-		res.action = "created"
+		if err := writeProjectFiles(mgr, name, project.Files); err != nil {
+			res.action = "failed"
+			res.reason = "copy referenced files: " + err.Error()
+		}
+		for _, f := range project.Files {
+			res.files = append(res.files, f.Path)
+		}
 		results = append(results, res)
 	}
 
 	return printImportReport(results, *dryRun)
+}
+
+// writeProjectFiles copies the files the compose file references into the
+// stack folder and records them as confirmed: they are the project's own.
+func writeProjectFiles(mgr *stacks.Manager, name string, files []projectfiles.File) error {
+	if len(files) == 0 {
+		return nil
+	}
+	dir, err := mgr.Dir(name)
+	if err != nil {
+		return err
+	}
+	if err := projectfiles.WriteFiles(dir, files); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := mgr.RecordEnvFile(name, f.Path, f.Content); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // findComposeFile returns the first matching compose filename in dir,
@@ -259,6 +292,12 @@ func printImportReport(results []importResult, dryRun bool) error {
 		case "failed", "would-fail":
 			failed++
 			fmt.Printf("  %-16s  %s  (%s)\n", r.action+":", r.stack, r.reason)
+		}
+		if len(r.files) > 0 {
+			fmt.Printf("  %-16s  %s\n", "", "with "+strings.Join(r.files, ", "))
+		}
+		for _, n := range r.notes {
+			fmt.Printf("  %-16s  not read: %s\n", "", n)
 		}
 	}
 	fmt.Println()

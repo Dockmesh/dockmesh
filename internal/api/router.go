@@ -321,6 +321,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermStacksAdopt))
 				r.Post("/stacks/adopt", h.AdoptStack)
+				r.Post("/stacks/adopt/preview", h.AdoptPreview)
 			})
 
 			// Git sources. Connecting a repository is stack management;

@@ -1,0 +1,3 @@
+kind: Added
+body: Adopting a running compose project on the server's host reads its compose file, override files, referenced files and, if you tick it, its .env from the project folder; secrets are hidden in the preview. dockmesh import compose-dir and dmctl stack adopt merge override files the same way.
+time: 2026-12-17T15:42:26.962116223Z

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/gitsource"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/migration"
+	"github.com/dockmesh/dockmesh/internal/projectfiles"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/scaling"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
@@ -1321,6 +1323,9 @@ type stackAdoptRequest struct {
 	Env              string   `json:"env,omitempty"`
 	Bundle           string   `json:"bundle,omitempty"` // base64-encoded tar.gz
 	AcceptedWarnings []string `json:"accepted_warnings,omitempty"`
+	// FromProject takes .env and the referenced files from the project
+	// folder instead of the request.
+	FromProject *adoptFromProject `json:"from_project,omitempty"`
 }
 
 // AdoptStack takes over management of a running compose project.
@@ -1339,15 +1344,28 @@ func (h *Handlers) AdoptStack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name and compose are required")
 		return
 	}
-	if !h.requireHostAccess(w, r, req.HostID) {
+	fp := req.FromProject
+	if fp != nil && (req.Env != "" || req.Bundle != "") {
+		writeError(w, http.StatusBadRequest, "from_project can't be combined with env or bundle")
 		return
 	}
-	if !h.requireStackCreate(w, r, rbac.PermStacksAdopt, req.Name, req.HostID) {
+	if !h.stackAdoptAllowed(w, r, req.Name, req.HostID) {
 		return
 	}
-	if !h.callerIsAdmin(r) && h.projectHasOwnContainer(r.Context(), req.HostID, req.Name) {
-		h.denyPerm(w, r, rbac.PermSystemUpdate, "only an admin can adopt a project that runs Dockmesh's own containers")
-		return
+	var fromProject *projectfiles.Project
+	if fp != nil {
+		p, err := svc.ReadProject(r.Context(), req.HostID, req.Name, fp.WithEnv, h.adoptRefusedDirs())
+		if err == nil && p.Sum() != fp.Sum {
+			err = adopt.ErrProjectChanged
+		}
+		if err != nil {
+			writeAdoptProjectError(w, req.Name, err)
+			return
+		}
+		fromProject = p
+		if p.Env != nil {
+			req.Env = string(p.Env.Content)
+		}
 	}
 	adoptReq := adopt.AdoptRequest{
 		Name:             req.Name,
@@ -1364,18 +1382,37 @@ func (h *Handlers) AdoptStack(w http.ResponseWriter, r *http.Request) {
 		}
 		adoptReq.Bundle = data
 	}
+	details := map[string]string{}
+	if fromProject != nil {
+		adoptReq.Files = fromProject.Files
+		names := make([]string, 0, len(fromProject.Files))
+		for _, f := range fromProject.Files {
+			names = append(names, f.Path)
+		}
+		details["project_dir"] = fromProject.Dir
+		details["project_files"] = strings.Join(names, ",")
+		details["project_env"] = strconv.FormatBool(fromProject.Env != nil)
+	}
 	result, err := svc.Adopt(r.Context(), adoptReq)
 	if err != nil {
 		writeAdoptError(w, err)
 		return
 	}
+	// The user adopted the project with exactly these files, listed in the
+	// preview and bound by its sum, so a first deploy doesn't ask again.
+	if fromProject != nil {
+		for _, f := range fromProject.Files {
+			if err := h.Stacks.RecordEnvFile(req.Name, f.Path, f.Content); err != nil {
+				slog.Warn("record adopted project file", "stack", req.Name, "file", f.Path, "err", err)
+			}
+		}
+	}
 	if !h.recordNewStackTarget(w, r, req.Name, result.HostID) {
 		return
 	}
-	h.audit(r, audit.ActionStackAdopt, req.Name, map[string]string{
-		"host_id":    result.HostID,
-		"containers": fmt.Sprintf("%d", result.BoundContainers),
-	})
+	details["host_id"] = result.HostID
+	details["containers"] = fmt.Sprintf("%d", result.BoundContainers)
+	h.audit(r, audit.ActionStackAdopt, req.Name, details)
 	writeJSON(w, http.StatusCreated, result)
 }
 

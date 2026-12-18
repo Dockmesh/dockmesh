@@ -42,7 +42,7 @@ sudo dockmesh import compose-dir --path /srv/compose --dry-run
 sudo dockmesh import compose-dir --path /srv/compose
 ```
 
-Every subdirectory of `--path` that contains `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml` becomes a stack. The directory name is turned into a valid stack name, and a `.env` next to the compose file is imported too (encrypted if secrets encryption is on). Other files in the directory are not copied.
+Every subdirectory of `--path` that contains `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml` becomes a stack. The directory name is turned into a valid stack name, and a `.env` next to the compose file is imported too (encrypted if secrets encryption is on). An override file (`compose.override.yaml` and its other spellings) is merged into the stack's `compose.yaml` the way docker compose merges it. Files the compose file names in `env_file`, `label_file`, `include` or `extends` are copied into the stack folder when they are inside the directory; files outside it are listed and not read. Other files in the directory are not copied.
 
 | Flag | Effect |
 |---|---|
@@ -138,9 +138,11 @@ A stack can follow a git repository: **Connect a git repository** in the **More 
 
 Adopting takes over a Compose project that is already running (started with `docker compose up`) without restarting it. Dockmesh writes a `compose.yaml` into the stacks directory under the project's name; the containers are matched through their `com.docker.compose.project` label. Adopting needs the Manage level on stacks. Names of existing stacks and reserved names are refused, and a project that runs Dockmesh itself can only be adopted by an admin.
 
-**From the UI:** click **Adopt existing…** on the stack list. It lists the unmanaged projects on the selected host (or every host); click **Adopt…** next to one. The dialog is pre-filled with the service names and images it found. Replace that skeleton with your real `compose.yaml` and click **Adopt**. Only the compose file is written; files the project references by relative path are not copied.
+**From the UI:** click **Adopt existing…** on the stack list. It lists the unmanaged projects on the selected host (or every host); click **Adopt…** next to one. For a project on the server's host, Dockmesh reads its files from the folder the containers' compose labels name: the compose file, the override files docker compose used (merged into one `compose.yaml`) and the files the compose file names in `env_file`, `label_file`, `include` or `extends`. The dialog lists them and is pre-filled with the compose file. Tick **Also import .env** to take the project's `.env` along; values that look like secrets are hidden in the dialog. Files outside the project folder are listed and not read, and Dockmesh never reads its own data folders or system folders. Referenced files whose names Dockmesh uses itself (`compose.<name>.yaml`, `.env.age`, `.dockmesh*`, `.git*`) are listed too; rename them in the project first. Every preview is recorded in the audit log. Review the files and click **Adopt**. If a file changes before you click, Dockmesh asks you to review it again. The copied files count as confirmed, so the first deploy doesn't ask about them.
 
-**From a shell with `dmctl`:** run this in the project directory. It uploads `compose.yaml` together with the other files in the directory (build contexts, config files):
+Reading project files on agent hosts isn't supported yet. For those projects, and when the server can't see the folder (for example when Dockmesh itself runs in a container), the dialog says so and is pre-filled with the service names and images it found. Replace that skeleton with your real `compose.yaml`, or use `dmctl` below.
+
+**From a shell with `dmctl`:** run this in the project directory. It uploads the compose file, merged with `compose.override.yaml` if there is one, together with the other files in the directory (build contexts, config files):
 
 ```bash
 cd ~/docker/myapp

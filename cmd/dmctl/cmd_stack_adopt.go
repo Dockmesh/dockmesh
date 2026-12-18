@@ -11,9 +11,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/dockmesh/dockmesh/internal/projectfiles"
 	"github.com/spf13/cobra"
 )
 
@@ -63,13 +65,17 @@ exactly as they were.`,
 				return fmt.Errorf("%s is not a directory — point at the folder containing your compose.yaml", absPath)
 			}
 
-			composePath, err := findComposeFile(absPath)
-			if err != nil {
+			if _, err := findComposeFile(absPath); err != nil {
 				return err
 			}
-			composeBytes, err := os.ReadFile(composePath)
+			project, err := projectfiles.Read(absPath, projectfiles.Options{WithEnv: flagWithEnv})
 			if err != nil {
-				return fmt.Errorf("read %s: %w", composePath, err)
+				return fmt.Errorf("read the project in %s: %w", absPath, err)
+			}
+			composeBytes := project.Compose
+			var composeFiles []string
+			for _, f := range project.ComposeFiles {
+				composeFiles = append(composeFiles, f.Path)
 			}
 
 			projectName := flagName
@@ -109,7 +115,7 @@ exactly as they were.`,
 			}
 
 			// --- Tarball phase ----------------------------------------------------
-			bundle, fileList, bundleSize, err := buildBundle(absPath, composePath, flagWithEnv, flagMaxSize)
+			bundle, fileList, bundleSize, err := buildBundle(absPath, composeFiles, flagWithEnv, flagMaxSize)
 			if err != nil {
 				return err
 			}
@@ -122,11 +128,25 @@ exactly as they were.`,
 				fmt.Fprintf(w, "    %-20s  %s (%s)\n", s.Name, truncate(s.Image, 40), s.State)
 			}
 			fmt.Fprintln(w)
+			if len(project.ComposeFiles) > 1 {
+				fmt.Fprintln(w, "  Compose files, merged like docker compose does:")
+				for _, f := range project.ComposeFiles {
+					fmt.Fprintf(w, "    %s\n", f.Path)
+				}
+				fmt.Fprintln(w)
+			}
 			fmt.Fprintf(w, "  Bundle (%s from %s):\n", humanBytes(bundleSize), absPath)
 			for _, f := range fileList {
 				fmt.Fprintf(w, "    %s\n", f)
 			}
 			fmt.Fprintln(w)
+			if len(project.Skipped) > 0 {
+				fmt.Fprintln(w, "  Not taken along:")
+				for _, s := range project.Skipped {
+					fmt.Fprintf(w, "    %s (%s)\n", s.Path, s.Reason)
+				}
+				fmt.Fprintln(w)
+			}
 
 			warnings := []string{}
 			composeStr := string(composeBytes)
@@ -162,11 +182,8 @@ exactly as they were.`,
 
 			// --- Upload -----------------------------------------------------------
 			var envContent string
-			envPath := filepath.Join(absPath, ".env")
-			if flagWithEnv {
-				if b, err := os.ReadFile(envPath); err == nil {
-					envContent = string(b)
-				}
+			if project.Env != nil {
+				envContent = string(project.Env.Content)
 			}
 			payload := map[string]any{
 				"name":              projectName,
@@ -233,7 +250,7 @@ type adoptResult struct {
 // findComposeFile returns the path of the first compose file that
 // exists in dir, in docker-compose's conventional lookup order.
 func findComposeFile(dir string) (string, error) {
-	candidates := []string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"}
+	candidates := projectfiles.DefaultComposeNames
 	for _, c := range candidates {
 		p := filepath.Join(dir, c)
 		if _, err := os.Stat(p); err == nil {
@@ -245,18 +262,15 @@ func findComposeFile(dir string) (string, error) {
 
 // buildBundle walks dir and tars every file into a gzip archive in
 // memory. Files ignored by convention: .git, node_modules, IDE junk,
-// OS junk, and the compose.yaml itself (server gets that via the
+// OS junk, and the compose files (server gets them merged via the
 // request body as the authoritative copy). .env is included only when
 // --with-env is set, because .env typically contains secrets.
 //
 // Returns (bundleBytes, relativeFileList, uncompressedTotal, error).
-func buildBundle(root, composePath string, withEnv bool, maxSize int64) ([]byte, []string, int64, error) {
+func buildBundle(root string, composeFiles []string, withEnv bool, maxSize int64) ([]byte, []string, int64, error) {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-
-	// Normalised for skip-check.
-	relCompose, _ := filepath.Rel(root, composePath)
 
 	// Directory names that we always skip. VCS metadata, language
 	// build caches, IDE / tooling scratch dirs — none of which belong
@@ -311,7 +325,7 @@ func buildBundle(root, composePath string, withEnv bool, maxSize int64) ([]byte,
 		case ".DS_Store", "Thumbs.db":
 			return nil
 		}
-		if rel == relCompose {
+		if slices.Contains(composeFiles, filepath.ToSlash(rel)) {
 			return nil
 		}
 		if rel == ".env" && !withEnv {

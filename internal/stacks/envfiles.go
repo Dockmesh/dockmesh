@@ -77,5 +77,8 @@ func (m *Manager) ConfirmedEnvFiles(name string) ([]string, error) {
 // RecordEnvFile records content as what Dockmesh wrote to an env file that
 // ConfirmedEnvFiles lists.
 func (m *Manager) RecordEnvFile(name, file string, content []byte) error {
+	if m.sums == nil {
+		return nil
+	}
 	return m.sums.set(name, envFileRow+file, EnvFile{Content: content}.sum())
 }
