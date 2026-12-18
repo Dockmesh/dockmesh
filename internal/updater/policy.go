@@ -47,8 +47,10 @@ type tagPolicy struct {
 
 // policy is what a target's containers ask of the checks of one image.
 type policy struct {
-	// minAge is in days; -1 uses the global setting.
+	// minAge is the shortest label value in days, -1 when no container
+	// has one; global is set when some container has none.
 	minAge int
+	global bool
 	semver *tagPolicy
 	// invalid names the labels that were ignored.
 	invalid []string
@@ -56,10 +58,10 @@ type policy struct {
 
 // policyFromLabels reads the update labels of one container.
 func policyFromLabels(labels map[string]string) policy {
-	p := policy{minAge: -1}
+	p := policy{minAge: -1, global: true}
 	if v, ok := labels[LabelMinAge]; ok {
 		if n, ok := ParseMinAgeDays(v); ok {
-			p.minAge = n
+			p.minAge, p.global = n, false
 		} else {
 			p.invalid = append(p.invalid, LabelMinAge)
 		}
@@ -82,8 +84,12 @@ func policyFromLabels(labels map[string]string) policy {
 		if !ok || v == "" {
 			continue
 		}
+		if len(v) > maxTagPattern {
+			p.invalid = append(p.invalid, x.key)
+			return p
+		}
 		re, err := regexp.Compile(v)
-		if err != nil || len(v) > maxTagPattern {
+		if err != nil {
 			p.invalid = append(p.invalid, x.key)
 			return p
 		}
@@ -93,11 +99,17 @@ func policyFromLabels(labels map[string]string) policy {
 	return p
 }
 
-// merge combines the policies of the containers that run one image: the
-// longest minimum age wins, so no container's wait is cut short, and the
-// first container that opts into newer-version watching sets its rules.
+// merge combines the policies of the containers that run one image on a
+// host, which may belong to different stacks and users: the shortest
+// minimum age wins (resolve compares it with the global one), so a label
+// can make an announcement come sooner but never hide it from the others.
+// The first container that opts into newer-version watching sets its
+// rules.
 func (p *policy) merge(o policy) {
-	p.minAge = max(p.minAge, o.minAge)
+	if o.minAge >= 0 && (p.minAge < 0 || o.minAge < p.minAge) {
+		p.minAge = o.minAge
+	}
+	p.global = p.global || o.global
 	if p.semver == nil {
 		p.semver = o.semver
 	}
@@ -105,6 +117,15 @@ func (p *policy) merge(o policy) {
 		if !slices.Contains(p.invalid, k) {
 			p.invalid = append(p.invalid, k)
 		}
+	}
+}
+
+// resolve fixes the minimum age of containers with and without a label
+// to the shorter of the label and globalDays; with labels only or none it
+// stays as it is.
+func (p *policy) resolve(globalDays int) {
+	if p.global && p.minAge >= 0 {
+		p.minAge = min(p.minAge, globalDays)
 	}
 }
 

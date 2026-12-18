@@ -7087,14 +7087,15 @@
   "updates_in_days": "in {n} d",
   "updates_in_hours": "in {n} h",
   "updates_in_soon": "within the hour",
-  "updates_pending_note": "Updates younger than the minimum age are announced once they reach it; newer version tags are only shown.",
+  "updates_pending_note": "Updates younger than the minimum age are announced once they reach it; newer version tags are announced but never applied.",
   "updates_pending_tip": "The age counts from when Dockmesh first saw the new image, not from its build date. Set the minimum age under Settings → Updates, or per container with the label dev.dockmesh.update.min-age. Watch newer version tags with dev.dockmesh.update.semver (major, minor or patch).",
   "settings_image_min_age": "Minimum age of image updates",
   "settings_image_min_age_hint": "Days a new image waits after Dockmesh first sees it before it is announced. 0 announces at once.",
   "sw_n5_min_age": "Announce image updates after",
   "sw_n5_min_age_days": "days",
-  "sw_n5_min_age_hint": "A new image is announced only after it has been published this long, counted from when Dockmesh first sees it. 0 announces at once.",
+  "sw_n5_min_age_hint": "A new image is announced only this many days after Dockmesh first sees it. 0 announces at once.",
   "sw_n6_min_age": "Image updates",
   "sw_n6_min_age_value": "announced after {n} d",
-  "sw_n6_min_age_now": "announced at once"
+  "sw_n6_min_age_now": "announced at once",
+  "settings_image_min_age_days": "days"
 }

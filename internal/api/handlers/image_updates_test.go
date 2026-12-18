@@ -61,8 +61,9 @@ type newDigestRegistry struct{}
 func (newDigestRegistry) Head(context.Context, string, string) (imagecheck.Manifest, error) {
 	return imagecheck.Manifest{Digest: digest.FromString("new").String()}, nil
 }
-func (newDigestRegistry) Tags(context.Context, string, string) ([]string, error) { return nil, nil }
-
+func (newDigestRegistry) Tags(context.Context, string, string) ([]string, error) {
+	return nil, nil
+}
 func (newDigestRegistry) Platforms(context.Context, string, string, string) (map[string]string, error) {
 	return nil, nil
 }

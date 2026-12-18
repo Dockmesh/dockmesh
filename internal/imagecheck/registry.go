@@ -40,11 +40,15 @@ const (
 	maxIndexBytes = 4 << 20
 	// tokenBytes bounds a token answer.
 	tokenBytes = 64 << 10
-	// tagPage and maxTagPages bound a tag list: enough for images that
-	// publish a tag per build for years, without reading without end.
+	// tagPage, maxTagPages and maxTagsBytes bound a tag list: enough for
+	// a tag per build for years.
 	tagPage      = 1000
 	maxTagPages  = 20
 	maxTagsBytes = 2 << 20
+	// MaxTags bounds the tags kept of one repository; longer tags than
+	// Docker allows are dropped.
+	MaxTags   = 10000
+	maxTagLen = 128
 )
 
 var acceptManifests = strings.Join([]string{mediaOCIIndex, mediaDockerList, mediaOCIManifest, mediaDockerSchema}, ", ")
@@ -278,8 +282,12 @@ func (c *Client) Tags(ctx context.Context, ref, auth string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read tag list: %w", err)
 		}
-		out = append(out, page.Tags...)
-		if next == "" {
+		for _, tag := range page.Tags {
+			if tag != "" && len(tag) <= maxTagLen && len(out) < MaxTags {
+				out = append(out, tag)
+			}
+		}
+		if next == "" || len(out) >= MaxTags {
 			break
 		}
 		path = next
@@ -291,9 +299,16 @@ func (c *Client) Tags(ctx context.Context, ref, auth string) ([]string, error) {
 // `</v2/library/nginx/tags/list?last=1.27&n=1000>; rel="next"`. Only a
 // link to the same repository's tag list on the same host is followed.
 func nextTagPage(link, repo string) string {
-	target, params, ok := strings.Cut(link, ";")
-	p := strings.ReplaceAll(params, " ", "")
-	if !ok || (!strings.Contains(p, `rel="next"`) && !strings.Contains(p, "rel=next")) {
+	var target string
+	for _, l := range strings.Split(link, ",") {
+		t, params, ok := strings.Cut(l, ";")
+		p := strings.ReplaceAll(params, " ", "")
+		if ok && (strings.Contains(p, `rel="next"`) || strings.Contains(p, "rel=next")) {
+			target = t
+			break
+		}
+	}
+	if target == "" {
 		return ""
 	}
 	target = strings.TrimSpace(target)

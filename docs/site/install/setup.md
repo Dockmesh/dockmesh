@@ -159,7 +159,7 @@ Both steps are optional, and **Skip for now** leaves them for later.
 
 - **Reverse proxy** turns on the managed Caddy for your stacks. Ports 80 and 443 must be free, and Docker must be able to pull the Caddy image. Caddy starts together with the server after the setup. See [Reverse proxy](../features/reverse-proxy.md).
 - **Notifications** adds one channel, for example email or ntfy. **Send test** sends a message right away. The values stay in your browser until you install. See [Notifications](../features/notifications.md).
-  The same step sets how many days a new image waits before Dockmesh announces it as an update, 3 by default (0 announces at once). Change it later under **Settings → Updates**. See [Minimum age](../features/image-updates.md#minimum-age).
+  The same step sets how many days a new image waits before Dockmesh announces it as an update, 3 by default (0 announces at once). **Skip for now** skips only the channel and keeps this value. Change it later under **Settings → Updates**. See [Minimum age](../features/image-updates.md#minimum-age).
 
 ## What setup writes
 

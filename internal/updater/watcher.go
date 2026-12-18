@@ -437,30 +437,36 @@ func (w *Watcher) MarkUpdated(ctx context.Context, hostID, image string) {
 // minimum age between two checks.
 const announceEvery = 10 * time.Minute
 
+func (w *Watcher) globalMinAge() int {
+	if w.minAgeDays == nil {
+		return 0
+	}
+	return w.minAgeDays()
+}
+
 // minAge is how long a found update of info waits before it is announced.
 func (w *Watcher) minAge(info UpdateInfo) (time.Duration, int) {
 	days := info.minAge
 	if days < 0 {
-		days = 0
-		if w.minAgeDays != nil {
-			days = w.minAgeDays()
-		}
+		days = w.globalMinAge()
 	}
 	return labtime.Scale(time.Duration(days) * 24 * time.Hour), days
 }
 
 // present turns a cached result into what users see at now: a found
-// update younger than the minimum age is waiting, not available.
+// update younger than the minimum age is waiting, not available, unless
+// it was announced already. Callers hold w.mu.
 func (w *Watcher) present(info UpdateInfo, now time.Time) UpdateInfo {
 	age, days := w.minAge(info)
 	info.MinAgeDays = days
-	if info.UpdateAvailable && age > 0 && !info.seen.IsZero() {
+	k := keyOf(info)
+	if info.UpdateAvailable && age > 0 && !info.seen.IsZero() && w.notified[k] != info.RemoteDigest {
 		if at := info.seen.Add(age); now.Before(at) {
 			info.UpdateAvailable = false
 			info.AnnounceAt = &at
 		}
 	}
-	if info.NewerTag != "" && age > 0 && !info.tagSeen.IsZero() {
+	if info.NewerTag != "" && age > 0 && !info.tagSeen.IsZero() && w.notifiedTag[k] != info.NewerTag {
 		if at := info.tagSeen.Add(age); now.Before(at) {
 			info.NewerTagAnnounceAt = &at
 		}
@@ -470,8 +476,8 @@ func (w *Watcher) present(info UpdateInfo, now time.Time) UpdateInfo {
 
 // announceDue raises the bell once per remote digest and once per newer
 // tag, as soon as each is older than the minimum age: a pending update
-// doesn't notify on every poll or restart, a newer release does. Each
-// image gets one notification however many hosts run it.
+// doesn't notify on every poll or restart, a newer release does. The hosts
+// that reach the age together share one notification per image.
 func (w *Watcher) announceDue(ctx context.Context, now time.Time) {
 	type stored struct {
 		info                  UpdateInfo

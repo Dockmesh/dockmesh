@@ -7087,14 +7087,15 @@
   "updates_in_days": "in {n} T",
   "updates_in_hours": "in {n} Std.",
   "updates_in_soon": "innerhalb einer Stunde",
-  "updates_pending_note": "Updates, die jünger als das Mindestalter sind, werden gemeldet, sobald sie es erreichen; neuere Versions-Tags werden nur angezeigt.",
+  "updates_pending_note": "Updates, die jünger als das Mindestalter sind, werden gemeldet, sobald sie es erreichen; neuere Versions-Tags werden gemeldet, aber nie angewendet.",
   "updates_pending_tip": "Das Alter zählt ab dem Zeitpunkt, an dem Dockmesh das neue Image zuerst gesehen hat, nicht ab dem Build-Datum. Das Mindestalter stellst du unter Einstellungen → Updates ein oder pro Container mit dem Label dev.dockmesh.update.min-age. Neuere Versions-Tags beobachtest du mit dev.dockmesh.update.semver (major, minor oder patch).",
   "settings_image_min_age": "Mindestalter von Image-Updates",
   "settings_image_min_age_hint": "Tage, die ein neues Image ab dem ersten Sehen durch Dockmesh wartet, bevor es gemeldet wird. 0 meldet sofort.",
   "sw_n5_min_age": "Image-Updates melden nach",
   "sw_n5_min_age_days": "Tagen",
-  "sw_n5_min_age_hint": "Ein neues Image wird erst gemeldet, wenn es so lange veröffentlicht ist, gezählt ab dem ersten Sehen durch Dockmesh. 0 meldet sofort.",
+  "sw_n5_min_age_hint": "Ein neues Image wird erst so viele Tage, nachdem Dockmesh es zuerst gesehen hat, gemeldet. 0 meldet sofort.",
   "sw_n6_min_age": "Image-Updates",
   "sw_n6_min_age_value": "gemeldet nach {n} T",
-  "sw_n6_min_age_now": "sofort gemeldet"
+  "sw_n6_min_age_now": "sofort gemeldet",
+  "settings_image_min_age_days": "Tage"
 }

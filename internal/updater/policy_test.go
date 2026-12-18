@@ -55,12 +55,32 @@ func TestPolicyFromLabels(t *testing.T) {
 	}
 }
 
-func TestPolicyMergeKeepsLongestWait(t *testing.T) {
-	p := policyFromLabels(map[string]string{LabelMinAge: "0"})
-	p.merge(policyFromLabels(map[string]string{LabelMinAge: "7", LabelSemver: "patch"}))
-	p.merge(policyFromLabels(nil))
-	if p.minAge != 7 || p.semver == nil || p.semver.level != "patch" {
-		t.Errorf("merged policy = %+v", p)
+func TestPolicyMergeKeepsShortestWait(t *testing.T) {
+	tests := []struct {
+		name   string
+		labels []map[string]string
+		global int
+		want   int
+	}{
+		{"labels only", []map[string]string{{LabelMinAge: "7"}, {LabelMinAge: "2"}}, 5, 2},
+		{"label longer than global", []map[string]string{{LabelMinAge: "7"}, nil}, 3, 3},
+		{"label shorter than global", []map[string]string{nil, {LabelMinAge: "0"}}, 3, 0},
+		{"no label", []map[string]string{nil, nil}, 3, -1},
+	}
+	for _, tt := range tests {
+		p := policyFromLabels(tt.labels[0])
+		for _, l := range tt.labels[1:] {
+			p.merge(policyFromLabels(l))
+		}
+		p.resolve(tt.global)
+		if p.minAge != tt.want {
+			t.Errorf("%s: minAge %d, want %d", tt.name, p.minAge, tt.want)
+		}
+	}
+	p := policyFromLabels(nil)
+	p.merge(policyFromLabels(map[string]string{LabelSemver: "patch"}))
+	if p.semver == nil || p.semver.level != "patch" {
+		t.Errorf("semver rules not taken from the opted-in container: %+v", p)
 	}
 }
 
@@ -162,11 +182,12 @@ func TestWatcherMinimumAge(t *testing.T) {
 }
 
 // A container's label overrides the global minimum age; containers of one
-// image that disagree wait for the longest.
+// image that disagree wait for the shortest, so no label hides an update
+// from the others.
 func TestWatcherMinimumAgeLabel(t *testing.T) {
 	hosts := newFakeHosts(
 		(&fakeHost{id: "local"}).run("nginx:1", d("old"), map[string]string{LabelMinAge: "0"}),
-		(&fakeHost{id: "a1"}).run("nginx:1", d("old"), map[string]string{LabelMinAge: "0"}).
+		(&fakeHost{id: "a1"}).run("nginx:1", d("old"), map[string]string{LabelMinAge: "9"}).
 			run("nginx:1", d("old"), map[string]string{LabelMinAge: "2"}),
 	)
 	reg := newFakeRegistry()
@@ -178,7 +199,7 @@ func TestWatcherMinimumAgeLabel(t *testing.T) {
 		t.Errorf("local with min-age 0 = %+v", info)
 	}
 	if info := mustGet(t, w, "a1", "nginx:1"); info.UpdateAvailable || info.MinAgeDays != 2 {
-		t.Errorf("a1 with min-age 0 and 2 = %+v", info)
+		t.Errorf("a1 with min-age 9 and 2 = %+v", info)
 	}
 	if n.count() != 1 || n.sent[0].AnyOf[0].HostID != "local" || len(n.sent[0].AnyOf) != 1 {
 		t.Errorf("notifications = %+v, want one for local only", n.sent)
@@ -305,5 +326,43 @@ func TestWatcherNewerTagWaits(t *testing.T) {
 	w.announceDue(context.Background(), info.NewerTagAnnounceAt.Add(time.Second))
 	if n.count() != 1 {
 		t.Fatalf("notifications after the wait = %d", n.count())
+	}
+}
+
+// A digest only a host's daemon reported doesn't start the wait of hosts
+// the server checks itself.
+func TestWatcherFirstSeenIgnoresHostReports(t *testing.T) {
+	hosts := newFakeHosts((&fakeHost{id: "a1"}).run("lan.example/app:1", d("old"), nil))
+	hosts.digests["a1"] = map[string]string{"lan.example/app:1": d("new")}
+	reg := newFakeRegistry()
+	reg.err["lan.example/app:1"] = imagecheck.ErrUnreachable
+	w, _ := newTestWatcher(t, hosts, reg)
+	w.SetMinAgeDays(func() int { return 3 })
+	w.poll(context.Background(), nil)
+	early := *mustGet(t, w, "a1", "lan.example/app:1").AnnounceAt
+
+	time.Sleep(20 * time.Millisecond)
+	delete(reg.err, "lan.example/app:1")
+	reg.tags["lan.example/app:1"] = imagecheck.Manifest{Digest: d("new")}
+	hosts.hosts["local"] = (&fakeHost{id: "local"}).run("lan.example/app:1", d("old"), nil)
+	w.poll(context.Background(), &Targets{Hosts: []string{"local"}})
+	if got := *mustGet(t, w, "local", "lan.example/app:1").AnnounceAt; !got.After(early) {
+		t.Errorf("local announces at %v, taken from a1's report (%v)", got, early)
+	}
+}
+
+// Raising the minimum age doesn't take back an update already announced.
+func TestWatcherRaisedMinimumAgeKeepsAnnounced(t *testing.T) {
+	hosts := newFakeHosts((&fakeHost{id: "local"}).run("nginx:1", d("old"), nil))
+	reg := newFakeRegistry()
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("new")}
+	w, n := newTestWatcher(t, hosts, reg)
+	days := 0
+	w.SetMinAgeDays(func() int { return days })
+	w.poll(context.Background(), nil)
+	days = 3
+	w.poll(context.Background(), nil)
+	if info := mustGet(t, w, "local", "nginx:1"); !info.UpdateAvailable || info.AnnounceAt != nil || n.count() != 1 {
+		t.Fatalf("announced update after raising the minimum age = %+v, %d notifications", info, n.count())
 	}
 }

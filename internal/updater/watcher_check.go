@@ -35,6 +35,10 @@ const checkTimeout = 15 * time.Minute
 // is further limited by the client.
 const lookupWorkers = 8
 
+// maxTagLookups bounds the repositories whose tags one check lists; the
+// rest keep their last answer until a later check.
+const maxTagLookups = 50
+
 // scan is what one host or cluster runs: image reference → the digest it
 // runs, read before any registry is asked.
 type scan struct {
@@ -163,6 +167,10 @@ func (w *Watcher) readHost(ctx context.Context, s *scan) error {
 		}
 		s.images[ref] = img
 	}
+	global := w.globalMinAge()
+	for _, img := range s.images {
+		img.policy.resolve(global)
+	}
 	return nil
 }
 
@@ -290,7 +298,7 @@ func (w *Watcher) check(ctx context.Context, scans []*scan) {
 			if _, ok := lookups[k]; !ok {
 				lookups[k] = &lookup{ref: ref, auth: auths[i][ref]}
 			}
-			if tk := tagKey(ref, auths[i][ref]); wantsTags(ref, s.images[ref]) && tagLookups[tk] == nil {
+			if tk := tagKey(ref, auths[i][ref]); wantsTags(ref, s.images[ref]) && tagLookups[tk] == nil && len(tagLookups) < maxTagLookups {
 				tagLookups[tk] = &tagLookup{ref: ref, auth: auths[i][ref]}
 			}
 		}
@@ -320,9 +328,12 @@ func (w *Watcher) check(ctx context.Context, scans []*scan) {
 			}
 			info = w.compare(ctx, info, l, s.platform)
 			if wantsTags(ref, img) {
-				tl := tagLookups[tagKey(ref, auths[i][ref])]
 				_, tag := splitTag(ref)
-				info.NewerTag, info.tagFailed = newerTag(tag, tl.tags, img.policy.semver), tl.err != nil
+				if tl := tagLookups[tagKey(ref, auths[i][ref])]; tl != nil && tl.err == nil {
+					info.NewerTag = newerTag(tag, tl.tags, img.policy.semver)
+				} else {
+					info.tagFailed = true
+				}
 			}
 			fresh = append(fresh, info)
 		}
@@ -471,7 +482,12 @@ func (w *Watcher) record(ctx context.Context, fresh []UpdateInfo) {
 			m[k] = t
 		}
 	}
+	// A digest a host's daemon reported counts only for that host, so one
+	// host can't shorten the wait of the others.
 	for _, v := range w.cache {
+		if v.ViaHost {
+			continue
+		}
 		if v.RemoteDigest != "" {
 			earliest(seen, [2]string{v.Image, v.RemoteDigest}, v.seen)
 		}
@@ -479,11 +495,13 @@ func (w *Watcher) record(ctx context.Context, fresh []UpdateInfo) {
 			earliest(tagSeen, [2]string{v.Image, v.NewerTag}, v.tagSeen)
 		}
 	}
-	firstSeen := func(m map[[2]string]time.Time, k [2]string) time.Time {
+	firstSeen := func(m map[[2]string]time.Time, k [2]string, viaHost bool) time.Time {
 		if t, ok := m[k]; ok {
 			return t
 		}
-		m[k] = now
+		if !viaHost {
+			m[k] = now
+		}
 		return now
 	}
 	for _, info := range fresh {
@@ -501,14 +519,14 @@ func (w *Watcher) record(ctx context.Context, fresh []UpdateInfo) {
 		case had && prev.RemoteDigest == info.RemoteDigest:
 			info.seen = prev.seen
 		default:
-			info.seen = firstSeen(seen, [2]string{info.Image, info.RemoteDigest})
+			info.seen = firstSeen(seen, [2]string{info.Image, info.RemoteDigest}, info.ViaHost)
 		}
 		switch {
 		case info.NewerTag == "":
 		case had && prev.NewerTag == info.NewerTag:
 			info.tagSeen = prev.tagSeen
 		default:
-			info.tagSeen = firstSeen(tagSeen, [2]string{info.Image, info.NewerTag})
+			info.tagSeen = firstSeen(tagSeen, [2]string{info.Image, info.NewerTag}, info.ViaHost)
 		}
 		w.cache[k] = info
 		writes = append(writes, stored{info, w.notified[k], w.notifiedTag[k]})

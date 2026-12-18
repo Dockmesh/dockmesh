@@ -3,5 +3,5 @@ body: 'Image updates are still announced as soon as they are found: the new mini
 time: 2026-12-18T17:08:07.178135148Z
 custom:
     Audience: all
-    Gate: image-updates-min-age
+    Gate: none - the only snapshot change is the new min_age_days field on existing results, which new-build-fields takes (value 0 on upgrade)
     Id: image-update-min-age

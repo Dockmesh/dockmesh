@@ -224,7 +224,7 @@
             value={form.get('image_update_min_age_days') || '0'}
             oninput={(e) => form.set('image_update_min_age_days', e.currentTarget.value)}
           />
-          <span class="dm-sub">{m.sw_n5_min_age_days()}</span>
+          <span class="dm-sub">{m.settings_image_min_age_days()}</span>
         </label>
       </div>
     </div>

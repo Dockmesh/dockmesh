@@ -19,17 +19,17 @@ Update checks cover every host: the server host, agent hosts and the services of
 - Results are stored per host and image in the database, so a restart neither forgets them nor announces the same update again. The same tag can be current on one host and outdated on another.
 - An **offline host** keeps its last results, marked **stale**; so does a host or cluster that can't be read, with the reason. A failed lookup never fails a list.
 
-When a check finds a newer image for a tag, Dockmesh posts one `image.update` bell notification per image, however many hosts run it, once per new upstream digest, after the [minimum age](#minimum-age) if one is set. It reaches users with `images.view` on at least one of those hosts or clusters and names neither the hosts nor their number; the **Updates** page shows where the image runs. The update also shows up as information under **Needs attention** (see [Monitoring](./monitoring.md#needs-attention)). The containers list marks the image with **update**.
+When a check finds a newer image for a tag, Dockmesh posts one `image.update` bell notification per image, however many hosts run it, once per new upstream digest, after the [minimum age](#minimum-age) if one is set (hosts that reach it at different times are notified separately). It reaches users with `images.view` on at least one of those hosts or clusters and names neither the hosts nor their number; the **Updates** page shows where the image runs. The update also shows up as information under **Needs attention** (see [Monitoring](./monitoring.md#needs-attention)). The containers list marks the image with **update**.
 
 ## Minimum age
 
 You can hold back announcements of new images for a while, so a broken release has time to be noticed and replaced upstream before you are told about it. Set the days under **Settings → Updates → Minimum age of image updates**, or with the `image_update_min_age_days` setting (0 to 365). The setup wizard of a new install suggests 3 days; existing installs keep 0, which announces at once as before.
 
-- The age counts from when Dockmesh **first saw** the new image: the first check that found the new digest (or the newer tag, below) on any host. It does not use the image's build date, which many images set to a fixed or meaningless value. A host that starts running the image later counts from the same time.
+- The age counts from when Dockmesh **first saw** the new image: the first check that found the new digest (or the newer tag, below) on any host. It does not use the image's build date, which many images set to a fixed or meaningless value. A host that starts running the image later counts from the same time. A digest that only a host's own daemon could look up (below) counts for that host alone.
 - While an update waits it is not announced: no bell notification, nothing under **Needs attention**, no **update** mark in the containers list and no row under **Apps**. The **Updates** page lists it under **Waiting updates and newer versions** with the time it will be announced. You can still update the container from its **Updates** tab in the meantime.
 - Once the age is reached it is announced as usual, within about ten minutes, without waiting for the next check.
 - After a fresh install, and for every image the first check finds outdated, the first announcement comes only after the wait, even if the image was published long before.
-- Updates announced before you set a minimum age stay announced. Registries publish no "security update" flag, so security fixes wait like any other update.
+- An update that was already announced stays announced when you set or raise the minimum age. Registries publish no "security update" flag, so security fixes wait like any other update.
 
 A container overrides the global value with the label `dev.dockmesh.update.min-age`, in whole days (`"0"` announces at once):
 
@@ -41,7 +41,7 @@ services:
       dev.dockmesh.update.min-age: "7"
 ```
 
-When several containers on one host run the same image with different values, the longest wait applies. Swarm services use the global value. A label with an invalid value is ignored and listed on the **Updates** page.
+When several containers on one host run the same image, possibly in different stacks, the shortest wait applies (an unlabelled container counts with the global value), so a label can make an announcement come sooner but never hide it from the other containers. Swarm services use the global value. Hosts that reach the age at different times each get their notification when they do. A `min-age` label with an invalid value is ignored and listed on the **Updates** page.
 
 ## Newer versions of pinned tags
 
@@ -63,9 +63,9 @@ services:
 ```
 
 - Only tags of the same shape count: the same `v` prefix, the same number of version parts and the same suffix. `1.27.3-alpine` is compared with other `-alpine` tags; pre-releases like `1.28.0-rc1` have a different suffix and are never offered.
-- `dev.dockmesh.update.semver.include` and `dev.dockmesh.update.semver.exclude` take a regular expression (Go syntax, up to 256 characters) a tag must match or must not match.
+- `dev.dockmesh.update.semver.include` and `dev.dockmesh.update.semver.exclude` take a regular expression (Go syntax, up to 256 characters) a tag must match or must not match. An invalid level or pattern turns newer-version watching off for that container and is listed on the **Updates** page. When several containers on a host run the same image, the first one that opts in sets the rules.
 - The **Updates** page shows the highest newer tag under **Waiting updates and newer versions**. Each new tag raises one bell notification per image, after the minimum age. It is shown only: Dockmesh never changes the tag; edit it in the compose file and deploy.
-- The tag list is read with the registry's tag list API, once per repository and credential in each check, which is no pull. The server must reach the registry itself; images looked up through a host's daemon get no newer versions.
+- The tag list is read with the registry's tag list API, once per repository and credential in each check, which is no pull; at most 10,000 tags of a repository and 50 repositories per check are read, the others keep their last answer until a later check. The server must reach the registry itself; images looked up through a host's daemon get no newer versions.
 - Labels starting with `dockmesh.` are reserved for Dockmesh, so these labels use the reverse-DNS form `dev.dockmesh.…`.
 
 The results are available from `GET /api/v1/images/update-checks` (every host and cluster in your scope, with the state of each host's last check) and `GET /api/v1/images/updates?host=<id>` (one host, keyed by image). `POST /api/v1/images/update-checks` with an optional `{"host_id": "…"}` checks again now; it needs `images.create` and starts at most once a minute per host, and per user for a check of everything (once for all users without a scope), otherwise it answers `429` with `Retry-After`.

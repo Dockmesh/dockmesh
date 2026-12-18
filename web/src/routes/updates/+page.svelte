@@ -161,12 +161,8 @@
 
   const targetName = (kind: string, id?: string) => targets.find((t) => t.kind === kind && t.id === id)?.name ?? id ?? '';
   const swarmRows = $derived(checks.filter((c) => c.kind === 'cluster' && c.update_available));
-  // Updates found but younger than the minimum age, and newer version
-  // tags of containers that watch them; neither is announced yet or is
-  // only shown.
   const pendingRows = $derived(checks.filter((c) => c.announce_at || c.newer_tag || c.ignored_labels?.length));
   const targetOf = (c: ImageUpdateCheck) => (c.kind === 'cluster' ? targetName('cluster', c.cluster_id) : targetName('host', c.host_id));
-  // "in 3 days", "in 5 h", or "soon" for less than an hour.
   function fmtIn(ts?: string): string {
     const s = ts ? (Date.parse(ts) - Date.now()) / 1000 : 0;
     if (s >= 86400) return m.updates_in_days({ n: Math.ceil(s / 86400) });
