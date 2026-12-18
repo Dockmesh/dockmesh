@@ -3,8 +3,6 @@ package swarmwrite
 import (
 	"context"
 
-	"github.com/moby/moby/client"
-
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/imagecheck"
 )
@@ -12,7 +10,7 @@ import (
 // DistributionAPI is the registry lookup an image check uses.
 type DistributionAPI interface {
 	infoAPI
-	DistributionInspect(ctx context.Context, imageRef string, options client.DistributionInspectOptions) (client.DistributionInspectResult, error)
+	imagecheck.Distributor
 }
 
 // CheckImages reads the registry digest of each image the way the daemon

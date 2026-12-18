@@ -15,14 +15,17 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/distribution/reference"
 	"github.com/moby/moby/api/types/registry"
+	godigest "github.com/opencontainers/go-digest"
 )
 
 const (
@@ -50,6 +53,7 @@ var (
 	ErrRateLimited = errors.New("the registry's rate limit was reached")
 	ErrDenied      = errors.New("the registry refused the credentials")
 	ErrNotFound    = errors.New("the registry has no such image or tag")
+	ErrTimeout     = errors.New("the registry did not answer in time")
 )
 
 // Manifest is what a registry publishes for a tag.
@@ -86,12 +90,19 @@ type backoff struct {
 }
 
 // NewClient returns a client that only speaks HTTPS with verified
-// certificates.
+// certificates. Image references come from what hosts report, so it
+// never connects to loopback or link-local addresses (the server's own
+// services, cloud metadata) and never follows a redirect to another host
+// or to plain HTTP. A registry it refuses counts as unreachable and is
+// looked up by the host's daemon instead.
 func NewClient() *Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: refuseLocal}
+	tr.DialContext = dialer.DialContext
+	tr.Proxy = nil
 	return &Client{
-		http:    &http.Client{Timeout: 30 * time.Second, Transport: tr},
+		http:    &http.Client{Timeout: 30 * time.Second, Transport: tr, CheckRedirect: sameHostHTTPS},
 		now:     time.Now,
 		jitter:  time.Second,
 		scheme:  "https",
@@ -99,6 +110,35 @@ func NewClient() *Client {
 		backoff: map[string]backoff{},
 		indexes: map[string]map[string]string{},
 	}
+}
+
+var errLocalAddress = errors.New("refused: loopback or link-local address")
+
+func refuseLocal(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	ip = ip.Unmap()
+	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return &net.OpError{Op: "dial", Net: "tcp", Err: errLocalAddress}
+	}
+	return nil
+}
+
+func sameHostHTTPS(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("too many redirects")
+	}
+	first := via[0].URL
+	if req.URL.Scheme != first.Scheme || !strings.EqualFold(req.URL.Host, first.Host) {
+		return errors.New("refused a redirect to another host")
+	}
+	return nil
 }
 
 // target is where an image reference lives in the registry API.
@@ -121,6 +161,12 @@ func parseRef(ref string) (target, error) {
 		return target{}, errors.New("image reference has no tag")
 	}
 	host := reference.Domain(named)
+	// Docker reads an uppercase first segment as a registry host while
+	// the credential lookup reads it as a Docker Hub namespace; such a
+	// reference must not get Docker Hub's credentials sent elsewhere.
+	if host != strings.ToLower(host) {
+		return target{}, errors.New("invalid image reference: registry host with uppercase letters")
+	}
 	if host == "docker.io" {
 		host = "registry-1.docker.io"
 	}
@@ -153,6 +199,9 @@ func (c *Client) Platforms(ctx context.Context, ref, digest, auth string) (map[s
 	t, err := parseRef(ref)
 	if err != nil {
 		return nil, err
+	}
+	if _, err := godigest.Parse(digest); err != nil {
+		return nil, fmt.Errorf("invalid digest: %w", err)
 	}
 	key := t.host + "/" + t.repo + "@" + digest
 	c.mu.Lock()
@@ -299,21 +348,6 @@ func (c *Client) limit(host string, after time.Duration) {
 	}
 	b.until = c.now().Add(b.wait)
 	c.backoff[host] = b
-}
-
-// BlockedUntil is when requests to ref's registry may start again, zero
-// when they may now.
-func (c *Client) BlockedUntil(ref string) time.Time {
-	t, err := parseRef(ref)
-	if err != nil {
-		return time.Time{}
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if b := c.backoff[t.host]; c.now().Before(b.until) {
-		return b.until
-	}
-	return time.Time{}
 }
 
 func (c *Client) acquire(ctx context.Context, host string) error {
@@ -521,7 +555,7 @@ func Reason(err error) string {
 	case errors.Is(err, ErrNotFound):
 		return ErrNotFound.Error()
 	case errors.Is(err, context.DeadlineExceeded):
-		return "the registry did not answer in time"
+		return ErrTimeout.Error()
 	}
 	return "the registry lookup failed"
 }

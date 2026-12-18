@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	godigest "github.com/opencontainers/go-digest"
+
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/imagecheck"
@@ -21,6 +23,13 @@ import (
 
 // hostTimeout bounds reading one host's containers and images.
 const hostTimeout = 30 * time.Second
+
+// maxImagesPerTarget bounds the images checked on one host or cluster.
+const maxImagesPerTarget = agents.MaxSwarmImageChecks
+
+// checkTimeout bounds one whole check, so slow registries can't hold off
+// the next one for long.
+const checkTimeout = 15 * time.Minute
 
 // lookupWorkers bounds the registry lookups of one check; each registry
 // is further limited by the client.
@@ -43,29 +52,50 @@ type scanImage struct {
 	services []string
 }
 
-// poll checks every host and cluster, or only the hosts in only.
-func (w *Watcher) poll(ctx context.Context, only map[string]bool) {
+// knownReason passes on a host's reason for a failed lookup only when it
+// is one of the short reasons hosts send.
+func knownReason(reason string) string {
+	for _, e := range []error{imagecheck.ErrUnreachable, imagecheck.ErrRateLimited, imagecheck.ErrDenied, imagecheck.ErrNotFound, imagecheck.ErrTimeout} {
+		if reason == e.Error() {
+			return reason
+		}
+	}
+	return "the registry lookup failed"
+}
+
+func (s *scan) result(ref string, img *scanImage) UpdateInfo {
+	info := UpdateInfo{Kind: s.kind, Image: ref, LocalDigest: img.local, CheckedAt: s.status.CheckedAt, Services: img.services}
+	if s.kind == KindCluster {
+		info.ClusterID = s.id
+	} else {
+		info.HostID = s.id
+	}
+	return info
+}
+
+// poll checks every host and cluster, or only those in only.
+func (w *Watcher) poll(ctx context.Context, only *Targets) {
 	if w.hosts == nil {
 		return
 	}
 	w.running.Lock()
 	defer w.running.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
 	scans := w.scanHosts(ctx, only)
-	if only == nil {
-		scans = append(scans, w.scanClusters(ctx)...)
-	}
+	scans = append(scans, w.scanClusters(ctx, only)...)
 	w.check(ctx, scans)
 	w.expire(ctx)
 }
 
-func (w *Watcher) scanHosts(ctx context.Context, only map[string]bool) []*scan {
+func (w *Watcher) scanHosts(ctx context.Context, only *Targets) []*scan {
 	list, err := w.hosts.List(ctx)
 	if err != nil {
 		slog.Warn("image-update watcher: list hosts failed", "err", err)
 	}
 	var out []*scan
 	for _, info := range list {
-		if only != nil && !only[info.ID] {
+		if !only.has(KindHost, info.ID) {
 			continue
 		}
 		s := &scan{kind: KindHost, id: info.ID, authHost: info.ID, images: map[string]*scanImage{}}
@@ -75,7 +105,8 @@ func (w *Watcher) scanHosts(ctx context.Context, only map[string]bool) []*scan {
 		} else {
 			hctx, cancel := context.WithTimeout(ctx, hostTimeout)
 			if err := w.readHost(hctx, s); err != nil {
-				s.status.Error = trimErr(err.Error())
+				slog.Warn("image-update watcher: read host failed", "host", info.ID, "err", err)
+				s.status.Error = "the host's containers and images could not be read"
 			}
 			cancel()
 		}
@@ -116,7 +147,7 @@ func (w *Watcher) readHost(ctx context.Context, s *scan) error {
 			continue
 		}
 		ref := normalizeImageRef(baseRef(c.Image))
-		if _, dup := s.images[ref]; dup {
+		if _, dup := s.images[ref]; dup || len(s.images) >= maxImagesPerTarget {
 			continue
 		}
 		img := &scanImage{local: repoDigestFor(ref, digests[c.ImageID])}
@@ -131,7 +162,7 @@ func (w *Watcher) readHost(ctx context.Context, s *scan) error {
 // scanClusters reads the services of each Swarm cluster through its read
 // host. A service runs the digest its spec is pinned to, the digest of
 // the whole image index, so clusters compare without a platform.
-func (w *Watcher) scanClusters(ctx context.Context) []*scan {
+func (w *Watcher) scanClusters(ctx context.Context, only *Targets) []*scan {
 	if w.clusters == nil {
 		return nil
 	}
@@ -142,11 +173,15 @@ func (w *Watcher) scanClusters(ctx context.Context) []*scan {
 	}
 	var out []*scan
 	for _, id := range ids {
+		if !only.has(KindCluster, id) {
+			continue
+		}
 		s := &scan{kind: KindCluster, id: id, images: map[string]*scanImage{}}
 		s.status = TargetStatus{Kind: KindCluster, ID: id, CheckedAt: time.Now()}
 		hctx, cancel := context.WithTimeout(ctx, hostTimeout)
 		if err := w.readCluster(hctx, s); err != nil {
-			s.status.Error = trimErr(err.Error())
+			slog.Warn("image-update watcher: read cluster failed", "cluster", id, "err", err)
+			s.status.Error = "the cluster's services could not be read through a manager"
 		}
 		cancel()
 		out = append(out, s)
@@ -169,8 +204,14 @@ func (w *Watcher) readCluster(ctx context.Context, s *scan) error {
 		if ref == "" || strings.HasPrefix(ref, "sha256:") {
 			continue
 		}
+		if _, err := godigest.Parse(digest); err != nil {
+			digest = ""
+		}
 		ref = normalizeImageRef(ref)
 		img, ok := s.images[ref]
+		if !ok && len(s.images) >= maxImagesPerTarget {
+			continue
+		}
 		if !ok {
 			img = &scanImage{local: digest}
 			if digest == "" {
@@ -230,12 +271,7 @@ func (w *Watcher) check(ctx context.Context, scans []*scan) {
 		}
 		var unreachable []string
 		for ref, img := range s.images {
-			info := UpdateInfo{Kind: s.kind, Image: ref, LocalDigest: img.local, CheckedAt: s.status.CheckedAt, Services: img.services}
-			if s.kind == KindCluster {
-				info.ClusterID = s.id
-			} else {
-				info.HostID = s.id
-			}
+			info := s.result(ref, img)
 			if img.err != "" {
 				info.Error = img.err
 				fresh = append(fresh, info)
@@ -246,11 +282,7 @@ func (w *Watcher) check(ctx context.Context, scans []*scan) {
 				unreachable = append(unreachable, ref)
 				continue
 			}
-			platform := s.platform
-			if s.kind == KindCluster {
-				platform = ""
-			}
-			fresh = append(fresh, w.compare(ctx, info, l, platform))
+			fresh = append(fresh, w.compare(ctx, info, l, s.platform))
 		}
 		fresh = append(fresh, w.viaHost(ctx, s, unreachable, auths[i])...)
 	}
@@ -343,13 +375,8 @@ func (w *Watcher) viaHost(ctx context.Context, s *scan, refs []string, auth map[
 	}
 	out := make([]UpdateInfo, 0, len(refs))
 	for _, ref := range refs {
-		img := s.images[ref]
-		info := UpdateInfo{Kind: s.kind, Image: ref, LocalDigest: img.local, CheckedAt: s.status.CheckedAt, Services: img.services, ViaHost: true}
-		if s.kind == KindCluster {
-			info.ClusterID = s.id
-		} else {
-			info.HostID = s.id
-		}
+		info := s.result(ref, s.images[ref])
+		info.ViaHost = true
 		d, ok := found[ref]
 		switch {
 		case errors.Is(err, host.ErrAgentNoImageDigests):
@@ -359,10 +386,15 @@ func (w *Watcher) viaHost(ctx context.Context, s *scan, refs []string, auth map[
 			info.ViaHost = false
 			info.Error = imagecheck.ErrUnreachable.Error()
 		case d.Error != "":
-			info.Error = d.Error
+			info.Error = knownReason(d.Error)
 		default:
-			info.RemoteDigest = trimDigest(d.Digest)
-			info.UpdateAvailable = info.RemoteDigest != "" && info.RemoteDigest != info.LocalDigest
+			remote := trimDigest(d.Digest)
+			if _, perr := godigest.Parse(remote); perr != nil {
+				info.Error = "the host sent an invalid digest"
+				break
+			}
+			info.RemoteDigest = remote
+			info.UpdateAvailable = remote != info.LocalDigest
 		}
 		out = append(out, info)
 	}

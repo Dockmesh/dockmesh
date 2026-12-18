@@ -100,8 +100,18 @@
     system = out;
   }
 
-  // Tags without one are checked as :latest.
-  const withTag = (ref: string) => (/:[^/]*$/.test(ref) ? ref : ref + ':latest');
+  // The ref the server keys a check by: an untagged ref is :latest, a
+  // rollback tag counts as the tag it was taken from.
+  function checkRef(ref: string): string {
+    const m = /^(.*\/)?([^/]*?)(?::([^/:]*))?$/.exec(ref);
+    if (!m) return ref;
+    const name = (m[1] ?? '') + m[2];
+    let tag = m[3];
+    if (tag === undefined) return name + ':latest';
+    const base = tag.replace(/-?rollback-\d+$/, '');
+    if (base !== tag) tag = base || 'latest';
+    return name + ':' + tag;
+  }
 
   async function load() {
     refreshing = true;
@@ -128,7 +138,7 @@
             image: c.Image,
             hostId,
             hostName: c.host_name || hostId,
-            check: byHost.get(`${hostId}|${withTag(c.Image)}`)
+            check: byHost.get(`${hostId}|${checkRef(c.Image)}`)
           };
         })
         .sort((a, b) => a.hostName.localeCompare(b.hostName) || (a.stack || '~').localeCompare(b.stack || '~') || a.name.localeCompare(b.name));

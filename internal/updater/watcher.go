@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -75,8 +76,8 @@ func keyOf(info UpdateInfo) checkKey {
 // has used for this long.
 const checkRetention = 30 * 24 * time.Hour
 
-// ManualCheckEvery is how often "Check now" may start a check of the same
-// target.
+// ManualCheckEvery is how often "Check now" may start a check with the
+// same rate-limit key.
 const ManualCheckEvery = time.Minute
 
 // HostSource is how the watcher reads hosts; *host.Registry implements it.
@@ -232,12 +233,28 @@ func (w *Watcher) Stop() {
 	w.wg.Wait()
 }
 
-// CheckNow starts a check of the given hosts (nil: every host and
-// cluster) in the background. key names the rate limit ("" for a check
-// of everything, else the host id): when the last manual check of key
-// started less than ManualCheckEvery ago, nothing starts and the wait is
-// returned. A check that is already running is not started twice.
-func (w *Watcher) CheckNow(key string, hostIDs []string) (retryAfter time.Duration, started bool) {
+// Targets limits a check to some hosts and clusters.
+type Targets struct {
+	Hosts, Clusters []string
+}
+
+func (t *Targets) has(kind, id string) bool {
+	if t == nil {
+		return true
+	}
+	list := t.Hosts
+	if kind == KindCluster {
+		list = t.Clusters
+	}
+	return slices.Contains(list, id)
+}
+
+// CheckNow starts a check of only (nil: every host and cluster) in the
+// background. key names the rate limit, e.g. "host:<id>", "user:<id>" or
+// "" for everything: when the last manual check of key started less than
+// ManualCheckEvery ago, nothing starts and the wait is returned. Checks
+// run one at a time; a second one waits for the first.
+func (w *Watcher) CheckNow(key string, only *Targets) (retryAfter time.Duration, started bool) {
 	if w == nil || w.hosts == nil {
 		return 0, false
 	}
@@ -255,13 +272,6 @@ func (w *Watcher) CheckNow(key string, hostIDs []string) (retryAfter time.Durati
 	w.manual[key] = time.Now()
 	w.wg.Add(1)
 	w.mu.Unlock()
-	var only map[string]bool
-	if hostIDs != nil {
-		only = make(map[string]bool, len(hostIDs))
-		for _, id := range hostIDs {
-			only[id] = true
-		}
-	}
 	go func() {
 		defer w.wg.Done()
 		w.poll(w.base, only)

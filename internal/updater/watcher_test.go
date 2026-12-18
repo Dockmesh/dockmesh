@@ -494,14 +494,14 @@ func TestWatcherCheckNowRateLimited(t *testing.T) {
 	if started || wait <= 0 || wait > ManualCheckEvery {
 		t.Errorf("second check: started %v, wait %v", started, wait)
 	}
-	if _, started := w.CheckNow("host:local", []string{"local"}); !started {
+	if _, started := w.CheckNow("host:local", &Targets{Hosts: []string{"local"}}); !started {
 		t.Error("check of one host blocked by the global one")
 	}
 	w.Stop()
 	if _, ok := w.Get("local", "nginx:1"); !ok {
 		t.Error("manual check stored nothing")
 	}
-	if _, started := w.CheckNow("host:other", []string{"other"}); started {
+	if _, started := w.CheckNow("host:other", &Targets{Hosts: []string{"other"}}); started {
 		t.Error("check started after Stop")
 	}
 }
@@ -554,3 +554,37 @@ func TestWatcherHostListError(t *testing.T) {
 type errHosts struct{ *fakeHosts }
 
 func (e errHosts) Pick(string) (host.Host, error) { return nil, errors.New("docker unavailable") }
+
+// What a host sends back is checked: a digest must be a digest and an
+// error one of the short reasons; a Swarm service's pin must be a digest.
+func TestWatcherValidatesHostAnswers(t *testing.T) {
+	hosts := newFakeHosts(
+		(&fakeHost{id: "a1"}).run("lan.example:5000/app:1", d("old"), nil).run("lan.example:5000/db:1", d("old"), nil),
+		(&fakeHost{id: "m1"}),
+	)
+	hosts.digests["a1"] = map[string]string{"lan.example:5000/app:1": "sha256:x/../../_catalog"}
+	hosts.services["m1"] = []agents.SwarmService{{Name: "web_app", Image: "nginx:1@sha256:x/../../_catalog?n=1"}}
+	reg := newFakeRegistry()
+	reg.err["lan.example:5000/app:1"] = imagecheck.ErrUnreachable
+	reg.err["lan.example:5000/db:1"] = imagecheck.ErrUnreachable
+	w, n := newTestWatcher(t, hosts, reg)
+	w.SetClusters(fakeClusters{"swarm1": "m1"})
+	w.poll(context.Background(), nil)
+	app := mustGet(t, w, "a1", "lan.example:5000/app:1")
+	if app.UpdateAvailable || app.RemoteDigest != "" || app.Error == "" {
+		t.Errorf("invalid digest from the host = %+v", app)
+	}
+	if db := mustGet(t, w, "a1", "lan.example:5000/db:1"); db.UpdateAvailable {
+		t.Errorf("missing digest = %+v", db)
+	}
+	checks, _ := w.Results(func(kind, _ string) bool { return kind == KindCluster })
+	if len(checks) != 1 || checks[0].LocalDigest != "" || checks[0].Error == "" {
+		t.Errorf("cluster with an invalid pin = %+v", checks)
+	}
+	if n.count() != 0 {
+		t.Errorf("notifications = %d", n.count())
+	}
+	if got := knownReason("visit http://evil to fix"); got != "the registry lookup failed" {
+		t.Errorf("free text from a host passed on: %q", got)
+	}
+}

@@ -10,7 +10,7 @@ Update checks cover every host: the server host, agent hosts and the services of
 ## Detection
 
 - Every 30 minutes (with a little random spread), the Dockmesh server reads the running containers and images of every online host and the services of every Swarm cluster, and compares the digest each one runs with the registry's current digest for the same tag.
-- The server asks each registry itself, once per image and credential, however many hosts run the image. It sends `HEAD` requests, which Docker Hub does not count against its pull limit. (Docker's own lookup, which earlier versions used, also reads the manifest and counts as a pull.)
+- The server asks each registry itself, once per image and credential, however many hosts run the image. It sends `HEAD` requests, which Docker Hub does not count against its pull limit; a lookup through a host's daemon (below) reads the manifest and counts as a pull.
 - **Multi-arch images** are compared by the manifest of the host's platform (for example `linux/arm/v7`): a tag rebuilt only for other architectures is no update for that host. Only when a host's platform isn't listed in the image index is the digest of the whole index compared. Swarm services are pinned to the index digest and are compared that way.
 - **Registry limits:** at most three requests run against one registry at a time, each after a short random delay. When a registry answers `429 Too Many Requests`, Dockmesh sends it nothing until its `Retry-After` has passed, or for 5 minutes, doubling up to an hour when it names no time. The affected images keep their last result and show the error; no notification is raised for it.
 - **Registries only a host reaches:** when the server can't connect to a registry at all (for example a registry on a host's LAN, or one the hosts reach over plain HTTP as an insecure registry), the host's own Docker daemon looks the digest up, with the credentials the server sends for that request. Agents older than this version can't do that; their images show "the server can't reach the registry and the agent is too old to look it up".
@@ -21,7 +21,7 @@ Update checks cover every host: the server host, agent hosts and the services of
 
 When a check finds a newer image for a tag, Dockmesh posts one `image.update` bell notification per image, however many hosts run it, once per new upstream digest. It reaches users with `images.view` on at least one of those hosts or clusters and names neither the hosts nor their number; the **Updates** page shows where the image runs. The update also shows up as information under **Needs attention** (see [Monitoring](./monitoring.md#needs-attention)). The containers list marks the image with **update**.
 
-The results are available from `GET /api/v1/images/update-checks` (every host and cluster in your scope, with the state of each host's last check) and `GET /api/v1/images/updates?host=<id>` (one host, keyed by image). `POST /api/v1/images/update-checks` with an optional `{"host_id": "…"}` checks again now; it needs `images.create` and starts at most once a minute for the same host (or for everything), otherwise it answers `429` with `Retry-After`.
+The results are available from `GET /api/v1/images/update-checks` (every host and cluster in your scope, with the state of each host's last check) and `GET /api/v1/images/updates?host=<id>` (one host, keyed by image). `POST /api/v1/images/update-checks` with an optional `{"host_id": "…"}` checks again now; it needs `images.create` and starts at most once a minute per host, and per user for a check of everything (once for all users without a scope), otherwise it answers `429` with `Retry-After`.
 
 ## The Updates page
 
@@ -32,7 +32,7 @@ The results are available from `GET /api/v1/images/update-checks` (every host an
 - **Checks per host**: every host and cluster with its last check, how many images it runs and how many have an update, and why a host, cluster or image could not be checked.
 - **System**: the Dockmesh server version, the Caddy version of the [reverse proxy](./reverse-proxy.md#caddy-version) (the version Dockmesh is tested with) and the agent versions, which follow the agent upgrade policy.
 
-**Check now** at the top checks every host you can see again; the button on a host's row checks only that host.
+**Check now** at the top checks every host and cluster you can see again; the button on a host's row checks only that host.
 
 Click **Update** on a row, or select several rows and click **Update selected**. Selected updates are queued and run one after another on the server, each as its own operation; you can leave the page while they run. The API for several containers is `POST /api/v1/containers/updates` with `{"container_ids": ["…"]}` (up to 100), which returns `202` with the queued operations. Every container is checked like a single update first, and each one is authorised again when its turn comes.
 

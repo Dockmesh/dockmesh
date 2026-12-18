@@ -90,8 +90,9 @@ type imageCheckNowReq struct {
 }
 
 // CheckImageUpdatesNow starts a check of one host, or of everything the
-// caller may see, in the background. Each target is checked at most once
-// a minute this way; the scheduled checks run regardless.
+// caller may see, in the background: at most once a minute per host, and
+// per caller for a check of everything (globally for unscoped callers);
+// the scheduled checks run regardless.
 //
 //	POST /api/v1/images/update-checks
 func (h *Handlers) CheckImageUpdatesNow(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +107,7 @@ func (h *Handlers) CheckImageUpdatesNow(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	key, hosts := "", []string(nil)
+	key, only := "", (*updater.Targets)(nil)
 	switch {
 	case req.HostID != "":
 		if len(req.HostID) > 128 {
@@ -121,21 +122,31 @@ func (h *Handlers) CheckImageUpdatesNow(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusNotFound, "unknown host")
 			return
 		}
-		key, hosts = "host:"+req.HostID, []string{req.HostID}
+		key, only = "host:"+req.HostID, &updater.Targets{Hosts: []string{req.HostID}}
 	case !h.callerUnscoped(r):
-		hosts = []string{}
+		only = &updater.Targets{}
+		visible := h.imageCheckVisible(r)
 		if h.Hosts != nil {
 			if list, err := h.Hosts.List(r.Context()); err == nil {
 				for _, x := range list {
-					if h.hostVisible(r, x.ID) {
-						hosts = append(hosts, x.ID)
+					if visible(updater.KindHost, x.ID) {
+						only.Hosts = append(only.Hosts, x.ID)
+					}
+				}
+			}
+		}
+		if h.Clusters != nil {
+			if list, err := h.Clusters.List(r.Context()); err == nil {
+				for _, c := range list {
+					if visible(updater.KindCluster, c.ID) {
+						only.Clusters = append(only.Clusters, c.ID)
 					}
 				}
 			}
 		}
 		key = "user:" + middleware.UserID(r.Context())
 	}
-	wait, started := h.UpdateWatcher.CheckNow(key, hosts)
+	wait, started := h.UpdateWatcher.CheckNow(key, only)
 	if !started && wait > 0 {
 		secs := int(wait.Round(time.Second).Seconds()) + 1
 		w.Header().Set("Retry-After", strconv.Itoa(secs))

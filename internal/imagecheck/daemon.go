@@ -51,7 +51,7 @@ func daemonReason(err error) string {
 	case cerrdefs.IsNotFound(err) || strings.Contains(msg, "manifest unknown") || strings.Contains(msg, "not found"):
 		return ErrNotFound.Error()
 	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(msg, "timeout"):
-		return "the registry did not answer in time"
+		return ErrTimeout.Error()
 	case strings.Contains(msg, "toomanyrequests") || strings.Contains(msg, "429"):
 		return ErrRateLimited.Error()
 	}

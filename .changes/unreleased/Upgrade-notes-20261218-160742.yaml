@@ -3,5 +3,5 @@ body: Earlier update check results move to the server host, so updates announced
 time: 2026-12-18T16:07:42.441370235Z
 custom:
     Audience: all
-    Gate: image-checks-per-platform
+    Gate: image-checks-per-platform image-checks-error-reasons
     Id: image-checks-all-hosts

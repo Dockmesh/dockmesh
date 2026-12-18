@@ -26,6 +26,9 @@ type fakeRegistry struct {
 	hold     chan struct{}
 }
 
+// idxDigest names the image index the fake registry publishes.
+const idxDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 const indexBody = `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[
  {"digest":"sha256:amd","platform":{"os":"linux","architecture":"amd64"}},
  {"digest":"sha256:arm","platform":{"os":"linux","architecture":"arm","variant":"v7"}},
@@ -72,8 +75,8 @@ func (f *fakeRegistry) handler(srv **httptest.Server) http.Handler {
 		}
 		ref := strings.TrimPrefix(r.URL.Path, "/v2/team/app/manifests/")
 		w.Header().Set("Content-Type", mediaOCIIndex)
-		w.Header().Set("Docker-Content-Digest", "sha256:idx")
-		if r.Method == http.MethodGet && ref == "sha256:idx" {
+		w.Header().Set("Docker-Content-Digest", idxDigest)
+		if r.Method == http.MethodGet && ref == idxDigest {
 			_, _ = w.Write([]byte(indexBody))
 		}
 	})
@@ -104,7 +107,7 @@ func TestHeadWithToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Digest != "sha256:idx" || !m.IsIndex() {
+	if m.Digest != idxDigest || !m.IsIndex() {
 		t.Errorf("manifest = %+v", m)
 	}
 	for _, x := range f.methods {
@@ -125,7 +128,7 @@ func TestPlatforms(t *testing.T) {
 	c, ref := newTestClient(t, f)
 	auth := authBlob("secret")
 	for range 2 {
-		got, err := c.Platforms(context.Background(), ref, "sha256:idx", auth)
+		got, err := c.Platforms(context.Background(), ref, idxDigest, auth)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -141,7 +144,7 @@ func TestPlatforms(t *testing.T) {
 	}
 	gets := 0
 	for _, x := range f.methods {
-		if x == "GET sha256:idx" {
+		if x == "GET "+idxDigest {
 			gets++
 		}
 	}
@@ -170,17 +173,18 @@ func TestRateLimitBackoff(t *testing.T) {
 	if len(f.methods) != sent {
 		t.Errorf("%d requests sent while blocked", len(f.methods)-sent)
 	}
-	if got := c.BlockedUntil(ref); !got.Equal(now.Add(2 * time.Minute)) {
-		t.Errorf("blocked until %v", got)
+	now = now.Add(2*time.Minute - time.Second)
+	if _, err := c.Head(context.Background(), ref, auth); !errors.Is(err, ErrRateLimited) || len(f.methods) != sent {
+		t.Fatalf("before Retry-After: %v", err)
 	}
-	now = now.Add(2*time.Minute + time.Second)
+	now = now.Add(2 * time.Second)
 	f.mu.Lock()
 	f.status = 0
 	f.mu.Unlock()
 	if _, err := c.Head(context.Background(), ref, auth); err != nil {
 		t.Fatalf("after back-off: %v", err)
 	}
-	if !c.BlockedUntil(ref).IsZero() {
+	if _, ok := c.backoff[strings.Split(ref, "/")[0]]; ok {
 		t.Error("back-off kept after a success")
 	}
 }
@@ -282,5 +286,42 @@ func TestDecodeAuth(t *testing.T) {
 	}
 	if got := decodeAuth("!!"); got != (credentials{}) {
 		t.Errorf("garbage: %+v", got)
+	}
+}
+
+// Image references come from hosts: the client must not reach the
+// server's own loopback services or cloud metadata, follow a redirect to
+// another host, or send Docker Hub credentials to an uppercase "host".
+func TestRefusesLocalAndForeignTargets(t *testing.T) {
+	c := NewClient()
+	c.jitter = 0
+	local := httptest.NewServer(http.NotFoundHandler())
+	defer local.Close()
+	for _, ref := range []string{strings.TrimPrefix(local.URL, "http://") + "/app:1", "169.254.169.254/app:1", "[::1]:5000/app:1"} {
+		_, err := c.Head(context.Background(), ref, "")
+		if !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), errLocalAddress.Error()) {
+			t.Errorf("%s: %v", ref, err)
+		}
+	}
+	if _, err := c.Head(context.Background(), "Myreg/app:1", authBlob("secret")); err == nil || errors.Is(err, ErrUnreachable) {
+		t.Errorf("uppercase registry host: %v", err)
+	}
+	if _, err := c.Platforms(context.Background(), "nginx:1", "sha256:x/../../_catalog", ""); err == nil {
+		t.Error("malformed digest accepted")
+	}
+
+	other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("redirect followed to %s", r.URL)
+	}))
+	defer other.Close()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer srv.Close()
+	rc := srv.Client()
+	rc.CheckRedirect = sameHostHTTPS
+	c.http = rc
+	if _, err := c.Head(context.Background(), strings.TrimPrefix(srv.URL, "https://")+"/app:1", ""); err == nil {
+		t.Error("redirect to another host was followed")
 	}
 }

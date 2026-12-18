@@ -4723,10 +4723,11 @@ paths:
       summary: Check for image updates now
       description: |
         Starts a check in the background: of the host `host_id`, or without
-        it of every host and cluster in the caller's scope. A check of the
-        same host (or of everything) starts at most once a minute; the
-        scheduled checks run regardless. Poll `GET /images/update-checks`
-        for the result.
+        it of every host and cluster in the caller's scope. Starts at most
+        once a minute per host, and per caller for a check of everything
+        (once for all unscoped callers); the scheduled checks run
+        regardless. Checks run one after another. Poll
+        `GET /images/update-checks` for the result.
       requestBody:
         required: false
         content:
@@ -4737,7 +4738,7 @@ paths:
                 host_id: {type: string, maxLength: 128}
       responses:
         "202":
-          description: Accepted; `started` is false when a check was already running.
+          description: Accepted; `started` is false when the server is shutting down.
           content:
             application/json:
               schema:
@@ -4749,7 +4750,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "429":
-          description: A check of this target started less than a minute ago. `Retry-After` gives the wait.
+          description: The same check was started less than a minute ago. `Retry-After` gives the wait.
           content:
             application/json:
               schema:
