@@ -3,7 +3,6 @@ package host
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sync"
 	"testing"
 
@@ -85,16 +84,19 @@ func TestRemoteRecordsUnfinishedOps(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, want error %v", err, tt.wantErr)
 			}
+			if ops.clears != tt.clears {
+				t.Errorf("clears %d, want %d", ops.clears, tt.clears)
+			}
 			if tt.begun == "" {
-				if len(ops.begun) != 0 || ops.clears != tt.clears {
-					t.Fatalf("begun %v, clears %d, want none and %d", ops.begun, ops.clears, tt.clears)
+				if len(ops.begun) != 0 {
+					t.Fatalf("begun %v, want none", ops.begun)
 				}
 				return
 			}
 			if len(ops.begun) != 1 || ops.begun[0] != tt.begun || len(ops.ended) != 1 {
 				t.Fatalf("begun %v, ended %v, want %q once", ops.begun, ops.ended, tt.begun)
 			}
-			if (ops.ended[0] != nil) != tt.wantErr || (tt.wantErr && !errors.Is(ops.ended[0], err) && ops.ended[0].Error() != err.Error()) {
+			if (ops.ended[0] != nil) != tt.wantErr || (tt.wantErr && ops.ended[0].Error() != err.Error()) {
 				t.Errorf("ended with %v, want the operation's error %v", ops.ended[0], err)
 			}
 		})

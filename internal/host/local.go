@@ -212,6 +212,7 @@ func (h *LocalHost) DeployStack(ctx context.Context, name, composeYAML, envConte
 	}
 	h.resolveInterrupted(ctx, name)
 	end := beginOp(ctx, h.ops, h.ID(), name, stacks.OpDeploy)
+	defer EndOnPanic(end)
 	res, err := h.newComposeSvc().DeployProject(ctx, proj)
 	end(err)
 	if res != nil {
@@ -572,6 +573,7 @@ func (h *LocalHost) ScaleService(ctx context.Context, name, composeYAML, envCont
 	}
 	h.resolveInterrupted(ctx, name)
 	end := beginOp(ctx, h.ops, h.ID(), name, stacks.OpScale)
+	defer EndOnPanic(end)
 	res, err := h.newComposeSvc().ScaleService(ctx, proj, service, replicas)
 	end(err)
 	return res, err
@@ -614,6 +616,7 @@ func (h *LocalHost) RollingReplace(ctx context.Context, name, composeYAML, envCo
 	}
 	h.resolveInterrupted(ctx, name)
 	end := beginOp(ctx, h.ops, h.ID(), name, stacks.OpRollingUpdate)
+	defer EndOnPanic(end)
 	res, err := h.newComposeSvc().RollingReplace(ctx, proj, service, opts)
 	end(err)
 	return res, err

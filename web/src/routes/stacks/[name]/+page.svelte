@@ -1020,9 +1020,6 @@
   let migrateBusy = $state(false);
   let migrateHooksConfirmed = $state(false);
   let activeMigration = $state<Migration | null>(null);
-  // A deploy, scale, rolling or image update of the stack that didn't finish.
-  let unfinished = $state<UnfinishedOp | null>(null);
-  const unfinishedOp = $derived(unfinished?.unfinished && !unfinished.unfinished.running ? unfinished.unfinished : null);
 
   async function openMigrate() {
     migrateTarget = '';
@@ -1301,6 +1298,15 @@
     if (cluster) services = [];
     await Promise.all([loadSwarmServices(), loadSwarmChanges()]);
   }
+
+  let unfinished = $state<UnfinishedOp | null>(null);
+  const unfinishedOp = $derived(unfinished?.unfinished && !unfinished.unfinished.running ? unfinished.unfinished : null);
+  const opLabels: Record<string, () => string> = {
+    deploy: m.stacks_d_op_deploy,
+    scale: m.stacks_d_op_scale,
+    'rolling update': m.stacks_d_op_rolling,
+    'image update': m.stacks_d_op_image
+  };
 
   async function refreshStatus() {
     if (cluster) return loadSwarmServices();
@@ -1916,9 +1922,9 @@
     <div class="stk-notice warn stk-notice-row" data-testid="stack-unfinished">
       <AlertTriangle size={15} />
       <div class="stk-notice-t">
-        <b>{m.stacks_d_unfinished_title({ op: unfinishedOp.op, replaced: unfinished.replaced, total: unfinished.total })}</b>
+        <b>{m.stacks_d_unfinished_title({ op: (opLabels[unfinishedOp.op] ?? (() => unfinishedOp.op))(), replaced: unfinished.replaced, total: unfinished.total })}</b>
         <span>{unfinishedOp.error ? m.stacks_d_unfinished_failed({ error: unfinishedOp.error }) : m.stacks_d_unfinished_interrupted()}</span>
-        <span>{unfinished.rollback_to ? m.stacks_d_unfinished_hint({ version: unfinished.rollback_version ?? unfinished.rollback_to }) : m.stacks_d_unfinished_hint_no_rollback()}</span>
+        <span>{unfinished.rollback_to ? m.stacks_d_unfinished_hint({ version: unfinished.rollback_version ?? '' }) : m.stacks_d_unfinished_hint_no_rollback()}</span>
       </div>
       {#if canDeploy}
         <Button size="sm" variant="secondary" disabled={anyBusy} onclick={() => deploy()}>{m.stacks_d_unfinished_finish()}</Button>

@@ -384,6 +384,7 @@ func (s *Service) Update(ctx context.Context, containerID, userID string) (*Resu
 	var newContainerID string
 	if st != nil {
 		end := s.beginOp(ctx, st)
+		defer host.EndOnPanic(end)
 		newContainerID, err = s.swapService(ctx, cli, st, containerName, image, rollbackTag)
 		end(err)
 	} else {
@@ -506,6 +507,7 @@ func (s *Service) Rollback(ctx context.Context, containerID string, historyID in
 	var newID string
 	if st != nil {
 		end := s.beginOp(ctx, st)
+		defer host.EndOnPanic(end)
 		newID, err = s.swapService(ctx, cli, st, e.ContainerName, e.RollbackTag, info.Image)
 		end(err)
 	} else {

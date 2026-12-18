@@ -1,6 +1,9 @@
 package host
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // OpRecorder records operations that replace a stack's containers, from
 // their start until they succeed, so a half-finished one is found after an
@@ -24,6 +27,15 @@ func beginOp(ctx context.Context, ops OpRecorder, hostID, stack, op string) func
 		return func(error) {}
 	}
 	return ops.Begin(ctx, hostID, stack, op)
+}
+
+// EndOnPanic, deferred right after a Begin, ends the record of an
+// operation that panics with the panic, so it doesn't show as running.
+func EndOnPanic(end func(error)) {
+	if p := recover(); p != nil {
+		end(fmt.Errorf("panic: %v", p))
+		panic(p)
+	}
 }
 
 func clearOps(ctx context.Context, ops OpRecorder, hostID, stack string) {

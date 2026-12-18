@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
@@ -82,6 +83,33 @@ func TestUnfinishedLifecycle(t *testing.T) {
 				t.Fatalf("left %+v, want a failed %s", u, tt.want)
 			}
 		})
+	}
+}
+
+// A failure that repeats keeps one row with the first start and the last
+// error, so a retry loop doesn't grow the table; a long error is cut.
+func TestUnfinishedRepeatedFailures(t *testing.T) {
+	ctx := context.Background()
+	s := NewUnfinishedStore(unfinishedDB(t))
+	s.Begin(ctx, "h1", "web", OpScale)(errors.New("first"))
+	first := mustGet(t, s)
+	long := strings.Repeat("x", 3*maxUnfinishedError)
+	for range 5 {
+		s.Begin(ctx, "h1", "web", OpScale)(errors.New(long))
+	}
+	u := mustGet(t, s)
+	if u.ID != first.ID || !u.StartedAt.Equal(first.StartedAt) || len(u.Error) > maxUnfinishedError+len("…") || !strings.HasPrefix(u.Error, "xxx") {
+		t.Fatalf("after repeats: %+v, want row %d with the last error cut", u, first.ID)
+	}
+	var rows int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM stack_unfinished`).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("%d rows, %v, want 1", rows, err)
+	}
+	if err := s.ClearStack(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if u := mustGet(t, s); u != nil {
+		t.Fatalf("left %+v after the stack was deleted", u)
 	}
 }
 

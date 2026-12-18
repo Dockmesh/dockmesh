@@ -76,8 +76,10 @@ func TestStackUnfinished(t *testing.T) {
 		r.Use(e.h.StackScope)
 		r.With(middleware.RequirePerm(rbac.PermStacksView)).Get("/api/v1/stacks/{name}/unfinished", e.h.StackUnfinished)
 	})
-	e.role("on-agent", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeHost, Host: "agent1"})
+	e.role("on-agent", []rbac.Perm{rbac.PermStacksView, rbac.PermStacksDeploy}, rbac.Scope{Type: rbac.ScopeHost, Host: "agent1"})
 	e.user("on-agent", "on-agent")
+	e.role("stack-viewer", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeHost, Host: "agent1"})
+	e.user("stack-viewer", "stack-viewer")
 	e.role("on-server", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeHost, Host: "local"})
 	e.user("on-server", "on-server")
 	onAgent, onServer := e.login("on-agent").AccessToken, e.login("on-server").AccessToken
@@ -112,6 +114,13 @@ func TestStackUnfinished(t *testing.T) {
 	}
 	if out.RollbackTo == nil || *out.RollbackTo != good {
 		t.Errorf("rollback_to %v, want %d (the last deploy on agent1)", out.RollbackTo, good)
+	}
+
+	if out.Unfinished.Error != "replica 3 did not become ready" {
+		t.Errorf("a deployer gets error %q, want the operation's", out.Unfinished.Error)
+	}
+	if code, out := get(e.login("stack-viewer").AccessToken); code != http.StatusOK || out.Unfinished == nil || out.Unfinished.Error != "the operation failed" {
+		t.Errorf("a viewer: %d %+v, want the record without the error text", code, out.Unfinished)
 	}
 
 	if code, _ := get(onServer); code != http.StatusForbidden && code != http.StatusNotFound {

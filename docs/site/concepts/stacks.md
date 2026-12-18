@@ -133,7 +133,7 @@ Containers the operation was replacing at the moment of a crash are finished or 
 - **Finish** deploys the stack's current files, like **Deploy**.
 - **Roll back** deploys the last successful deploy before the unfinished one again, from the deploy history (shown when there is one).
 
-Both need `stacks.deploy`. The notice goes away after the next successful deploy of the stack on that host, or when the stack is stopped. A successful scale, rolling or image update clears only its own record, because it leaves the rest of the stack as it was. `GET /api/v1/stacks/{name}/unfinished?host=<id>` returns the same information.
+Both need `stacks.deploy`. The notice goes away after the next successful deploy of the stack on that host, or when the stack is stopped. A successful scale, rolling or image update clears only its own record, because it leaves the rest of the stack as it was. Rolling and image updates only run on the server's own host, so only deploys and scales are recorded on agent hosts. Users who may only view the stack see that the operation failed, not its error text. `GET /api/v1/stacks/{name}/unfinished?host=<id>` returns the same information.
 
 ### Start order and depends_on
 

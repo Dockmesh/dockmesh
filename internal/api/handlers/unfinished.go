@@ -48,6 +48,11 @@ func (h *Handlers) StackUnfinished(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
+	// Errors can quote values of the stack's environment; only those who
+	// may deploy the stack see them, as in the deploy history.
+	if u.Error != "" && !h.allowedOn(r, h.stackScopeReq(target.ID(), name), rbac.PermStacksDeploy) {
+		u.Error = "the operation failed"
+	}
 	if list, err := target.ListContainers(r.Context(), true); err == nil {
 		for _, c := range list {
 			if !compose.IsReplica(c, name) {

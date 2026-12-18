@@ -46,20 +46,23 @@ func NewUnfinishedStore(db *sql.DB) *UnfinishedStore {
 	return &UnfinishedStore{db: db, now: time.Now, running: map[int64]bool{}}
 }
 
+// maxUnfinishedError caps the error text kept with a row.
+const maxUnfinishedError = 2048
+
 // Begin records that op starts on stack on hostID. The returned func ends
-// it: a success removes the row, and a deploy's also the rows of earlier
-// operations, which it converges; an error stays with the row. A failed
-// write is logged and doesn't stop the operation.
+// it: a success removes the row (a deploy also the earlier rows of the
+// stack on that host); an error is kept on the row, or on the earlier row
+// of the same failing op, which keeps the earlier start. A failed write is
+// logged and doesn't stop the operation.
 func (s *UnfinishedStore) Begin(ctx context.Context, hostID, stack, op string) func(error) {
 	ctx = context.WithoutCancel(ctx)
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO stack_unfinished (host_id, stack, op, started_at) VALUES (?, ?, ?, ?)`,
 		hostID, stack, op, s.now().UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		slog.Warn("record the start of a stack operation", "stack", stack, "host", hostID, "op", op, "err", err)
-		return func(error) {}
+	var id int64
+	if err == nil {
+		id, err = res.LastInsertId()
 	}
-	id, err := res.LastInsertId()
 	if err != nil {
 		slog.Warn("record the start of a stack operation", "stack", stack, "host", hostID, "op", op, "err", err)
 		return func(error) {}
@@ -82,8 +85,25 @@ func (s *UnfinishedStore) end(ctx context.Context, id int64, hostID, stack, op s
 	var err error
 	switch {
 	case opErr != nil:
-		_, err = s.db.ExecContext(ctx, `UPDATE stack_unfinished SET ended_at = ?, error = ? WHERE id = ?`,
-			s.now().UTC().Format(time.RFC3339Nano), opErr.Error(), id)
+		msg := opErr.Error()
+		if len(msg) > maxUnfinishedError {
+			msg = msg[:maxUnfinishedError] + "…"
+		}
+		var earlier int64
+		qerr := s.db.QueryRowContext(ctx, `SELECT id FROM stack_unfinished WHERE host_id = ? AND stack = ? AND op = ? AND error != '' AND id < ? ORDER BY id LIMIT 1`,
+			hostID, stack, op, id).Scan(&earlier)
+		switch {
+		case qerr == nil:
+			if _, err = s.db.ExecContext(ctx, `DELETE FROM stack_unfinished WHERE id = ?`, id); err == nil {
+				_, err = s.db.ExecContext(ctx, `UPDATE stack_unfinished SET ended_at = ?, error = ? WHERE id = ?`,
+					s.now().UTC().Format(time.RFC3339Nano), msg, earlier)
+			}
+		case errors.Is(qerr, sql.ErrNoRows):
+			_, err = s.db.ExecContext(ctx, `UPDATE stack_unfinished SET ended_at = ?, error = ? WHERE id = ?`,
+				s.now().UTC().Format(time.RFC3339Nano), msg, id)
+		default:
+			err = qerr
+		}
 	case op == OpDeploy:
 		_, err = s.db.ExecContext(ctx, `DELETE FROM stack_unfinished WHERE host_id = ? AND stack = ? AND id <= ?`, hostID, stack, id)
 	default:
@@ -98,6 +118,13 @@ func (s *UnfinishedStore) end(ctx context.Context, id int64, hostID, stack, op s
 // gone.
 func (s *UnfinishedStore) Clear(ctx context.Context, hostID, stack string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM stack_unfinished WHERE host_id = ? AND stack = ?`, hostID, stack)
+	return err
+}
+
+// ClearStack forgets the operations on stack on every host, once the stack
+// is deleted.
+func (s *UnfinishedStore) ClearStack(ctx context.Context, stack string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM stack_unfinished WHERE stack = ?`, stack)
 	return err
 }
 

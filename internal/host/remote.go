@@ -335,6 +335,7 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 		return nil, err
 	}
 	end := beginOp(ctx, h.ops, h.ID(), name, stacks.OpDeploy)
+	defer EndOnPanic(end)
 	data, err := h.request(ctx, agents.FrameReqStackDeploy, req)
 	end(err)
 	if err != nil {
@@ -1111,6 +1112,7 @@ func (h *RemoteHost) ScaleService(ctx context.Context, name, composeYAML, envCon
 	}
 	h.resolveInterrupted(ctx, name)
 	end := beginOp(ctx, h.ops, h.ID(), name, stacks.OpScale)
+	defer EndOnPanic(end)
 	data, err := h.request(ctx, agents.FrameReqStackScale, agents.StackScaleReq{
 		Name: name, Compose: composeYAML, Env: envContent,
 		Service: service, Replicas: replicas, Engine: h.engine(),
