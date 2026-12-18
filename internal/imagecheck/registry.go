@@ -335,7 +335,7 @@ func (c *Client) acquire(ctx context.Context, host string) error {
 	}
 	if c.jitter > 0 {
 		select {
-		case <-time.After(rand.N(c.jitter)):
+		case <-time.After(rand.N(c.jitter)): //nolint:gosec // spreading requests, not a secret
 		case <-ctx.Done():
 			<-slot
 			return ctx.Err()

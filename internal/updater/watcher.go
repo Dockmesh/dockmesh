@@ -200,7 +200,7 @@ func (w *Watcher) Start(ctx context.Context) {
 		for {
 			// ±10% so servers started together don't query registries
 			// in step.
-			wait := w.interval + time.Duration(rand.Int64N(int64(w.interval)/5+1)) - w.interval/10
+			wait := w.interval + time.Duration(rand.Int64N(int64(w.interval)/5+1)) - w.interval/10 //nolint:gosec // spreading checks, not a secret
 			t := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():

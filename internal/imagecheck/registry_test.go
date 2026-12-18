@@ -92,15 +92,15 @@ func newTestClient(t *testing.T, f *fakeRegistry) (*Client, string) {
 	return c, host + "/team/app:1"
 }
 
-func authBlob(user, pass string) string {
-	b, _ := json.Marshal(map[string]string{"username": user, "password": pass})
+func authBlob(pass string) string {
+	b, _ := json.Marshal(map[string]string{"username": "user", "password": pass})
 	return base64.URLEncoding.EncodeToString(b)
 }
 
 func TestHeadWithToken(t *testing.T) {
 	f := &fakeRegistry{}
 	c, ref := newTestClient(t, f)
-	m, err := c.Head(context.Background(), ref, authBlob("user", "secret"))
+	m, err := c.Head(context.Background(), ref, authBlob("secret"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestHeadWithToken(t *testing.T) {
 			t.Errorf("tag lookup sent %s, want HEAD only", x)
 		}
 	}
-	if _, err := c.Head(context.Background(), ref, authBlob("user", "wrong")); !errors.Is(err, ErrDenied) {
+	if _, err := c.Head(context.Background(), ref, authBlob("wrong")); !errors.Is(err, ErrDenied) {
 		t.Errorf("wrong password: %v", err)
 	}
 	if _, err := c.Head(context.Background(), ref, ""); !errors.Is(err, ErrDenied) {
@@ -123,7 +123,7 @@ func TestHeadWithToken(t *testing.T) {
 func TestPlatforms(t *testing.T) {
 	f := &fakeRegistry{}
 	c, ref := newTestClient(t, f)
-	auth := authBlob("user", "secret")
+	auth := authBlob("secret")
 	for range 2 {
 		got, err := c.Platforms(context.Background(), ref, "sha256:idx", auth)
 		if err != nil {
@@ -157,7 +157,7 @@ func TestRateLimitBackoff(t *testing.T) {
 	c, ref := newTestClient(t, f)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	c.now = func() time.Time { return now }
-	auth := authBlob("user", "secret")
+	auth := authBlob("secret")
 	if _, err := c.Head(context.Background(), ref, auth); !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("first: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestBackoffDoubles(t *testing.T) {
 func TestPerRegistryConcurrency(t *testing.T) {
 	f := &fakeRegistry{hold: make(chan struct{})}
 	c, ref := newTestClient(t, f)
-	auth := authBlob("user", "secret")
+	auth := authBlob("secret")
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
