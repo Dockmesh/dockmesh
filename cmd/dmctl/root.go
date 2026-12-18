@@ -35,6 +35,7 @@ func newRootCmd() *cobra.Command {
 	cmd.AddCommand(newLogoutCmd())
 	cmd.AddCommand(newWhoamiCmd())
 	cmd.AddCommand(newStacksCmd())
+	cmd.AddCommand(newHostsCmd())
 	cmd.AddCommand(newContainersCmd())
 	cmd.AddCommand(newBackupCmd())
 	cmd.AddCommand(newAlertCmd())

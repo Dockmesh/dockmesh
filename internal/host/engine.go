@@ -19,6 +19,14 @@ type EngineStore struct {
 
 	mu      sync.RWMutex
 	engines map[string]compose.Engine
+	changed func(context.Context)
+}
+
+// OnChange registers fn to run after every Set.
+func (s *EngineStore) OnChange(fn func(context.Context)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.changed = fn
 }
 
 // LoadEngines reads the engine settings into memory.
@@ -57,25 +65,35 @@ func (s *EngineStore) Get(hostID string) compose.Engine {
 // Set changes the engine of a host.
 func (s *EngineStore) Set(ctx context.Context, hostID string, e compose.Engine) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO host_engines (host_id, engine) VALUES (?, ?)
 		ON CONFLICT (host_id) DO UPDATE SET engine = excluded.engine, updated_at = CURRENT_TIMESTAMP`,
 		hostID, string(e)); err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	s.engines[hostID] = e
+	changed := s.changed
+	s.mu.Unlock()
+	if changed != nil {
+		changed(ctx)
+	}
 	return nil
 }
 
 // Forget drops the setting of a deleted host.
 func (s *EngineStore) Forget(ctx context.Context, hostID string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM host_engines WHERE host_id = ?`, hostID); err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	delete(s.engines, hostID)
+	changed := s.changed
+	s.mu.Unlock()
+	if changed != nil {
+		changed(ctx)
+	}
 	return nil
 }
 
