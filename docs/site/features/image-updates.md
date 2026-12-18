@@ -68,7 +68,7 @@ services:
 - The tag list is read with the registry's tag list API, once per repository and credential in each check, which is no pull; at most 10,000 tags of a repository and 50 repositories per check are read, the others keep their last answer until a later check. The server must reach the registry itself; images looked up through a host's daemon get no newer versions.
 - Labels starting with `dockmesh.` are reserved for Dockmesh, so these labels use the reverse-DNS form `dev.dockmesh.…`.
 
-The results are available from `GET /api/v1/images/update-checks` (every host and cluster in your scope, with the state of each host's last check) and `GET /api/v1/images/updates?host=<id>` (one host, keyed by image). `POST /api/v1/images/update-checks` with an optional `{"host_id": "…"}` checks again now; it needs `images.create` and starts at most once a minute per host, and per user for a check of everything (once for all users without a scope), otherwise it answers `429` with `Retry-After`.
+The results are available from `GET /api/v1/images/update-checks` (every host and cluster in your scope, with the state of each host's last check) and `GET /api/v1/images/updates?host=<id>` (one host, keyed by image). `POST /api/v1/images/update-checks` with an optional `{"host_id": "…"}` checks again now; it needs `images.view` and `containers.update` and starts at most once a minute per host, and per user for a check of everything (once for all users without a scope), otherwise it answers `429` with `Retry-After`.
 
 ## The Updates page
 
@@ -127,7 +127,7 @@ After each successful update, only the newest three rollback tags per image tag 
 | Action | Permission |
 |---|---|
 | See available updates | `images.view` on the host or cluster (the **Apps** list also needs `containers.view`) |
-| **Check now** | `images.create` on the host; without a host, every host in your scope |
+| **Check now** | `images.view` and `containers.update` (Stacks: Operate or Containers: Operate) on the host, as the built-in Deployer and Operator roles have; without a host, every host in your scope |
 | Update, update several, roll back, see the update history | `containers.upgrade` on the container's host and stack |
 | Update or roll back a stack container | also `stacks.deploy` on the stack |
 
