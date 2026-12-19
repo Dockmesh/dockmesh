@@ -4,6 +4,8 @@ package proxyimage
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"testing"
 )
 
@@ -26,6 +28,10 @@ func TestReleaseBuildsTrustOnlyPublicGood(t *testing.T) {
 		if !bytes.Contains(publicGoodRoot, []byte(want)) {
 			t.Errorf("embedded trusted root lacks %s", want)
 		}
+	}
+	// Replacing the root is a deliberate change of this hash.
+	if sum := fmt.Sprintf("%x", sha256.Sum256(publicGoodRoot)); sum != "6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66" {
+		t.Errorf("trusted_root.json changed: sha256 %s", sum)
 	}
 	if _, err := DefaultVerifier(); err != nil {
 		t.Fatal(err)

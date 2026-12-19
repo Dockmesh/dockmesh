@@ -8,6 +8,7 @@
   import { fmtVersion } from '$lib/version';
   import { fmtMem } from '$lib/format';
   import { m } from '$lib/paraglide/messages.js';
+  import type { ProxyImageUpdateMode } from '$lib/api';
   import { channelConfig, channelTypes } from '$lib/notifyChannels';
   import { getLocale } from '$lib/paraglide/runtime.js';
   import {
@@ -714,7 +715,12 @@
   type ProxyCheck = { busy_ports: number[]; image: string; pulled: boolean; pull_error?: string };
   let proxyOn = $state(false);
   let acmeEmail = $state('');
-  let proxyImageUpdates = $state<'automatic' | 'notify' | 'pinned'>('automatic');
+  let proxyImageUpdates = $state<ProxyImageUpdateMode>('automatic');
+  const proxyImageHints: Record<ProxyImageUpdateMode, () => string> = {
+    automatic: m.proxy_imgupd_automatic_hint,
+    notify: m.proxy_imgupd_notify_hint,
+    pinned: m.proxy_imgupd_pinned_hint
+  };
   let proxyCheck = $state<ProxyCheck | null>(null);
   let proxyChecking = $state(false);
   const proxyWanted = $derived(proxyOn || tls === 'caddy');
@@ -1604,7 +1610,7 @@
                     <option value="notify">{m.proxy_imgupd_notify()}</option>
                     <option value="pinned">{m.proxy_imgupd_pinned()}</option>
                   </select>
-                  <span class="hint plain">{proxyImageUpdates === 'automatic' ? m.proxy_imgupd_automatic_hint() : proxyImageUpdates === 'notify' ? m.proxy_imgupd_notify_hint() : m.proxy_imgupd_pinned_hint()}</span>
+                  <span class="hint plain">{proxyImageHints[proxyImageUpdates]()}</span>
                 </div>
                 <div class="grid2">
                   <div class="field"><span class="lbl">{m.sw_n4_http()}</span><span class="dm-mono ro">80</span></div>

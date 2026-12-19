@@ -52,6 +52,7 @@ func TestDecide(t *testing.T) {
 		{name: "unknown current image", tr: track, bucket: 0, offered: true, reached: true, wantDigest: digest("b")},
 		{name: "newer version runs", tr: track, cur: digest("d"), ver: "2.11.10"},
 		{name: "kill switch moves off the withdrawn digest", tr: withdrawnTrack, cur: digest("b"), ver: "2.11.9", bucket: 99, offered: true, reached: true, withdrawn: true, wantDigest: digest("a")},
+		{name: "kill switch target was skipped", tr: withdrawnTrack, cur: digest("b"), ver: "2.11.9", skipped: map[string]bool{digest("a"): true}, bucket: 99, offered: true, reached: true, withdrawn: true, wantDigest: digest("a")},
 		{name: "kill switch leaves others alone", tr: withdrawnTrack, cur: digest("a"), ver: "2.11.8"},
 		{name: "halted rollout reaches nobody new", tr: withdrawnTrack, cur: digest("e"), ver: "2.11.7", bucket: 0, offered: true},
 		{name: "stable itself withdrawn", tr: Track{Stable: stable, Withdrawn: []Withdrawn{{Digest: stable.Digest}}}, cur: digest("a"), ver: "2.11.8"},

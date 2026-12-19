@@ -188,9 +188,9 @@ New images are built and tested before they are published, run in a `canary` cha
 
 **Staged rollout.** Each server derives a fixed number from 0 to 99 from its install ID and the image digest. The manifest carries a rollout percentage that rises over a day (faster for security fixes), and a server updates once its number is below it. The **Caddy** tab shows whether this server's turn has come.
 
-**Route check and rollback.** After a switch Dockmesh checks that Caddy took the config and then checks the sites of this install: the TLS handshake with a certificate valid for the site and whether the upstream answers without a server error, as it did before the switch (up to 25 sites). If a site that worked before fails, Dockmesh goes back to the previous image, skips the new digest on this server for good and tells admins with a notice.
+**Route check and rollback.** After a switch Dockmesh checks that Caddy took the config and then checks the sites of this install: the TLS handshake with a certificate valid for the site and whether the upstream answers without a server error, as it did before the switch (up to 25 sites). If a site that worked before fails, Dockmesh goes back to the previous image, skips the new digest on this server for good and tells admins with a notice. An image that can't be pulled is not skipped; the next check tries again.
 
-**Kill switch.** If a published image turns out to be bad, `stable` is set back to the previous digest and the bad one is withdrawn. Servers in automatic mode that run it move back on their next check, whatever their rollout number.
+**Kill switch.** If a published image turns out to be bad, `stable` is set back to the previous digest and the bad one is withdrawn. Servers in automatic mode that run it move back on their next check, whatever their rollout number, even to an image they skipped before. While a server runs a withdrawn image, admins get a warning notice in every mode.
 
 ### Modes
 

@@ -30,11 +30,16 @@ type plan struct {
 // with the channel's release.
 func decide(tr Track, channel, curDigest, curVersion string, skipped map[string]bool, bucket func(digest string) int) plan {
 	rel := tr.release(channel)
-	if rel == nil || rel.Digest == curDigest || skipped[rel.Digest] || tr.withdrawn(rel.Digest) {
+	if rel == nil || rel.Digest == curDigest || tr.withdrawn(rel.Digest) {
 		return plan{}
 	}
+	// Leaving a withdrawn digest beats a skip: the target is the release
+	// the kill switch went back to.
 	if curDigest != "" && tr.withdrawn(curDigest) {
 		return plan{offered: rel, reached: true, withdrawn: true}
+	}
+	if skipped[rel.Digest] {
+		return plan{}
 	}
 	// Only the kill switch moves an install to an older version, and it
 	// does so by withdrawing the newer digest.

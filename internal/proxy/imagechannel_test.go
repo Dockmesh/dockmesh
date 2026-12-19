@@ -69,7 +69,7 @@ func channelService(t *testing.T, healthy func(img string) bool) (*Service, memS
 func TestSwitchChannelImage(t *testing.T) {
 	ctx := context.Background()
 	s, st, started := channelService(t, func(string) bool { return true })
-	ch, err := s.SwitchChannelImage(ctx, channelNew)
+	ch, err := s.SwitchChannelImage(ctx, s.currentImage(), channelNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestSwitchChannelImageRollsBackWhenRoutesBreak(t *testing.T) {
 	st[KeyCaddyImagePrevious] = DefaultProxyImage
 	s.setImage(channelOld)
 
-	_, err := s.SwitchChannelImage(ctx, channelNew)
+	_, err := s.SwitchChannelImage(ctx, s.currentImage(), channelNew)
 	if !errors.Is(err, ErrVersionSwitchFailed) || !errors.Is(err, ErrRoutesUnhealthy) || !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("err = %v", err)
 	}
@@ -132,7 +132,7 @@ func TestSwitchChannelImageRollsBackWhenRoutesBreak(t *testing.T) {
 // A route that was already broken before the switch doesn't fail it.
 func TestSwitchChannelImageIgnoresRoutesBrokenBefore(t *testing.T) {
 	s, st, _ := channelService(t, func(string) bool { return false })
-	if _, err := s.SwitchChannelImage(context.Background(), channelNew); err != nil {
+	if _, err := s.SwitchChannelImage(context.Background(), s.currentImage(), channelNew); err != nil {
 		t.Fatal(err)
 	}
 	if st[KeyCaddyImage] != channelNew {
@@ -143,7 +143,7 @@ func TestSwitchChannelImageIgnoresRoutesBrokenBefore(t *testing.T) {
 func TestSwitchChannelImageRollsBackWhenCaddyFails(t *testing.T) {
 	s, st, _ := versionService(t, channelNew)
 	s.enabled.Store(true)
-	_, err := s.SwitchChannelImage(context.Background(), channelNew)
+	_, err := s.SwitchChannelImage(context.Background(), s.currentImage(), channelNew)
 	if !errors.Is(err, ErrVersionSwitchFailed) || s.currentImage() != DefaultProxyImage || st[KeyCaddyImage] != "" {
 		t.Fatalf("err %v, image %s, settings %v", err, s.currentImage(), st)
 	}
@@ -151,12 +151,12 @@ func TestSwitchChannelImageRollsBackWhenCaddyFails(t *testing.T) {
 
 func TestSwitchChannelImageRefused(t *testing.T) {
 	s, _, _ := versionService(t, "")
-	if _, err := s.SwitchChannelImage(context.Background(), "caddy:latest"); !errors.Is(err, ErrUnknownVersion) {
+	if _, err := s.SwitchChannelImage(context.Background(), s.currentImage(), "caddy:latest"); !errors.Is(err, ErrUnknownVersion) {
 		t.Fatalf("tag reference: err = %v", err)
 	}
 	custom, _, _ := versionService(t, "")
 	custom.SetImage("registry.example/caddy-custom:1")
-	if _, err := custom.SwitchChannelImage(context.Background(), channelNew); !errors.Is(err, ErrVersionReadOnly) {
+	if _, err := custom.SwitchChannelImage(context.Background(), custom.currentImage(), channelNew); !errors.Is(err, ErrVersionReadOnly) {
 		t.Fatalf("custom image: err = %v", err)
 	}
 }
@@ -203,5 +203,56 @@ func TestCheckLeaf(t *testing.T) {
 		if err := checkLeaf(tc.cs, "app.example.com", now); (err == nil) != tc.ok {
 			t.Errorf("%s: err = %v", tc.name, err)
 		}
+	}
+}
+
+// A request cancelled while the container is replaced, as when the
+// browser's connection runs through this proxy, must not look like broken
+// sites.
+func TestSwitchChannelImageIgnoresCancelledRequest(t *testing.T) {
+	s, st, _ := channelService(t, func(string) bool { return true })
+	ctx, cancel := context.WithCancel(context.Background())
+	probe := s.probeRoute
+	s.probeRoute = func(pctx context.Context, host string, useTLS bool) routeHealth {
+		if s.currentImage() == channelNew {
+			cancel()
+		}
+		if pctx.Err() != nil {
+			return routeHealth{detail: pctx.Err().Error()}
+		}
+		return probe(pctx, host, useTLS)
+	}
+	if _, err := s.SwitchChannelImage(ctx, s.currentImage(), channelNew); err != nil {
+		t.Fatal(err)
+	}
+	if st[KeyCaddyImage] != channelNew {
+		t.Fatalf("settings = %v", st)
+	}
+}
+
+func TestSwitchChannelImagePullFailsBeforeSwitch(t *testing.T) {
+	s, st, started := channelService(t, func(string) bool { return true })
+	s.pullImage = func(context.Context, string) error { return errors.New("toomanyrequests") }
+	_, err := s.SwitchChannelImage(context.Background(), s.currentImage(), channelNew)
+	if !errors.Is(err, ErrImagePull) || errors.Is(err, ErrVersionSwitchFailed) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(*started) != 0 || st[KeyCaddyImage] != "" || s.currentImage() != DefaultProxyImage {
+		t.Fatalf("switched anyway: started %v, settings %v", *started, st)
+	}
+}
+
+// A version chosen by hand while an update was being prepared wins.
+func TestSwitchChannelImageRefusedAfterManualSwitch(t *testing.T) {
+	s, st, started := channelService(t, func(string) bool { return true })
+	planned := s.currentImage()
+	if _, err := s.SwitchVersion(context.Background(), TestedVersions[0].Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SwitchChannelImage(context.Background(), planned, channelNew); !errors.Is(err, ErrImageMoved) {
+		t.Fatalf("err = %v", err)
+	}
+	if s.currentImage() != TestedVersions[0].Image || st[KeyCaddyImage] != "" || len(*started) != 1 {
+		t.Fatalf("image %s, settings %v, started %v", s.currentImage(), st, *started)
 	}
 }

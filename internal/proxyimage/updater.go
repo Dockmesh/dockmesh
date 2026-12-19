@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/i18n"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/proxy"
@@ -71,12 +72,6 @@ func ParseMode(s string) (Mode, bool) {
 	return "", false
 }
 
-// Audit actions of switches made by the updater.
-const (
-	ActionUpdate   = "proxy.image_update"
-	ActionRollback = "proxy.image_rollback"
-)
-
 // Notice keys.
 const (
 	NoticeUnverified = "proxy.image-unverified"
@@ -84,20 +79,21 @@ const (
 	NoticeAvailable  = "proxy.image-available"
 	NoticeUpdated    = "proxy.image-updated"
 	NoticeRolledBack = "proxy.image-rolled-back"
+	NoticeWithdrawn  = "proxy.image-withdrawn"
 )
 
 var (
-	ErrCustomImage   = errors.New("the proxy runs a custom image (DOCKMESH_PROXY_IMAGE), which is never updated")
-	ErrPinned        = errors.New("image updates are pinned")
-	ErrNoManifest    = errors.New("no verified, unexpired channel manifest")
-	ErrNotOffered    = errors.New("that digest is not the update offered for this proxy")
-	ErrOlderManifest = errors.New("channel manifest is older than one already seen")
-	ErrFutureSerial  = errors.New("channel manifest was issued in the future")
+	ErrCustomImage    = errors.New("the proxy runs a custom image (DOCKMESH_PROXY_IMAGE), which is never updated")
+	ErrPinned         = errors.New("image updates are pinned")
+	ErrNoManifest     = errors.New("no verified, unexpired channel manifest")
+	ErrNotOffered     = errors.New("that digest is not the update offered for this proxy")
+	ErrOlderManifest  = errors.New("channel manifest is older than one already seen")
+	ErrFutureManifest = errors.New("channel manifest was issued in the future")
 )
 
 type Proxy interface {
 	CurrentImage() (img string, custom bool)
-	SwitchChannelImage(ctx context.Context, img string) (proxy.VersionChange, error)
+	SwitchChannelImage(ctx context.Context, from, img string) (proxy.VersionChange, error)
 }
 
 type Notices interface {
@@ -131,18 +127,23 @@ type Skipped struct {
 }
 
 type Updater struct {
-	// mu serialises checks, mode changes and manual updates.
-	mu       sync.Mutex
-	proxy    Proxy
-	settings proxy.SettingsStore
-	verifier *Verifier
-	notices  Notices
-	audit    Auditor
-	image    string
-	url      string
-	channel  string
-	now      func() time.Time
-	fetch    func(ctx context.Context, url string) ([]byte, error)
+	// op serialises checks, manual updates and skips, which read and
+	// write the stored state; status reads and mode changes don't wait.
+	op sync.Mutex
+	// verified caches the last manifest that verified, so status reads
+	// don't verify it again.
+	verifiedMu sync.Mutex
+	verified   string
+	proxy      Proxy
+	settings   proxy.SettingsStore
+	verifier   *Verifier
+	notices    Notices
+	audit      Auditor
+	image      string
+	url        string
+	channel    string
+	now        func() time.Time
+	fetch      func(ctx context.Context, url string) ([]byte, error)
 	// retryWait is the pause before fetching again when a manifest and
 	// its bundle didn't match, which happens while both are replaced.
 	retryWait time.Duration
@@ -197,8 +198,6 @@ func (u *Updater) SetMode(ctx context.Context, m Mode) error {
 	if _, ok := ParseMode(string(m)); !ok {
 		return fmt.Errorf("unknown image update mode %q", m)
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
 	if err := u.settings.Set(ctx, proxy.KeyImageUpdates, string(m)); err != nil {
 		return err
 	}
@@ -213,8 +212,8 @@ func (u *Updater) SetMode(ctx context.Context, m Mode) error {
 // error is the reason the check could not complete; the status is
 // returned either way.
 func (u *Updater) Check(ctx context.Context) (*Status, error) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	u.op.Lock()
+	defer u.op.Unlock()
 	st := u.loadState()
 	now := u.now()
 	st.LastCheck = now
@@ -226,7 +225,9 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 	if err != nil {
 		st.LastError = err.Error()
 	}
-	u.saveState(ctx, st)
+	if serr := u.saveState(ctx, st); serr != nil {
+		slog.Warn("proxy image: saving state failed", "err", serr)
+	}
 	return u.status(st), err
 }
 
@@ -243,13 +244,19 @@ func (u *Updater) check(ctx context.Context, st *state, now time.Time) error {
 		return errors.Join(fetchErr, err)
 	}
 	u.setNotice(ctx, false, NoticeStale, notices.SevWarning, i18n.Text{}, i18n.Text{})
+	// The serial must be on disk before anything acts on the manifest, or
+	// a restart would accept an older one again.
+	if err := u.saveState(ctx, st); err != nil {
+		return errors.Join(fetchErr, err)
+	}
 	if u.notices != nil {
 		if err := u.notices.ResolveOlderThan(ctx, NoticeUpdated, staleAfter); err != nil {
 			slog.Warn("proxy image: resolving the update notice failed", "err", err)
 		}
 	}
-	p, rel := u.plan(m, st)
+	p, repo, cur := u.plan(m, st)
 	mode := u.Mode()
+	defer u.withdrawnNotice(ctx, m)
 	u.setNotice(ctx, mode == ModeNotify && p.offered != nil, NoticeAvailable, notices.SevInfo,
 		i18n.Msg("notice.proxy_image_available.title", versionOf(p.offered)), i18n.Msg("notice.proxy_image_available.body", versionOf(p.offered)))
 	if mode != ModeAutomatic || p.offered == nil || !p.reached {
@@ -259,7 +266,7 @@ func (u *Updater) check(ctx context.Context, st *state, now time.Time) error {
 	if p.withdrawn {
 		reason = "withdrawn"
 	}
-	return errors.Join(fetchErr, u.switchTo(ctx, st, rel, p.offered, reason, ""))
+	return errors.Join(fetchErr, u.switchTo(ctx, st, repo, cur, p.offered, reason, ""))
 }
 
 // refresh fetches the manifest and keeps it when it verifies and is not
@@ -300,7 +307,7 @@ func (u *Updater) fetchVerified(ctx context.Context, st *state, now time.Time) e
 		return fmt.Errorf("%w: serial %d, seen %d", ErrOlderManifest, m.Serial, max(st.Serial, MinSerial))
 	}
 	if m.IssuedAt.After(now.Add(clockSkew)) {
-		return fmt.Errorf("%w: issued %s", ErrFutureSerial, m.IssuedAt.Format(time.RFC3339))
+		return fmt.Errorf("%w: issued %s", ErrFutureManifest, m.IssuedAt.Format(time.RFC3339))
 	}
 	st.Serial, st.Manifest, st.Bundle, st.VerifiedAt = m.Serial, raw, bundle, now
 	return nil
@@ -313,7 +320,7 @@ func (u *Updater) usable(st *state, now time.Time) (*Manifest, error) {
 	if len(st.Manifest) == 0 {
 		return nil, ErrNoManifest
 	}
-	if err := u.verifier.Verify(st.Manifest, st.Bundle); err != nil {
+	if err := u.verifyStored(st); err != nil {
 		return nil, err
 	}
 	m, err := ParseManifest(st.Manifest)
@@ -326,19 +333,30 @@ func (u *Updater) usable(st *state, now time.Time) (*Manifest, error) {
 	return m, nil
 }
 
-// plan returns the decision for this install and the repository of its
-// image; an image whose repository a release build doesn't pull from is
-// treated as having no release.
-func (u *Updater) plan(m *Manifest, st *state) (plan, string) {
-	img, ok := m.Images[u.image]
-	if !ok || (!labAnyRepo && img.Repository != repositories[u.image]) {
-		return plan{}, ""
+func (u *Updater) verifyStored(st *state) error {
+	key := string(st.Manifest) + "\x00" + string(st.Bundle)
+	u.verifiedMu.Lock()
+	defer u.verifiedMu.Unlock()
+	if u.verified == key {
+		return nil
 	}
-	tr, ok := img.Tracks[CaddyTrack]
-	if !ok {
-		return plan{}, ""
+	if err := u.verifier.Verify(st.Manifest, st.Bundle); err != nil {
+		return err
 	}
+	u.verified = key
+	return nil
+}
+
+// plan returns the decision for this install, the repository of its
+// image and the image the decision was made for; an image whose
+// repository a release build doesn't pull from is treated as having no
+// release.
+func (u *Updater) plan(m *Manifest, st *state) (plan, string, string) {
 	cur, _ := u.proxy.CurrentImage()
+	tr, repo, ok := u.track(m)
+	if !ok {
+		return plan{}, "", cur
+	}
 	curDigest, curVersion := splitImage(cur)
 	skipped := map[string]bool{}
 	for _, s := range st.Skipped {
@@ -346,18 +364,49 @@ func (u *Updater) plan(m *Manifest, st *state) (plan, string) {
 	}
 	id := u.rolloutID(st)
 	p := decide(tr, u.channel, curDigest, curVersion, skipped, func(d string) int { return Bucket(id, d) })
-	return p, img.Repository
+	return p, repo, cur
 }
 
-func (u *Updater) switchTo(ctx context.Context, st *state, repo string, rel *Release, reason, actor string) error {
+func (u *Updater) track(m *Manifest) (Track, string, bool) {
+	img, ok := m.Images[u.image]
+	if !ok || (!labAnyRepo && img.Repository != repositories[u.image]) {
+		return Track{}, "", false
+	}
+	tr, ok := img.Tracks[CaddyTrack]
+	return tr, img.Repository, ok
+}
+
+// withdrawnNotice warns, in every mode, while the proxy runs a digest the
+// manifest withdrew; in automatic mode the check has already moved off it
+// unless that failed.
+func (u *Updater) withdrawnNotice(ctx context.Context, m *Manifest) {
+	cur, _ := u.proxy.CurrentImage()
+	digest, version := splitImage(cur)
+	tr, _, ok := u.track(m)
+	var reason string
+	active := false
+	if ok && digest != "" {
+		for _, w := range tr.Withdrawn {
+			if w.Digest == digest {
+				active, reason = true, w.Reason
+			}
+		}
+	}
+	u.setNotice(ctx, active, NoticeWithdrawn, notices.SevWarning,
+		i18n.Msg("notice.proxy_image_withdrawn.title", version), i18n.Msg("notice.proxy_image_withdrawn.body", version, reason))
+}
+
+func (u *Updater) switchTo(ctx context.Context, st *state, repo, from string, rel *Release, reason, actor string) error {
 	ref := repo + ":" + rel.Version + "@" + rel.Digest
-	ch, err := u.proxy.SwitchChannelImage(ctx, ref)
+	ch, err := u.proxy.SwitchChannelImage(ctx, from, ref)
 	details := map[string]any{"from": ch.From, "to": rel.Version, "digest": rel.Digest, "reason": reason}
 	switch {
 	case errors.Is(err, proxy.ErrVersionSwitchFailed):
 		skip(st, Skipped{Version: rel.Version, Digest: rel.Digest, Reason: err.Error(), At: u.now()})
 		details["error"] = err.Error()
-		u.write(ctx, actor, ActionRollback, rel.Version, details)
+		if u.audit != nil {
+			u.audit.Write(context.WithoutCancel(ctx), actor, audit.ActionProxyImageRollback, rel.Version, details)
+		}
 		u.setNotice(ctx, false, NoticeRolledBack, notices.SevWarning, i18n.Text{}, i18n.Text{})
 		u.setNotice(ctx, true, NoticeRolledBack, notices.SevWarning,
 			i18n.Msg("notice.proxy_image_rolled_back.title", rel.Version), i18n.Msg("notice.proxy_image_rolled_back.body", rel.Version, err.Error()))
@@ -365,7 +414,9 @@ func (u *Updater) switchTo(ctx context.Context, st *state, repo string, rel *Rel
 	case err != nil:
 		return err
 	}
-	u.write(ctx, actor, ActionUpdate, rel.Version, details)
+	if u.audit != nil {
+		u.audit.Write(context.WithoutCancel(ctx), actor, audit.ActionProxyImageUpdate, rel.Version, details)
+	}
 	u.setNotice(ctx, false, NoticeAvailable, notices.SevInfo, i18n.Text{}, i18n.Text{})
 	u.setNotice(ctx, false, NoticeUpdated, notices.SevInfo, i18n.Text{}, i18n.Text{})
 	u.setNotice(ctx, true, NoticeUpdated, notices.SevInfo,
@@ -378,8 +429,8 @@ func (u *Updater) switchTo(ctx context.Context, st *state, repo string, rel *Rel
 // install skipped after a failed switch may be applied this way and is
 // no longer skipped.
 func (u *Updater) Apply(ctx context.Context, digest, actor string) (*Status, error) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	u.op.Lock()
+	defer u.op.Unlock()
 	st := u.loadState()
 	if _, custom := u.proxy.CurrentImage(); custom {
 		return u.status(st), ErrCustomImage
@@ -398,24 +449,30 @@ func (u *Updater) Apply(ctx context.Context, digest, actor string) (*Status, err
 			unskipped.Skipped = append(unskipped.Skipped, s)
 		}
 	}
-	p, repo := u.plan(m, &unskipped)
+	p, repo, cur := u.plan(m, &unskipped)
 	if p.offered == nil || p.offered.Digest != digest {
 		return u.status(st), ErrNotOffered
 	}
 	st.Skipped = unskipped.Skipped
-	err = u.switchTo(ctx, st, repo, p.offered, "manual", actor)
-	u.saveState(ctx, st)
-	return u.status(st), err
+	err = u.switchTo(ctx, st, repo, cur, p.offered, "manual", actor)
+	u.withdrawnNotice(ctx, m)
+	return u.status(st), errors.Join(err, u.saveState(ctx, st))
 }
 
-// Skip keeps digest from being installed again, after a manual rollback
-// away from it.
-func (u *Updater) Skip(ctx context.Context, version, digest, reason string) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
+// Skip keeps the digest of img from being installed again, after a manual
+// rollback away from it.
+func (u *Updater) Skip(ctx context.Context, img, reason string) {
+	digest, version := splitImage(img)
+	if digest == "" {
+		return
+	}
+	u.op.Lock()
+	defer u.op.Unlock()
 	st := u.loadState()
 	skip(st, Skipped{Version: version, Digest: digest, Reason: reason, At: u.now()})
-	u.saveState(ctx, st)
+	if err := u.saveState(ctx, st); err != nil {
+		slog.Warn("proxy image: saving the skipped digest failed", "err", err)
+	}
 }
 
 func skip(st *state, s Skipped) {
@@ -450,20 +507,12 @@ func (u *Updater) loadState() *state {
 	return st
 }
 
-func (u *Updater) saveState(ctx context.Context, st *state) {
+func (u *Updater) saveState(ctx context.Context, st *state) error {
 	b, err := json.Marshal(st)
-	if err == nil {
-		err = u.settings.Set(context.WithoutCancel(ctx), proxy.KeyImageState, string(b))
-	}
 	if err != nil {
-		slog.Warn("proxy image: saving state failed", "err", err)
+		return err
 	}
-}
-
-func (u *Updater) write(ctx context.Context, actor, action, target string, details any) {
-	if u.audit != nil {
-		u.audit.Write(context.WithoutCancel(ctx), actor, action, target, details)
-	}
+	return u.settings.Set(context.WithoutCancel(ctx), proxy.KeyImageState, string(b))
 }
 
 func (u *Updater) setNotice(ctx context.Context, active bool, key string, sev notices.Severity, title, body i18n.Text) {

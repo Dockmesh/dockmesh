@@ -23,8 +23,16 @@ var channelImageRe = regexp.MustCompile(`^[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9._-]
 // ValidChannelImage reports whether img names one image by digest.
 func ValidChannelImage(img string) bool { return channelImageRe.MatchString(img) }
 
-// ErrRoutesUnhealthy means the routes stopped answering after a switch.
-var ErrRoutesUnhealthy = errors.New("routes stopped answering after the switch")
+var (
+	// ErrRoutesUnhealthy means the routes stopped answering after a switch.
+	ErrRoutesUnhealthy = errors.New("routes stopped answering after the switch")
+	// ErrImageMoved means the proxy no longer runs the image a switch was
+	// planned from, because someone switched it meanwhile.
+	ErrImageMoved = errors.New("the proxy image changed while the update was prepared")
+	// ErrImagePull means the new image could not be pulled; nothing was
+	// switched and a later attempt may succeed.
+	ErrImagePull = errors.New("pulling the new proxy image failed")
+)
 
 // CurrentImage returns the image the proxy runs and whether it is a
 // custom image set with DOCKMESH_PROXY_IMAGE.
@@ -32,13 +40,15 @@ func (s *Service) CurrentImage() (img string, custom bool) {
 	return s.currentImage(), s.imageOverride
 }
 
-// SwitchChannelImage moves the proxy to img, an image from the channel
-// manifest. Like a version switch, the new container must load the
-// config; then every route that answered before must still complete a
-// TLS handshake with a valid certificate and not answer with a server
-// error. Otherwise the old image comes back and the error wraps
-// ErrVersionSwitchFailed.
-func (s *Service) SwitchChannelImage(ctx context.Context, img string) (VersionChange, error) {
+// SwitchChannelImage moves the proxy from the image from to img, an image
+// from the channel manifest. The image is pulled first. Like a version
+// switch, the new container must load the config; then every route that
+// answered before must still complete a TLS handshake with a valid
+// certificate and not answer with a server error. Otherwise the old image
+// comes back and the error wraps ErrVersionSwitchFailed. The switch runs
+// detached from ctx, so a client that disconnects while the container is
+// replaced doesn't turn it into a rollback.
+func (s *Service) SwitchChannelImage(ctx context.Context, from, img string) (VersionChange, error) {
 	if s.imageOverride {
 		return VersionChange{}, ErrVersionReadOnly
 	}
@@ -48,13 +58,26 @@ func (s *Service) SwitchChannelImage(ctx context.Context, img string) (VersionCh
 	if s.settings == nil {
 		return VersionChange{}, errSettingsUnavailable
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*switchTimeout)
+	defer cancel()
+	if from != img && (s.docker != nil || s.pullImage != nil) {
+		if err := s.ensureImage(ctx, img); err != nil {
+			return VersionChange{}, fmt.Errorf("%w: %w", ErrImagePull, err)
+		}
+	}
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
 	oldImage := s.currentImage()
+	if oldImage != from {
+		return VersionChange{}, ErrImageMoved
+	}
 	old := s.storedVersion()
 	var before map[string]routeHealth
 	if s.Enabled() && oldImage != img {
 		before = s.probeRoutes(ctx)
+		if !anyHealthy(before) && len(before) > 0 {
+			slog.Warn("proxy: no site answered before the image switch, so the switch is checked only by the config load", "sites", len(before))
+		}
 	}
 	target := CaddyVersion{Version: versionOfImage(img), Image: img, channel: true}
 	ch, err := s.switchLocked(ctx, target)
@@ -68,8 +91,8 @@ func (s *Service) SwitchChannelImage(ctx context.Context, img string) (VersionCh
 	healthErr := fmt.Errorf("%w: %s", ErrRoutesUnhealthy, strings.Join(broken, "; "))
 	s.setImage(oldImage)
 	s.restoreVersion(ctx, old)
-	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), switchTimeout)
-	defer cancel()
+	rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(ctx), switchTimeout)
+	defer rbCancel()
 	if rbErr := s.startAndVerify(rbCtx); rbErr != nil {
 		s.enabled.Store(false)
 		return ch, fmt.Errorf("%w: %w, and %w: %w", ErrVersionSwitchFailed, healthErr, ErrVersionRollbackFailed, rbErr)
@@ -84,6 +107,15 @@ func (s *Service) SwitchChannelImage(ctx context.Context, img string) (VersionCh
 type routeHealth struct {
 	ok     bool
 	detail string
+}
+
+func anyHealthy(m map[string]routeHealth) bool {
+	for _, h := range m {
+		if h.ok {
+			return true
+		}
+	}
+	return false
 }
 
 // maxProbedRoutes bounds the health check of an install with many sites.

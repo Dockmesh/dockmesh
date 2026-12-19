@@ -192,6 +192,8 @@ var en = map[string]string{
 	"notice.proxy_image_available.body":    "Image updates are set to notify only. Open Reverse proxy › Caddy and click Update now to switch the proxy to Caddy %[1]s.",
 	"notice.proxy_image_updated.title":     "Proxy updated to Caddy %[1]s",
 	"notice.proxy_image_updated.body":      "The proxy image was updated from Caddy %[1]s to %[2]s and every site answered afterwards. The switch is in the audit log.",
+	"notice.proxy_image_withdrawn.title":   "The proxy runs Caddy %[1]s, which was withdrawn",
+	"notice.proxy_image_withdrawn.body":    "This image was withdrawn from the channel (%[2]s). In automatic mode Dockmesh moves the proxy back on its next check; with notify only click Update now, with pinned switch the mode or choose a version under Reverse proxy › Caddy.",
 	"notice.proxy_image_rolled_back.title": "Proxy update to Caddy %[1]s was rolled back",
 	"notice.proxy_image_rolled_back.body":  "After switching to Caddy %[1]s the proxy did not pass its check, so the previous image runs again and this server won't install that image again: %[2]s",
 }
@@ -388,6 +390,8 @@ var de = map[string]string{
 	"notice.proxy_image_available.body":    "Image-Updates stehen auf „nur benachrichtigen“. Reverse-Proxy › Caddy öffnen und auf „Jetzt aktualisieren“ klicken, um den Proxy auf Caddy %[1]s umzustellen.",
 	"notice.proxy_image_updated.title":     "Proxy auf Caddy %[1]s aktualisiert",
 	"notice.proxy_image_updated.body":      "Das Proxy-Image wurde von Caddy %[1]s auf %[2]s aktualisiert und alle Sites haben danach geantwortet. Der Wechsel steht im Audit-Log.",
+	"notice.proxy_image_withdrawn.title":   "Der Proxy läuft mit Caddy %[1]s, das zurückgezogen wurde",
+	"notice.proxy_image_withdrawn.body":    "Dieses Image wurde aus dem Kanal zurückgezogen (%[2]s). Im automatischen Modus stellt Dockmesh den Proxy bei der nächsten Prüfung zurück; bei „nur benachrichtigen“ auf „Jetzt aktualisieren“ klicken, bei „angeheftet“ den Modus ändern oder unter Reverse-Proxy › Caddy eine Version wählen.",
 	"notice.proxy_image_rolled_back.title": "Proxy-Update auf Caddy %[1]s wurde zurückgenommen",
 	"notice.proxy_image_rolled_back.body":  "Nach dem Wechsel auf Caddy %[1]s hat der Proxy seine Prüfung nicht bestanden, daher läuft wieder das vorherige Image und dieser Server installiert dieses Image nicht noch einmal: %[2]s",
 }

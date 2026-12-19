@@ -1,9 +1,6 @@
 package proxyimage
 
-import (
-	"context"
-	"time"
-)
+import "time"
 
 // Status is what the proxy page shows about image updates.
 type Status struct {
@@ -42,9 +39,7 @@ type ManifestInfo struct {
 }
 
 // Status reports the stored state without fetching anything.
-func (u *Updater) Status(_ context.Context) *Status {
-	u.mu.Lock()
-	defer u.mu.Unlock()
+func (u *Updater) Status() *Status {
 	return u.status(u.loadState())
 }
 
@@ -75,7 +70,7 @@ func (u *Updater) status(st *state) *Status {
 	if st.RolloutID == "" {
 		return s
 	}
-	if p, _ := u.plan(m, st); p.offered != nil {
+	if p, _, _ := u.plan(m, st); p.offered != nil {
 		s.Available = &Available{
 			Version: p.offered.Version, Digest: p.offered.Digest, Security: p.offered.Security,
 			RolloutPercent: p.offered.Rollout.Percent, RolloutReached: p.reached,

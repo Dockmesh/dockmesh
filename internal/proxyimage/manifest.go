@@ -86,6 +86,9 @@ var (
 	repoRe = regexp.MustCompile(`^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$`)
 )
 
+// ValidDigest reports whether d is sha256:<64 hex>.
+func ValidDigest(d string) bool { return digestRe.MatchString(d) }
+
 var ErrInvalidManifest = errors.New("invalid channel manifest")
 
 // ParseManifest decodes and checks a manifest. It does not check the

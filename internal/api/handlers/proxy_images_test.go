@@ -105,7 +105,7 @@ func TestManualRollbackSkipsChannelImage(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("rollback: %d %s", rr.Code, rr.Body)
 	}
-	st := e.h.ProxyImages.Status(context.Background())
+	st := e.h.ProxyImages.Status()
 	if len(st.Skipped) != 1 || st.Skipped[0].Digest != "sha256:"+strings.Repeat("9", 64) || st.Skipped[0].Version != "2.11.9" {
 		t.Fatalf("skipped = %+v", st.Skipped)
 	}

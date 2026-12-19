@@ -3,14 +3,11 @@ package handlers
 import (
 	"errors"
 	"net/http"
-	"regexp"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/proxy"
 	"github.com/dockmesh/dockmesh/internal/proxyimage"
 )
-
-var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // GetProxyImageUpdates reports the image update mode and what the last
 // verified channel manifest offers.
@@ -21,7 +18,7 @@ func (h *Handlers) GetProxyImageUpdates(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "proxy not configured")
 		return
 	}
-	writeJSON(w, http.StatusOK, h.ProxyImages.Status(r.Context()))
+	writeJSON(w, http.StatusOK, h.ProxyImages.Status())
 }
 
 // SetProxyImageUpdateMode stores automatic, notify or pinned.
@@ -52,7 +49,7 @@ func (h *Handlers) SetProxyImageUpdateMode(w http.ResponseWriter, r *http.Reques
 	if before != mode {
 		h.audit(r, "proxy.settings_update", "", map[string]any{"before": map[string]string{"image_updates": string(before)}, "after": map[string]string{"image_updates": string(mode)}})
 	}
-	writeJSON(w, http.StatusOK, h.ProxyImages.Status(r.Context()))
+	writeJSON(w, http.StatusOK, h.ProxyImages.Status())
 }
 
 // CheckProxyImageUpdates fetches and verifies the manifest now; in
@@ -80,7 +77,7 @@ func (h *Handlers) ApplyProxyImageUpdate(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		Digest string `json:"digest"`
 	}
-	if err := decodeJSON(r, &req); err != nil || !digestPattern.MatchString(req.Digest) {
+	if err := decodeJSON(r, &req); err != nil || !proxyimage.ValidDigest(req.Digest) {
 		writeError(w, http.StatusBadRequest, "digest must be sha256:<64 hex>")
 		return
 	}

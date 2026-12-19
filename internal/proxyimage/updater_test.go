@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/proxy"
 	"github.com/sigstore/sigstore-go/pkg/testing/ca"
@@ -26,15 +27,22 @@ func (m memSettings) Get(k, def string) string {
 func (m memSettings) Set(_ context.Context, k, v string) error { m[k] = v; return nil }
 
 type fakeProxy struct {
-	image    string
-	custom   bool
-	switched []string
-	fail     map[string]bool
+	image     string
+	custom    bool
+	switched  []string
+	fail      map[string]bool
+	pullFails bool
 }
 
 func (p *fakeProxy) CurrentImage() (string, bool) { return p.image, p.custom }
 
-func (p *fakeProxy) SwitchChannelImage(_ context.Context, img string) (proxy.VersionChange, error) {
+func (p *fakeProxy) SwitchChannelImage(_ context.Context, planned, img string) (proxy.VersionChange, error) {
+	if planned != p.image {
+		return proxy.VersionChange{}, proxy.ErrImageMoved
+	}
+	if p.pullFails {
+		return proxy.VersionChange{}, proxy.ErrImagePull
+	}
 	_, from := splitImage(p.image)
 	_, to := splitImage(img)
 	ch := proxy.VersionChange{From: from, To: to}
@@ -171,7 +179,7 @@ func TestCheckUpdatesWhenRolloutReached(t *testing.T) {
 	if len(e.px.switched) != 1 || e.px.switched[0] != ref("2.11.9", d119) {
 		t.Fatalf("switched = %v", e.px.switched)
 	}
-	if len(*e.audit) != 1 || (*e.audit)[0] != (auditEntry{"", ActionUpdate, "2.11.9"}) {
+	if len(*e.audit) != 1 || (*e.audit)[0] != (auditEntry{"", audit.ActionProxyImageUpdate, "2.11.9"}) {
 		t.Fatalf("audit = %v", *e.audit)
 	}
 	if _, ok := e.notices[NoticeUpdated]; !ok {
@@ -326,7 +334,7 @@ func TestNoManifestForSevenDaysRaisesNotice(t *testing.T) {
 func TestCheckRefusesFutureManifest(t *testing.T) {
 	e := newEnv(t)
 	e.publish(t, manifestSpec{serial: MinSerial + 10, issued: t0.Add(25 * time.Hour), version: "2.11.9", digest: d119, percent: 100}.json(t), SignerIdentity)
-	if _, err := e.u.Check(context.Background()); !errors.Is(err, ErrFutureSerial) || len(e.px.switched) != 0 {
+	if _, err := e.u.Check(context.Background()); !errors.Is(err, ErrFutureManifest) || len(e.px.switched) != 0 {
 		t.Fatalf("err %v, switched %v", err, e.px.switched)
 	}
 }
@@ -342,7 +350,7 @@ func TestFailedSwitchSkipsDigest(t *testing.T) {
 	if len(st.Skipped) != 1 || st.Skipped[0].Digest != d119 || st.Available != nil {
 		t.Fatalf("status = %+v", st)
 	}
-	if len(*e.audit) != 1 || (*e.audit)[0].action != ActionRollback {
+	if len(*e.audit) != 1 || (*e.audit)[0].action != audit.ActionProxyImageRollback {
 		t.Fatalf("audit = %v", *e.audit)
 	}
 	if _, ok := e.notices[NoticeRolledBack]; !ok {
@@ -357,7 +365,7 @@ func TestFailedSwitchSkipsDigest(t *testing.T) {
 	if err != nil || len(st.Skipped) != 0 || e.px.image != ref("2.11.9", d119) {
 		t.Fatalf("apply: err %v, status %+v", err, st)
 	}
-	if last := (*e.audit)[len(*e.audit)-1]; last != (auditEntry{"admin-1", ActionUpdate, "2.11.9"}) {
+	if last := (*e.audit)[len(*e.audit)-1]; last != (auditEntry{"admin-1", audit.ActionProxyImageUpdate, "2.11.9"}) {
 		t.Fatalf("audit = %v", *e.audit)
 	}
 }
@@ -371,6 +379,73 @@ func TestKillSwitchMovesOffWithdrawnDigest(t *testing.T) {
 	}
 	if len(e.px.switched) != 1 || e.px.image != ref("2.11.8", d118) {
 		t.Fatalf("switched = %v", e.px.switched)
+	}
+}
+
+// The kill switch reaches an install that skipped the release it goes
+// back to, and every mode hears about a withdrawn digest.
+func TestWithdrawnDigestBeatsSkipAndWarns(t *testing.T) {
+	e := newEnv(t)
+	e.px.image = ref("2.11.9", d119)
+	st := e.state(t)
+	skip(st, Skipped{Version: "2.11.8", Digest: d118, Reason: "failed earlier"})
+	if err := e.u.saveState(context.Background(), st); err != nil {
+		t.Fatal(err)
+	}
+	e.publish(t, manifestSpec{serial: MinSerial + 10, issued: t0, version: "2.11.8", digest: d118, percent: 0, withdrawn: []string{d119}}.json(t), SignerIdentity)
+	if err := e.u.SetMode(context.Background(), ModePinned); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.u.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.px.switched) != 0 {
+		t.Fatalf("pinned switched: %v", e.px.switched)
+	}
+	if n, ok := e.notices[NoticeWithdrawn]; !ok || n.Severity != notices.SevWarning || !strings.Contains(fmt.Sprint(n.Body.Args), "kill") {
+		t.Fatalf("withdrawn notice = %+v", n)
+	}
+	if err := e.u.SetMode(context.Background(), ModeAutomatic); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.u.Check(context.Background()); err != nil || e.px.image != ref("2.11.8", d118) {
+		t.Fatalf("err %v, image %s", err, e.px.image)
+	}
+	if _, ok := e.notices[NoticeWithdrawn]; ok {
+		t.Fatal("withdrawn notice stays after moving off")
+	}
+}
+
+// A pull that fails, or a manual switch in between, is no reason to skip
+// the release.
+func TestTransientSwitchErrorsDontSkip(t *testing.T) {
+	e := newEnv(t)
+	e.px.pullFails = true
+	e.publish(t, manifestSpec{serial: MinSerial + 10, issued: t0, version: "2.11.9", digest: d119, percent: 100}.json(t), SignerIdentity)
+	st, err := e.u.Check(context.Background())
+	if !errors.Is(err, proxy.ErrImagePull) || len(st.Skipped) != 0 || len(*e.audit) != 0 {
+		t.Fatalf("err %v, skipped %v, audit %v", err, st.Skipped, *e.audit)
+	}
+	if _, ok := e.notices[NoticeRolledBack]; ok {
+		t.Fatal("rollback notice for a failed pull")
+	}
+	e.px.pullFails = false
+	if _, err := e.u.Check(context.Background()); err != nil || e.px.image != ref("2.11.9", d119) {
+		t.Fatalf("retry: err %v, image %s", err, e.px.image)
+	}
+}
+
+type failingSettings struct{ memSettings }
+
+func (failingSettings) Set(context.Context, string, string) error { return errors.New("disk full") }
+
+// Without the serial on disk nothing acts on the manifest.
+func TestNoSwitchWhenStateCantBeSaved(t *testing.T) {
+	e := newEnv(t)
+	e.u.settings = failingSettings{e.st}
+	e.publish(t, manifestSpec{serial: MinSerial + 10, issued: t0, version: "2.11.9", digest: d119, percent: 100}.json(t), SignerIdentity)
+	if _, err := e.u.Check(context.Background()); err == nil || len(e.px.switched) != 0 {
+		t.Fatalf("err %v, switched %v", err, e.px.switched)
 	}
 }
 
@@ -443,7 +518,9 @@ func TestEditedStoredManifestIsIgnored(t *testing.T) {
 	}
 	st := e.state(t)
 	st.Manifest = manifestSpec{serial: MinSerial + 10, issued: t0, version: "2.11.9", digest: d119, percent: 100}.json(t)
-	e.u.saveState(context.Background(), st)
+	if err := e.u.saveState(context.Background(), st); err != nil {
+		t.Fatal(err)
+	}
 	delete(e.files, ManifestURL)
 	if _, err := e.u.Check(context.Background()); !errors.Is(err, ErrSignature) || len(e.px.switched) != 0 {
 		t.Fatalf("err %v, switched %v", err, e.px.switched)

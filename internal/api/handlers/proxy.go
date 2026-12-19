@@ -535,8 +535,7 @@ func (h *Handlers) RollbackProxyVersion(w http.ResponseWriter, r *http.Request) 
 	// An image an update installed isn't installed again once rolled back.
 	if err == nil && h.ProxyImages != nil && proxy.ValidChannelImage(left) {
 		if now, _ := h.Proxy.CurrentImage(); now != left {
-			_, digest, _ := strings.Cut(left, "@")
-			h.ProxyImages.Skip(context.WithoutCancel(r.Context()), ch.From, digest, "rolled back by hand")
+			h.ProxyImages.Skip(context.WithoutCancel(r.Context()), left, "rolled back by hand")
 		}
 	}
 	h.writeVersionSwitch(w, r, "proxy.version_rollback", ch, err)
