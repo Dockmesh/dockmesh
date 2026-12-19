@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
@@ -697,7 +698,7 @@ func (h *Handlers) checkBackupJobScope(w http.ResponseWriter, r *http.Request, i
 	if !h.requireSourcesNotOwn(w, r, in.Sources) {
 		return false
 	}
-	hooks := append(append([]backup.Hook{}, in.PreHooks...), in.PostHooks...)
+	hooks := append(slices.Clone(in.PreHooks), in.PostHooks...)
 	if len(hooks) == 0 {
 		return true
 	}
@@ -736,7 +737,7 @@ func (h *Handlers) checkBackupJobScope(w http.ResponseWriter, r *http.Request, i
 // on any node the service lands on, so containers.exec is needed on the
 // cluster (narrowed to the stack for a stack job), not on a node's host.
 func (h *Handlers) requireClusterHookExec(w http.ResponseWriter, r *http.Request, in backup.JobInput) bool {
-	hooks := append(append([]backup.Hook{}, in.PreHooks...), in.PostHooks...)
+	hooks := append(slices.Clone(in.PreHooks), in.PostHooks...)
 	if len(hooks) == 0 {
 		return true
 	}

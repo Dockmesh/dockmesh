@@ -69,11 +69,11 @@
   let preHooks = $state<HookRow[]>([]);
   let postHooks = $state<HookRow[]>([]);
 
-  // Container names on the job's host for the hook pickers, narrowed to
-  // the picked stack or the containers that mount the picked volume.
+  // Hook picker suggestions: containers on the job's host narrowed to the
+  // picked stack or volume, or on a cluster job the services that mount
+  // its volumes.
   let hookContainers = $state<string[]>([]);
   let hookContainersFor = $state('');
-  // Cluster jobs: the services that mount the source's volumes.
   $effect(() => {
     if (!open || step !== 3 || !jobCluster || !planSource) return;
     const key = `${jobCluster}|${planSource.type}|${planSource.name}`;

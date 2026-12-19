@@ -554,8 +554,6 @@ func validateJob(in JobInput) error {
 // to another cluster: its runs were taken where it ran before.
 var ErrJobKindChanged = errors.New("a backup job can't move between a host and a cluster or to another cluster; create a new job instead")
 
-// Hook targets: a host job's hook names a container, a cluster job's hook
-// a Swarm service.
 var (
 	ErrHookServiceOnHost  = errors.New("a hook names a service only on cluster jobs; on a host it names a container")
 	ErrClusterHookService = errors.New("a hook of a cluster job names a Swarm service, not a container")
