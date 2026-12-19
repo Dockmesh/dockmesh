@@ -58,6 +58,7 @@ func applyValuesFor(in setup.CommitInput) (setup.ApplyValues, error) {
 	v.TrustedProxies = in.TLS.TrustedProxies
 	v.Proxy.Enabled = in.Proxy.Enabled
 	v.Proxy.ACMEEmail = in.Proxy.ACMEEmail
+	v.Proxy.ImageUpdates = in.Proxy.ImageUpdates
 	v.Notifications = in.Notifications
 	v.ImageUpdateMinAgeDays = in.ImageUpdates.MinAgeDays
 	v.Admin.Username = in.Admin.Username
@@ -223,6 +224,11 @@ func materializeProxy(ctx context.Context, conn *sql.DB, st *settings.Store, v s
 	}
 	if v.Proxy.ACMEEmail != "" {
 		if err := st.Set(ctx, proxy.KeyACMEEmail, v.Proxy.ACMEEmail); err != nil {
+			return err
+		}
+	}
+	if v.Proxy.ImageUpdates != "" {
+		if err := st.Set(ctx, proxy.KeyImageUpdates, v.Proxy.ImageUpdates); err != nil {
 			return err
 		}
 	}

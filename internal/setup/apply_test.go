@@ -45,6 +45,9 @@ func TestApplyValuesValidate(t *testing.T) {
 		{name: "bad base URL", edit: func(v *ApplyValues) { v.BaseURL = "javascript:alert(1)" }},
 		{name: "bad admin name", edit: func(v *ApplyValues) { v.Admin.Username = "Admin User" }},
 		{name: "plaintext password", edit: func(v *ApplyValues) { v.Admin.PasswordHash = "secret123456" }},
+		{name: "proxy image updates notify", edit: func(v *ApplyValues) { v.Proxy.Enabled, v.Proxy.ImageUpdates = true, "notify" }, ok: true, addr: ":8080", mode: "internal"},
+		{name: "proxy image updates without proxy", edit: func(v *ApplyValues) { v.Proxy.ImageUpdates = "pinned" }},
+		{name: "unknown proxy image update mode", edit: func(v *ApplyValues) { v.Proxy.Enabled, v.Proxy.ImageUpdates = true, "nightly" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -51,8 +51,9 @@ type CommitInput struct {
 	} `json:"agent,omitempty"`
 	// Proxy is the reverse proxy step.
 	Proxy struct {
-		Enabled   bool   `json:"enabled,omitempty"`
-		ACMEEmail string `json:"acme_email,omitempty"`
+		Enabled      bool   `json:"enabled,omitempty"`
+		ACMEEmail    string `json:"acme_email,omitempty"`
+		ImageUpdates string `json:"image_updates,omitempty"`
 	} `json:"proxy,omitempty"`
 	// Notifications are channels to create, at most one from the wizard.
 	Notifications []NotificationValues `json:"notifications,omitempty"`

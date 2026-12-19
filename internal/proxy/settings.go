@@ -16,11 +16,27 @@ const (
 	KeyTrustedProxies = "proxy_trusted_proxies"
 	KeyCaddyVersion   = "proxy_caddy_version"
 	KeyCaddyPrevious  = "proxy_caddy_previous"
+	// KeyCaddyImage is the channel image the proxy runs, set by an image
+	// update; it takes precedence over KeyCaddyVersion.
+	KeyCaddyImage         = "proxy_caddy_image"
+	KeyCaddyImagePrevious = "proxy_caddy_image_previous"
+	// KeyImageUpdates is the image update mode and KeyImageState what the
+	// updater has verified and decided, written only by the updater.
+	KeyImageUpdates = "proxy_image_updates"
+	KeyImageState   = "proxy_image_state"
 )
 
 // ManagedSettingKeys are the settings the generic settings API must not
 // write, because they need validation or a container switch.
-var ManagedSettingKeys = []string{KeyACMEEmail, KeyACMECA, KeyTrustedProxies, KeyCaddyVersion, KeyCaddyPrevious}
+var ManagedSettingKeys = []string{KeyACMEEmail, KeyACMECA, KeyTrustedProxies, KeyCaddyVersion, KeyCaddyPrevious,
+	KeyCaddyImage, KeyCaddyImagePrevious, KeyImageUpdates, KeyImageState}
+
+// WrittenInBackground reports the keys image updates change on their
+// own. The settings page sends back every key it read, so listing them
+// would make a save fail after a check changed one.
+func WrittenInBackground(key string) bool {
+	return key == KeyImageState || key == KeyCaddyImage || key == KeyCaddyImagePrevious
+}
 
 // Settings apply to every site. The zero value means Let's Encrypt
 // without an account email and client addresses taken from the

@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: The proxy keeps the official Caddy image it runs, and from 10 minutes after the start follows newer official 2.11.x images of the signed channel manifest. Choose notify only or pinned under Reverse proxy › Caddy to keep control; choosing a Caddy version by hand now pins it. A DOCKMESH_PROXY_IMAGE image is never updated.
+time: 2026-12-19T02:17:41.682962975Z
+custom:
+    Audience: admins
+    Gate: proxy-image-channel-version proxy-image-updated-notice
+    Id: proxy-image-updates

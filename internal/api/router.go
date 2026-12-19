@@ -882,6 +882,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Get("/proxy/acme-events", h.ListACMEEvents)
 				r.Get("/proxy/version", h.GetProxyVersion)
 				r.Get("/proxy/settings", h.GetProxySettings)
+				r.Get("/proxy/image-updates", h.GetProxyImageUpdates)
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermProxyCreate))
@@ -898,6 +899,9 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Put("/proxy/version", h.SetProxyVersion)
 				r.Post("/proxy/version/rollback", h.RollbackProxyVersion)
 				r.Put("/proxy/settings", h.UpdateProxySettings)
+				r.Put("/proxy/image-updates", h.SetProxyImageUpdateMode)
+				r.Post("/proxy/image-updates/check", h.CheckProxyImageUpdates)
+				r.Post("/proxy/image-updates/apply", h.ApplyProxyImageUpdate)
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermProxyDelete))

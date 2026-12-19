@@ -17,12 +17,15 @@ import (
 type CaddyVersion struct {
 	Version string `json:"version"`
 	Image   string `json:"image"`
+	// channel marks an image from the channel manifest rather than one of
+	// TestedVersions.
+	channel bool
 }
 
 // TestedVersions is oldest first; the last entry is the default.
 var TestedVersions = []CaddyVersion{
-	{"2.11.6", "caddy:2.11.6@sha256:3422ce6de165df66534f9b9ba50efaf457114ec961763cc52f5dbdaac2972d73"},
-	{"2.11.7", DefaultProxyImage},
+	{Version: "2.11.6", Image: "caddy:2.11.6@sha256:3422ce6de165df66534f9b9ba50efaf457114ec961763cc52f5dbdaac2972d73"},
+	{Version: "2.11.7", Image: DefaultProxyImage},
 }
 
 var (
@@ -66,6 +69,9 @@ func versionOfImage(img string) string {
 			return tv.Version
 		}
 	}
+	if m := channelImageRe.FindStringSubmatch(img); m != nil {
+		return m[1]
+	}
 	return ""
 }
 
@@ -86,6 +92,13 @@ func (s *Service) setImage(img string) {
 func (s *Service) applyStoredVersion() {
 	if s.imageOverride || s.settings == nil {
 		return
+	}
+	if img := s.settings.Get(KeyCaddyImage, ""); img != "" {
+		if ValidChannelImage(img) {
+			s.setImage(img)
+			return
+		}
+		slog.Warn("proxy: stored Caddy image is not a digest reference, using the stored version", "stored", img)
 	}
 	v := s.settings.Get(KeyCaddyVersion, "")
 	if v == "" {
@@ -162,6 +175,10 @@ func (s *Service) RollbackVersion(ctx context.Context) (VersionChange, error) {
 	}
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
+	// Tested images have no registry path, so only a channel image matches.
+	if prev := s.settings.Get(KeyCaddyImagePrevious, ""); ValidChannelImage(prev) {
+		return s.switchLocked(ctx, CaddyVersion{Version: versionOfImage(prev), Image: prev, channel: true})
+	}
 	target, ok := findVersion(s.settings.Get(KeyCaddyPrevious, ""))
 	if !ok {
 		return VersionChange{}, ErrNoPreviousVersion
@@ -188,9 +205,9 @@ func (s *Service) switchLocked(ctx context.Context, target CaddyVersion) (Versio
 		return ch, ErrProxyNotRunning
 	}
 	// Stored first, so the next boot runs what the container runs.
-	oldVersion, oldPrevious := s.settings.Get(KeyCaddyVersion, ""), s.settings.Get(KeyCaddyPrevious, "")
-	if err := s.storeVersion(ctx, target.Version, ch.From); err != nil {
-		s.restoreVersion(ctx, oldVersion, oldPrevious)
+	old := s.storedVersion()
+	if err := s.storeVersion(ctx, versionKeys(target, ch.From, oldImage, old)); err != nil {
+		s.restoreVersion(ctx, old)
 		return ch, err
 	}
 	s.setImage(target.Image)
@@ -200,7 +217,7 @@ func (s *Service) switchLocked(ctx context.Context, target CaddyVersion) (Versio
 		cancel()
 		if err != nil {
 			s.setImage(oldImage)
-			s.restoreVersion(ctx, oldVersion, oldPrevious)
+			s.restoreVersion(ctx, old)
 			rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(ctx), switchTimeout)
 			defer rbCancel()
 			if rbErr := s.startAndVerify(rbCtx); rbErr != nil {
@@ -219,15 +236,45 @@ func (s *Service) switchLocked(ctx context.Context, target CaddyVersion) (Versio
 	return ch, nil
 }
 
-func (s *Service) storeVersion(ctx context.Context, version, previous string) error {
-	if err := s.settings.Set(ctx, KeyCaddyVersion, version); err != nil {
-		return err
+// selectionKeys are the settings that select the image at boot.
+var selectionKeys = []string{KeyCaddyVersion, KeyCaddyPrevious, KeyCaddyImage, KeyCaddyImagePrevious}
+
+func (s *Service) storedVersion() map[string]string {
+	m := map[string]string{}
+	for _, k := range selectionKeys {
+		m[k] = s.settings.Get(k, "")
 	}
-	return s.settings.Set(ctx, KeyCaddyPrevious, previous)
+	return m
 }
 
-func (s *Service) restoreVersion(ctx context.Context, version, previous string) {
-	if err := s.storeVersion(context.WithoutCancel(ctx), version, previous); err != nil {
+// versionKeys returns the stored selection after switching from oldImage
+// to target. A tested version clears the channel image, so the version
+// applies at boot; a channel image keeps the tested version as it was.
+func versionKeys(target CaddyVersion, from, oldImage string, old map[string]string) map[string]string {
+	m := map[string]string{
+		KeyCaddyVersion:       target.Version,
+		KeyCaddyPrevious:      from,
+		KeyCaddyImage:         "",
+		KeyCaddyImagePrevious: oldImage,
+	}
+	if target.channel {
+		m[KeyCaddyVersion] = old[KeyCaddyVersion]
+		m[KeyCaddyImage] = target.Image
+	}
+	return m
+}
+
+func (s *Service) storeVersion(ctx context.Context, m map[string]string) error {
+	for _, k := range selectionKeys {
+		if err := s.settings.Set(ctx, k, m[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) restoreVersion(ctx context.Context, m map[string]string) {
+	if err := s.storeVersion(context.WithoutCancel(ctx), m); err != nil {
 		slog.Warn("proxy: restoring the stored Caddy version failed", "err", err)
 	}
 }

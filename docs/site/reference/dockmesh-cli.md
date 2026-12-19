@@ -143,6 +143,7 @@ Secrets are never written into the file: the admin password is `admin.password_f
 | `tls.trusted_proxies` | the listen address; loopback when it listens on all addresses | With `mode: proxy`: addresses or networks of your proxy, comma separated; a network wider than /8 (IPv6 /32) is refused. |
 | `proxy.enabled` | `false`, `true` with `tls.mode: caddy` | Turns the managed Caddy proxy on; ports 80 and 443 must be free. |
 | `proxy.acme_email` | none | ACME email for the proxy's certificates; required with `tls.mode: caddy`, which also needs `address.base_url` with a DNS name and creates the proxy route for it. |
+| `proxy.image_updates` | `automatic` | How the proxy's Caddy image is updated: `automatic`, `notify` or `pinned`; see [Automatic image updates](../features/reverse-proxy.md#automatic-image-updates). Only with the proxy on, not with `restore`. |
 | `notifications` | none | A list of channels to create. Each entry has `type` (`email`, `ntfy`, `gotify`, `webhook`, `discord`, `slack`, `teams`, `pushover`, `pagerduty`), an optional `name` and the channel's fields (as in **Alerts** → **Channels**). Secret fields (URLs of webhook-style channels, tokens, keys, the SMTP password) are only accepted as `<field>_file`, a file holding the value alone. |
 | `image_updates.min_age_days` | `0` | Days a new image waits before it is announced as an update, 0 to 365; see [Minimum age](../features/image-updates.md#minimum-age). Not with `restore`. |
 | `restore.backup_file`, `restore.key_file` | | A system backup to restore instead of `admin`. |

@@ -2266,6 +2266,26 @@ export interface ProxyVersionInfo {
   managed: boolean;
   read_only_reason?: string;
 }
+export type ProxyImageUpdateMode = 'automatic' | 'notify' | 'pinned';
+export interface ProxyImageUpdates {
+  mode: ProxyImageUpdateMode;
+  managed: boolean;
+  image: 'official' | 'dockmesh';
+  track: string;
+  channel: 'stable' | 'canary';
+  current: { version: string; digest: string };
+  available?: {
+    version: string;
+    digest: string;
+    security: boolean;
+    rollout_percent: number;
+    rollout_reached: boolean;
+  };
+  manifest?: { serial: number; issued_at: string; expires_at: string; verified_at: string };
+  last_check?: string;
+  last_error?: string;
+  skipped: Array<{ version: string; digest: string; reason: string; at: string }>;
+}
 export interface ProxySettings {
   acme_email: string;
   acme_ca: string;
@@ -3681,6 +3701,12 @@ export const api = {
     setVersion: (version: string) =>
       request<ProxyVersionInfo>('/proxy/version', { method: 'PUT', body: JSON.stringify({ version }) }),
     rollbackVersion: () => request<ProxyVersionInfo>('/proxy/version/rollback', { method: 'POST' }),
+    imageUpdates: () => request<ProxyImageUpdates>('/proxy/image-updates'),
+    setImageUpdateMode: (mode: ProxyImageUpdateMode) =>
+      request<ProxyImageUpdates>('/proxy/image-updates', { method: 'PUT', body: JSON.stringify({ mode }) }),
+    checkImageUpdates: () => request<ProxyImageUpdates>('/proxy/image-updates/check', { method: 'POST' }),
+    applyImageUpdate: (digest: string) =>
+      request<ProxyImageUpdates>('/proxy/image-updates/apply', { method: 'POST', body: JSON.stringify({ digest }) }),
     settings: () => request<ProxySettings>('/proxy/settings'),
     updateSettings: (input: ProxySettings) =>
       request<ProxySettings>('/proxy/settings', { method: 'PUT', body: JSON.stringify(input) }),

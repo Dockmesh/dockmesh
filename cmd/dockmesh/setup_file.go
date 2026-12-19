@@ -145,6 +145,7 @@ func setupFileValues(f setup.File) (setup.ApplyValues, error) {
 	v.TrustedProxies = f.TLS.TrustedProxies
 	v.Proxy.Enabled = f.Proxy.Enabled
 	v.Proxy.ACMEEmail = f.Proxy.ACMEEmail
+	v.Proxy.ImageUpdates = f.Proxy.ImageUpdates
 	v.ImageUpdateMinAgeDays = f.ImageUpdates.MinAgeDays
 	v.StacksDir = f.StacksDir
 	v.AgentURL = f.Address.AgentURL

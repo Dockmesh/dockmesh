@@ -182,13 +182,14 @@ jobs:
         if: ${{ !cancelled() && env.DEPS_CHANGED == 'true' }}
         run: |
           go install github.com/google/go-licenses/v2@v2.0.1
-          # All three are Apache-2.0, but go-licenses doesn't recognise their
+          # All four are Apache-2.0, but go-licenses doesn't recognise their
           # LICENSE file. The versions are pinned here so that a new one is
           # looked at again.
-          go list -m github.com/in-toto/attestation github.com/in-toto/in-toto-golang gotest.tools/v3 |
+          go list -m github.com/cyberphone/json-canonicalization github.com/in-toto/attestation github.com/in-toto/in-toto-golang gotest.tools/v3 |
             diff - scripts/reviewed-licenses.txt
           go-licenses check ./cmd/dockmesh ./cmd/dockmesh-agent ./cmd/dmctl \
             --ignore github.com/dockmesh/dockmesh \
+            --ignore github.com/cyberphone/json-canonicalization \
             --ignore github.com/in-toto/attestation \
             --ignore github.com/in-toto/in-toto-golang \
             --ignore gotest.tools/v3 \

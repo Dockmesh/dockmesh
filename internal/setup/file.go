@@ -76,6 +76,8 @@ type FileTLS struct {
 type FileProxy struct {
 	Enabled   bool   `yaml:"enabled"`
 	ACMEEmail string `yaml:"acme_email"`
+	// ImageUpdates is automatic (default), notify or pinned.
+	ImageUpdates string `yaml:"image_updates"`
 }
 
 // FileRestore names the system backup a restore brings back.

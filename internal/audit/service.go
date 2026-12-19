@@ -76,7 +76,12 @@ const (
 	ActionStackHostRecorded = "stack.host_recorded"
 	// ActionStackEnvUnchecked: the start-up check of the .env readings
 	// failed, so every stack keeps the legacy reading.
-	ActionStackEnvUnchecked  = "stack.env_readings_unchecked"
+	ActionStackEnvUnchecked = "stack.env_readings_unchecked"
+	// ActionProxyImageUpdate and ActionProxyImageRollback: the proxy
+	// moved to an image of the channel manifest, or went back after the
+	// new one failed its check.
+	ActionProxyImageUpdate   = "proxy.image_update"
+	ActionProxyImageRollback = "proxy.image_rollback"
 	ActionContainerStart     = "container.start"
 	ActionContainerStop      = "container.stop"
 	ActionContainerKill      = "container.restart"
