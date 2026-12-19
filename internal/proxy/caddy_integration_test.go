@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"slices"
 	"testing"
 	"time"
 )
@@ -108,7 +110,12 @@ func loadForTest(t *testing.T, admin string, cfg *caddyConfig, httpPort, httpsPo
 			port = httpsPort
 		}
 		srv["listen"] = []string{fmt.Sprintf("127.0.0.1:%d", port)}
-		srv["automatic_https"] = map[string]any{"disable_redirects": true}
+		auto, _ := srv["automatic_https"].(map[string]any)
+		if auto == nil {
+			auto = map[string]any{}
+		}
+		auto["disable_redirects"] = true
+		srv["automatic_https"] = auto
 	}
 	body, _ := json.Marshal(m)
 	resp, err := http.Post("http://"+admin+"/load", "application/json", bytes.NewReader(body))
@@ -258,4 +265,66 @@ func TestPathRoutesAgainstCaddy(t *testing.T) {
 			t.Errorf("TLS backend: %d %+v", resp.StatusCode, e)
 		}
 	})
+}
+
+// An uploaded wildcard certificate is served for its site only; a site it
+// happens to cover keeps the certificate of its own mode.
+func TestOwnCertAgainstCaddy(t *testing.T) {
+	admin := startCaddy(t)
+	backend := httptest.NewServer(echoHandler("own"))
+	defer backend.Close()
+	pki := newTestPKI(t)
+	certPEM, keyPEM := pki.valid("*.example.com")
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "cert.key")
+	if err := os.WriteFile(certFile, []byte(certPEM), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, []byte(keyPEM), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	up := strings.TrimPrefix(backend.URL, "http://")
+	own := Route{ID: 1, Host: "own.example.com", Upstream: up, TLSMode: "own", Enabled: true}
+	own.Options.HTTPS.Certificate = 7
+	other := Route{ID: 2, Host: "int.example.com", Upstream: up, TLSMode: "internal", Enabled: true}
+	cfg, blocked := buildConfig([]Route{own, other}, Settings{certs: &ownCertSet{7: true}})
+	if len(blocked) > 0 {
+		t.Fatalf("blocked %v", blocked)
+	}
+	cfg.Apps.TLS.Certificates.LoadFiles[0].Certificate, cfg.Apps.TLS.Certificates.LoadFiles[0].Key = certFile, keyFile
+	httpPort, httpsPort := freePort(t), freePort(t)
+	loadForTest(t, admin, cfg, httpPort, httpsPort)
+
+	served := func(name string) *x509.Certificate {
+		t.Helper()
+		var last error
+		for i := 0; i < 50; i++ {
+			conn, err := tls.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", httpsPort), &tls.Config{ServerName: name, InsecureSkipVerify: true}) //nolint:gosec // only the served certificate is read
+			if err == nil {
+				c := conn.ConnectionState().PeerCertificates[0]
+				conn.Close()
+				return c
+			}
+			last = err
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("handshake for %s: %v", name, last)
+		return nil
+	}
+	uploaded, _ := pem.Decode([]byte(certPEM))
+	if c := served("own.example.com"); !bytes.Equal(c.Raw, uploaded.Bytes) {
+		t.Fatalf("own.example.com got %v from %v, not the uploaded certificate", c.DNSNames, c.Issuer)
+	}
+	// Until its own certificate is issued Caddy may answer with any
+	// certificate covering the name; then the site must get its own.
+	var c *x509.Certificate
+	for i := 0; i < 100; i++ {
+		if c = served("int.example.com"); slices.Contains(c.DNSNames, "int.example.com") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if bytes.Equal(c.Raw, uploaded.Bytes) || !slices.Contains(c.DNSNames, "int.example.com") {
+		t.Fatalf("int.example.com got %v from %v; the uploaded wildcard took over", c.DNSNames, c.Issuer)
+	}
 }
