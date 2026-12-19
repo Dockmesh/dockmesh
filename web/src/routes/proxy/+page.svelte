@@ -19,7 +19,7 @@
   import ImportModal from './_ImportModal.svelte';
   import { goto } from '$app/navigation';
   import CaddyTab from './_CaddyTab.svelte';
-  import { TLS_LABEL, certExpiresSoon, certNeedsAttention, optionSummary, skipsVerify, type Site, type ProxyStatus, type ACMEEvent } from './_site';
+  import { TLS_LABEL, certExpiresSoon, certNeedsAttention, optionSummary, skipsVerify, upstreamLabel, type Site, type ProxyStatus, type ACMEEvent } from './_site';
 
   type MetricsSnapshot = {
     total_requests: number;
@@ -101,7 +101,7 @@
     routes
       .filter((r) => {
         const q = search.trim().toLowerCase();
-        return !q || r.host.toLowerCase().includes(q) || r.upstream.toLowerCase().includes(q);
+        return !q || r.host.toLowerCase().includes(q) || upstreamLabel(r).toLowerCase().includes(q);
       })
       .sort((a, b) => a.host.localeCompare(b.host))
   );
@@ -352,7 +352,7 @@
               <a href={siteHref(r)} onclick={(e) => e.stopPropagation()}>{r.host}</a>
               <small>{r.enabled ? (r.options?.routing?.www_redirect ? m.proxy_www_redirects_here({ host: r.host }) : ' ') : m.proxy_disabled()}</small>
             </span>
-            <span role="cell" class="dm-mono px-up" title={r.upstream}>{r.upstream}</span>
+            <span role="cell" class="dm-mono px-up" title={upstreamLabel(r)}>{upstreamLabel(r)}</span>
             <span role="cell" class="dm-nm">
               {#if op && isActive(op)}
                 <OpProgress {op} compact />

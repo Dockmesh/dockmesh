@@ -63,7 +63,7 @@ The deploy runs inside the HTTP request. The details of what reconcile does, inc
 | Port | Listener | Who connects |
 |---|---|---|
 | `8080/tcp` | UI, REST API, WebSockets, `/metrics`; until 0.7.0 `/install/` for install commands created before 0.6 | Browsers, `dmctl` |
-| `8443/tcp` | Agent enrollment (`/enroll`), mTLS WebSocket (`/connect`), agent installer and upgrade downloads | Agents only |
+| `8443/tcp` | Agent enrollment (`/enroll`), mTLS WebSocket (`/connect`) and tunnel connections for [container sites](../features/reverse-proxy.md#containers-on-agent-hosts) (`/tunnel`), agent installer and upgrade downloads | Agents only |
 | `80/tcp`, `443/tcp` | Caddy in `dockmesh-proxy` (host network) | Your users, only when the proxy is enabled |
 
 New installs serve HTTPS on port 8080. See [Ports](../reference/ports.md) and [Security hardening](../operations/hardening.md).

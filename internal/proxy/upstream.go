@@ -76,3 +76,64 @@ func checkRouteHost(host string) error {
 	}
 	return nil
 }
+
+// ContainerTarget is a site upstream that is a container on an agent host,
+// reached through the agent tunnel. The agent resolves the container's
+// address at every connection, so a recreated container keeps its routes.
+type ContainerTarget struct {
+	HostID    string `json:"host_id"`
+	Container string `json:"container"`
+	Port      int    `json:"port"`
+}
+
+// containerPrefix marks a container target in the upstream column:
+// container:<host id>/<container name>:<port>.
+const containerPrefix = "container:"
+
+var (
+	ErrInvalidContainerTarget = errors.New("container target must be container:<host id>/<container name>:<port>")
+	hostIDRe                  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
+	containerNameRe           = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+)
+
+// Upstream is the target's form in the upstream column.
+func (t ContainerTarget) Upstream() string {
+	return containerPrefix + t.HostID + "/" + t.Container + ":" + strconv.Itoa(t.Port)
+}
+
+// IsContainerUpstream reports whether s uses the container target form,
+// valid or not.
+func IsContainerUpstream(s string) bool { return strings.HasPrefix(s, containerPrefix) }
+
+// ParseContainerUpstream reads a container target. Server-local
+// containers are not targets: the server reaches them by address.
+func ParseContainerUpstream(s string) (ContainerTarget, error) {
+	rest, ok := strings.CutPrefix(s, containerPrefix)
+	if !ok {
+		return ContainerTarget{}, ErrInvalidContainerTarget
+	}
+	hostID, ref, ok := strings.Cut(rest, "/")
+	if !ok || !hostIDRe.MatchString(hostID) || hostID == "local" {
+		return ContainerTarget{}, ErrInvalidContainerTarget
+	}
+	i := strings.LastIndexByte(ref, ':')
+	if i < 0 {
+		return ContainerTarget{}, ErrInvalidContainerTarget
+	}
+	name, portStr := ref[:i], ref[i+1:]
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != portStr || !containerNameRe.MatchString(name) {
+		return ContainerTarget{}, ErrInvalidContainerTarget
+	}
+	return ContainerTarget{HostID: hostID, Container: name, Port: port}, nil
+}
+
+// checkSiteUpstream accepts what a site's main upstream may be: a dial
+// address or a container target.
+func checkSiteUpstream(s string) error {
+	if IsContainerUpstream(s) {
+		_, err := ParseContainerUpstream(s)
+		return err
+	}
+	return checkUpstream(s)
+}
