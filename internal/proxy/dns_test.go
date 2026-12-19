@@ -1,0 +1,489 @@
+package proxy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dockmesh/dockmesh/internal/notices"
+	"github.com/dockmesh/dockmesh/internal/secrets"
+)
+
+// dnsService is a stopped proxy with a settings store, a secrets key and
+// a data directory for the secret files.
+func dnsService(t *testing.T) (*Service, memSettings) {
+	t.Helper()
+	s := newServiceDB(t)
+	st := memSettings{}
+	s.SetSettings(st)
+	dir := t.TempDir()
+	sec, err := secrets.New(filepath.Join(dir, "secrets.key"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetSecrets(sec)
+	s.SetAdminSocketDir(dir)
+	return s, st
+}
+
+func cloudflareInput(token string) DNSProviderInput {
+	return DNSProviderInput{Name: "cf", Provider: "cloudflare", Secrets: map[string]string{"api_token": token}, Zone: "example.com"}
+}
+
+func TestDNSProviderSecretsAreWriteOnly(t *testing.T) {
+	ctx := context.Background()
+	s, st := dnsService(t)
+	p, err := s.CreateDNSProvider(ctx, cloudflareInput("cf-token-1"), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.SecretsSet, []string{"api_token"}) || p.SecretChangedBy != "alice" {
+		t.Fatalf("created = %+v", p)
+	}
+	// The first provider switches DNS-01 on: the proxy is set to the
+	// image with the DNS modules, which mounts the secret files.
+	if st[KeyCaddyImage] != DefaultDNSImage || s.currentImage() != DefaultDNSImage {
+		t.Fatalf("image = %q / %q", st[KeyCaddyImage], s.currentImage())
+	}
+	if binds := s.proxyBinds(); binds[len(binds)-1] != s.secretsDir()+":"+SecretsMountDir+":ro,Z" {
+		t.Fatalf("binds = %v", binds)
+	}
+
+	list, err := s.ListDNSProviders(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(list)
+	if bytes.Contains(raw, []byte("cf-token-1")) {
+		t.Fatalf("list shows the token: %s", raw)
+	}
+	var sealed []byte
+	if err := s.db.QueryRow(`SELECT secret FROM proxy_dns_providers`).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(sealed, []byte("cf-token-1")) {
+		t.Fatal("the token is stored in clear text")
+	}
+
+	file := filepath.Join(s.secretsDir(), dnsSecretFile(p.ID, "api_token"))
+	if b, err := os.ReadFile(file); err != nil || string(b) != "cf-token-1" {
+		t.Fatalf("secret file = %q, %v", b, err)
+	}
+	for _, path := range []string{s.secretsDir(), file} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("%s is %v, readable by others", path, info.Mode().Perm())
+		}
+	}
+
+	// Empty secrets keep the stored value and who set it.
+	keep := cloudflareInput("")
+	keep.Wildcards = []string{"*.example.com"}
+	p2, err := s.UpdateDNSProvider(ctx, p.ID, keep, "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p2.SecretChangedBy != "alice" || !slices.Equal(p2.SecretsSet, []string{"api_token"}) {
+		t.Fatalf("kept = %+v", p2)
+	}
+	if b, _ := os.ReadFile(file); string(b) != "cf-token-1" {
+		t.Fatalf("secret file after keep = %q", b)
+	}
+	p3, err := s.UpdateDNSProvider(ctx, p.ID, cloudflareInput("cf-token-2"), "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p3.SecretChangedBy != "bob" {
+		t.Fatalf("replaced = %+v", p3)
+	}
+	if b, _ := os.ReadFile(file); string(b) != "cf-token-2" {
+		t.Fatalf("secret file after replace = %q", b)
+	}
+
+	if _, err := s.CreateRoute(ctx, RouteSpec{Host: "app.example.com", Upstream: "10.0.0.2:80", TLSMode: "dns",
+		Options: &SiteOptions{HTTPS: HTTPSOptions{DNSProvider: p.ID}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteDNSProvider(ctx, p.ID); !errors.Is(err, ErrDNSProviderInUse) || !strings.Contains(err.Error(), "app.example.com") {
+		t.Fatalf("delete of a used provider = %v", err)
+	}
+	r, err := s.listRoutes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteRoute(ctx, r[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteDNSProvider(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("secret file after delete: %v", err)
+	}
+	// The image stays; a later provider needs no second switch.
+	if s.currentImage() != DefaultDNSImage {
+		t.Fatalf("image after delete = %q", s.currentImage())
+	}
+}
+
+func TestDNSConfigNeverHoldsSecrets(t *testing.T) {
+	ctx := context.Background()
+	s, _ := dnsService(t)
+	cf, err := s.CreateDNSProvider(ctx, DNSProviderInput{Name: "cf", Provider: "cloudflare", Secrets: map[string]string{"api_token": "cf-secret-token"},
+		Wildcards: []string{"*.example.com", "*.example.org"}, Resolvers: []string{"1.1.1.1", "[2606:4700:4700::1111]:53"}}, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcp, err := s.CreateDNSProvider(ctx, DNSProviderInput{Name: "gcp", Provider: "googleclouddns", Config: map[string]string{"gcp_project": "proj-1"},
+		Secrets: map[string]string{"gcp_application_default": `{"private_key":"gcp-secret-key"}`}}, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range []RouteSpec{
+		{Host: "*.example.org", Upstream: "10.0.0.2:80", TLSMode: "dns", Options: &SiteOptions{HTTPS: HTTPSOptions{DNSProvider: cf.ID}}},
+		{Host: "app.example.net", Upstream: "10.0.0.3:80", TLSMode: "dns", Options: &SiteOptions{HTTPS: HTTPSOptions{DNSProvider: gcp.ID}}},
+		{Host: "app.example.com", Upstream: "10.0.0.4:80", TLSMode: "auto"},
+	} {
+		if _, err := s.CreateRoute(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	routes, err := s.listRoutes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, blocked := s.configFor(routes)
+	if len(blocked) != 0 {
+		t.Fatalf("blocked = %v", blocked)
+	}
+	raw, _ := json.Marshal(cfg)
+	for _, secret := range []string{"cf-secret-token", "gcp-secret-key"} {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("config contains %q: %s", secret, raw)
+		}
+	}
+	tls := cfg.Apps.TLS
+	// *.example.org is a site of its own and gets its policy from there.
+	if tls.Certificates == nil || !slices.Equal(tls.Certificates.Automate, []string{"*.example.com"}) {
+		t.Fatalf("automate = %+v", tls.Certificates)
+	}
+	issuers := map[string]caddyIssuer{}
+	for _, p := range tls.Automation.Policies {
+		for _, subj := range p.Subjects {
+			if _, dup := issuers[subj]; dup {
+				t.Fatalf("subject %s in two policies", subj)
+			}
+			issuers[subj] = p.Issuers[0]
+		}
+	}
+	wantCF := map[string]string{"name": "cloudflare", "api_token": "{file./run/secrets/dockmesh/" + dnsSecretFile(cf.ID, "api_token") + "}"}
+	for _, subj := range []string{"*.example.com", "*.example.org"} {
+		iss := issuers[subj]
+		if iss.Module != "acme" || iss.Challenges == nil || !mapsEqual(iss.Challenges.DNS.Provider, wantCF) ||
+			!slices.Equal(iss.Challenges.DNS.Resolvers, []string{"1.1.1.1", "[2606:4700:4700::1111]:53"}) {
+			t.Fatalf("%s issuer = %+v", subj, iss)
+		}
+	}
+	wantGCP := map[string]string{"name": "googleclouddns", "gcp_project": "proj-1", "gcp_application_default": "/run/secrets/dockmesh/" + dnsSecretFile(gcp.ID, "gcp_application_default")}
+	if iss := issuers["app.example.net"]; iss.Challenges == nil || !mapsEqual(iss.Challenges.DNS.Provider, wantGCP) {
+		t.Fatalf("gcp issuer = %+v", iss)
+	}
+	if iss := issuers["app.example.com"]; iss.Challenges != nil {
+		t.Fatalf("HTTP-01 site got a DNS challenge: %+v", iss)
+	}
+
+	// A site whose provider can't be read is left out, not served with
+	// another challenge.
+	s.dns.Store(&dnsSet{byID: map[int64]dnsIssuer{}})
+	if _, blocked := s.configFor(routes); !slices.Contains(blocked, "app.example.net") {
+		t.Fatalf("blocked without provider = %v", blocked)
+	}
+}
+
+func mapsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func TestDNSProviderInputValidation(t *testing.T) {
+	ctx := context.Background()
+	s, _ := dnsService(t)
+	base := func(mod func(*DNSProviderInput)) DNSProviderInput {
+		in := cloudflareInput("tok")
+		mod(&in)
+		return in
+	}
+	tests := []struct {
+		name  string
+		in    DNSProviderInput
+		field string
+	}{
+		{"unknown provider", base(func(in *DNSProviderInput) { in.Provider = "porkbun" }), "provider"},
+		{"missing token", base(func(in *DNSProviderInput) { in.Secrets = nil }), "secrets.api_token"},
+		{"secret sent as config", base(func(in *DNSProviderInput) { in.Config = map[string]string{"api_token": "x"} }), "config.api_token"},
+		{"unknown secret", base(func(in *DNSProviderInput) { in.Secrets["password"] = "x" }), "secrets.password"},
+		{"placeholder in config", DNSProviderInput{Name: "gcp", Provider: "googleclouddns", Config: map[string]string{"gcp_project": "{env.HOME}"},
+			Secrets: map[string]string{"gcp_application_default": "{}"}}, "config.gcp_project"},
+		{"key file not JSON", DNSProviderInput{Name: "gcp", Provider: "googleclouddns", Config: map[string]string{"gcp_project": "p"},
+			Secrets: map[string]string{"gcp_application_default": "not json"}}, "secrets.gcp_application_default"},
+		{"newline in token", base(func(in *DNSProviderInput) { in.Secrets["api_token"] = "a\nb" }), "secrets.api_token"},
+		{"wildcard without star", base(func(in *DNSProviderInput) { in.Wildcards = []string{"example.com"} }), "wildcards"},
+		{"bare wildcard", base(func(in *DNSProviderInput) { in.Wildcards = []string{"*.com"} }), "wildcards"},
+		{"inner wildcard", base(func(in *DNSProviderInput) { in.Wildcards = []string{"*.*.example.com"} }), "wildcards"},
+		{"resolver host name", base(func(in *DNSProviderInput) { in.Resolvers = []string{"dns.example.com"} }), "resolvers"},
+		{"zone with wildcard", base(func(in *DNSProviderInput) { in.Zone = "*.example.com" }), "zone"},
+		{"bad name", base(func(in *DNSProviderInput) { in.Name = "" }), "name"},
+		{"ovh endpoint", DNSProviderInput{Name: "o", Provider: "ovh", Config: map[string]string{"endpoint": "evil.example.com", "application_key": "k"},
+			Secrets: map[string]string{"application_secret": "s", "consumer_key": "c"}}, "config.endpoint"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := s.CreateDNSProvider(ctx, tt.in, "alice")
+			var inErr *DNSInputError
+			if !errors.As(err, &inErr) || inErr.Field != tt.field {
+				t.Fatalf("err = %v, want a %s error", err, tt.field)
+			}
+		})
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM proxy_dns_providers`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("stored %d providers, %v", n, err)
+	}
+
+	if _, err := s.CreateDNSProvider(ctx, base(func(in *DNSProviderInput) { in.Wildcards = []string{"*.example.com"} }), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	other := base(func(in *DNSProviderInput) { in.Name = "cf2"; in.Wildcards = []string{"*.example.com"} })
+	var inErr *DNSInputError
+	if _, err := s.CreateDNSProvider(ctx, other, "alice"); !errors.As(err, &inErr) || inErr.Field != "wildcards" {
+		t.Fatalf("second provider for the same wildcard: %v", err)
+	}
+	if _, err := s.CreateDNSProvider(ctx, base(func(in *DNSProviderInput) {}), "alice"); !errors.Is(err, ErrDNSProviderName) {
+		t.Fatalf("duplicate name: %v", err)
+	}
+}
+
+func TestRouteDNSModeNeedsProvider(t *testing.T) {
+	ctx := context.Background()
+	s, _ := dnsService(t)
+	var oe *OptionError
+	if _, err := s.CreateRoute(ctx, RouteSpec{Host: "a.example.com", Upstream: "10.0.0.2:80", TLSMode: "dns"}); !errors.As(err, &oe) {
+		t.Fatalf("dns without provider: %v", err)
+	}
+	if _, err := s.CreateRoute(ctx, RouteSpec{Host: "a.example.com", Upstream: "10.0.0.2:80", TLSMode: "dns",
+		Options: &SiteOptions{HTTPS: HTTPSOptions{DNSProvider: 42}}}); !errors.As(err, &oe) {
+		t.Fatalf("dns with unknown provider: %v", err)
+	}
+	if _, err := s.CreateRoute(ctx, RouteSpec{Host: "a.example.com", Upstream: "10.0.0.2:80", TLSMode: "auto",
+		Options: &SiteOptions{HTTPS: HTTPSOptions{DNSProvider: 1}}}); !errors.As(err, &oe) {
+		t.Fatalf("provider on an HTTP-01 site: %v", err)
+	}
+}
+
+// Installs without DNS-01 keep the container spec they had, so the
+// upgrade doesn't recreate their proxy.
+func TestProxySpecWithoutDNSUnchanged(t *testing.T) {
+	s, _ := dnsService(t)
+	want := []string{"dockmesh-caddy-data:/data", "dockmesh-caddy-config:/config", s.adminSocketDir + ":" + adminMountDir + ":Z"}
+	for _, img := range append([]string{DefaultProxyImage, channelNew}, TestedVersions[0].Image) {
+		if got := s.proxyBindsFor(img); !slices.Equal(got, want) {
+			t.Errorf("binds for %s = %v", img, got)
+		}
+	}
+	if got := s.proxyBindsFor(DefaultDNSImage); len(got) != 4 || got[3] != s.secretsDir()+":"+SecretsMountDir+":ro,Z" {
+		t.Errorf("binds for the DNS image = %v", got)
+	}
+	if s.secretsDirExists() {
+		t.Error("the secrets directory was created without DNS-01")
+	}
+	// A custom image gets the mount only while DNS-01 is on.
+	s.imageOverride = true
+	if got := s.proxyBindsFor("registry.example.com/caddy:custom"); len(got) != 3 {
+		t.Errorf("custom image without DNS-01: %v", got)
+	}
+	s.dnsOn.Store(true)
+	if got := s.proxyBindsFor("registry.example.com/caddy:custom"); len(got) != 4 {
+		t.Errorf("custom image with DNS-01: %v", got)
+	}
+}
+
+func TestIsDNSImage(t *testing.T) {
+	for _, tc := range []struct {
+		img string
+		ok  bool
+	}{
+		{DefaultDNSImage, true},
+		{"ghcr.io/dockmesh/caddy:2.11.10@sha256:" + strings.Repeat("a", 64), true},
+		{"10.0.0.13:5000/dockmesh/caddy:2.11.9@sha256:" + strings.Repeat("a", 64), true},
+		{DefaultProxyImage, false},
+		{channelNew, false},
+		{"ghcr.io/evil/dockmesh/caddy:2.11.9", false},
+		{"ghcr.io/dockmesh/caddy-test:2.11.9", false},
+	} {
+		if got := IsDNSImage(tc.img); got != tc.ok {
+			t.Errorf("IsDNSImage(%q) = %v", tc.img, got)
+		}
+	}
+}
+
+func TestVersionSwitchKeepsDNSImage(t *testing.T) {
+	ctx := context.Background()
+	s, _ := dnsService(t)
+	if _, err := s.CreateDNSProvider(ctx, cloudflareInput("tok"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SwitchVersion(ctx, TestedVersions[0].Version); !errors.Is(err, ErrDNSNeedsImage) {
+		t.Fatalf("switch to an official version: %v", err)
+	}
+	if _, err := s.RollbackVersion(ctx); !errors.Is(err, ErrDNSNeedsImage) {
+		t.Fatalf("rollback to the official image: %v", err)
+	}
+	if _, err := s.SwitchChannelImage(ctx, s.currentImage(), channelNew); !errors.Is(err, ErrDNSNeedsImage) {
+		t.Fatalf("channel switch to the official image: %v", err)
+	}
+	if s.currentImage() != DefaultDNSImage {
+		t.Fatalf("image = %q", s.currentImage())
+	}
+}
+
+// The DNS image comes from the channel when it offers one.
+func TestDNSImageFromChannel(t *testing.T) {
+	ctx := context.Background()
+	s, st := dnsService(t)
+	fromChannel := "ghcr.io/dockmesh/caddy:2.11.10@sha256:" + strings.Repeat("b", 64)
+	s.SetDNSImage(func() string { return fromChannel })
+	if _, err := s.CreateDNSProvider(ctx, cloudflareInput("tok"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if st[KeyCaddyImage] != fromChannel {
+		t.Fatalf("image = %q", st[KeyCaddyImage])
+	}
+	// Anything else falls back to the pinned image.
+	for _, bad := range []string{"", channelNew, "ghcr.io/dockmesh/caddy:latest"} {
+		s.SetDNSImage(func() string { return bad })
+		if got := s.wantDNSImage(); got != DefaultDNSImage {
+			t.Errorf("wantDNSImage with %q = %q", bad, got)
+		}
+	}
+}
+
+// A restart reads the providers and writes the same files; nothing in the
+// database changes.
+func TestLoadDNSTwiceChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	s, st := dnsService(t)
+	p, err := s.CreateDNSProvider(ctx, cloudflareInput("tok-1"), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stray := filepath.Join(s.secretsDir(), "dns-99-api_token")
+	if err := os.WriteFile(stray, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() string {
+		var out strings.Builder
+		rows, err := s.db.Query(`SELECT ` + dnsColumns + ` FROM proxy_dns_providers`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			r, err := scanDNS(rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := json.Marshal(r.DNSProvider)
+			out.Write(b)
+			out.Write(r.sealed)
+		}
+		return out.String()
+	}
+	before := snapshot()
+	for range 2 {
+		next := NewService(s.db, nil, false)
+		next.SetSettings(st)
+		next.SetSecrets(s.secrets)
+		next.SetAdminSocketDir(filepath.Dir(s.adminSocketDir))
+		if err := next.LoadDNS(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if next.currentImage() != DefaultDNSImage || !next.dnsOn.Load() {
+			t.Fatalf("after start: image %q, dns on %v", next.currentImage(), next.dnsOn.Load())
+		}
+		if _, ok := next.dnsSnapshot().byID[p.ID]; !ok {
+			t.Fatal("provider not loaded")
+		}
+	}
+	if after := snapshot(); after != before {
+		t.Fatal("starting changed the stored providers")
+	}
+	if _, err := os.Stat(stray); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("file of a removed provider survived: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(s.secretsDir(), dnsSecretFile(p.ID, "api_token"))); string(b) != "tok-1" {
+		t.Fatalf("secret file = %q", b)
+	}
+}
+
+type fakeNotices struct{ open map[string]string }
+
+func (f *fakeNotices) Set(_ context.Context, active bool, in notices.RaiseInput) error {
+	if active {
+		f.open[in.Key] = in.Title.Key
+	} else {
+		delete(f.open, in.Key)
+	}
+	return nil
+}
+
+func TestDNSExpiryNotice(t *testing.T) {
+	ctx := context.Background()
+	s, _ := dnsService(t)
+	n := &fakeNotices{open: map[string]string{}}
+	s.SetNotices(n)
+	soon := time.Now().Add(10 * 24 * time.Hour)
+	later := time.Now().Add(40 * 24 * time.Hour)
+	in := cloudflareInput("tok")
+	in.ExpiresAt = &soon
+	p, err := s.CreateDNSProvider(ctx, in, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.open[dnsExpiryKey(p.ID)] != "notice.proxy_dns_expiry.title" {
+		t.Fatalf("notices = %v", n.open)
+	}
+	in.ExpiresAt = &later
+	if _, err := s.UpdateDNSProvider(ctx, p.ID, in, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.open) != 0 {
+		t.Fatalf("notices after a new date = %v", n.open)
+	}
+	in.ExpiresAt = &soon
+	if _, err := s.UpdateDNSProvider(ctx, p.ID, in, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteDNSProvider(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.open) != 0 {
+		t.Fatalf("notices after delete = %v", n.open)
+	}
+}
