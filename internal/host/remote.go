@@ -1278,7 +1278,7 @@ func requireRemoteVolume(ctx context.Context, h volumeInspector, name string) er
 	if err == nil {
 		return nil
 	}
-	if strings.Contains(err.Error(), "no such volume") {
+	if VolumeMissing(err) {
 		return &docker.VolumeNotFoundError{Name: name}
 	}
 	return fmt.Errorf("inspect volume %s: %w", name, err)

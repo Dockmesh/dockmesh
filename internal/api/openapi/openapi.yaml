@@ -1760,7 +1760,7 @@ paths:
       tags: [backups]
       summary: Create a new backup job
       description: >-
-        Jobs with a `system` source are admin-only (Settings & audit: Manage on everything); other jobs need their host, before and after the change, in the caller's scope (403). When the host or source changes, the host must be known, a system job must run on the server host, a stack job on the host the stack is deployed on (an undeployed stack can't be backed up) and a volume must exist on the job's host (400). A stack job sent without `host_id` gets its stack's deployment host.
+        Jobs with a `system` source are admin-only (Settings & audit: Manage on everything); other jobs need their host, before and after the change, in the caller's scope (403). When the host or source changes, the host must be known, a system job must run on the server host, a stack job on the host the stack is deployed on (an undeployed stack can't be backed up) and a volume must exist on the job's host (400). A stack job sent without `host_id` gets its stack's deployment host, or its cluster when the stack runs on a Swarm cluster. A cluster job (`cluster_id`) needs the permission on the cluster, narrowed to the stack for a stack source; a host scope on one of its nodes does not cover it (403). Its stack must be deployed on that cluster and a volume must be mounted by a service on the cluster and exist on one of its nodes (400). Hooks and system sources are refused on cluster jobs (400).
       requestBody:
         required: true
         content:
@@ -1972,6 +1972,9 @@ paths:
         downloads or verifies the archive (409 here, nothing written); once
         it writes it runs to the end.
 
+        Runs of cluster jobs (`cluster_id`) are refused with 409: download
+        the archive to restore a node's copy by hand.
+
         Requires the host the run was taken on and the destination host
         within the caller's scope (403). Non-admins can't restore into
         Dockmesh's own volumes: the proxy and agent volumes and any volume a
@@ -2025,6 +2028,9 @@ paths:
         into `dest_volume` (default: the backed-up volume) on `host_id`.
         For stack backups `target_stack` (or, for older clients,
         `dest_volume`) names the stack.
+
+        Runs of cluster jobs (`cluster_id`) are refused with 409: download
+        the archive to restore a node's copy by hand.
 
         Requires the host the run was taken on and the destination host
         within the caller's scope (403). Non-admins can't restore into
@@ -2302,13 +2308,49 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/BackupVerifyResult"}
+  /backups/preview:
+    post:
+      operationId: backups.preview
+      tags: [backups]
+      summary: Where the volumes of a cluster job live
+      description: >-
+        Resolves the job's source as a run would, without writing anything: per volume whether it is shared storage (backed up once) or node-local (one copy per node that has it), the node each copy is read on, warnings (copies on several nodes, different driver options) and blockers that would fail the run (a copy on a node without agent or with an offline agent, a volume that exists on no node). Only for cluster jobs (400 without `cluster_id`). Needs backups.view on the cluster, narrowed to the stack for a stack source (403).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BackupJobInput"}
+      responses:
+        "200":
+          description: The plan.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BackupClusterPlan"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: Cluster not found.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The cluster's Swarm state can't be read.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager of the cluster can be read, or clusters are not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /backups/hosts:
     get:
       operationId: backups.list_hosts
       tags: [backups]
       summary: Hosts the caller may create or edit backup jobs on
       description: >-
-        Every known host where the caller holds backups.create or backups.update on the host itself; the job wizard offers these.
+        Every known host where the caller holds backups.create or backups.update on the host itself, then every Swarm cluster where the caller holds one of them on the cluster (`kind: cluster`); the job wizard offers these.
       responses:
         "200":
           description: Hosts.
@@ -11800,6 +11842,12 @@ components:
       properties:
         id: {type: integer, format: int64}
         name: {type: string}
+        host_id: {type: string, description: "Host the job runs on; empty for the server host and for cluster jobs."}
+        cluster_id: {type: string, description: "Swarm cluster a cluster job backs up across its nodes; empty for host jobs."}
+        shared_volumes:
+          type: array
+          items: {type: string}
+          description: "Volumes of a cluster job backed up once as shared storage although their driver looks node-local."
         target_id: {type: integer, format: int64, description: Saved target (backup_targets) the job writes to.}
         target_type: {type: string, enum: [local, sftp, smb, webdav, s3], description: Type of the referenced target.}
         target_config:
@@ -11832,7 +11880,7 @@ components:
       properties:
         id: {type: string}
         name: {type: string}
-        kind: {type: string, enum: [local, agent]}
+        kind: {type: string, enum: [local, agent, cluster]}
         status: {type: string}
         can_create: {type: boolean}
         can_update: {type: boolean}
@@ -11841,7 +11889,12 @@ components:
       required: [name, sources, schedule]
       properties:
         name: {type: string}
-        host_id: {type: string, description: "Host the job runs on; empty means the server host (`local`). Stack jobs without it use the stack's deployment host."}
+        host_id: {type: string, description: "Host the job runs on; empty means the server host (`local`). Stack jobs without it use the stack's deployment host. Must be empty on cluster jobs."}
+        cluster_id: {type: string, description: "Makes it a cluster job: the source's volumes are backed up on every node of this Swarm cluster that holds them. Can't change once the job exists (409)."}
+        shared_volumes:
+          type: array
+          items: {type: string}
+          description: "Cluster jobs only: volumes to back up once, as shared storage, although their driver looks node-local (e.g. a local bind to a mounted share)."
         target_id: {type: integer, format: int64, description: "Saved target to write to. When set, target_type and target_config are ignored."}
         target_type: {type: string, enum: [local, sftp, smb, webdav, s3], description: "Without target_id, the inline target is saved as a new target named after the job."}
         target_config: {type: object}
@@ -11874,7 +11927,12 @@ components:
         id: {type: integer, format: int64}
         job_id: {type: integer, format: int64}
         job_name: {type: string}
-        host_id: {type: string, description: Host the run was taken on (`local` for the server). Access to the run and the default restore host follow it, not the job's current host.: ''}
+        host_id: {type: string, description: Host the run was taken on (`local` for the server); empty for runs of cluster jobs. Access to the run and the default restore host follow it, not the job's current host.: ''}
+        cluster_id: {type: string, description: "Cluster a run of a cluster job read its copies from; empty for host runs. Such runs can be downloaded and verified; restoring them answers 409."}
+        copies:
+          type: array
+          description: "Only in `GET /backups/runs/{id}` of a cluster run: every volume copy in the archive."
+          items: {$ref: "#/components/schemas/BackupRunCopy"}
         status:
           type: string
           enum: [running, success, success_with_warnings, failed]
@@ -11893,6 +11951,59 @@ components:
         sources:
           type: array
           items: {$ref: "#/components/schemas/BackupSource"}
+    BackupRunCopy:
+      type: object
+      required: [volume, class, entry, size_bytes]
+      properties:
+        volume: {type: string}
+        class: {type: string, enum: [shared, local]}
+        node_id: {type: string}
+        node_name: {type: string}
+        host_id: {type: string, description: Host whose agent read the copy.}
+        entry: {type: string, description: "Archive entry, `volumes/<volume>@<node-id>.tar.gz` for a node-local copy, `volumes/<volume>.tar.gz` for shared storage."}
+        size_bytes: {type: integer, format: int64}
+        sha256: {type: string, description: SHA-256 of the copy's tar.gz entry.}
+    BackupClusterPlan:
+      type: object
+      required: [cluster_id, volumes, warnings, blockers]
+      properties:
+        cluster_id: {type: string}
+        stack: {type: string}
+        volumes:
+          type: array
+          items:
+            type: object
+            required: [name, class, services, copies]
+            properties:
+              name: {type: string}
+              class: {type: string, enum: [shared, local]}
+              services:
+                type: array
+                items: {type: string}
+              copies:
+                type: array
+                items:
+                  type: object
+                  required: [node_id, node_name, host_id, entry]
+                  properties:
+                    node_id: {type: string}
+                    node_name: {type: string}
+                    host_id: {type: string}
+                    entry: {type: string}
+        warnings:
+          type: array
+          items: {type: string}
+        blockers:
+          type: array
+          items:
+            type: object
+            required: [code, volume, message]
+            properties:
+              code: {type: string, enum: [node_without_agent, agent_offline, volume_missing]}
+              volume: {type: string}
+              node_id: {type: string}
+              node_name: {type: string}
+              message: {type: string}
     RestoreLeftover:
       type: object
       required: [path, restored_at, bytes]

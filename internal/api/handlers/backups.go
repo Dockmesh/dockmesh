@@ -98,7 +98,11 @@ func (h *Handlers) CreateBackupJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.syncBackupNameNotice(r)
-	h.audit(r, audit.ActionBackupJobCreate, "backup:"+job.Name, nil)
+	var created map[string]any
+	if job.ClusterID != "" {
+		created = map[string]any{"job_id": job.ID, "cluster_id": job.ClusterID}
+	}
+	h.audit(r, audit.ActionBackupJobCreate, "backup:"+job.Name, created)
 	writeJSON(w, http.StatusCreated, redactJob(job))
 }
 
@@ -145,6 +149,10 @@ func (h *Handlers) UpdateBackupJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
+	if errors.Is(err, backup.ErrJobKindChanged) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if errors.Is(err, targets.ErrCredentialsUnreadable) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -160,6 +168,12 @@ func (h *Handlers) UpdateBackupJob(w http.ResponseWriter, r *http.Request) {
 			"job_id": job.ID, "target_id": job.TargetID, "previous_target_id": prev.TargetID,
 			"runs_at_previous_location": job.RunsAtPreviousLocation,
 		}
+	}
+	if job.ClusterID != "" {
+		if details == nil {
+			details = map[string]any{"job_id": job.ID}
+		}
+		details["cluster_id"] = job.ClusterID
 	}
 	h.audit(r, audit.ActionBackupJobUpdate, "backup:"+job.Name, details)
 	writeJSON(w, http.StatusOK, redactJob(job))
@@ -264,9 +278,11 @@ func (h *Handlers) RunBackupJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, audit.ActionBackupRun, "backup-job:"+strconv.FormatInt(job.ID, 10), map[string]any{
-		"job": job.Name, "run_id": run.ID,
-	})
+	details := map[string]any{"job": job.Name, "run_id": run.ID}
+	if job.ClusterID != "" {
+		details["cluster_id"] = job.ClusterID
+	}
+	h.audit(r, audit.ActionBackupRun, "backup-job:"+strconv.FormatInt(job.ID, 10), details)
 	writeJSON(w, http.StatusAccepted, run)
 }
 
@@ -492,6 +508,10 @@ func (h *Handlers) restoreRun(w http.ResponseWriter, r *http.Request, stackOnly 
 		writeError(w, http.StatusConflict, backup.ErrSystemRestore.Error())
 		return
 	}
+	if run.ClusterID != "" {
+		writeError(w, http.StatusConflict, backup.ErrClusterRestore.Error())
+		return
+	}
 	kind := ""
 	if len(run.Sources) > 0 {
 		kind = run.Sources[0].Type
@@ -659,6 +679,13 @@ func (h *Handlers) syncBackupNameNotice(r *http.Request) {
 // Hooks run commands inside containers, so they also need containers.exec
 // and the caller needs containers.exec on every hook container.
 func (h *Handlers) checkBackupJobScope(w http.ResponseWriter, r *http.Request, in backup.JobInput) bool {
+	if in.ClusterID != "" {
+		if len(in.PreHooks) > 0 || len(in.PostHooks) > 0 {
+			writeError(w, http.StatusBadRequest, backup.ErrClusterHooks.Error())
+			return false
+		}
+		return h.requireSourcesNotOwn(w, r, in.Sources)
+	}
 	hostID := in.HostID
 	if hostID == "" {
 		hostID = "local"

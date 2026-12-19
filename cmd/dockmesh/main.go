@@ -1008,6 +1008,7 @@ func main() {
 	clustersSvc.SetAudit(auditSvc)
 	clustersSvc.SetServerID(agentsSvc.CAFingerprint())
 	clustersSvc.SetNotices(noticesSvc)
+	backupSvc.SetClusterFacts(backup.NewClusterFacts(clustersSvc, hostRegistry))
 	go clustersSvc.Run(ctx, time.Minute)
 	localAuth := registriesSvc.ForHost("local")
 	composeSvc.SetAuthResolver(localAuth)

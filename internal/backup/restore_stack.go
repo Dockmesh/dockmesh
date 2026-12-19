@@ -85,6 +85,9 @@ var (
 	// ErrRestoreBusy refuses a restore while another one writes the same
 	// volume or stack, or too many restores run.
 	ErrRestoreBusy = errors.New("another restore is in progress")
+	// ErrClusterRestore refuses restoring a cluster job's run here: its
+	// copies come from several nodes and need a node picked per volume.
+	ErrClusterRestore = errors.New("backups of Swarm clusters can't be restored from Dockmesh yet; download the archive to restore a copy by hand")
 	// ErrUnverified refuses restoring a run with no recorded checksum
 	// until the caller confirms it.
 	ErrUnverified = errors.New("this backup has no recorded checksum, so Dockmesh can't tell whether its archive was changed or damaged since; confirm to restore it anyway")
@@ -122,6 +125,9 @@ func (s *Service) Restore(ctx context.Context, runID int64, opts RestoreOptions)
 	}
 	if HasSystemSource(run.Sources) {
 		return nil, ErrSystemRestore
+	}
+	if run.ClusterID != "" {
+		return nil, ErrClusterRestore
 	}
 	if !run.Restorable() {
 		return nil, ErrNotRestorable
@@ -679,6 +685,9 @@ func (s *Service) RunHost(ctx context.Context, runID int64) (string, error) {
 func RunHostOf(run *Run, job *Job) string {
 	if run.HostID != "" {
 		return run.HostID
+	}
+	if run.ClusterID != "" {
+		return ""
 	}
 	if job == nil {
 		return "local"

@@ -100,9 +100,11 @@
   });
 
   let restorePreset = $state<'in-place' | 'alongside' | null>(null);
+  const COPY_COLS = 'minmax(0, 1.6fr) minmax(0, 1fr) 100px 90px';
   const systemRun = $derived(run ? isSystemRun(run) : false);
   const canDownload = $derived(run ? mayOnJob('backups.download', run) : false);
-  const canRestore = $derived(run ? runRestorable(run) && mayOnJob('backups.restore', run) : false);
+  const clusterRun = $derived(!!run?.cluster_id);
+  const canRestore = $derived(run ? !clusterRun && runRestorable(run) && mayOnJob('backups.restore', run) : false);
 
   async function download() {
     if (!run) return;
@@ -287,6 +289,24 @@
             {/if}
           </div>
         </section>
+        {#if run.copies?.length}
+          <section>
+            <h2 class="dm-h2">{m.backups_cluster_copies()}</h2>
+            <div class="dm-tbl" role="table" aria-label={m.backups_cluster_copies()}>
+              <div class="dm-tr dm-th" role="row" style="grid-template-columns: {COPY_COLS}">
+                <span>{m.backups_cluster_col_volume()}</span><span>{m.backups_cluster_col_node()}</span><span>{m.backups_cluster_col_storage()}</span><span>{m.common_size()}</span>
+              </div>
+              {#each run.copies as c (c.entry)}
+                <div class="dm-tr" role="row" style="grid-template-columns: {COPY_COLS}" title={c.sha256 ? `SHA-256 ${c.sha256}` : c.entry}>
+                  <span class="dm-mono dm-trunc">{c.volume}{c.class === 'local' && c.node_name ? `@${c.node_name}` : ''}</span>
+                  <span class="dm-trunc">{c.node_name ?? '—'}</span>
+                  <span class="dm-dim">{c.class === 'shared' ? m.backups_cluster_shared() : m.backups_cluster_local()}</span>
+                  <span class="dm-num">{c.size_bytes ? fmtBytes(c.size_bytes) : '—'}</span>
+                </div>
+              {/each}
+            </div>
+          </section>
+        {/if}
       </div>
       <div class="col">
         <section>
@@ -309,6 +329,8 @@
         </section>
         {#if run.status === 'failed'}
           <p class="dm-sub">{m.backups_run_not_restorable()}</p>
+        {:else if clusterRun && runRestorable(run)}
+          <p class="dm-sub">{m.backups_cluster_restore_note()}</p>
         {:else if systemRun && runRestorable(run)}
           <p class="dm-sub">{m.backups_system_restore_note()}</p>
         {/if}
