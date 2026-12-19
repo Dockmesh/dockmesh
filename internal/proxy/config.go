@@ -177,7 +177,15 @@ type caddyStaticResponse struct {
 }
 
 type caddyTLS struct {
-	Automation caddyAutomation `json:"automation"`
+	Certificates *caddyCertificates `json:"certificates,omitempty"`
+	Automation   caddyAutomation    `json:"automation"`
+}
+
+// caddyCertificates asks Caddy to manage certificates no site names,
+// here wildcards; sites under a managed wildcard use it instead of a
+// certificate of their own.
+type caddyCertificates struct {
+	Automate []string `json:"automate"`
 }
 
 type caddyAutomation struct {
@@ -190,9 +198,19 @@ type caddyAutomationPolicy struct {
 }
 
 type caddyIssuer struct {
-	Module string `json:"module"`
-	CA     string `json:"ca,omitempty"`
-	Email  string `json:"email,omitempty"`
+	Module     string           `json:"module"`
+	CA         string           `json:"ca,omitempty"`
+	Email      string           `json:"email,omitempty"`
+	Challenges *caddyChallenges `json:"challenges,omitempty"`
+}
+
+type caddyChallenges struct {
+	DNS *caddyDNSChallenge `json:"dns,omitempty"`
+}
+
+type caddyDNSChallenge struct {
+	Provider  map[string]string `json:"provider"`
+	Resolvers []string          `json:"resolvers,omitempty"`
 }
 
 const (
@@ -233,6 +251,7 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 	}
 
 	var policies []caddyAutomationPolicy
+	named := map[string]bool{}
 	var plain, secure []caddyRoute
 	plainLogs, secureLogs := map[string][]string{}, map[string][]string{}
 	var blocked []string
@@ -245,7 +264,7 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 		}
 		if checkRouteHost(r.Host) != nil || !siteDialable(r) ||
 			r.optionsErr != nil || r.Options.validate(r.Host, r.TLSMode) != nil ||
-			r.pathsErr != nil || validatePaths(r.Paths) != nil {
+			r.pathsErr != nil || validatePaths(r.Paths) != nil || !g.hasDNSFor(r) {
 			blocked = append(blocked, r.Host)
 			continue
 		}
@@ -268,8 +287,14 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 			subjects = append(subjects, wwwHost)
 		}
 		issuer := g.acmeIssuer()
-		if r.TLSMode == "internal" {
+		switch r.TLSMode {
+		case "internal":
 			issuer = caddyIssuer{Module: "internal"}
+		case "dns":
+			issuer = g.dns.byID[o.HTTPS.DNSProvider].acmeIssuer(g)
+		}
+		for _, subj := range subjects {
+			named[subj] = true
 		}
 		policies = append(policies, caddyAutomationPolicy{
 			Subjects: subjects,
@@ -293,10 +318,43 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 	if len(secure) > 0 {
 		cfg.Apps.HTTP.Servers[serverHTTPS] = caddyServer{Listen: []string{":443"}, Routes: secure, Logs: serverLogs(secureLogs), TrustedProxies: g.trustedProxies(), ClientIPHeaders: g.clientIPHeaders()}
 	}
+	var automate []string
+	if g.dns != nil {
+		for _, id := range g.dns.ids {
+			d := g.dns.byID[id]
+			var subjects []string
+			for _, w := range d.wildcards {
+				if !named[w] {
+					subjects = append(subjects, w)
+				}
+			}
+			if len(subjects) == 0 {
+				continue
+			}
+			automate = append(automate, subjects...)
+			policies = append(policies, caddyAutomationPolicy{Subjects: subjects, Issuers: []caddyIssuer{d.acmeIssuer(g)}})
+		}
+	}
 	if len(policies) > 0 {
 		cfg.Apps.TLS = &caddyTLS{Automation: caddyAutomation{Policies: policies}}
+		if len(automate) > 0 {
+			cfg.Apps.TLS.Certificates = &caddyCertificates{Automate: automate}
+		}
 	}
 	return cfg, blocked
+}
+
+// hasDNSFor reports whether a route that gets its certificate by DNS
+// challenge has its provider; other routes need none.
+func (g Settings) hasDNSFor(r Route) bool {
+	if r.TLSMode != "dns" {
+		return true
+	}
+	if g.dns == nil {
+		return false
+	}
+	_, ok := g.dns.byID[r.Options.HTTPS.DNSProvider]
+	return ok
 }
 
 // serverLogs turns on access logs for the given hosts only; the empty

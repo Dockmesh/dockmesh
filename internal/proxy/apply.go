@@ -187,7 +187,9 @@ func markApplied(ctx context.Context, q querier, routes []Route) error {
 // configFor builds the Caddy config for routes, addressed to the managed
 // container, and returns the hosts left out as blocked.
 func (s *Service) configFor(routes []Route) (*caddyConfig, []string) {
-	cfg, blocked := buildConfig(s.dialable(routes), s.ProxySettings())
+	g := s.ProxySettings()
+	g.dns = s.dnsSnapshot()
+	cfg, blocked := buildConfig(s.dialable(routes), g)
 	if id := s.adminID.Load(); id != nil {
 		cfg.Admin.ID = *id
 	}

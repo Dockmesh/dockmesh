@@ -46,7 +46,7 @@ func (u *Updater) Status() *Status {
 func (u *Updater) status(st *state) *Status {
 	cur, custom := u.proxy.CurrentImage()
 	s := &Status{
-		Mode: u.Mode(), Managed: !custom, Image: u.image, Track: CaddyTrack, Channel: u.channel,
+		Mode: u.Mode(), Managed: !custom, Image: u.imageKey(), Track: CaddyTrack, Channel: u.channel,
 		LastError: st.LastError, Skipped: st.Skipped,
 	}
 	if s.Skipped == nil {

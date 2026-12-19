@@ -85,6 +85,8 @@ const (
 	PermProxyCreate Perm = "proxy.create"
 	PermProxyUpdate Perm = "proxy.update"
 	PermProxyDelete Perm = "proxy.delete"
+	// PermProxyDNSManage manages the DNS provider credentials of DNS-01.
+	PermProxyDNSManage Perm = "proxy.dns.manage"
 
 	PermAlertsView    Perm = "alerts.view" // rules and notification channels
 	PermAlertsHistory Perm = "alerts.history"
@@ -134,7 +136,7 @@ func IsBase(p Perm) bool { return basePerms[p] }
 // hosts, enrolling new ones, the backup key). Only an assignment on
 // everything grants them.
 var globalOnly = map[Perm]bool{
-	PermProxyView: true, PermProxyCreate: true, PermProxyUpdate: true, PermProxyDelete: true,
+	PermProxyView: true, PermProxyCreate: true, PermProxyUpdate: true, PermProxyDelete: true, PermProxyDNSManage: true,
 	PermAlertsView: true, PermAlertsCreate: true, PermAlertsUpdate: true, PermAlertsDelete: true,
 	PermUsersView: true, PermUsersCreate: true, PermUsersUpdate: true, PermUsersDelete: true,
 	PermRolesView: true, PermRolesCreate: true, PermRolesUpdate: true, PermRolesDelete: true,

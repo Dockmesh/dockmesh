@@ -32,7 +32,7 @@ type Route struct {
 	ID       int64  `json:"id"`
 	Host     string `json:"host"`
 	Upstream string `json:"upstream"`
-	TLSMode  string `json:"tls_mode"` // auto | internal | none
+	TLSMode  string `json:"tls_mode"` // auto | internal | none | dns
 	// Enabled gates whether this route is in the generated config;
 	// disabled routes stay in the table.
 	Enabled bool `json:"enabled"`
@@ -186,7 +186,33 @@ type Service struct {
 	// fwd carries container targets through the agent tunnel; nil leaves
 	// such routes out of the config.
 	fwd *forwarder
+
+	// secrets seals DNS credentials; dns is the stored DNS providers the
+	// config is built from and dnsOn whether there is any. dnsMu
+	// serialises provider changes.
+	secrets secretSealer
+	dns     atomic.Pointer[dnsSet]
+	dnsOn   atomic.Bool
+	dnsMu   sync.Mutex
+	// dnsImage returns the Caddy image with the DNS modules to move to
+	// when DNS-01 is switched on.
+	dnsImage func() string
+	// testHTTP replaces the HTTP client of Test connection in tests.
+	testHTTP dnsHTTP
 }
+
+// secretSealer is the part of the secrets service DNS credentials use.
+type secretSealer interface {
+	Encrypt(plaintext []byte) ([]byte, error)
+	Decrypt(ciphertext []byte) ([]byte, error)
+}
+
+// SetSecrets gives the service the store that seals DNS credentials.
+func (s *Service) SetSecrets(sec secretSealer) { s.secrets = sec }
+
+// SetDNSImage sets where the image for DNS-01 comes from; without it the
+// image pinned in this release is used.
+func (s *Service) SetDNSImage(f func() string) { s.dnsImage = f }
 
 func NewService(db *sql.DB, dockerCli *docker.Client, enabled bool) *Service {
 	s := &Service{db: db, docker: dockerCli, image: DefaultProxyImage}
@@ -456,6 +482,15 @@ func (s *Service) prepareOptions(ctx context.Context, id int64, host, tlsMode st
 	if err := o.checkChangedPaths(stored); err != nil {
 		return "", err
 	}
+	if tlsMode == "dns" {
+		ok, err := s.dnsProviderExists(ctx, o.HTTPS.DNSProvider)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", optErr("https.dns_provider", "no DNS provider %d", o.HTTPS.DNSProvider)
+		}
+	}
 	if err := s.checkWWWConflict(ctx, id, host, o.Routing.WWWRedirect); err != nil {
 		return "", err
 	}
@@ -544,6 +579,7 @@ func (s *Service) SiteConfig(ctx context.Context, id int64, mask bool) (*SitePre
 		}
 	}
 	g := s.ProxySettings()
+	g.dns = s.dnsSnapshot().only(one.Options.HTTPS.DNSProvider)
 	one.Options = one.Options.withoutSecrets()
 	one.Paths = pathsWithoutSecrets(one.Paths)
 	if mask {
@@ -666,7 +702,7 @@ func boolToInt(b bool) int {
 
 func validateTLSMode(m string) error {
 	switch m {
-	case "auto", "internal", "none":
+	case "auto", "internal", "none", "dns":
 		return nil
 	}
 	return ErrInvalidTLSMode

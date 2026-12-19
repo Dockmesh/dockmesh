@@ -573,7 +573,7 @@ func (h *Handlers) RollbackProxyVersion(w http.ResponseWriter, r *http.Request) 
 // been cancelled while the container was replaced.
 func (h *Handlers) writeVersionSwitch(w http.ResponseWriter, r *http.Request, action string, ch proxy.VersionChange, err error) {
 	switch {
-	case errors.Is(err, proxy.ErrVersionReadOnly), errors.Is(err, proxy.ErrProxyNotRunning):
+	case errors.Is(err, proxy.ErrVersionReadOnly), errors.Is(err, proxy.ErrProxyNotRunning), errors.Is(err, proxy.ErrDNSNeedsImage):
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	case errors.Is(err, proxy.ErrUnknownVersion), errors.Is(err, proxy.ErrNoPreviousVersion):

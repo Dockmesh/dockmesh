@@ -370,12 +370,46 @@ func (u *Updater) plan(m *Manifest, st *state) (plan, string, string) {
 }
 
 func (u *Updater) track(m *Manifest) (Track, string, bool) {
-	img, ok := m.Images[u.image]
-	if !ok || (!labAnyRepo && img.Repository != repositories[u.image]) {
+	return trackOf(m, u.imageKey())
+}
+
+func trackOf(m *Manifest, key string) (Track, string, bool) {
+	img, ok := m.Images[key]
+	if !ok || (!labAnyRepo && img.Repository != repositories[key]) {
 		return Track{}, "", false
 	}
 	tr, ok := img.Tracks[CaddyTrack]
 	return tr, img.Repository, ok
+}
+
+// imageKey is the manifest image this install follows: Dockmesh's build
+// with the DNS modules once DNS-01 moved the proxy to it, else the
+// official image. Updates never move an install from one to the other.
+func (u *Updater) imageKey() string {
+	if cur, _ := u.proxy.CurrentImage(); proxy.IsDNSImage(cur) {
+		return ImageDockmesh
+	}
+	return u.image
+}
+
+// DNSImage is the image DNS-01 moves the proxy to: the release of the
+// followed channel for Dockmesh's build in the stored, verified and
+// unexpired manifest, or "" when there is none.
+func (u *Updater) DNSImage() string {
+	st := u.loadState()
+	m, err := u.usable(st, u.now())
+	if err != nil {
+		return ""
+	}
+	tr, repo, ok := trackOf(m, ImageDockmesh)
+	if !ok {
+		return ""
+	}
+	rel := tr.release(u.channel)
+	if rel == nil || tr.withdrawn(rel.Digest) {
+		return ""
+	}
+	return repo + ":" + rel.Version + "@" + rel.Digest
 }
 
 // withdrawnNotice warns, in every mode, while the proxy runs a digest the

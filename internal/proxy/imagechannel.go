@@ -60,6 +60,9 @@ func (s *Service) SwitchChannelImage(ctx context.Context, from, img string) (Ver
 	if !ValidChannelImage(img) {
 		return VersionChange{}, fmt.Errorf("%w: %q is not a digest reference", ErrUnknownVersion, img)
 	}
+	if err := s.checkKeepsDNS(img); err != nil {
+		return VersionChange{}, err
+	}
 	if s.settings == nil {
 		return VersionChange{}, errSettingsUnavailable
 	}

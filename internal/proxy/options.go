@@ -71,6 +71,9 @@ type HTTPSOptions struct {
 	// redirecting to HTTPS.
 	AllowHTTP bool `json:"allow_http"`
 	HSTS      bool `json:"hsts"`
+	// DNSProvider is the DNS account the certificate is obtained with,
+	// set exactly when tls_mode is dns.
+	DNSProvider int64 `json:"dns_provider,omitempty"`
 }
 
 type PerformanceOptions struct {
@@ -329,6 +332,12 @@ func (o *SiteOptions) validate(host, tlsMode string) error {
 	}
 	if o.HTTPS.HSTS && tlsMode == "none" {
 		return optErr("https.hsts", "needs HTTPS; the site's tls_mode is none")
+	}
+	if tlsMode == "dns" && o.HTTPS.DNSProvider <= 0 {
+		return optErr("https.dns_provider", "tls_mode dns needs a DNS provider")
+	}
+	if tlsMode != "dns" && o.HTTPS.DNSProvider != 0 {
+		return optErr("https.dns_provider", "only for tls_mode dns")
 	}
 	if err := o.Performance.validate(); err != nil {
 		return err

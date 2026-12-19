@@ -884,6 +884,14 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Get("/proxy/version", h.GetProxyVersion)
 				r.Get("/proxy/settings", h.GetProxySettings)
 				r.Get("/proxy/image-updates", h.GetProxyImageUpdates)
+				r.Get("/proxy/dns-providers", h.ListProxyDNSProviders)
+			})
+			r.Group(func(r chi.Router) {
+				r.Use(middleware.RequirePerm(rbac.PermProxyDNSManage))
+				r.Post("/proxy/dns-providers", h.CreateProxyDNSProvider)
+				r.Post("/proxy/dns-providers/test", h.TestProxyDNSProvider)
+				r.Put("/proxy/dns-providers/{id}", h.UpdateProxyDNSProvider)
+				r.Delete("/proxy/dns-providers/{id}", h.DeleteProxyDNSProvider)
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermProxyCreate))
