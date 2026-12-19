@@ -355,6 +355,7 @@ var routeGates = []struct {
 	{"GET", "/api/v1/backups/schedule", rbac.PermBackupsView},
 	{"GET", "/api/v1/backups/runs/{id}", rbac.PermBackupsView},
 	{"GET", "/api/v1/backups/runs/{id}/log", rbac.PermBackupsView},
+	{"POST", "/api/v1/backups/preview", rbac.PermBackupsView},
 	{"GET", "/api/v1/backups/runs/{id}/archive", rbac.PermBackupsDownload},
 	{"POST", "/api/v1/backups/jobs", rbac.PermBackupsCreate},
 	{"POST", "/api/v1/backups/targets", rbac.PermBackupsCreate},

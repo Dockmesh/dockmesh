@@ -2,6 +2,7 @@ package host
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -14,10 +15,14 @@ import (
 var ErrAgentNoVolumeTransfer = errors.New("the agent is too old to move volumes between hosts; update it from the Hosts page")
 
 // VolumeMissing reports whether err from InspectVolume says the volume
-// doesn't exist, on the local daemon or through an agent.
+// doesn't exist, on the local daemon or through an agent, which relays
+// Docker's error only as text: "no such volume" from older engines,
+// "volume <name> not found" from newer ones.
 func VolumeMissing(err error) bool {
-	return err != nil && (cerrdefs.IsNotFound(err) || strings.Contains(err.Error(), "no such volume"))
+	return err != nil && (cerrdefs.IsNotFound(err) || strings.Contains(err.Error(), "no such volume") || volumeNotFound.MatchString(err.Error()))
 }
+
+var volumeNotFound = regexp.MustCompile(`\bvolume \S+ not found\b`)
 
 // VolumeTransferError is nil when h can send (receive false) or receive
 // a volume in a migration. The local host always can.

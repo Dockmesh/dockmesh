@@ -1,4 +1,4 @@
-import type { BackupJob, BackupRun } from '$lib/api';
+import { api, type BackupJob, type BackupRun } from '$lib/api';
 import { hosts } from '$lib/stores/host.svelte';
 import { allowed, isAdmin, type Perm } from '$lib/rbac.svelte';
 import { fmtAgo as baseAgo, fmtBytes as baseBytes } from '$lib/format';
@@ -92,6 +92,22 @@ export function isSystemRun(r: Pick<BackupRun, 'sources'>): boolean {
 // to admins; perm is the permission the action needs otherwise.
 export function mayOnJob(perm: Perm, j: Pick<BackupRun, 'sources'>): boolean {
   return allowed(perm) && (!isSystemRun(j) || isAdmin());
+}
+
+// Where a job runs: its cluster ("prod (cluster)") or its host.
+export function jobPlace(j: Pick<BackupJob, 'host_id' | 'cluster_id'>, clusterNames: Record<string, string> = {}): string {
+  if (j.cluster_id) return m.backups_cluster_kind({ name: clusterNames[j.cluster_id] ?? j.cluster_id });
+  return hostLabel(j.host_id);
+}
+
+// Names of the clusters the caller may see, by id; empty without access.
+export async function loadClusterNames(): Promise<Record<string, string>> {
+  try {
+    const list = await api.clusters.list();
+    return Object.fromEntries((list ?? []).map((c) => [c.id, c.name]));
+  } catch {
+    return {};
+  }
 }
 
 // Name of the host a job runs on; jobs without a host run on the server.

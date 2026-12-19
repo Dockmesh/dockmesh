@@ -810,6 +810,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Get("/backups/schedule", h.GetBackupSchedule)
 				r.Get("/backups/runs/{id}", h.GetBackupRun)
 				r.Get("/backups/runs/{id}/log", h.GetBackupRunLog)
+				r.Post("/backups/preview", h.PreviewBackupJob)
 			})
 			r.Group(func(r chi.Router) {
 				// Archives are decrypted server-side and carry secrets;

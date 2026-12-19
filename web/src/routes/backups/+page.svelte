@@ -22,11 +22,16 @@
   import {
     fmtBytes, fmtAgo, fmtUntil, fmtDuration, cronHuman, targetTypeLabel,
     jobSourceName, jobSourceKind, runTone, runLabel, isSystemRun, mayOnJob,
-    hostLabel
+    jobPlace, loadClusterNames
   } from './_format';
   import { Plus, Lock, Play, AlertTriangle } from 'lucide-svelte';
   import { m } from '$lib/paraglide/messages.js';
   import { fmtDateTime } from '$lib/i18n';
+
+  let clusterNames = $state<Record<string, string>>({});
+  $effect(() => {
+    void loadClusterNames().then((n) => (clusterNames = n));
+  });
 
   type Tab = 'jobs' | 'runs' | 'targets';
   const TABS: Tab[] = ['jobs', 'runs', 'targets'];
@@ -481,7 +486,7 @@
               {#if pendingHostKey(j)}<small class="bad">{m.backups_host_key_changed()}</small>{:else if !j.enabled}<small>{m.backups_job_disabled()}</small>{/if}
             </span>
             <span class="dm-nm"><span class="dm-t what">{jobSourceName(j)}</span><small>{jobSourceKind(j)}</small></span>
-            <span class="dm-dim dm-trunc" title={hostLabel(j.host_id)}>{hostLabel(j.host_id)}</span>
+            <span class="dm-dim dm-trunc" title={jobPlace(j, clusterNames)}>{jobPlace(j, clusterNames)}</span>
             <span class="dm-trunc muted" title={tgt ? `${tgt.name} (${targetTypeLabel(tgt.type)})` : targetTypeLabel(j.target_type)}>{tgt?.name ?? targetTypeLabel(j.target_type)}</span>
             <span class="dm-trunc muted" title={j.schedule}>{cronHuman(j.schedule)}</span>
             <span class="dm-nm">

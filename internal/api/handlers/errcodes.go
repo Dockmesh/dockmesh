@@ -34,6 +34,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"caddyfile required", "caddyfile_required"},
 	{"cannot read the host's Swarm state", "swarm_state_unreadable"},
 	{"cluster can't be combined with host, host_tag or stack", "cluster_exclusive"},
+	{"cluster_id required: the preview is for cluster jobs", "backup_preview_needs_cluster"},
 	{"clusters are not available", "clusters_unavailable"},
 	{"cluster is required", "cluster_required"},
 	{"directory account has no email address", "ldap_no_email"},

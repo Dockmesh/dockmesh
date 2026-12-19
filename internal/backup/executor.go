@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
@@ -50,6 +51,9 @@ type Executor struct {
 	notices *notices.Service
 	ops     *operations.Service
 	globals deploy.GlobalVars
+	// cluster reads where the volumes of cluster jobs live; empty without
+	// Swarm support. Set after the scheduler may already run.
+	cluster atomic.Pointer[clusterFactsRef]
 
 	// runOps carries the operation of a run from begin to complete.
 	runOps sync.Map
@@ -158,8 +162,12 @@ func (e *Executor) begin(ctx context.Context, job *Job) (int64, error) {
 	op := e.startOp(ctx, job, runID)
 	e.runOps.Store(runID, op)
 	ctx = operations.WithOp(ctx, op)
-	e.logf(ctx, runID, "info", "start: job=%s host=%s sources=%d target=%s encrypt=%v",
-		job.Name, defaultStr(job.HostID, "local"), len(job.Sources), job.TargetType, job.Encrypt)
+	where := "host=" + defaultStr(job.HostID, "local")
+	if job.ClusterID != "" {
+		where = "cluster=" + job.ClusterID
+	}
+	e.logf(ctx, runID, "info", "start: job=%s %s sources=%d target=%s encrypt=%v",
+		job.Name, where, len(job.Sources), job.TargetType, job.Encrypt)
 	return runID, nil
 }
 
@@ -230,19 +238,28 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	}
 
 	op.StepStart(StepPrepare, "")
-	resolved, err := e.resolveHost(job.HostID)
-	if errors.Is(err, host.ErrAgentOffline) && ctx.Value(waitForHostKey{}) != nil {
-		e.waiting.Store(job.ID, true)
-		resolved, err = e.waitForHost(ctx, runID, job.HostID)
-		e.waiting.Delete(job.ID)
-		if err == nil {
-			err = e.reloadJob(ctx, job)
+	var hostTarget hostBackupTarget
+	var plan *ClusterPlan
+	if job.ClusterID != "" {
+		var err error
+		if plan, err = e.prepareCluster(ctx, job, runID); err != nil {
+			return fail("plan", err), nil, nil
 		}
+	} else {
+		resolved, err := e.resolveHost(job.HostID)
+		if errors.Is(err, host.ErrAgentOffline) && ctx.Value(waitForHostKey{}) != nil {
+			e.waiting.Store(job.ID, true)
+			resolved, err = e.waitForHost(ctx, runID, job.HostID)
+			e.waiting.Delete(job.ID)
+			if err == nil {
+				err = e.reloadJob(ctx, job)
+			}
+		}
+		if err != nil {
+			return fail("resolve host", err), nil, nil
+		}
+		hostTarget = stoppableHost{resolved}
 	}
-	if err != nil {
-		return fail("resolve host", err), nil, nil
-	}
-	hostTarget := hostBackupTarget(stoppableHost{resolved})
 	if job.Encrypt && !canEncrypt(e.secrets) {
 		e.logf(ctx, runID, "error", "%s", ErrEncryptUnavailable)
 		op.StepFail(step, ErrEncryptUnavailable)
@@ -308,7 +325,13 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	}
 
 	e.logf(ctx, runID, "info", "streaming %d source(s) → %s", len(job.Sources), relPath)
-	if _, err := e.streamSources(ctx, job.Sources, hostTarget, &progressWriter{w: encW, op: op, step: StepArchive, act: act}); err != nil {
+	progress := &progressWriter{w: encW, op: op, step: StepArchive, act: act}
+	if plan != nil {
+		_, err = e.streamCluster(ctx, runID, job, plan, progress)
+	} else {
+		_, err = e.streamSources(ctx, job.Sources, hostTarget, progress)
+	}
+	if err != nil {
 		stopAbort()
 		_ = abortWriter(encW)
 		out = fail("stream sources", err)
@@ -345,7 +368,13 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	e.logf(ctx, runID, "info", "read back %d bytes, sha256 matches", stored.n)
 	op.StepDone(StepVerify, "checksum matches")
 	e.recordHostKey(ctx, runID, target, loc)
-	return runOutcome{status: StatusSuccess, size: stored.n, path: relPath, sum: sum}, target, loc
+	out = runOutcome{status: StatusSuccess, size: stored.n, path: relPath, sum: sum}
+	if plan != nil {
+		if moved := e.recheckCluster(ctx, runID, plan); moved != nil {
+			out.status, out.err = StatusSuccessWithWarnings, moved
+		}
+	}
+	return out, target, loc
 }
 
 // runPostHooks uses a context that survives cancellation of the run: a
@@ -442,6 +471,13 @@ func jobNotification(job *Job) notifications.EmitInput {
 	in := notifications.EmitInput{
 		Perm:   rbac.PermBackupsView,
 		HostID: defaultStr(job.HostID, "local"),
+	}
+	if job.ClusterID != "" {
+		res := rbac.Resource{ClusterID: job.ClusterID}
+		if len(job.Sources) == 1 && job.Sources[0].Type == "stack" {
+			res.StackName = job.Sources[0].Name
+		}
+		in.HostID, in.AnyOf = "", []rbac.Resource{res}
 	}
 	if HasSystemSource(job.Sources) {
 		in.Perm = rbac.PermSystemUpdate
@@ -944,7 +980,7 @@ func (e *Executor) startOp(ctx context.Context, job *Job, runID int64) *operatio
 		Kind:      operations.KindBackupRun,
 		Target:    job.Name,
 		Ref:       operations.BackupRunRef(runID),
-		HostID:    defaultStr(job.HostID, "local"),
+		HostID:    runHostID(job),
 		AdminOnly: HasSystemSource(job.Sources),
 		Actor:     operations.ActorFromContext(ctx),
 		Steps:     runSteps,

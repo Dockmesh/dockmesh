@@ -30,7 +30,7 @@ func (s *store) targets() *targets.TargetStore { return targets.NewTargetStore(s
 
 func (s *store) listJobs(ctx context.Context) ([]Job, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, COALESCE(host_id, ''), COALESCE(target_id, 0), target_type, target_config, sources, schedule,
+		SELECT id, name, COALESCE(host_id, ''), cluster_id, shared_volumes, COALESCE(target_id, 0), target_type, target_config, sources, schedule,
 		       retention_count, retention_days, encrypt, pre_hooks, post_hooks,
 		       enabled, COALESCE(needs_review, 0), COALESCE(review_reason, ''),
 		       COALESCE(review_acked, 0),
@@ -100,7 +100,7 @@ func (s *store) getJobForRun(ctx context.Context, id int64) (*Job, error) {
 
 func (s *store) queryJob(ctx context.Context, id int64, includeDeleted bool) (*Job, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, name, COALESCE(host_id, ''), COALESCE(target_id, 0), target_type, target_config, sources, schedule,
+		SELECT id, name, COALESCE(host_id, ''), cluster_id, shared_volumes, COALESCE(target_id, 0), target_type, target_config, sources, schedule,
 		       retention_count, retention_days, encrypt, pre_hooks, post_hooks,
 		       enabled, COALESCE(needs_review, 0), COALESCE(review_reason, ''),
 		       COALESCE(review_acked, 0),
@@ -123,10 +123,10 @@ func (s *store) createJob(ctx context.Context, in JobInput) (int64, error) {
 	post, _ := json.Marshal(in.PostHooks)
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO backup_jobs
-			(name, host_id, target_id, target_type, target_config, sources, schedule,
+			(name, host_id, cluster_id, shared_volumes, target_id, target_type, target_config, sources, schedule,
 			 retention_count, retention_days, encrypt, pre_hooks, post_hooks, enabled)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		in.Name, in.HostID, nullID(in.TargetID), in.TargetType, tcfg, string(srcs), in.Schedule,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		in.Name, in.HostID, in.ClusterID, sharedJSON(in.SharedVolumes), nullID(in.TargetID), in.TargetType, tcfg, string(srcs), in.Schedule,
 		in.RetentionCount, in.RetentionDays, boolInt(in.Encrypt),
 		string(pre), string(post), boolInt(in.Enabled))
 	if err != nil {
@@ -148,13 +148,13 @@ func (s *store) updateJob(ctx context.Context, id int64, in JobInput, switched b
 	post, _ := json.Marshal(in.PostHooks)
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE backup_jobs SET
-			name = ?, host_id = ?, target_id = ?, target_type = ?, target_config = ?, sources = ?,
+			name = ?, host_id = ?, cluster_id = ?, shared_volumes = ?, target_id = ?, target_type = ?, target_config = ?, sources = ?,
 			schedule = ?, retention_count = ?, retention_days = ?,
 			encrypt = ?, pre_hooks = ?, post_hooks = ?, enabled = ?,
 			target_changed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE target_changed_at END,
 			updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
-		in.Name, in.HostID, nullID(in.TargetID), in.TargetType, tcfg, string(srcs), in.Schedule,
+		in.Name, in.HostID, in.ClusterID, sharedJSON(in.SharedVolumes), nullID(in.TargetID), in.TargetType, tcfg, string(srcs), in.Schedule,
 		in.RetentionCount, in.RetentionDays, boolInt(in.Encrypt),
 		string(pre), string(post), boolInt(in.Enabled), switched, id)
 	return err
@@ -247,9 +247,9 @@ func (s *store) listRunLogs(ctx context.Context, runID int64) ([]RunLogEntry, er
 func (s *store) startRun(ctx context.Context, j *Job) (int64, error) {
 	srcs, _ := json.Marshal(j.Sources)
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO backup_runs (job_id, job_name, host_id, status, sources_json, encrypted)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		j.ID, j.Name, defaultStr(j.HostID, "local"), StatusRunning, string(srcs), boolInt(j.Encrypt))
+		INSERT INTO backup_runs (job_id, job_name, host_id, cluster_id, status, sources_json, encrypted)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		j.ID, j.Name, runHostID(j), j.ClusterID, StatusRunning, string(srcs), boolInt(j.Encrypt))
 	if err != nil {
 		return 0, err
 	}
@@ -407,7 +407,7 @@ func (s *store) listRuns(ctx context.Context, limit int) ([]Run, error) {
 		limit = 100
 	}
 	return s.queryRuns(ctx, `
-		SELECT id, job_id, job_name, host_id, status, started_at, finished_at,
+		SELECT id, job_id, job_name, host_id, cluster_id, status, started_at, finished_at,
 		       size_bytes, COALESCE(target_path, ''), COALESCE(sha256, ''),
 		       encrypted, COALESCE(error, ''), sources_json, pruned_at,
 		       target_id, target_location, archive_missing_at, COALESCE(archive_missing_reason, '')
@@ -417,7 +417,7 @@ func (s *store) listRuns(ctx context.Context, limit int) ([]Run, error) {
 // latestRuns returns the most recent run of every job that has one.
 func (s *store) latestRuns(ctx context.Context) ([]Run, error) {
 	return s.queryRuns(ctx, `
-		SELECT id, job_id, job_name, host_id, status, started_at, finished_at,
+		SELECT id, job_id, job_name, host_id, cluster_id, status, started_at, finished_at,
 		       size_bytes, COALESCE(target_path, ''), COALESCE(sha256, ''),
 		       encrypted, COALESCE(error, ''), sources_json, pruned_at,
 		       target_id, target_location, archive_missing_at, COALESCE(archive_missing_reason, '')
@@ -440,7 +440,7 @@ func (s *store) queryRuns(ctx context.Context, query string, args ...any) ([]Run
 		var srcs string
 		var tid sql.NullInt64
 		var loc sql.NullString
-		if err := rows.Scan(&r.ID, &r.JobID, &r.JobName, &r.HostID, &r.Status, &r.StartedAt,
+		if err := rows.Scan(&r.ID, &r.JobID, &r.JobName, &r.HostID, &r.ClusterID, &r.Status, &r.StartedAt,
 			&finished, &r.SizeBytes, &r.TargetPath, &r.SHA256, &encInt, &r.Error, &srcs, &pruned, &tid, &loc,
 			&missingAt, &r.ArchiveMissingReason); err != nil {
 			return nil, err
@@ -467,7 +467,7 @@ func (s *store) queryRuns(ctx context.Context, query string, args ...any) ([]Run
 
 func (s *store) getRun(ctx context.Context, id int64) (*Run, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, job_id, job_name, host_id, status, started_at, finished_at,
+		SELECT id, job_id, job_name, host_id, cluster_id, status, started_at, finished_at,
 		       size_bytes, COALESCE(target_path, ''), COALESCE(sha256, ''),
 		       encrypted, COALESCE(error, ''), sources_json, pruned_at,
 		       target_id, target_location, archive_missing_at, COALESCE(archive_missing_reason, '')
@@ -478,7 +478,7 @@ func (s *store) getRun(ctx context.Context, id int64) (*Run, error) {
 	var srcs string
 	var tid sql.NullInt64
 	var loc sql.NullString
-	if err := row.Scan(&r.ID, &r.JobID, &r.JobName, &r.HostID, &r.Status, &r.StartedAt,
+	if err := row.Scan(&r.ID, &r.JobID, &r.JobName, &r.HostID, &r.ClusterID, &r.Status, &r.StartedAt,
 		&finished, &r.SizeBytes, &r.TargetPath, &r.SHA256, &encInt, &r.Error, &srcs, &pruned, &tid, &loc,
 		&missingAt, &r.ArchiveMissingReason); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -514,11 +514,11 @@ type rowScanner interface {
 
 func (s *store) scanJob(r rowScanner) (*Job, error) {
 	var j Job
-	var tcfg, srcs, pre, post string
+	var tcfg, srcs, pre, post, shared string
 	var enabled, encrypt, needsReview, reviewAcked int
 	var lastRun, nextRun sql.NullTime
 	if err := r.Scan(
-		&j.ID, &j.Name, &j.HostID, &j.TargetID, &j.TargetType, &tcfg, &srcs, &j.Schedule,
+		&j.ID, &j.Name, &j.HostID, &j.ClusterID, &shared, &j.TargetID, &j.TargetType, &tcfg, &srcs, &j.Schedule,
 		&j.RetentionCount, &j.RetentionDays, &encrypt, &pre, &post,
 		&enabled, &needsReview, &j.ReviewReason, &reviewAcked,
 		&lastRun, &nextRun, &j.CreatedAt, &j.UpdatedAt,
@@ -535,6 +535,10 @@ func (s *store) scanJob(r rowScanner) (*Job, error) {
 		slog.Warn("backup job target credentials can't be decrypted", "job", j.Name, "fields", j.unreadable)
 	}
 	_ = json.Unmarshal([]byte(srcs), &j.Sources)
+	_ = json.Unmarshal([]byte(shared), &j.SharedVolumes)
+	if j.SharedVolumes == nil {
+		j.SharedVolumes = []string{}
+	}
 	_ = json.Unmarshal([]byte(pre), &j.PreHooks)
 	_ = json.Unmarshal([]byte(post), &j.PostHooks)
 	if lastRun.Valid {
@@ -546,6 +550,24 @@ func (s *store) scanJob(r rowScanner) (*Job, error) {
 		j.NextRunAt = &t
 	}
 	return &j, nil
+}
+
+// sharedJSON stores the shared-volume list; never NULL.
+func sharedJSON(names []string) string {
+	if len(names) == 0 {
+		return "[]"
+	}
+	b, _ := json.Marshal(names)
+	return string(b)
+}
+
+// runHostID is the host a run of j is recorded on; runs of cluster jobs
+// read from several hosts and record none.
+func runHostID(j *Job) string {
+	if j.ClusterID != "" {
+		return ""
+	}
+	return defaultStr(j.HostID, "local")
 }
 
 func nullID(id int64) any {
@@ -624,4 +646,57 @@ func (s *store) setJobTargetConfig(ctx context.Context, id int64, cfg any) error
 	_, err = s.db.ExecContext(ctx,
 		`UPDATE backup_jobs SET target_config = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, b, id)
 	return err
+}
+
+// -----------------------------------------------------------------------------
+// copies of cluster runs
+// -----------------------------------------------------------------------------
+
+// setRunCopies records the copies a cluster run planned, replacing any
+// recorded before.
+func (s *store) setRunCopies(ctx context.Context, runID int64, copies []RunCopy) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM backup_run_copies WHERE run_id = ?`, runID); err != nil {
+		return err
+	}
+	for _, c := range copies {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO backup_run_copies (run_id, volume, class, node_id, node_name, host_id, entry, size_bytes, sha256)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			runID, c.Volume, c.Class, c.NodeID, c.NodeName, c.HostID, c.Entry, c.SizeBytes, c.SHA256); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// setCopyResult records the size and hash of one archived copy.
+func (s *store) setCopyResult(ctx context.Context, runID int64, entry string, size int64, sum string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE backup_run_copies SET size_bytes = ?, sha256 = ? WHERE run_id = ? AND entry = ?`,
+		size, sum, runID, entry)
+	return err
+}
+
+func (s *store) runCopies(ctx context.Context, runID int64) ([]RunCopy, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT volume, class, node_id, node_name, host_id, entry, size_bytes, sha256
+		FROM backup_run_copies WHERE run_id = ? ORDER BY volume, node_name, entry`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RunCopy
+	for rows.Next() {
+		var c RunCopy
+		if err := rows.Scan(&c.Volume, &c.Class, &c.NodeID, &c.NodeName, &c.HostID, &c.Entry, &c.SizeBytes, &c.SHA256); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }

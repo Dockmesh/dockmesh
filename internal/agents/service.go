@@ -22,6 +22,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/notifications"
 	"github.com/dockmesh/dockmesh/internal/pki"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/tunnel"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -136,6 +137,9 @@ type Service struct {
 	historyDeletes sync.WaitGroup
 	enrollTTL      time.Duration
 	now            func() time.Time
+	// tunnel carries streams to containers on agent hosts; nil turns the
+	// tunnel off.
+	tunnel *tunnel.Server
 
 	hooksMu   sync.Mutex
 	onConnect []func(ctx context.Context, agentID string)

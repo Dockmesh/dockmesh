@@ -79,10 +79,12 @@ func (s *Service) VerifyRun(ctx context.Context, runID int64) (*VerifyResult, er
 	}
 	defer rc.Close()
 
-	switch srcType {
-	case "stack":
+	switch {
+	case run.ClusterID != "":
+		verifyClusterArchive(res, rc, srcType == "stack")
+	case srcType == "stack":
 		verifyStackArchive(res, rc)
-	case "volume":
+	case srcType == "volume":
 		verifyVolumeArchive(res, rc)
 	default:
 		return nil, fmt.Errorf("unknown source type %q", srcType)
@@ -229,6 +231,99 @@ func verifyStackArchive(res *VerifyResult, r io.Reader) {
 	}
 }
 
+// verifyClusterArchive checks the archive of a cluster job's run: every
+// copy its format-2 manifest lists must be there as an intact tar.gz, and
+// a stack archive needs its compose file.
+func verifyClusterArchive(res *VerifyResult, r io.Reader, stack bool) {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		res.fail("gzip", err.Error())
+		return
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	hasCompose := false
+	var manifest *clusterManifest
+	found := map[string]bool{}
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			res.fail("tar", err.Error())
+			return
+		}
+		res.Counts.Entries++
+		name := hdr.Name
+		switch {
+		case name == stackManifestName:
+			m, err := readClusterManifest(tr)
+			if err != nil {
+				res.fail("manifest", err.Error())
+				return
+			}
+			manifest = m
+		case strings.HasPrefix(name, "stack/"):
+			rel := strings.TrimPrefix(name, "stack/")
+			if hdr.Typeflag == tar.TypeReg && rel != "" {
+				res.Counts.StackFiles = append(res.Counts.StackFiles, rel)
+				hasCompose = hasCompose || rel == "compose.yaml"
+			}
+			n, err := discard(tr)
+			res.Counts.Bytes += n
+			if err != nil {
+				res.fail("stack."+rel, err.Error())
+				return
+			}
+		case strings.HasPrefix(name, "volumes/") && strings.HasSuffix(name, ".tar.gz"):
+			copyName := strings.TrimSuffix(strings.TrimPrefix(name, "volumes/"), ".tar.gz")
+			n, entries, err := walkInnerTar(io.LimitReader(tr, hdr.Size))
+			res.Counts.Bytes += n
+			res.setNeed(copyName, n, entries)
+			if err != nil {
+				res.fail("volume."+copyName, err.Error())
+				return
+			}
+			found[name] = true
+			res.Counts.Volumes = append(res.Counts.Volumes, copyName)
+			res.add(VerifyCheck{Name: "volume." + copyName, Status: "ok", Message: fmt.Sprintf("%d bytes", hdr.Size)})
+		default:
+			n, _ := discard(tr)
+			res.Counts.Bytes += n
+		}
+	}
+	if stack {
+		if hasCompose {
+			res.add(VerifyCheck{Name: "stack.compose", Status: "ok", Message: "compose.yaml present"})
+		} else {
+			res.fail("stack.compose", "compose.yaml missing — restore would refuse")
+		}
+	}
+	if manifest == nil {
+		res.fail("manifest", "archive has no "+stackManifestName)
+		return
+	}
+	var missing []string
+	copies := 0
+	for _, v := range manifest.Volumes {
+		for _, c := range v.Copies {
+			copies++
+			if !found[c.Entry] {
+				missing = append(missing, strings.TrimSuffix(strings.TrimPrefix(c.Entry, "volumes/"), ".tar.gz"))
+			}
+		}
+	}
+	if len(missing) > 0 {
+		res.fail("volumes", "missing copies: "+strings.Join(missing, ", "))
+		return
+	}
+	res.add(VerifyCheck{Name: "volumes", Status: "ok", Message: fmt.Sprintf("all %d copies of %d volume(s) present", copies, len(manifest.Volumes))})
+	if res.Passed {
+		res.Summary = fmt.Sprintf("%d files, %d copies of %d volume(s), archive intact", len(res.Counts.StackFiles), copies, len(manifest.Volumes))
+	}
+}
+
 func volumeListCheck(m *stackManifest, found []string) VerifyCheck {
 	if m == nil {
 		return VerifyCheck{Name: "volumes", Status: "warn",
@@ -308,4 +403,10 @@ func shaCheck(got, expected string) VerifyCheck {
 	default:
 		return VerifyCheck{Name: "sha256", Status: "fail", Message: fmt.Sprintf("got %s, stored %s", got, expected)}
 	}
+}
+
+// discard reads an entry to its end without keeping it; only its length
+// is counted, so a highly compressed entry costs time, not memory.
+func discard(r io.Reader) (int64, error) {
+	return io.Copy(io.Discard, r) //nolint:gosec // G110: the bytes are dropped, never held
 }

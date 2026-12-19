@@ -1,0 +1,3 @@
+kind: Added
+body: 'Backups of Swarm stacks and volumes: a cluster job reads each volume on the nodes that hold it (shared storage once, node-local volumes once per node), fails with a notice when a copy sits on a node without agent, and warns when a task moved during the run. Such runs can be downloaded and verified; restoring them from Dockmesh is not available yet.'
+time: 2026-12-19T05:42:28.084635299Z

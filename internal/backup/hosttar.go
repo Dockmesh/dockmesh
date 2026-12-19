@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,28 +84,8 @@ func tarStackWithVolumes(ctx context.Context, vts volumeTarSource, files *stackh
 		return 0, err
 	}
 
-	// --- Stack dir -> stack/<rel> ----------------------------------------
-	walkErr := files.Walk(ctx, filepath.Dir(stackDir), stackDir, func(hdr *tar.Header, r io.Reader) error {
-		hdr.Name = "stack/" + hdr.Name
-		hdr.Format = tar.FormatPAX
-		if err := tw.WriteHeader(hdr); err != nil {
-			return err
-		}
-		if r == nil {
-			return nil
-		}
-		n, err := io.Copy(tw, r)
-		total += n
-		if err != nil {
-			return err
-		}
-		// A file that shrank since it was opened is padded to the size
-		// its header already promised.
-		if n < hdr.Size {
-			_, err = tw.Write(make([]byte, hdr.Size-n))
-		}
-		return err
-	})
+	n, walkErr := writeStackDir(ctx, tw, files, stackDir)
+	total += n
 	if walkErr != nil {
 		_ = tw.Close()
 		_ = gz.Close()
@@ -113,7 +95,7 @@ func tarStackWithVolumes(ctx context.Context, vts volumeTarSource, files *stackh
 	// --- Each volume -> volumes/<name>.tar.gz ----------------------------
 	// Buffered on disk one at a time for the outer tar header's size.
 	for _, vn := range volumeNames {
-		n, err := appendVolume(ctx, vts, tw, vn)
+		n, _, err := appendVolume(ctx, vts, tw, vn, "volumes/"+vn+".tar.gz")
 		total += n
 		if err != nil {
 			_ = tw.Close()
@@ -135,38 +117,69 @@ func tarStackWithVolumes(ctx context.Context, vts volumeTarSource, files *stackh
 	return total, nil
 }
 
-func appendVolume(ctx context.Context, vts volumeTarSource, tw *tar.Writer, name string) (int64, error) {
+// writeStackDir writes the stack directory as stack/<rel> entries.
+func writeStackDir(ctx context.Context, tw *tar.Writer, files *stackhelper.Helper, stackDir string) (int64, error) {
+	var total int64
+	err := files.Walk(ctx, filepath.Dir(stackDir), stackDir, func(hdr *tar.Header, r io.Reader) error {
+		hdr.Name = "stack/" + hdr.Name
+		hdr.Format = tar.FormatPAX
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if r == nil {
+			return nil
+		}
+		n, err := io.Copy(tw, r)
+		total += n
+		if err != nil {
+			return err
+		}
+		// A file that shrank since it was opened is padded to the size
+		// its header already promised.
+		if n < hdr.Size {
+			_, err = tw.Write(make([]byte, hdr.Size-n))
+		}
+		return err
+	})
+	return total, err
+}
+
+// appendVolume writes volume name as the nested tar.gz entry and returns
+// its size and SHA-256.
+func appendVolume(ctx context.Context, vts volumeTarSource, tw *tar.Writer, name, entry string) (int64, string, error) {
 	rc, err := vts.VolumeTar(ctx, name)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	tmp, err := spool.Create(spool.VolumeArchive, 0)
 	if err != nil {
 		_ = rc.Close()
-		return 0, err
+		return 0, "", err
 	}
 	defer func() { _ = tmp.Close() }()
-	n, copyErr := io.Copy(tmp, rc)
+	h := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(tmp, h), rc)
 	closeErr := rc.Close()
 	if copyErr != nil {
-		return 0, copyErr
+		return 0, "", copyErr
 	}
 	if closeErr != nil {
-		return 0, closeErr
+		return 0, "", closeErr
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if err := tw.WriteHeader(&tar.Header{
-		Name:    fmt.Sprintf("volumes/%s.tar.gz", name),
+		Name:    entry,
 		Mode:    0o600,
 		Size:    n,
 		ModTime: time.Now(),
 		Format:  tar.FormatPAX,
 	}); err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return io.CopyN(tw, tmp, n)
+	written, err := io.CopyN(tw, tmp, n)
+	return written, hex.EncodeToString(h.Sum(nil)), err
 }
 
 // stackManifestName is the first entry of a stack archive. It records the
