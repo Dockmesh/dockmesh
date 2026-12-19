@@ -131,9 +131,8 @@ func TestClusterBackupScopeMatrix(t *testing.T) {
 				want int
 			}{{preview, tt.preview}, {create, tt.create}, {run, tt.run}, {restore, tt.restore}} {
 				body := c.body
-				if m, ok := body.(map[string]any); ok && c.path == "/backups/jobs" {
-					m = clusterJobBody("x-"+strings.ReplaceAll(tt.role, " ", "-"), "volume", "app_data")
-					body = m
+				if c.path == "/backups/jobs" {
+					body = clusterJobBody("x-"+strings.ReplaceAll(tt.role, " ", "-"), "volume", "app_data")
 				}
 				if rr := e.do(c.method, c.path, tok, body); rr.Code != c.want {
 					t.Errorf("%s %s: %d, want %d: %s", c.method, c.path, rr.Code, c.want, rr.Body)

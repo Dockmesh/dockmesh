@@ -266,11 +266,11 @@ func verifyClusterArchive(res *VerifyResult, r io.Reader, stack bool) {
 			manifest = m
 		case strings.HasPrefix(name, "stack/"):
 			rel := strings.TrimPrefix(name, "stack/")
-			if (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeRegA) && rel != "" {
+			if hdr.Typeflag == tar.TypeReg && rel != "" {
 				res.Counts.StackFiles = append(res.Counts.StackFiles, rel)
 				hasCompose = hasCompose || rel == "compose.yaml"
 			}
-			n, err := io.Copy(io.Discard, tr)
+			n, err := discard(tr)
 			res.Counts.Bytes += n
 			if err != nil {
 				res.fail("stack."+rel, err.Error())
@@ -289,7 +289,7 @@ func verifyClusterArchive(res *VerifyResult, r io.Reader, stack bool) {
 			res.Counts.Volumes = append(res.Counts.Volumes, copyName)
 			res.add(VerifyCheck{Name: "volume." + copyName, Status: "ok", Message: fmt.Sprintf("%d bytes", hdr.Size)})
 		default:
-			n, _ := io.Copy(io.Discard, tr)
+			n, _ := discard(tr)
 			res.Counts.Bytes += n
 		}
 	}
@@ -403,4 +403,10 @@ func shaCheck(got, expected string) VerifyCheck {
 	default:
 		return VerifyCheck{Name: "sha256", Status: "fail", Message: fmt.Sprintf("got %s, stored %s", got, expected)}
 	}
+}
+
+// discard reads an entry to its end without keeping it; only its length
+// is counted, so a highly compressed entry costs time, not memory.
+func discard(r io.Reader) (int64, error) {
+	return io.Copy(io.Discard, r) //nolint:gosec // G110: the bytes are dropped, never held
 }

@@ -60,8 +60,9 @@ func swarmNodes(ids ...string) []agents.SwarmNode {
 	return out
 }
 
-func task(service, node string, running bool) agents.SwarmTask {
-	t := agents.SwarmTask{ServiceID: service, NodeID: node, ContainerID: "c-" + service + "-" + node, State: "shutdown", DesiredState: "shutdown"}
+// task is a task of service s1 on node.
+func task(node string, running bool) agents.SwarmTask {
+	t := agents.SwarmTask{ServiceID: "s1", NodeID: node, ContainerID: "c-s1-" + node, State: "shutdown", DesiredState: "shutdown"}
 	if running {
 		t.State, t.DesiredState = "running", "running"
 	}
@@ -98,7 +99,7 @@ func TestPlanCluster(t *testing.T) {
 	}{
 		{
 			name:   "local on one node",
-			snap:   base(task("s1", "n2", true)),
+			snap:   base(task("n2", true)),
 			vols:   map[string]map[string]volumeFact{"h2": {"app_data": {Driver: "local"}}},
 			spec:   volumeSpec{Name: "app_data"},
 			class:  ClassLocal,
@@ -106,7 +107,7 @@ func TestPlanCluster(t *testing.T) {
 		},
 		{
 			name:   "local on two nodes",
-			snap:   base(task("s1", "n1", true), task("s1", "n3", true)),
+			snap:   base(task("n1", true), task("n3", true)),
 			vols:   map[string]map[string]volumeFact{"h1": {"app_data": {Driver: "local"}}, "h3": {"app_data": {Driver: "local"}}},
 			spec:   volumeSpec{Name: "app_data"},
 			class:  ClassLocal,
@@ -115,7 +116,7 @@ func TestPlanCluster(t *testing.T) {
 		},
 		{
 			name:   "nfs once, through the running task",
-			snap:   base(task("s1", "n1", false), task("s1", "n2", true)),
+			snap:   base(task("n1", false), task("n2", true)),
 			vols:   map[string]map[string]volumeFact{"h1": {"app_data": nfs}, "h2": {"app_data": nfs}, "h3": {"app_data": nfs}},
 			spec:   volumeSpec{Name: "app_data", Driver: "local", DriverOpts: nfs.Options},
 			class:  ClassShared,
@@ -123,7 +124,7 @@ func TestPlanCluster(t *testing.T) {
 		},
 		{
 			name:   "plugin driver is shared",
-			snap:   base(task("s1", "n3", true)),
+			snap:   base(task("n3", true)),
 			vols:   map[string]map[string]volumeFact{"h3": {"app_data": {Driver: "rexray/ebs"}}},
 			spec:   volumeSpec{Name: "app_data"},
 			class:  ClassShared,
@@ -131,7 +132,7 @@ func TestPlanCluster(t *testing.T) {
 		},
 		{
 			name:   "treated as shared by the job",
-			snap:   base(task("s1", "n1", true)),
+			snap:   base(task("n1", true)),
 			vols:   map[string]map[string]volumeFact{"h1": {"app_data": {Driver: "local"}}, "h2": {"app_data": {Driver: "local"}}},
 			spec:   volumeSpec{Name: "app_data"},
 			shared: []string{"app_data"},
@@ -140,7 +141,7 @@ func TestPlanCluster(t *testing.T) {
 		},
 		{
 			name: "nfs with different options per node",
-			snap: base(task("s1", "n1", true)),
+			snap: base(task("n1", true)),
 			vols: map[string]map[string]volumeFact{
 				"h1": {"app_data": nfs},
 				"h2": {"app_data": {Driver: "local", Options: map[string]string{"type": "nfs", "o": "addr=10.0.0.2", "device": ":/export"}}},
@@ -152,7 +153,7 @@ func TestPlanCluster(t *testing.T) {
 		},
 		{
 			name:     "a task ran on a node without agent",
-			snap:     base(task("s1", "n1", false), task("s1", "w1", true)),
+			snap:     base(task("n1", false), task("w1", true)),
 			vols:     map[string]map[string]volumeFact{"h1": {"app_data": {Driver: "local"}}},
 			spec:     volumeSpec{Name: "app_data"},
 			class:    ClassLocal,
@@ -161,14 +162,14 @@ func TestPlanCluster(t *testing.T) {
 		},
 		{
 			name:     "shared, only on a node without agent",
-			snap:     base(task("s1", "w1", true)),
+			snap:     base(task("w1", true)),
 			spec:     volumeSpec{Name: "app_data", Driver: "local", DriverOpts: nfs.Options},
 			class:    ClassShared,
 			blockers: []string{BlockNodeWithoutAgent + "@w1"},
 		},
 		{
 			name:     "the agent of a node with a task is offline",
-			snap:     base(task("s1", "n2", true)),
+			snap:     base(task("n2", true)),
 			offline:  map[string]error{"h2": errors.New("agent offline")},
 			spec:     volumeSpec{Name: "app_data"},
 			class:    ClassLocal,
@@ -286,7 +287,7 @@ func newClusterTest(t *testing.T) (*Service, *fakeCluster, string) {
 			Members:  []clusterMember{{HostID: "h1", NodeID: "n1"}, {HostID: "h2", NodeID: "n2"}},
 			Nodes:    swarmNodes("n1", "n2", "n3"),
 			Services: []clusterService{{ID: "s1", Name: "app_web", Mode: "replicated", Volumes: []string{"app_data"}}},
-			Tasks:    []agents.SwarmTask{task("s1", "n1", true), task("s1", "n2", true)},
+			Tasks:    []agents.SwarmTask{task("n1", true), task("n2", true)},
 		},
 		vols: map[string]map[string]volumeFact{"h1": {"app_data": {Driver: "local"}}, "h2": {"app_data": {Driver: "local"}}},
 	}
@@ -388,7 +389,7 @@ func TestClusterRunArchivesEveryCopy(t *testing.T) {
 func TestClusterRunNodeWithoutAgent(t *testing.T) {
 	svc, facts, root := newClusterTest(t)
 	ctx := context.Background()
-	facts.snap.Tasks = append(facts.snap.Tasks, task("s1", "n3", true))
+	facts.snap.Tasks = append(facts.snap.Tasks, task("n3", true))
 	job, err := svc.CreateJob(ctx, clusterVolumeJob(root))
 	if err != nil {
 		t.Fatal(err)
@@ -447,7 +448,7 @@ func TestClusterRunTaskMoved(t *testing.T) {
 	svc, facts, root := newClusterTest(t)
 	ctx := context.Background()
 	after := facts.snap
-	after.Tasks = []agents.SwarmTask{task("s1", "n1", true), task("s1", "n2", false), task("s1", "n3", true)}
+	after.Tasks = []agents.SwarmTask{task("n1", true), task("n2", false), task("n3", true)}
 	facts.after = &after
 	job, err := svc.CreateJob(ctx, clusterVolumeJob(root))
 	if err != nil {
