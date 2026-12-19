@@ -13,6 +13,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/proxy"
+	"github.com/dockmesh/dockmesh/internal/proxyimage"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/go-chi/chi/v5"
 )
@@ -507,6 +508,16 @@ func (h *Handlers) SetProxyVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ch, err := h.Proxy.SwitchVersion(r.Context(), req.Version)
+	// A version chosen by hand would be replaced by the next image update.
+	if err == nil && h.ProxyImages != nil {
+		if before := h.ProxyImages.Mode(); before != proxyimage.ModePinned {
+			if perr := h.ProxyImages.SetMode(context.WithoutCancel(r.Context()), proxyimage.ModePinned); perr != nil {
+				slog.Warn("proxy: pinning image updates after a version switch failed", "err", perr)
+			} else {
+				h.auditDetached(r, "proxy.settings_update", "", map[string]any{"before": map[string]string{"image_updates": string(before)}, "after": map[string]string{"image_updates": string(proxyimage.ModePinned)}})
+			}
+		}
+	}
 	h.writeVersionSwitch(w, r, "proxy.version_update", ch, err)
 }
 
@@ -519,7 +530,15 @@ func (h *Handlers) RollbackProxyVersion(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "proxy not configured")
 		return
 	}
+	left, _ := h.Proxy.CurrentImage()
 	ch, err := h.Proxy.RollbackVersion(r.Context())
+	// An image an update installed isn't installed again once rolled back.
+	if err == nil && h.ProxyImages != nil && proxy.ValidChannelImage(left) {
+		if now, _ := h.Proxy.CurrentImage(); now != left {
+			_, digest, _ := strings.Cut(left, "@")
+			h.ProxyImages.Skip(context.WithoutCancel(r.Context()), ch.From, digest, "rolled back by hand")
+		}
+	}
 	h.writeVersionSwitch(w, r, "proxy.version_rollback", ch, err)
 }
 

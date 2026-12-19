@@ -92,6 +92,7 @@ func TestMaterializeImageUpdateMinAge(t *testing.T) {
 func TestMaterializeCaddyRoute(t *testing.T) {
 	v := setup.ApplyValues{DataDir: filepath.Join(t.TempDir(), "dm"), TLSMode: "caddy", BaseURL: "https://dm.example.org"}
 	v.Proxy.ACMEEmail = "ops@example.org"
+	v.Proxy.ImageUpdates = "pinned"
 	v.Admin.Username = "admin"
 	v.Admin.PasswordHash = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA"
 	if err := v.Validate(); err != nil {
@@ -114,6 +115,9 @@ func TestMaterializeCaddyRoute(t *testing.T) {
 	}
 	if st.Get(proxy.KeyEnabled, "") != "true" || st.Get(proxy.KeyACMEEmail, "") != "ops@example.org" {
 		t.Errorf("proxy settings %q %q", st.Get(proxy.KeyEnabled, ""), st.Get(proxy.KeyACMEEmail, ""))
+	}
+	if got := st.Get(proxy.KeyImageUpdates, ""); got != "pinned" {
+		t.Errorf("image update mode %q", got)
 	}
 	var host, upstream, mode string
 	var enabled int

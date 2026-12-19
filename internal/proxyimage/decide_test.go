@@ -19,8 +19,10 @@ func TestBucket(t *testing.T) {
 	if len(seen) < 90 {
 		t.Fatalf("only %d of 100 buckets used", len(seen))
 	}
-	if Bucket("x", digest("a")) != Bucket("x", digest("a")) {
-		t.Fatal("bucket not stable")
+	// Fixed values: a change of the formula would move every install to
+	// another place in running rollouts.
+	if got := Bucket("install-1", digest("a")); got != 7 {
+		t.Fatalf("Bucket = %d, want 7", got)
 	}
 }
 

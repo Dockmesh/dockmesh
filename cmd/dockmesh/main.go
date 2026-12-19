@@ -57,6 +57,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/pki"
 	"github.com/dockmesh/dockmesh/internal/proxy"
+	"github.com/dockmesh/dockmesh/internal/proxyimage"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/registries"
 	"github.com/dockmesh/dockmesh/internal/releasesig"
@@ -981,6 +982,15 @@ func main() {
 	proxySvc.StartWatchdog(ctx, 30*time.Second, func() bool {
 		return settingsStore.GetBool("proxy_enabled", cfg.ProxyEnabled)
 	})
+	var proxyImages *proxyimage.Updater
+	if v, err := proxyimage.DefaultVerifier(); err != nil {
+		slog.Error("proxy image updates are off: the trusted root doesn't load", "err", err)
+	} else {
+		proxyImages = proxyimage.New(proxySvc, settingsStore, v)
+		proxyImages.SetNotices(noticesSvc)
+		proxyImages.SetAudit(auditSvc)
+		go proxyImages.Run(ctx)
+	}
 	noticesSvc.Register("backups.job-name-collision", backupSvc.SyncNameCollisionNotice)
 	noticesSvc.Register(setup.ForceIgnoredNoticeKey, setup.ForceNoticeCheck(setupForceIgnored, setupEnvFile))
 	noticesSvc.Register(layout.ConfigNoticeKey, layout.ConfigNoticeCheck(setupEnvFile))
@@ -1359,6 +1369,7 @@ func main() {
 		Scanner:           scannerCLI,
 		ScanStore:         scanStore,
 		Proxy:             proxySvc,
+		ProxyImages:       proxyImages,
 		Updater:           updaterSvc,
 		StackLocks:        stackLocks,
 		Operations:        opsSvc,

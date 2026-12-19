@@ -1,6 +1,6 @@
 ---
 title: Reverse proxy
-description: The optional Caddy container Dockmesh manages on the server host, how to turn it on, sites, site options, path routes, upstream TLS, Caddyfile import, Caddy versions and certificates.
+description: The optional Caddy container Dockmesh manages on the server host, how to turn it on, sites, site options, path routes, upstream TLS, Caddyfile import, Caddy versions, automatic image updates and certificates.
 ---
 
 Dockmesh can run a Caddy reverse proxy for you. It isn't built into the binary: when the proxy is enabled, Dockmesh runs Caddy as a Docker container on the server host and configures it through Caddy's admin API. Caddy serves your sites over HTTPS with certificates it obtains itself (see [TLS modes](#tls-modes)). The proxy is off by default. If you already run Traefik, nginx or another proxy, keep it off.
@@ -12,7 +12,7 @@ Everything below happens on **Reverse proxy** in the sidebar, which has the tabs
 | Property | Value |
 |---|---|
 | Container name | `dockmesh-proxy` |
-| Image | `caddy:2.11.7`, pinned by digest (see [Caddy version](#caddy-version)) |
+| Image | the official `caddy` image, Caddy 2.11.x pulled by digest: `caddy:2.11.7` until the first [image update](#automatic-image-updates), then the digest the signed channel manifest names (see [Caddy version](#caddy-version)) |
 | Network | host network, listens on `:80` and `:443` |
 | Admin API | Unix socket `<data dir>/caddy-admin/admin.sock`, reachable only by the Dockmesh user. The managed proxy needs Dockmesh installed directly on the host, not in a container |
 | Restart policy | `unless-stopped` |
@@ -61,7 +61,7 @@ Every change sends the whole config to Caddy's `/load` endpoint, without restart
 |---|---|
 | View sites, certificates, activity, version and settings | `proxy.view` |
 | Enable the proxy, create sites, import a Caddyfile | `proxy.create` |
-| Edit sites and options, switch them on or off, change the Caddy version and proxy settings | `proxy.update` |
+| Edit sites and options, switch them on or off, change the Caddy version and proxy settings, change the image update mode, **Check now**, **Update now** | `proxy.update` |
 | Delete sites, stop the proxy | `proxy.delete` |
 
 The proxy is server-wide: these permissions only count from an assignment on everything. See [Permissions](../concepts/permissions.md).
@@ -166,13 +166,75 @@ The API is `POST /api/v1/proxy/import` with `{"caddyfile": "…", "dry_run": tru
 
 ## Caddy version
 
-The **Caddy** tab shows which Caddy version runs and the versions tested with your Dockmesh release, each pinned by digest. **Switch** replaces the container with the chosen version; sites are briefly unavailable. If Caddy doesn't come up with the current config, Dockmesh starts the previous version again and reports the switch as failed. **Go back** returns to the version before the last switch, whose image is kept until the next switch. The proxy has to be running to switch.
+The **Caddy** tab shows which Caddy version runs and the versions tested with your Dockmesh release, each pinned by digest. **Switch** replaces the container with the chosen version; sites are briefly unavailable. If Caddy doesn't come up with the current config, Dockmesh starts the previous version again and reports the switch as failed. **Go back** returns to the version before the last switch, whose image is kept until the next switch. The proxy has to be running to switch. Choosing a version yourself sets [image updates](#automatic-image-updates) to **Pinned**, so the version stays until you change it. **Go back** after an automatic update also skips that image on this server for good.
 
-Without a chosen version, the proxy follows the default of each Dockmesh release: on the first start after an upgrade that changes the default, the container is replaced with the new version and sites are briefly unavailable. A chosen version that the new release no longer ships falls back to the default as well. When a newer default is available, the page header shows "*version* recommended", and the version also appears on the **Updates** page (see [Image updates](./image-updates.md)).
+Without a chosen version and before the first [image update](#automatic-image-updates), the proxy follows the default of each Dockmesh release: on the first start after an upgrade that changes the default, the container is replaced with the new version and sites are briefly unavailable. A chosen version that the new release no longer ships falls back to the default as well. When a newer default is available, the page header shows "*version* recommended", and the version also appears on the **Updates** page (see [Image updates](./image-updates.md)).
 
-With `DOCKMESH_PROXY_IMAGE` set in the server environment, Dockmesh runs that image and the version can't be changed here.
+With `DOCKMESH_PROXY_IMAGE` set in the server environment, Dockmesh runs that image and the version can't be changed here. Such a custom image (for example one you built with xcaddy) is never updated by Dockmesh.
 
 The API is `GET` and `PUT /api/v1/proxy/version` (`{"version": "2.11.6"}`) and `POST /api/v1/proxy/version/rollback`. A failed switch returns `502`.
+
+## Automatic image updates
+
+Caddy security fixes reach the proxy without a Dockmesh release. Each Dockmesh release pins a Caddy **track** (`2.11.x`); new patch releases inside that track arrive through a small **channel manifest** that names the image digest every server should run. Dockmesh never follows registry tags. A new track (2.12) needs a Dockmesh release.
+
+New images are built and tested before they are published, run in a `canary` channel first and only then move to `stable`, which servers follow.
+
+**What Dockmesh checks before it switches**
+
+- **Signature.** The manifest is signed keyless with Sigstore by the release workflow of [Dockmesh/caddy](https://github.com/Dockmesh/caddy). Dockmesh accepts only the identity `https://github.com/Dockmesh/caddy/.github/workflows/release.yml@refs/heads/main` with issuer `https://token.actions.githubusercontent.com`. The signature bundle (certificate and transparency log proof) is verified offline against a trusted root shipped with Dockmesh, so a check doesn't contact Sigstore. Anything that doesn't verify changes nothing: the proxy stays on its current image and admins get a notice.
+- **No rollback to old manifests.** Every manifest has a serial that only rises. Dockmesh never accepts a serial below the highest it has seen, and each release ships a minimum serial, so a new install doesn't accept an old manifest either.
+- **No action on an expired manifest.** A manifest is valid for 7 days and is signed again every day. Dockmesh doesn't act on an expired one (one day of clock difference is tolerated). After 7 days without a valid manifest, admins get the notice "proxy image updates could not be checked for 7 days".
+
+**Staged rollout.** Each server derives a fixed number from 0 to 99 from its install ID and the image digest. The manifest carries a rollout percentage that rises over a day (faster for security fixes), and a server updates once its number is below it. The **Caddy** tab shows whether this server's turn has come.
+
+**Route check and rollback.** After a switch Dockmesh checks that Caddy took the config and then checks the sites of this install: the TLS handshake with a certificate valid for the site and whether the upstream answers without a server error, as it did before the switch (up to 25 sites). If a site that worked before fails, Dockmesh goes back to the previous image, skips the new digest on this server for good and tells admins with a notice.
+
+**Kill switch.** If a published image turns out to be bad, `stable` is set back to the previous digest and the bad one is withdrawn. Servers in automatic mode that run it move back on their next check, whatever their rollout number.
+
+### Modes
+
+| Mode | What happens |
+|---|---|
+| **Automatic** (default) | Dockmesh installs new images of the track on its own when this server's turn in the rollout comes |
+| **Notify only** | Admins get a notice when a new image is available; **Update now** installs it |
+| **Pinned** | The current image stays until you change it |
+
+Change the mode on **Reverse proxy › Caddy** under **Image updates**, or in the reverse proxy step of the setup wizard. Dockmesh checks every 6 hours; **Check now** checks at once (in automatic mode it may switch right away). **Update now** ignores the rollout percentage but not the signature and expiry checks; it also installs a digest this server skipped after a failed switch and takes it off the skip list.
+
+### Existing installs
+
+An upgrade to this version doesn't change the proxy by itself: it keeps the official `caddy` image it runs, and the Dockmesh-built image with DNS provider modules isn't used. From 10 minutes after the start the proxy follows the manifest's track of the official image (`2.11.x`) in automatic mode, so it updates to newer 2.11 patch releases as they are rolled out. Set the mode to **Notify only** or **Pinned** to decide yourself.
+
+### Where switches show up
+
+Every switch and every rollback is written to the [audit log](./audit-log.md) as `proxy.image_update` and `proxy.image_rollback` and shows as a notice.
+
+### Verify an image yourself
+
+The manifest and its signature bundle are public:
+
+- `https://github.com/Dockmesh/caddy/releases/download/channel/channel.json`
+- `https://github.com/Dockmesh/caddy/releases/download/channel/channel.json.sigstore.json`
+
+```sh
+cosign verify-blob channel.json \
+  --bundle channel.json.sigstore.json \
+  --certificate-identity https://github.com/Dockmesh/caddy/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Then check that `expires_at` is in the future. Images of `ghcr.io/dockmesh/caddy` are signed with the same identity:
+
+```sh
+cosign verify ghcr.io/dockmesh/caddy@sha256:<digest> \
+  --certificate-identity https://github.com/Dockmesh/caddy/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+The official `caddy` image isn't signed by Dockmesh; the signed manifest pins its digest.
+
+The API is `GET` and `PUT /api/v1/proxy/image-updates` (`{"mode": "automatic" | "notify" | "pinned"}`), `POST /api/v1/proxy/image-updates/check` and `POST /api/v1/proxy/image-updates/apply` (`{"digest": "sha256:…"}`). A failed update that was rolled back returns `502`.
 
 ## Proxy settings
 

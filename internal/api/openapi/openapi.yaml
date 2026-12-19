@@ -6711,6 +6711,108 @@ paths:
                   p95_latency_ms: {type: number}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {description: route not found}
+  /proxy/image-updates:
+    get:
+      operationId: proxy.image_updates
+      tags: [proxy]
+      summary: Image update mode, the running image and the update the channel manifest offers
+      description: |
+        Reads the stored state; nothing is fetched. `available` is set when the
+        last verified, unexpired manifest offers this install another image of
+        its track. With a custom image (`DOCKMESH_PROXY_IMAGE`) `managed` is
+        false and nothing is ever updated.
+      responses:
+        "200":
+          description: Image update state.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyImageUpdates"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+    put:
+      operationId: proxy.set_image_update_mode
+      tags: [proxy]
+      summary: Set the image update mode
+      description: |
+        `automatic` installs the offered image once the staged rollout reaches
+        this install, `notify` raises a notice and waits for `POST
+        /proxy/image-updates/apply`, `pinned` keeps the current image.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: {type: string, enum: [automatic, notify, pinned]}
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyImageUpdates"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /proxy/image-updates/check:
+    post:
+      operationId: proxy.check_image_updates
+      tags: [proxy]
+      summary: Fetch and verify the channel manifest now
+      description: |
+        Fetches the manifest and its Sigstore bundle, verifies them offline and
+        refuses older serials and expired manifests. In `automatic` mode the
+        proxy is switched when the rollout has reached this install, which can
+        take a minute. A failed check is reported in `last_error` with status 200.
+      responses:
+        "200":
+          description: Checked.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyImageUpdates"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /proxy/image-updates/apply:
+    post:
+      operationId: proxy.apply_image_update
+      tags: [proxy]
+      summary: Switch to the offered image now
+      description: |
+        `digest` must be the `available` digest. The staged rollout is ignored;
+        a digest this server skipped after a failed switch is installed and
+        taken off the skip list. After the switch every site that answered
+        before must answer again with a valid certificate and without a server
+        error; otherwise the previous image runs again, the digest is skipped
+        and 502 is returned. The switch finishes even when the client disconnects.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [digest]
+              properties:
+                digest: {type: string, pattern: "^sha256:[0-9a-f]{64}$"}
+      responses:
+        "200":
+          description: Switched.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyImageUpdates"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: Mode `pinned`, a custom image, no usable manifest, or `digest` is not the offered one.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The new image failed its check and the previous one runs again, or the error says that starting it failed too.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /proxy/version:
     get:
       operationId: proxy.version
@@ -6736,7 +6838,8 @@ paths:
         older tested images are removed. While the proxy is off only the
         selection is stored; 409 when the proxy is switched on but its container
         isn't running yet, and while `DOCKMESH_PROXY_IMAGE` is set. The switch
-        finishes even when the client disconnects.
+        finishes even when the client disconnects. A successful switch sets the
+        image update mode to `pinned`.
       requestBody:
         required: true
         content:
@@ -6770,7 +6873,10 @@ paths:
       operationId: proxy.rollback_version
       tags: [proxy]
       summary: Switch back to the Caddy version before the last switch
-      description: Same checks and automatic rollback as `PUT /proxy/version`; 400 when there is no previous version.
+      description: |
+        Same checks and automatic rollback as `PUT /proxy/version`; 400 when
+        there is no previous version. Rolling back from an image installed by an
+        image update adds its digest to `skipped` of `/proxy/image-updates`.
       responses:
         "200":
           description: Rolled back.
@@ -8009,6 +8115,10 @@ paths:
                   properties:
                     enabled: {type: boolean}
                     acme_email: {type: string}
+                    image_updates:
+                      type: string
+                      enum: [automatic, notify, pinned]
+                      description: How the proxy image is updated; unset is automatic. Only with the proxy on; refused for a restore.
                 agent:
                   type: object
                   description: The agent listener. Ignored for an install from 0.5.x that finishes its setup.
@@ -13493,6 +13603,51 @@ components:
           type: array
           items: {type: integer}
           description: Proxy ports (80, 443) another program on the server is listening on.
+    ProxyImageUpdates:
+      type: object
+      required: [mode, managed, image, track, channel, current, skipped]
+      properties:
+        mode: {type: string, enum: [automatic, notify, pinned]}
+        managed: {type: boolean, description: False while `DOCKMESH_PROXY_IMAGE` sets a custom image.}
+        image: {type: string, enum: [official, dockmesh], description: Image of the channel manifest this install follows.}
+        track: {type: string, example: 2.11.x}
+        channel: {type: string, enum: [stable, canary]}
+        current:
+          type: object
+          required: [version, digest]
+          properties:
+            version: {type: string}
+            digest: {type: string}
+        available:
+          type: object
+          required: [version, digest, security, rollout_percent, rollout_reached]
+          properties:
+            version: {type: string}
+            digest: {type: string}
+            security: {type: boolean}
+            rollout_percent: {type: integer, minimum: 0, maximum: 100}
+            rollout_reached: {type: boolean, description: The staged rollout has reached this install.}
+        manifest:
+          type: object
+          required: [serial, issued_at, expires_at, verified_at]
+          properties:
+            serial: {type: integer, format: int64}
+            issued_at: {type: string, format: date-time}
+            expires_at: {type: string, format: date-time}
+            verified_at: {type: string, format: date-time}
+        last_check: {type: string, format: date-time}
+        last_error: {type: string}
+        skipped:
+          type: array
+          description: Digests this server won't install again after a failed switch or a manual rollback.
+          items:
+            type: object
+            required: [version, digest, reason, at]
+            properties:
+              version: {type: string}
+              digest: {type: string}
+              reason: {type: string}
+              at: {type: string, format: date-time}
     ProxyVersionInfo:
       type: object
       required: [current, image, default, available, managed]
