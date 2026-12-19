@@ -572,6 +572,7 @@
   "apierr_check_cancelled": "Prüfung abgebrochen",
   "apierr_host_containers_unlisted": "Container des Hosts konnten nicht gelesen werden",
   "apierr_cluster_exclusive": "cluster kann nicht mit Host, Host-Tag oder Stack kombiniert werden",
+  "apierr_backup_preview_needs_cluster": "cluster_id fehlt: die Vorschau gilt nur für Cluster-Jobs",
   "apierr_host_tag_exclusive": "host_tag kann nicht mit Host oder Stack kombiniert werden",
   "apierr_host_tags_unavailable": "Host-Tags nicht verfügbar",
   "apierr_compose_engine_unavailable": "Einstellungen der Compose-Engine nicht verfügbar",
