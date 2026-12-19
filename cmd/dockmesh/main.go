@@ -76,6 +76,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/system"
 	"github.com/dockmesh/dockmesh/internal/telemetry"
 	"github.com/dockmesh/dockmesh/internal/templates"
+	"github.com/dockmesh/dockmesh/internal/tunnel"
 	"github.com/dockmesh/dockmesh/internal/updategate"
 	"github.com/dockmesh/dockmesh/internal/updater"
 	"github.com/dockmesh/dockmesh/internal/userprefs"
@@ -838,6 +839,11 @@ func main() {
 	}
 	agentsSvc.SetMetricsSink(metricsCol.StoreAgentBatch)
 	agentsSvc.SetEnrollTokenTTL(cfg.AgentEnrollTokenTTL)
+	if ts, err := tunnel.NewServer(); err != nil {
+		slog.Error("agent tunnel off", "err", err)
+	} else {
+		agentsSvc.SetTunnel(ts)
+	}
 	hostRegistry := host.NewRegistry(dockerCli, agentsSvc)
 
 	// Wire host routing into the backup executor so jobs with host_id
@@ -1464,6 +1470,7 @@ func main() {
 		} else {
 			agentMux := http.NewServeMux()
 			agentMux.Handle("/connect", agents.NewWSHandler(agentsSvc, pkiMgr))
+			agentMux.Handle(agents.TunnelPath, agents.TunnelHandler(agentsSvc))
 			// The public routes use the per-IP limits of the sign-in
 			// endpoints, one limiter each so downloads can't use up the
 			// enrollment budget.

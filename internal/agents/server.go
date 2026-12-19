@@ -128,6 +128,7 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ServerVersion:   version.Label(),
 		ProtocolVersion: ProtocolVersion,
 		Capabilities:    h.svc.capabilities(),
+		TunnelKey:       h.svc.tunnelKey(),
 	})
 	if err := writeFrame(conn, Frame{Type: FrameServerWelcome, Payload: welcome}); err != nil {
 		return
@@ -244,6 +245,9 @@ func (s *Service) capabilities() []string {
 	caps := []string{CapStreamCredit, CapCertRenew}
 	if s.metricsSink != nil {
 		caps = append(caps, CapMetricsHistory)
+	}
+	if s.tunnel != nil {
+		caps = append(caps, CapTunnel)
 	}
 	return caps
 }
