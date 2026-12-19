@@ -67,5 +67,8 @@ export function expiryState(expiresAt: string | undefined, now = Date.now()): Ex
 }
 
 // A host under a wildcard ("*.example.com") can only get its certificate
-// by DNS challenge.
+// by DNS challenge or from an uploaded wildcard certificate.
 export const isWildcardHost = (host: string) => host.trim().startsWith('*.');
+
+// Some provider field labels from the server already say "(optional)".
+export const markedOptional = (label: string) => /\(optional\)\s*$/i.test(label);

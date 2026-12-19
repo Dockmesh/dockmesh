@@ -32,6 +32,8 @@ const TEXTS = new Map<string, () => string>([
   ["With the key, any backup can be decrypted. Normally admins only.", m.rbac_with_the_key_any_backup_can_be_decrypted],
   ["Manage DNS provider credentials of the proxy", m.rbac_manage_dns_provider_credentials_of_the_proxy],
   ["The credentials can change DNS records of your domains. Normally admins only.", m.rbac_the_credentials_can_change_dns_records_of_your_domains],
+  ["Upload certificates and private keys for the proxy", m.rbac_upload_certificates_and_private_keys_for_the_proxy],
+  ["A private key lets its holder impersonate the domains of the certificate. Normally admins only.", m.rbac_a_private_key_lets_its_holder_impersonate_the_domains],
   ["Admin", m.rbac_admin],
   ["Everything, including users, roles, settings and updates.", m.rbac_everything_including_users_roles_settings_and_updates],
   ["Host Admin", m.rbac_host_admin],

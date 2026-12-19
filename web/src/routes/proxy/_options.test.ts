@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toForm, toPayload, changedGroups, isDefault, parseFieldError, groupOfField, warnings, withDNSProvider, GROUPS } from './_options';
+import { toForm, toPayload, changedGroups, isDefault, parseFieldError, groupOfField, warnings, withTLSRefs, GROUPS } from './_options';
 import type { SiteOptions } from './_site';
 
 // What the server returns for a site with every group set; secrets come
@@ -175,19 +175,26 @@ describe('warnings', () => {
   });
 });
 
-describe('dns provider', () => {
+describe('tls refs', () => {
   it('sets the provider for tls_mode dns, keeping the other options', () => {
-    expect(withDNSProvider(undefined, 'dns', 3)).toEqual({ https: { dns_provider: 3 } });
-    expect(withDNSProvider(stored, 'dns', 3)?.https).toEqual({ allow_http: false, hsts: true, dns_provider: 3 });
-    expect(withDNSProvider(stored, 'dns', 3)?.routing).toEqual(stored.routing);
+    expect(withTLSRefs(undefined, 'dns', { dns_provider: 3 })).toEqual({ https: { dns_provider: 3 } });
+    expect(withTLSRefs(stored, 'dns', { dns_provider: 3 })?.https).toEqual({ allow_http: false, hsts: true, dns_provider: 3 });
+    expect(withTLSRefs(stored, 'dns', { dns_provider: 3 })?.routing).toEqual(stored.routing);
   });
 
-  it('drops the provider for every other mode', () => {
+  it('sets the certificate for tls_mode own and drops the provider', () => {
     const o = { ...stored, https: { hsts: true, dns_provider: 3 } };
+    expect(withTLSRefs(o, 'own', { dns_provider: 3, certificate: 7 })?.https).toEqual({ hsts: true, certificate: 7 });
+    expect(withTLSRefs(undefined, 'own', { certificate: 7 })).toEqual({ https: { certificate: 7 } });
+  });
+
+  it('drops both for every other mode', () => {
+    const o = { ...stored, https: { hsts: true, dns_provider: 3, certificate: 7 } };
     for (const tls of ['auto', 'internal', 'none'] as const) {
-      expect(withDNSProvider(o, tls, 3)?.https).toEqual({ hsts: true });
+      expect(withTLSRefs(o, tls, { dns_provider: 3, certificate: 7 })?.https).toEqual({ hsts: true });
     }
-    expect(withDNSProvider(undefined, 'auto', 3)).toBeUndefined();
-    expect(withDNSProvider(stored, 'auto', undefined)).toBe(stored);
+    expect(withTLSRefs({ https: { certificate: 7 } }, 'dns', { dns_provider: 3 })?.https).toEqual({ dns_provider: 3 });
+    expect(withTLSRefs(undefined, 'auto', { dns_provider: 3 })).toBeUndefined();
+    expect(withTLSRefs(stored, 'auto', undefined)).toBe(stored);
   });
 });

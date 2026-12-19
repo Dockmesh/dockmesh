@@ -4,7 +4,7 @@
   import { fmtDate } from '$lib/i18n';
   import { Modal } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
-  import { toDNSForm, toDNSInput, type DNSForm } from './_dns';
+  import { markedOptional, toDNSForm, toDNSInput, type DNSForm } from './_dns';
 
   let {
     open = $bindable(false),
@@ -104,7 +104,7 @@
     {#each kind?.fields ?? [] as fd (fd.key)}
       {@const id = `dns-f-${fd.key}`}
       <div class="dm-field">
-        <label for={id}>{fd.label}{#if !fd.required} <span class="dm-dim">({m.common_optional()})</span>{/if}</label>
+        <label for={id}>{fd.label}{#if !fd.required && !markedOptional(fd.label)} <span class="dm-dim">({m.common_optional()})</span>{/if}</label>
         {#if fd.secret && stored(fd.key) && !replacing[fd.key]}
           <div class="set">
             <span class="dm-dim">{changedBy}</span>

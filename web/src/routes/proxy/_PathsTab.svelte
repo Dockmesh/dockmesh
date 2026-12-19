@@ -8,7 +8,7 @@
   import FallbackFields from './_FallbackFields.svelte';
   import HeaderRows from './_HeaderRows.svelte';
   import type { Site } from './_site';
-  import { toForm, toPayload, toFallbackForm, parseFieldError, withDNSProvider, fromLines, REDIRECT_CODES, type FallbackForm } from './_options';
+  import { toForm, toPayload, toFallbackForm, parseFieldError, withTLSRefs, fromLines, REDIRECT_CODES, type FallbackForm } from './_options';
   import {
     MAX_PATHS, newPathForm, toPathForm, toPathPayload, sortForms, pathError, cleanPath,
     actionLabel, detailChips, parsePathError, type PathForm
@@ -115,7 +115,7 @@
       if (fbChanged) {
         const fresh = ((await api.proxy.listRoutes()) as Site[]).find((s) => s.id === site.id) ?? site;
         const opts = toForm(fresh.options);
-        options = withDNSProvider(toPayload({ ...opts, routing: { ...opts.routing, fallback } }), site.tls_mode, fresh.options?.https?.dns_provider);
+        options = withTLSRefs(toPayload({ ...opts, routing: { ...opts.routing, fallback } }), site.tls_mode, fresh.options?.https);
       }
       const updated = (await api.proxy.updateRoute(site.id, site.upstream, site.tls_mode, undefined, options, order.map((r) => toPathPayload(r.form)))) as Site;
       baseline = '';

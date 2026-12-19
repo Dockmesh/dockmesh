@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProxyDNSProvider, ProxyDNSProviderKind } from '$lib/api';
-import { expiryState, isWildcardHost, toDNSForm, toDNSInput } from './_dns';
+import { expiryState, isWildcardHost, markedOptional, toDNSForm, toDNSInput } from './_dns';
 
 const cloudflare: ProxyDNSProviderKind = {
   key: 'cloudflare',
@@ -89,5 +89,12 @@ describe('wildcard host', () => {
   it('detects a wildcard', () => {
     expect(isWildcardHost('*.example.com')).toBe(true);
     expect(isWildcardHost('app.example.com')).toBe(false);
+  });
+});
+
+describe('optional label', () => {
+  it('detects a label that already says optional', () => {
+    expect(markedOptional('Zone token (optional)')).toBe(true);
+    expect(markedOptional('Zone token')).toBe(false);
   });
 });

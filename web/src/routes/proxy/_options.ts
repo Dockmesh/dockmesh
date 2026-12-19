@@ -218,13 +218,21 @@ export function toPayload(f: OptionsForm): SiteOptions {
   };
 }
 
-// withDNSProvider sets https.dns_provider for tls_mode dns and drops it for
-// every other mode; the server rejects it outside dns. The options form
-// doesn't carry the provider, so callers saving a form pass the stored one.
-export function withDNSProvider(o: SiteOptions | undefined, tls: TLSMode, provider: number | undefined): SiteOptions | undefined {
-  if (tls === 'dns') return { ...o, https: { ...o?.https, dns_provider: provider ?? 0 } };
-  if (o?.https?.dns_provider === undefined) return o;
-  const { dns_provider: _drop, ...https } = o.https;
+export interface TLSRefs {
+  dns_provider?: number;
+  certificate?: number;
+}
+
+// withTLSRefs sets https.dns_provider for tls_mode dns and https.certificate
+// for own, and drops each for every other mode; the server rejects them
+// outside their mode. The options form doesn't carry them, so callers
+// saving a form pass the stored ones.
+export function withTLSRefs(o: SiteOptions | undefined, tls: TLSMode, refs: TLSRefs | undefined): SiteOptions | undefined {
+  const h = o?.https;
+  if (tls !== 'dns' && tls !== 'own' && h?.dns_provider === undefined && h?.certificate === undefined) return o;
+  const { dns_provider: _dns, certificate: _cert, ...https } = h ?? {};
+  if (tls === 'dns') return { ...o, https: { ...https, dns_provider: refs?.dns_provider ?? 0 } };
+  if (tls === 'own') return { ...o, https: { ...https, certificate: refs?.certificate ?? 0 } };
   return { ...o, https };
 }
 
