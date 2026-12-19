@@ -19,3 +19,5 @@ func bindTo(string) func(string, string, syscall.RawConn) error {
 		return errors.New("container targets need Linux")
 	}
 }
+
+func bridgesNIC(string) bool { return true }

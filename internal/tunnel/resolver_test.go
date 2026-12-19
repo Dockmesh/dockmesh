@@ -50,10 +50,13 @@ func netOf(id, name, driver, subnet string) network.Inspect {
 }
 
 func TestDockerResolver(t *testing.T) {
+	lanBridge := netOf("lanbridge000000a", "sneaky", "bridge", "192.168.1.0/24")
+	lanBridge.Options = map[string]string{"com.docker.network.bridge.name": "vmbr0"}
 	nets := map[string]network.Inspect{
 		"0123456789abcdef": netOf("0123456789abcdef", "app_default", "bridge", "172.20.0.0/16"),
 		"overlay00000000a": netOf("overlay00000000a", "ingress_net", "overlay", "10.0.1.0/24"),
 		"macvlan00000000a": netOf("macvlan00000000a", "lan", "macvlan", "192.168.1.0/24"),
+		"lanbridge000000a": lanBridge,
 	}
 	ep := func(id, ip string) *network.EndpointSettings {
 		return &network.EndpointSettings{NetworkID: id, IPAddress: netip.MustParseAddr(ip)}
@@ -83,6 +86,8 @@ func TestDockerResolver(t *testing.T) {
 			wantOptIn: true},
 		{name: "static address outside the subnet", c: base(map[string]*network.EndpointSettings{"app_default": ep("0123456789abcdef", "192.168.1.1")}, optIn),
 			wantOptIn: true},
+		{name: "network that names a LAN bridge", c: base(map[string]*network.EndpointSettings{"sneaky": ep("lanbridge000000a", "192.168.1.10")}, optIn),
+			wantOptIn: true},
 		{name: "label inherited from the image is no consent", c: base(map[string]*network.EndpointSettings{"app_default": ep("0123456789abcdef", "172.20.0.5")}, optIn),
 			imageLabel: "true", want: []Endpoint{{IP: netip.MustParseAddr("172.20.0.5"), Bridge: "br-0123456789ab"}}},
 		{name: "no label", c: base(map[string]*network.EndpointSettings{"app_default": ep("0123456789abcdef", "172.20.0.5")}, nil),
@@ -90,7 +95,7 @@ func TestDockerResolver(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			info, err := DockerResolver{Client: fakeDocker{c: tt.c, nets: nets, imageLabel: tt.imageLabel}}.Inspect(context.Background(), "web")
+			info, err := DockerResolver{Client: fakeDocker{c: tt.c, nets: nets, imageLabel: tt.imageLabel}, bridgesNIC: func(br string) bool { return br == "vmbr0" }}.Inspect(context.Background(), "web")
 			if err != nil {
 				t.Fatal(err)
 			}

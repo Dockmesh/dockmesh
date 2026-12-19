@@ -134,7 +134,9 @@ func TestAuthorize(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			a := &Authorizer{
 				ServerKey: key.Public().(ed25519.PublicKey), Self: "a1", Resolver: res, Now: func() time.Time { return tt.at },
-				localAddrs: func() map[netip.Addr]bool { return map[netip.Addr]bool{netip.MustParseAddr("192.168.1.20"): true} },
+				localAddrs: func() (map[netip.Addr]bool, error) {
+					return map[netip.Addr]bool{netip.MustParseAddr("192.168.1.20"): true}, nil
+				},
 			}
 			got, err := a.Authorize(context.Background(), tt.token())
 			if tt.wantErr != nil {

@@ -59,7 +59,7 @@ type ContainerResolver interface {
 
 // Authorizer decides on the agent which dials a stream may make: only a
 // running, opted-in container on this host, on a TCP port it exposes, at an
-// address on a Docker bridge or overlay network. It never dials an address
+// address on a Docker bridge network. It never dials an address
 // the server names, the host's own addresses or the Docker socket.
 type Authorizer struct {
 	ServerKey ed25519.PublicKey
@@ -71,7 +71,7 @@ type Authorizer struct {
 	// allowLoopback lets tests dial a listener on 127.0.0.1; localAddrs
 	// replaces hostAddrs in tests.
 	allowLoopback bool
-	localAddrs    func() map[netip.Addr]bool
+	localAddrs    func() (map[netip.Addr]bool, error)
 }
 
 var (
@@ -116,24 +116,28 @@ func (a *Authorizer) Authorize(ctx context.Context, token string) (Target, error
 	if local == nil {
 		local = hostAddrs
 	}
-	return pickTarget(info, r.Port, local(), a.allowLoopback)
+	addrs, err := local()
+	if err != nil {
+		return Target{}, fmt.Errorf("list host addresses: %w", err)
+	}
+	return pickTarget(info, r.Port, addrs, a.allowLoopback)
 }
 
 // hostAddrs returns the addresses of the host's own interfaces. A bridge
 // subnet chosen wide enough can hold one of them, and a dial to it would
 // reach the host instead of the container.
-func hostAddrs() map[netip.Addr]bool {
+func hostAddrs() (map[netip.Addr]bool, error) {
 	out := map[netip.Addr]bool{}
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
-		return out
+		return nil, err
 	}
 	for _, a := range addrs {
 		if p, err := netip.ParsePrefix(a.String()); err == nil {
 			out[p.Addr().Unmap()] = true
 		}
 	}
-	return out
+	return out, nil
 }
 
 func pickTarget(info ContainerInfo, port int, local map[netip.Addr]bool, loopback bool) (Target, error) {
@@ -163,7 +167,11 @@ func pickTarget(info ContainerInfo, port int, local map[netip.Addr]bool, loopbac
 }
 
 // DockerResolver resolves containers through the Docker API.
-type DockerResolver struct{ Client client.APIClient }
+type DockerResolver struct {
+	Client client.APIClient
+	// bridgesNIC replaces the package's check in tests.
+	bridgesNIC func(string) bool
+}
 
 func (d DockerResolver) Inspect(ctx context.Context, ref string) (ContainerInfo, error) {
 	res, err := d.Client.ContainerInspect(ctx, ref, client.ContainerInspectOptions{})
@@ -227,7 +235,15 @@ func (d DockerResolver) bridgeOf(ctx context.Context, id string, ip netip.Addr) 
 	if !inside {
 		return ""
 	}
-	return bridgeName(n.Network.Name, n.Network.ID, n.Network.Options)
+	br := bridgeName(n.Network.Name, n.Network.ID, n.Network.Options)
+	check := bridgesNIC
+	if d.bridgesNIC != nil {
+		check = d.bridgesNIC
+	}
+	if br == "" || check(br) {
+		return ""
+	}
+	return br
 }
 
 // bridgeName follows Docker's naming of bridge interfaces.

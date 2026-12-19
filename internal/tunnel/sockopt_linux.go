@@ -84,3 +84,23 @@ func bindTo(iface string) func(string, string, syscall.RawConn) error {
 		return serr
 	}
 }
+
+// bridgesNIC reports whether bridge has a port that is a real network
+// device. Docker's bridges only hold veth pairs; a network can name an
+// existing LAN bridge with com.docker.network.bridge.name, and a dial bound
+// to that would reach the LAN. Fails closed when the ports can't be read.
+func bridgesNIC(bridge string) bool {
+	if strings.ContainsAny(bridge, "/.") {
+		return true
+	}
+	ports, err := os.ReadDir("/sys/class/net/" + bridge + "/brif")
+	if err != nil {
+		return true
+	}
+	for _, p := range ports {
+		if _, err := os.Stat("/sys/class/net/" + p.Name() + "/device"); err == nil {
+			return true
+		}
+	}
+	return false
+}
