@@ -1,0 +1,3 @@
+kind: Added
+body: 'Reverse proxy: certificates by DNS challenge (DNS-01) through Cloudflare, Google Cloud DNS, Route 53, Hetzner, OVHcloud or DuckDNS, including wildcard certificates; credentials are stored encrypted, never shown again and handed to Caddy as read-only files'
+time: 2026-12-19T18:55:41.658654202Z

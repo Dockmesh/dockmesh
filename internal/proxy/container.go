@@ -86,7 +86,17 @@ var proxyVolumes = []string{
 // proxyBinds adds the admin socket directory to the volumes. :Z labels
 // it for this container on SELinux hosts and is ignored elsewhere.
 func (s *Service) proxyBinds() []string {
-	return append(append([]string(nil), proxyVolumes...), s.adminSocketDir+":"+adminMountDir+":Z")
+	return s.proxyBindsFor(s.currentImage())
+}
+
+// proxyBindsFor adds the DNS secret files, read-only, for a container
+// running img that reads them (see mountsSecrets).
+func (s *Service) proxyBindsFor(img string) []string {
+	binds := append(append([]string(nil), proxyVolumes...), s.adminSocketDir+":"+adminMountDir+":Z")
+	if s.mountsSecrets(img) {
+		binds = append(binds, s.secretsDir()+":"+SecretsMountDir+":ro,Z")
+	}
+	return binds
 }
 
 func (s *Service) specHash() string {
@@ -95,7 +105,7 @@ func (s *Service) specHash() string {
 
 func (s *Service) specHashFor(img string) string {
 	h := sha256.New()
-	for _, part := range [][]string{{img}, proxyCmd, s.proxyBinds(), {proxyNetworkMode, proxyRestartPolicy}} {
+	for _, part := range [][]string{{img}, proxyCmd, s.proxyBindsFor(img), {proxyNetworkMode, proxyRestartPolicy}} {
 		for _, p := range part {
 			h.Write([]byte(p))
 			h.Write([]byte{0})
@@ -196,7 +206,7 @@ func (s *Service) matchesSpec(c *container.InspectResponse, img, imageID string)
 		c.Config.Labels["dockmesh.component"] == "proxy" &&
 		validAdminID(c.Config.Labels[adminIDLabel]) &&
 		c.Image == imageID &&
-		hasProxyShape(c, s.proxyBinds())
+		hasProxyShape(c, s.proxyBindsFor(img))
 }
 
 // hasProxyShape checks what the container runs and with which privileges.
@@ -278,6 +288,12 @@ func (s *Service) createContainer(ctx context.Context, cli containerAPI, img, na
 	if err != nil {
 		return "", "", err
 	}
+	// Docker would create a missing bind source owned by root.
+	if s.mountsSecrets(img) {
+		if _, err := s.ensureSecretsDir(); err != nil {
+			return "", "", err
+		}
+	}
 	labelVolumes(ctx, cli)
 	cfg := &container.Config{
 		Image: img,
@@ -292,7 +308,7 @@ func (s *Service) createContainer(ctx context.Context, cli containerAPI, img, na
 	hostCfg := &container.HostConfig{
 		NetworkMode:   proxyNetworkMode,
 		RestartPolicy: container.RestartPolicy{Name: proxyRestartPolicy},
-		Binds:         s.proxyBinds(),
+		Binds:         s.proxyBindsFor(img),
 	}
 	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: &dnetwork.NetworkingConfig{}, Name: name})
 	if err != nil {

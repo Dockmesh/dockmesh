@@ -115,6 +115,8 @@ var Extras = []Extra{
 		Perms: []Perm{PermBackupsDownload}},
 	{Key: "key_export", Label: "Export the backup encryption key", Warning: "With the key, any backup can be decrypted. Normally admins only.",
 		Perms: []Perm{PermBackupsKeyExport}},
+	{Key: "proxy_dns", Label: "Manage DNS provider credentials of the proxy", Warning: "The credentials can change DNS records of your domains. Normally admins only.",
+		Perms: []Perm{PermProxyDNSManage}},
 }
 
 // Levels maps an area key to a level key. Missing areas are "none".
@@ -260,7 +262,7 @@ func allTop() Levels {
 // BuiltinRoles are seeded on every start and can't be edited.
 var BuiltinRoles = []RoleDef{
 	{Name: RoleAdmin, Display: "Admin", Description: "Everything, including users, roles, settings and updates.",
-		Levels: allTop(), Extras: []string{"terminal", "files", "env", "backup_download", "key_export"}},
+		Levels: allTop(), Extras: []string{"terminal", "files", "env", "backup_download", "key_export", "proxy_dns"}},
 	{Name: RoleHostAdmin, Display: "Host Admin", Description: "Runs hosts end to end: stacks, containers, proxy, backups, alerts. No users or instance settings.",
 		Levels: Levels{"stacks": "manage", "containers": "manage", "resources": "manage", "hosts": "manage", "proxy": "manage", "backups": "manage", "alerts": "manage", "settings": "view"},
 		Extras: []string{"terminal", "files", "env", "backup_download"}},

@@ -89,7 +89,8 @@ const EXTRA_SHORT: Record<string, string> = {
   files: m.lib_can_files(),
   env: m.lib_can_env(),
   backup_download: m.lib_can_backup_download(),
-  key_export: m.lib_can_key_export()
+  key_export: m.lib_can_key_export(),
+  proxy_dns: m.lib_can_proxy_dns()
 };
 
 function list(xs: string[], n: number): string {

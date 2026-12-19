@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toForm, toPayload, changedGroups, isDefault, parseFieldError, groupOfField, warnings, GROUPS } from './_options';
+import { toForm, toPayload, changedGroups, isDefault, parseFieldError, groupOfField, warnings, withDNSProvider, GROUPS } from './_options';
 import type { SiteOptions } from './_site';
 
 // What the server returns for a site with every group set; secrets come
@@ -172,5 +172,22 @@ describe('warnings', () => {
     const f = toForm(null);
     f.access.users.push({ username: 'u', password: '', stored: false });
     expect(warnings(f, 'none').map((w) => w.field)).toEqual(['access.basic_auth']);
+  });
+});
+
+describe('dns provider', () => {
+  it('sets the provider for tls_mode dns, keeping the other options', () => {
+    expect(withDNSProvider(undefined, 'dns', 3)).toEqual({ https: { dns_provider: 3 } });
+    expect(withDNSProvider(stored, 'dns', 3)?.https).toEqual({ allow_http: false, hsts: true, dns_provider: 3 });
+    expect(withDNSProvider(stored, 'dns', 3)?.routing).toEqual(stored.routing);
+  });
+
+  it('drops the provider for every other mode', () => {
+    const o = { ...stored, https: { hsts: true, dns_provider: 3 } };
+    for (const tls of ['auto', 'internal', 'none'] as const) {
+      expect(withDNSProvider(o, tls, 3)?.https).toEqual({ hsts: true });
+    }
+    expect(withDNSProvider(undefined, 'auto', 3)).toBeUndefined();
+    expect(withDNSProvider(stored, 'auto', undefined)).toBe(stored);
   });
 });

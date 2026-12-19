@@ -47,6 +47,9 @@ type Settings struct {
 	ACMECA string `json:"acme_ca"`
 	// TrustedProxies is "" or "cloudflare".
 	TrustedProxies string `json:"trusted_proxies"`
+	// dns are the stored DNS providers, for sites and wildcards that get
+	// their certificate by DNS challenge.
+	dns *dnsSet
 }
 
 var ErrInvalidSettings = errors.New("invalid proxy settings")

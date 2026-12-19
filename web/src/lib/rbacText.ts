@@ -30,6 +30,8 @@ const TEXTS = new Map<string, () => string>([
   ["Archives contain full volume data.", m.rbac_archives_contain_full_volume_data],
   ["Export the backup encryption key", m.rbac_export_the_backup_encryption_key],
   ["With the key, any backup can be decrypted. Normally admins only.", m.rbac_with_the_key_any_backup_can_be_decrypted],
+  ["Manage DNS provider credentials of the proxy", m.rbac_manage_dns_provider_credentials_of_the_proxy],
+  ["The credentials can change DNS records of your domains. Normally admins only.", m.rbac_the_credentials_can_change_dns_records_of_your_domains],
   ["Admin", m.rbac_admin],
   ["Everything, including users, roles, settings and updates.", m.rbac_everything_including_users_roles_settings_and_updates],
   ["Host Admin", m.rbac_host_admin],

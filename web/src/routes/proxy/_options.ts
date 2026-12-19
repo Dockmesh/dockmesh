@@ -218,6 +218,16 @@ export function toPayload(f: OptionsForm): SiteOptions {
   };
 }
 
+// withDNSProvider sets https.dns_provider for tls_mode dns and drops it for
+// every other mode; the server rejects it outside dns. The options form
+// doesn't carry the provider, so callers saving a form pass the stored one.
+export function withDNSProvider(o: SiteOptions | undefined, tls: TLSMode, provider: number | undefined): SiteOptions | undefined {
+  if (tls === 'dns') return { ...o, https: { ...o?.https, dns_provider: provider ?? 0 } };
+  if (o?.https?.dns_provider === undefined) return o;
+  const { dns_provider: _drop, ...https } = o.https;
+  return { ...o, https };
+}
+
 // changedGroups lists the groups whose payload differs between a and b.
 // A typed password or secret value is part of the payload, so it counts.
 export function changedGroups(a: OptionsForm, b: OptionsForm): GroupKey[] {

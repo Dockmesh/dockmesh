@@ -1,7 +1,7 @@
 import { fmtBytes } from '$lib/format';
 import { m } from '$lib/paraglide/messages.js';
 import { hosts } from '$lib/stores/host.svelte';
-export type TLSMode = 'auto' | 'internal' | 'none';
+export type TLSMode = 'auto' | 'internal' | 'none' | 'dns';
 
 export interface SiteHeader { name: string; value?: string; secret?: boolean; value_set?: boolean }
 
@@ -36,7 +36,7 @@ export interface SiteOptions {
     upstream_tls?: UpstreamTLS;
     fallback?: Fallback;
   };
-  https?: { allow_http?: boolean; hsts?: boolean };
+  https?: { allow_http?: boolean; hsts?: boolean; dns_provider?: number };
   performance?: {
     flush_immediately?: boolean;
     buffer_requests?: boolean;
@@ -140,7 +140,8 @@ export interface ACMEEvent {
 export const TLS_LABEL: Record<TLSMode, string> = {
   auto: "Let's Encrypt",
   internal: m.proxy_tls_internal(),
-  none: m.proxy_tls_none()
+  none: m.proxy_tls_none(),
+  dns: m.proxy_tls_dns()
 };
 
 // Certificates renew about 30 days before expiry; below 14 days a

@@ -155,6 +155,9 @@ func (s *Service) SwitchVersion(ctx context.Context, version string) (VersionCha
 	if !ok {
 		return VersionChange{}, ErrUnknownVersion
 	}
+	if err := s.checkKeepsDNS(target.Image); err != nil {
+		return VersionChange{}, err
+	}
 	if s.settings == nil {
 		return VersionChange{}, errSettingsUnavailable
 	}
@@ -177,11 +180,17 @@ func (s *Service) RollbackVersion(ctx context.Context) (VersionChange, error) {
 	defer s.lifecycle.Unlock()
 	// Tested images have no registry path, so only a channel image matches.
 	if prev := s.settings.Get(KeyCaddyImagePrevious, ""); ValidChannelImage(prev) {
+		if err := s.checkKeepsDNS(prev); err != nil {
+			return VersionChange{}, err
+		}
 		return s.switchLocked(ctx, CaddyVersion{Version: versionOfImage(prev), Image: prev, channel: true})
 	}
 	target, ok := findVersion(s.settings.Get(KeyCaddyPrevious, ""))
 	if !ok {
 		return VersionChange{}, ErrNoPreviousVersion
+	}
+	if err := s.checkKeepsDNS(target.Image); err != nil {
+		return VersionChange{}, err
 	}
 	return s.switchLocked(ctx, target)
 }

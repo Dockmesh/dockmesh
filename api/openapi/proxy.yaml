@@ -493,8 +493,246 @@ paths:
               schema:
                 type: array
                 items: {type: object, additionalProperties: true}
+  /proxy/dns-providers:
+    get:
+      operationId: proxy.list_dns_providers
+      tags: [proxy]
+      summary: List DNS providers for the DNS-01 challenge
+      description: |
+        Secret values are never returned; `secrets_set` names the secret
+        fields that have a value. Callers without `proxy.dns.manage` get
+        `config` empty. `kinds` is the catalog of supported providers with
+        their fields.
+      responses:
+        "200":
+          description: Providers and catalog.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyDNSProviderList"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+    post:
+      operationId: proxy.create_dns_provider
+      tags: [proxy]
+      summary: Add a DNS provider
+      description: |
+        Secret fields are stored encrypted and handed to Caddy as read-only
+        files referenced with `{file.…}` placeholders, never as environment
+        variables or inside the Caddy config. The first provider switches
+        DNS-01 on: the proxy moves to the Caddy image with the DNS modules
+        (`ghcr.io/dockmesh/caddy`) through the checked image switch, unless
+        `DOCKMESH_PROXY_IMAGE` sets a custom image. Wildcards listed here get
+        a certificate by DNS challenge; sites under them use it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProxyDNSProviderInput"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyDNSProvider"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: Name taken, or the proxy can't switch its image now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: Moving to the DNS image or loading the config failed; nothing was stored.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The secrets store is not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /proxy/dns-providers/test:
+    post:
+      operationId: proxy.test_dns_provider
+      tags: [proxy]
+      summary: Test DNS provider credentials
+      description: |
+        Calls the provider's API with the given credentials and, with
+        `zone`, checks the zone is reachable. With `id`, secret fields left
+        empty use the stored values. `warnings` lists rights of a Cloudflare
+        token beyond DNS on the zone. For DuckDNS the test clears the TXT
+        record of the name. For OVH only the endpoint is checked (`ok` false).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/ProxyDNSProviderInput"}
+                - type: object
+                  properties:
+                    id: {type: integer, format: int64}
+      responses:
+        "200":
+          description: Test result; a failed test is `ok` false with status 200.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyDNSTestResult"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /proxy/dns-providers/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+    put:
+      operationId: proxy.update_dns_provider
+      tags: [proxy]
+      summary: Change a DNS provider
+      description: |
+        Secret fields sent empty keep their stored value; a new value
+        replaces it and updates `secret_changed_by` and `secret_changed_at`.
+        The provider type can't change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProxyDNSProviderInput"}
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyDNSProvider"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Name taken.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: Caddy refused the config; the old values were restored.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+    delete:
+      operationId: proxy.delete_dns_provider
+      tags: [proxy]
+      summary: Remove a DNS provider
+      description: The proxy keeps the image with the DNS modules.
+      responses:
+        "204": {description: Removed.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Routes still use the provider.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
 components:
   schemas:
+    ProxyDNSField:
+      type: object
+      required: [key, label, help, secret, required]
+      properties:
+        key: {type: string}
+        label: {type: string}
+        help: {type: string}
+        secret: {type: boolean, description: Write-only; stored encrypted and never returned.}
+        required: {type: boolean}
+        multiline: {type: boolean}
+    ProxyDNSProviderKind:
+      type: object
+      required: [key, label, fields, token_help]
+      properties:
+        key: {type: string, enum: [cloudflare, googleclouddns, route53, hetzner, ovh, duckdns]}
+        label: {type: string}
+        token_help: {type: string, description: Which least-privilege credential to create.}
+        fields:
+          type: array
+          items: {$ref: "#/components/schemas/ProxyDNSField"}
+    ProxyDNSProviderInput:
+      type: object
+      required: [name, provider]
+      properties:
+        name: {type: string, maxLength: 64}
+        provider: {type: string, enum: [cloudflare, googleclouddns, route53, hetzner, ovh, duckdns]}
+        config:
+          type: object
+          additionalProperties: {type: string}
+          description: Fields of the provider that are not secret.
+        secrets:
+          type: object
+          additionalProperties: {type: string}
+          description: Secret fields. On a change an empty value keeps the stored one.
+        zone: {type: string, description: "DNS zone the credential is for, e.g. example.com; used by the test."}
+        wildcards:
+          type: array
+          maxItems: 20
+          items: {type: string, example: "*.example.com"}
+        resolvers:
+          type: array
+          maxItems: 4
+          items: {type: string, example: "1.1.1.1:53"}
+          description: DNS servers Caddy asks to see the challenge record, for split-horizon DNS.
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: Expiry of the credential; a notice warns 14 days before.
+    ProxyDNSProvider:
+      type: object
+      required: [id, name, provider, config, secrets_set, zone, wildcards, resolvers, secret_changed_by, secret_changed_at, used_by]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        provider: {type: string}
+        config:
+          type: object
+          additionalProperties: {type: string}
+        secrets_set:
+          type: array
+          items: {type: string}
+        zone: {type: string}
+        wildcards:
+          type: array
+          items: {type: string}
+        resolvers:
+          type: array
+          items: {type: string}
+        expires_at: {type: string, format: date-time}
+        secret_changed_by: {type: string, description: Username that set the secret values last.}
+        secret_changed_at: {type: string, format: date-time}
+        used_by:
+          type: array
+          items: {type: string}
+          description: Hosts of the routes that get their certificate through this provider.
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ProxyDNSProviderList:
+      type: object
+      required: [providers, kinds]
+      properties:
+        providers:
+          type: array
+          items: {$ref: "#/components/schemas/ProxyDNSProvider"}
+        kinds:
+          type: array
+          items: {$ref: "#/components/schemas/ProxyDNSProviderKind"}
+    ProxyDNSTestResult:
+      type: object
+      required: [ok, message, warnings]
+      properties:
+        ok: {type: boolean}
+        message: {type: string}
+        warnings:
+          type: array
+          items: {type: string}
     ProxyStatus:
       type: object
       required: [enabled, running, admin_ok]
@@ -601,7 +839,7 @@ components:
           $ref: "#/components/schemas/ProxyTunnelStats"
         tls_mode:
           type: string
-          enum: [auto, internal, none]
+          enum: [auto, internal, none, dns]
           description: "`auto` gets a certificate via ACME, `internal` uses Caddy's own CA, `none` serves plain HTTP on port 80 only (no certificate, no redirect)."
         enabled: {type: boolean}
         created_at: {type: string, format: date-time}
@@ -658,7 +896,7 @@ components:
             notice, and can't be re-enabled until edited.
         tls_mode:
           type: string
-          enum: [auto, internal, none]
+          enum: [auto, internal, none, dns]
           description: Defaults to `auto` on create.
         enabled: {type: boolean}
         options:
@@ -751,7 +989,11 @@ components:
               description: Serve a TLS site on plain HTTP too instead of redirecting HTTP to HTTPS.
             hsts:
               type: boolean
-              description: "Send `Strict-Transport-Security: max-age=31536000`. Needs `tls_mode` auto or internal."
+              description: "Send `Strict-Transport-Security: max-age=31536000`. Needs `tls_mode` auto, internal or dns."
+            dns_provider:
+              type: integer
+              format: int64
+              description: ID of the DNS provider the certificate is obtained with. Required with `tls_mode` dns, not allowed otherwise.
         performance:
           type: object
           properties:

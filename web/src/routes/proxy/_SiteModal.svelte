@@ -5,9 +5,10 @@
   import { toast } from '$lib/stores/toast.svelte';
   import { operations, opRef } from '$lib/stores/operations.svelte';
   import { TLS_LABEL, TUNNEL_LABEL, TUNNEL_LABEL_KEY, containerUpstream, upstreamLabel, type Site, type TLSMode } from './_site';
-  import type { HostInfo } from '$lib/api';
+  import type { HostInfo, ProxyDNSProvider } from '$lib/api';
   import OptionsEditor from './_OptionsEditor.svelte';
-  import { toForm, toPayload, changedGroups, parseFieldError, type OptionsForm } from './_options';
+  import { toForm, toPayload, changedGroups, parseFieldError, withDNSProvider, type OptionsForm } from './_options';
+  import { isWildcardHost } from './_dns';
 
   // New site as three short questions (name, where it goes, certificate)
   // and an optional fourth with the advanced options; editing an existing
@@ -41,6 +42,8 @@
   let agentTargets = $state<Target[]>([]);
   let agentUnlabelled = $state(0);
   let agentLoading = $state(false);
+  let dnsProviders = $state<ProxyDNSProvider[]>([]);
+  let dnsProvider = $state(0);
 
   const STEPS = [m.common_name(), m.proxy_sm_step_destination(), m.proxy_sm_certificate(), m.proxy_sm_advanced()];
   const ADVANCED = 3;
@@ -54,6 +57,7 @@
     if (editing) {
       host = editing.host;
       tls = editing.tls_mode;
+      dnsProvider = editing.options?.https?.dns_provider ?? 0;
       if (editing.target) {
         kind = 'agent';
         agentHost = editing.target.host_id;
@@ -72,11 +76,22 @@
       port = '';
       kind = 'container';
       tls = 'auto';
+      dnsProvider = 0;
       agentHost = '';
     }
     void loadTargets();
     void loadAgentHosts();
+    void loadDNSProviders();
   });
+
+  async function loadDNSProviders() {
+    try {
+      dnsProviders = (await api.proxy.dnsProviders()).providers;
+    } catch {
+      dnsProviders = [];
+    }
+    if (!dnsProvider && dnsProviders.length === 1) dnsProvider = dnsProviders[0].id;
+  }
 
   async function loadAgentHosts() {
     try {
@@ -173,6 +188,10 @@
       error = kind === 'address' ? m.proxy_sm_err_address() : m.proxy_sm_err_container();
       return;
     }
+    if (step === 2 && tls === 'dns' && !dnsProvider) {
+      error = m.proxy_sm_err_dns_provider();
+      return;
+    }
     step++;
   }
 
@@ -183,15 +202,22 @@
       error = kind === 'agent' ? m.proxy_sm_err_container() : m.proxy_sm_err_address_edit();
       return;
     }
+    if (tls === 'dns' && !dnsProvider) {
+      error = m.proxy_sm_err_dns_provider();
+      return;
+    }
     saving = true;
     try {
       if (editing) {
-        await api.proxy.updateRoute(editing.id, upstream, tls);
+        // Options left out keep the stored ones, which still carry the old
+        // provider choice; send them whenever dns is or was the mode.
+        const opts = tls === 'dns' || editing.tls_mode === 'dns' ? withDNSProvider(toPayload(toForm(editing.options)), tls, dnsProvider) : undefined;
+        await api.proxy.updateRoute(editing.id, upstream, tls, undefined, opts);
         toast.success(m.proxy_site_updated(), editing.host);
       } else {
         const since = Date.now();
         const custom = changedGroups(options, toForm(null)).length > 0;
-        await api.proxy.createRoute(host, upstream, tls, custom ? toPayload(options) : undefined);
+        await api.proxy.createRoute(host, upstream, tls, withDNSProvider(custom ? toPayload(options) : undefined, tls, dnsProvider));
         const op = await operations.find(opRef.proxySite(host), 'proxy.site', since);
         if (op) await operations.open(op.id);
         else toast.success(m.proxy_site_created(), host);
@@ -214,6 +240,7 @@
   const TLS_OPTS: Array<{ id: TLSMode; hint: string }> = [
     { id: 'auto', hint: m.proxy_sm_tls_auto_hint() },
     { id: 'internal', hint: m.proxy_sm_tls_internal_hint() },
+    { id: 'dns', hint: m.proxy_sm_tls_dns_hint() },
     { id: 'none', hint: m.proxy_sm_tls_none_hint() }
   ];
 </script>
@@ -317,6 +344,21 @@
           </label>
         {/each}
       </div>
+      {#if tls === 'dns'}
+        {#if dnsProviders.length}
+          <div class="dm-field">
+            <label for="ns-dns">{m.proxy_sm_dns_provider()}</label>
+            <select id="ns-dns" class="dm-input" bind:value={dnsProvider} required>
+              <option value={0} disabled>{m.proxy_sm_dns_pick()}</option>
+              {#each dnsProviders as p (p.id)}<option value={p.id}>{p.name}{p.zone ? ` · ${p.zone}` : ''}</option>{/each}
+            </select>
+          </div>
+        {:else}
+          <p class="warn" role="note">{m.proxy_sm_dns_none()} <a href="/proxy?tab=dns" onclick={() => (open = false)}>{m.proxy_sm_dns_none_link()}</a></p>
+        {/if}
+      {:else if isWildcardHost(host)}
+        <p class="warn" role="note">{m.proxy_sm_wildcard_hint()}</p>
+      {/if}
       {#if !editing}
         <p class="result"><b class="dm-mono">{host}</b> → <span class="dm-mono">{shown}</span> {m.proxy_sm_result({ tls: TLS_LABEL[tls] })}</p>
       {/if}
@@ -358,4 +400,5 @@
   .opt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .result { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
   .err { margin: 0; color: var(--bad); font-size: var(--fs-sm); }
+  .warn { margin: 0; color: var(--warn); font-size: var(--fs-sm); }
 </style>
