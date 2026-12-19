@@ -64,11 +64,11 @@ var (
 )
 
 const (
-	maxCertPEM     = 64 << 10
-	maxKeyPEM      = 16 << 10
-	maxCertChain   = 10
-	minRSAKeyBits  = 2048
-	maxRSAKeyBits  = 8192
+	maxCertPEM    = 64 << 10
+	maxKeyPEM     = 16 << 10
+	maxCertChain  = 10
+	minRSAKeyBits = 2048
+	maxRSAKeyBits = 8192
 	// certExpiryWarn is how long before a certificate's expiry admins are
 	// told, as for DNS tokens.
 	certExpiryWarn = dnsExpiryWarn
