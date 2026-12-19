@@ -1,0 +1,3 @@
+kind: Added
+body: 'The proxy''s Caddy image updates itself within the Caddy track of the Dockmesh release: Dockmesh follows a signed channel manifest, verifies it offline, rolls out in stages and rolls back when a site stops answering. Modes automatic (default), notify only and pinned, in Reverse proxy › Caddy and the setup wizard.'
+time: 2026-12-19T02:17:41.263252109Z

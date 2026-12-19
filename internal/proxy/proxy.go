@@ -150,6 +150,8 @@ type Service struct {
 	shouldRun func() bool
 	// startProxy replaces startAndVerify in tests.
 	startProxy func(ctx context.Context) error
+	// probeRoute replaces the route health check in tests.
+	probeRoute func(ctx context.Context, host string, useTLS bool) routeHealth
 	// pullImage replaces ensureImage in tests.
 	pullImage func(ctx context.Context, img string) error
 	// imageID replaces the image lookup of isOldManagedContainer in tests.

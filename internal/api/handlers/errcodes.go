@@ -135,6 +135,8 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"install runner not wired", "install_runner_not_wired"},
 	{"invalid JSON body", "invalid_json_body"},
 	{"invalid body", "invalid_body"},
+	{"mode must be automatic, notify or pinned", "invalid_image_update_mode"},
+	{"digest must be sha256:<64 hex>", "invalid_digest"},
 	{"invalid code", "invalid_code"},
 	{"invalid config", "invalid_config"},
 	{"invalid credentials", "invalid_credentials"},

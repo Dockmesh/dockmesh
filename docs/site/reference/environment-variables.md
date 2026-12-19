@@ -59,7 +59,7 @@ Relative defaults resolve against the server's working directory. The installers
 | `DOCKMESH_SCANNER_ENABLED` | `true` | Default for **Scan images with Grype** under **Settings → General**; a value saved there wins. Scanning also needs the binary to be present |
 | `DOCKMESH_SCANNER_BINARY` | `grype` | Name or path of the Grype binary, looked up in `PATH` |
 | `DOCKMESH_PROXY_ENABLED` | `false` | `true` turns the reverse proxy on while the `proxy_enabled` setting has never been saved. See the note below |
-| `DOCKMESH_PROXY_IMAGE` | `caddy:2.11.7` pinned by digest | Caddy image for the `dockmesh-proxy` container. While it is set, the Caddy version can't be switched from the UI or API |
+| `DOCKMESH_PROXY_IMAGE` | `caddy:2.11.7` pinned by digest | Caddy image for the `dockmesh-proxy` container. While it is set, the Caddy version can't be switched from the UI or API and the image is never updated automatically |
 | `DOCKMESH_METRICS_AUTH` | `true` | Require a bearer token with `metrics.view` on `/metrics`. `false` makes it public |
 | `DOCKMESH_SETUP_FORCE` | `false` | Marks an install whose setup wizard has not finished: with no user accounts, the server starts in setup mode. Ignored once accounts exist. `install.sh` sets it on macOS (on Linux only installs before 0.6 have it); the web wizard removes it from `dockmesh.env` when it finishes |
 | `DOCKMESH_UPDATE_ROLLBACK_KEEP` | `3` | How many rollback tags per image container updates keep. Must be a positive number, or the server doesn't start |

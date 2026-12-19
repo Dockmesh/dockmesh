@@ -568,6 +568,10 @@ paths:
                   properties:
                     enabled: {type: boolean}
                     acme_email: {type: string}
+                    image_updates:
+                      type: string
+                      enum: [automatic, notify, pinned]
+                      description: How the proxy image is updated; unset is automatic. Only with the proxy on; refused for a restore.
                 agent:
                   type: object
                   description: The agent listener. Ignored for an install from 0.5.x that finishes its setup.

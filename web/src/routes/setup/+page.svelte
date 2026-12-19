@@ -8,6 +8,7 @@
   import { fmtVersion } from '$lib/version';
   import { fmtMem } from '$lib/format';
   import { m } from '$lib/paraglide/messages.js';
+  import type { ProxyImageUpdateMode } from '$lib/api';
   import { channelConfig, channelTypes } from '$lib/notifyChannels';
   import { getLocale } from '$lib/paraglide/runtime.js';
   import {
@@ -714,6 +715,12 @@
   type ProxyCheck = { busy_ports: number[]; image: string; pulled: boolean; pull_error?: string };
   let proxyOn = $state(false);
   let acmeEmail = $state('');
+  let proxyImageUpdates = $state<ProxyImageUpdateMode>('automatic');
+  const proxyImageHints: Record<ProxyImageUpdateMode, () => string> = {
+    automatic: m.proxy_imgupd_automatic_hint,
+    notify: m.proxy_imgupd_notify_hint,
+    pinned: m.proxy_imgupd_pinned_hint
+  };
   let proxyCheck = $state<ProxyCheck | null>(null);
   let proxyChecking = $state(false);
   const proxyWanted = $derived(proxyOn || tls === 'caddy');
@@ -874,7 +881,7 @@
           stacks_dir: legacy || !stacksCustom ? undefined : stacksDir,
           notifications: legacy || !chWanted || !chActive ? undefined : [{ type: chActive.id, name: chActive.label, config: chConfig() }],
           image_updates: legacy || minAgeValue === null ? undefined : { min_age_days: minAgeValue },
-          proxy: legacy || !proxyWanted ? undefined : { enabled: true, acme_email: acmeEmail.trim() || undefined },
+          proxy: legacy || !proxyWanted ? undefined : { enabled: true, acme_email: acmeEmail.trim() || undefined, image_updates: proxyImageUpdates },
           agent: legacy ? undefined : {
             listen: `:${agentPort}`,
             url: agentURLOpen ? agentURLInput.trim() : undefined
@@ -1595,6 +1602,15 @@
                   <input id="acme-email" class="inp" type="email" bind:value={acmeEmail} placeholder="you@example.com"
                     aria-invalid={(touched.acme || triedNext.N4) && !!proxyErr} onblur={() => (touched = { ...touched, acme: true })} />
                   {#if (touched.acme || triedNext.N4) && proxyErr}<span class="err">{proxyErr}</span>{/if}
+                </div>
+                <div class="field">
+                  <label class="lbl" for="proxy-img-upd">{m.sw_n4_image_updates()}</label>
+                  <select id="proxy-img-upd" class="inp" bind:value={proxyImageUpdates}>
+                    <option value="automatic">{m.proxy_imgupd_automatic()}</option>
+                    <option value="notify">{m.proxy_imgupd_notify()}</option>
+                    <option value="pinned">{m.proxy_imgupd_pinned()}</option>
+                  </select>
+                  <span class="hint plain">{proxyImageHints[proxyImageUpdates]()}</span>
                 </div>
                 <div class="grid2">
                   <div class="field"><span class="lbl">{m.sw_n4_http()}</span><span class="dm-mono ro">80</span></div>

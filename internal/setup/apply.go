@@ -20,6 +20,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/layout"
 	"github.com/dockmesh/dockmesh/internal/notify"
 	"github.com/dockmesh/dockmesh/internal/proxy"
+	"github.com/dockmesh/dockmesh/internal/proxyimage"
 	"github.com/dockmesh/dockmesh/internal/updater"
 	"github.com/dockmesh/dockmesh/internal/webtls"
 )
@@ -76,6 +77,8 @@ type ApplyValues struct {
 	Proxy struct {
 		Enabled   bool   `json:"enabled,omitempty"`
 		ACMEEmail string `json:"acme_email,omitempty"`
+		// ImageUpdates is the proxy image update mode; empty is automatic.
+		ImageUpdates string `json:"image_updates,omitempty"`
 	} `json:"proxy,omitempty"`
 	// Notifications are channels to create, with their secrets: the state
 	// dir file holding them is removed after the apply.
@@ -215,7 +218,7 @@ func (v *ApplyValues) ValidateServer() error {
 // settings from the backup.
 func (v *ApplyValues) validateProxy(mode webtls.Mode) error {
 	if v.Restore {
-		if v.Proxy.Enabled || v.Proxy.ACMEEmail != "" {
+		if v.Proxy.Enabled || v.Proxy.ACMEEmail != "" || v.Proxy.ImageUpdates != "" {
 			return errors.New("a restore brings its proxy settings from the backup")
 		}
 		return nil
@@ -239,6 +242,14 @@ func (v *ApplyValues) validateProxy(mode webtls.Mode) error {
 		}
 		if err := proxy.ValidACMEEmail(v.Proxy.ACMEEmail); err != nil {
 			return err
+		}
+	}
+	if v.Proxy.ImageUpdates != "" {
+		if !v.Proxy.Enabled {
+			return errors.New("the proxy image update mode is only used with the reverse proxy on")
+		}
+		if _, ok := proxyimage.ParseMode(v.Proxy.ImageUpdates); !ok {
+			return errors.New("the proxy image update mode must be automatic, notify or pinned")
 		}
 	}
 	return nil

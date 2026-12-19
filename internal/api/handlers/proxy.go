@@ -15,6 +15,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/proxy"
+	"github.com/dockmesh/dockmesh/internal/proxyimage"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/go-chi/chi/v5"
 )
@@ -524,7 +525,27 @@ func (h *Handlers) SetProxyVersion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
+	// A version chosen by hand would be replaced by the next image update,
+	// so updates are pinned first and unpinned again if the switch fails.
+	var before proxyimage.Mode
+	if h.ProxyImages != nil {
+		if before = h.ProxyImages.Mode(); before != proxyimage.ModePinned {
+			if err := h.ProxyImages.SetMode(r.Context(), proxyimage.ModePinned); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+	}
 	ch, err := h.Proxy.SwitchVersion(r.Context(), req.Version)
+	if h.ProxyImages != nil && before != proxyimage.ModePinned {
+		if err != nil || ch.From == ch.To {
+			if rerr := h.ProxyImages.SetMode(context.WithoutCancel(r.Context()), before); rerr != nil {
+				slog.Warn("proxy: restoring the image update mode failed", "err", rerr)
+			}
+		} else {
+			h.auditDetached(r, "proxy.settings_update", "", map[string]any{"before": map[string]string{"image_updates": string(before)}, "after": map[string]string{"image_updates": string(proxyimage.ModePinned)}})
+		}
+	}
 	h.writeVersionSwitch(w, r, "proxy.version_update", ch, err)
 }
 
@@ -537,7 +558,14 @@ func (h *Handlers) RollbackProxyVersion(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "proxy not configured")
 		return
 	}
+	left, _ := h.Proxy.CurrentImage()
 	ch, err := h.Proxy.RollbackVersion(r.Context())
+	// An image an update installed isn't installed again once rolled back.
+	if err == nil && h.ProxyImages != nil && proxy.ValidChannelImage(left) {
+		if now, _ := h.Proxy.CurrentImage(); now != left {
+			h.ProxyImages.Skip(context.WithoutCancel(r.Context()), left, "rolled back by hand")
+		}
+	}
 	h.writeVersionSwitch(w, r, "proxy.version_rollback", ch, err)
 }
 

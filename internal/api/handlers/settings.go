@@ -45,7 +45,7 @@ var auditWebhookSettingKeys = map[string]bool{
 func publicSettings(all []settings.Entry) []settings.Entry {
 	out := make([]settings.Entry, 0, len(all))
 	for _, e := range all {
-		if !auditWebhookSettingKeys[e.Key] && !selfupdate.IsCacheKey(e.Key) {
+		if !auditWebhookSettingKeys[e.Key] && !selfupdate.IsCacheKey(e.Key) && !proxy.WrittenInBackground(e.Key) {
 			out = append(out, e)
 		}
 	}

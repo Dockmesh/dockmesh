@@ -40,6 +40,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/oidc"
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/proxy"
+	"github.com/dockmesh/dockmesh/internal/proxyimage"
 	"github.com/dockmesh/dockmesh/internal/ratelimit"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/registries"
@@ -82,6 +83,7 @@ type Handlers struct {
 	Scanner           scanner.Scanner
 	ScanStore         *scanner.Store
 	Proxy             *proxy.Service
+	ProxyImages       *proxyimage.Updater
 	Updater           *updater.Service
 	StackLocks        *stacklock.Locks
 	// swarmHolds maps a stack's cluster lock key to the cancel func of the
@@ -188,6 +190,7 @@ type Deps struct {
 	Scanner        scanner.Scanner
 	ScanStore      *scanner.Store
 	Proxy          *proxy.Service
+	ProxyImages    *proxyimage.Updater
 	Updater        *updater.Service
 	StackLocks     *stacklock.Locks
 	Operations     *operations.Service
@@ -254,6 +257,7 @@ func New(d Deps) *Handlers {
 		Scanner:           d.Scanner,
 		ScanStore:         d.ScanStore,
 		Proxy:             d.Proxy,
+		ProxyImages:       d.ProxyImages,
 		Operations:        d.Operations,
 		Updater:           d.Updater,
 		StackLocks:        d.StackLocks,

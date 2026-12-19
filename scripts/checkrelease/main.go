@@ -181,7 +181,7 @@ func minisignKeys(data []byte) []string {
 			return keys
 		}
 		cand := data[i : i+minisignKeyLen]
-		if !isBase64(cand) {
+		if !isBase64(cand) || upperOnly(cand) {
 			continue
 		}
 		var pk minisign.PublicKey
@@ -193,6 +193,18 @@ func minisignKeys(data []byte) []string {
 			keys = append(keys, k)
 		}
 	}
+}
+
+// upperOnly is true for runs of capital letters, such as tables of
+// two-letter country codes the linker packs together. A real key's 54
+// random base64 characters are never all capitals (chance about 1e-21).
+func upperOnly(b []byte) bool {
+	for _, c := range b {
+		if c < 'A' || c > 'Z' {
+			return false
+		}
+	}
+	return true
 }
 
 func isBase64(b []byte) bool {

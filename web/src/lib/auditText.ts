@@ -118,6 +118,8 @@ const ACTIONS: Record<string, [Phrase, Sentence]> = {
   'proxy.settings_update': [m.audit_act_proxy_settings_update, m.audit_sen_proxy_settings_update],
   'proxy.version_update': [m.audit_act_proxy_version_update, m.audit_sen_proxy_version_update],
   'proxy.version_rollback': [m.audit_act_proxy_version_rollback, m.audit_sen_proxy_version_rollback],
+  'proxy.image_update': [m.audit_act_proxy_image_update, m.audit_sen_proxy_image_update],
+  'proxy.image_rollback': [m.audit_act_proxy_image_rollback, m.audit_sen_proxy_image_rollback],
   'registry.create': [m.audit_act_registry_create, m.audit_sen_registry_create],
   'registry.update': [m.audit_act_registry_update, m.audit_sen_registry_update],
   'registry.delete': [m.audit_act_registry_delete, m.audit_sen_registry_delete],
