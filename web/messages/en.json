@@ -7160,5 +7160,15 @@
   "sw_n6_min_age": "Image updates",
   "sw_n6_min_age_value": "announced after {n} d",
   "sw_n6_min_age_now": "announced at once",
-  "settings_image_min_age_days": "days"
+  "settings_image_min_age_days": "days",
+  "proxy_target_on": "{target} on {host}",
+  "proxy_sm_kind_agent": "A container on another host",
+  "proxy_sm_kind_agent_hint": "through the agent's tunnel, no published port",
+  "proxy_sm_agent_hint": "Only containers with the label {label} are listed; the agent connects to their address on a Docker bridge network, on a TCP port they expose.",
+  "proxy_sm_agent_unlabelled": "{n} running containers on this host have no such label.",
+  "proxy_tunnel": "Tunnel",
+  "proxy_tunnel_stats": "{active} open · {total} since start · {failed} failed",
+  "proxy_tunnel_traffic": "{in} in · {out} out",
+  "proxy_tunnel_last_error": "Last error",
+  "apierr_container_targets_need_agent_hosts": "container targets need agent hosts"
 }

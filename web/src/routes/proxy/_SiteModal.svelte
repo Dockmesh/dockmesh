@@ -4,7 +4,8 @@
   import { Modal, Stepper } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
   import { operations, opRef } from '$lib/stores/operations.svelte';
-  import { TLS_LABEL, type Site, type TLSMode } from './_site';
+  import { TLS_LABEL, TUNNEL_LABEL, TUNNEL_LABEL_KEY, containerUpstream, upstreamLabel, type Site, type TLSMode } from './_site';
+  import type { HostInfo } from '$lib/api';
   import OptionsEditor from './_OptionsEditor.svelte';
   import { toForm, toPayload, changedGroups, parseFieldError, type OptionsForm } from './_options';
 
@@ -25,7 +26,7 @@
 
   let step = $state(0);
   let host = $state('');
-  let kind = $state<'container' | 'address'>('container');
+  let kind = $state<'container' | 'agent' | 'address'>('container');
   let container = $state('');
   let port = $state('');
   let address = $state('');
@@ -35,6 +36,11 @@
   let targets = $state<Target[]>([]);
   let options = $state<OptionsForm>(toForm(null));
   let fieldErrors = $state<Record<string, string>>({});
+  let agentHosts = $state<HostInfo[]>([]);
+  let agentHost = $state('');
+  let agentTargets = $state<Target[]>([]);
+  let agentUnlabelled = $state(0);
+  let agentLoading = $state(false);
 
   const STEPS = [m.common_name(), m.proxy_sm_step_destination(), m.proxy_sm_certificate(), m.proxy_sm_advanced()];
   const ADVANCED = 3;
@@ -47,9 +53,17 @@
     options = toForm(null);
     if (editing) {
       host = editing.host;
-      address = editing.upstream;
       tls = editing.tls_mode;
-      kind = 'address';
+      if (editing.target) {
+        kind = 'agent';
+        agentHost = editing.target.host_id;
+        container = editing.target.container;
+        port = String(editing.target.port);
+        address = '';
+      } else {
+        kind = 'address';
+        address = editing.upstream;
+      }
     } else {
       step = 0;
       host = '';
@@ -58,8 +72,52 @@
       port = '';
       kind = 'container';
       tls = 'auto';
+      agentHost = '';
     }
     void loadTargets();
+    void loadAgentHosts();
+  });
+
+  async function loadAgentHosts() {
+    try {
+      agentHosts = (await api.hosts.list()).filter((h) => h.kind === 'agent' && h.status === 'online');
+    } catch {
+      agentHosts = [];
+    }
+    if (!agentHost && agentHosts.length) agentHost = agentHosts[0].id;
+  }
+
+  // The agent only connects to containers that carry the tunnel label
+  // themselves, on a TCP port they expose; others are counted, not listed.
+  async function loadAgentTargets(hostId: string) {
+    agentLoading = true;
+    try {
+      const res = await api.containers.list(false, hostId);
+      const items: any[] = isFanOut(res) ? (res.items as any[]) : (res as any[]);
+      const out: Target[] = [];
+      let unlabelled = 0;
+      for (const c of items) {
+        const name = (c.Names?.[0] ?? '').replace(/^\//, '');
+        if (!name) continue;
+        if (c.Labels?.[TUNNEL_LABEL_KEY] !== 'true') {
+          unlabelled++;
+          continue;
+        }
+        const ports = [...new Set((c.Ports ?? []).filter((p: any) => p?.Type === 'tcp').map((p: any) => Number(p?.PrivatePort)).filter((n: number) => n > 0))] as number[];
+        out.push({ container: name, stack: c.Labels?.['com.docker.compose.project'] ?? '', ports: ports.sort((a, b) => a - b) });
+      }
+      agentTargets = out.sort((a, b) => (a.stack || '~').localeCompare(b.stack || '~') || a.container.localeCompare(b.container));
+      agentUnlabelled = unlabelled;
+    } catch {
+      agentTargets = [];
+      agentUnlabelled = 0;
+    } finally {
+      agentLoading = false;
+    }
+  }
+
+  $effect(() => {
+    if (open && kind === 'agent' && agentHost) void loadAgentTargets(agentHost);
   });
 
   // Caddy runs on the server's host network, so it reaches a container
@@ -84,14 +142,22 @@
     }
   }
 
-  const picked = $derived(targets.find((t) => t.container === container));
+  const picked = $derived((kind === 'agent' ? agentTargets : targets).find((t) => t.container === container));
   $effect(() => {
-    if (picked && !picked.ports.map(String).includes(port)) port = String(picked.ports[0]);
+    if (picked && picked.ports.length && !picked.ports.map(String).includes(port)) port = String(picked.ports[0]);
   });
-  const upstream = $derived(kind === 'container' ? (container && port ? `localhost:${port}` : '') : address.trim());
+  const upstream = $derived.by(() => {
+    if (kind === 'container') return container && port ? `localhost:${port}` : '';
+    if (kind === 'agent') return agentHost && container && port ? containerUpstream({ host_id: agentHost, container, port: Number(port) }) : '';
+    return address.trim();
+  });
+  const agentName = $derived(agentHosts.find((h) => h.id === agentHost)?.name ?? agentHost);
+  const shown = $derived(kind === 'agent' && container && port ? upstreamLabel({ upstream, target: { host_id: agentHost, container, port: Number(port) } }, agentName) : upstream);
 
   const HOST_RE = /^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i;
   const UPSTREAM_RE = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+):\d{1,5}$/i;
+  const CONTAINER_RE = /^container:[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*:\d{1,5}$/i;
+  const valid = (u: string) => (kind === 'agent' ? CONTAINER_RE : UPSTREAM_RE).test(u);
 
   function next() {
     error = '';
@@ -103,8 +169,8 @@
       }
       host = h;
     }
-    if (step === 1 && !UPSTREAM_RE.test(upstream)) {
-      error = kind === 'container' ? m.proxy_sm_err_container() : m.proxy_sm_err_address();
+    if (step === 1 && !valid(upstream)) {
+      error = kind === 'address' ? m.proxy_sm_err_address() : m.proxy_sm_err_container();
       return;
     }
     step++;
@@ -113,8 +179,8 @@
   async function save() {
     error = '';
     fieldErrors = {};
-    if (editing && !UPSTREAM_RE.test(upstream)) {
-      error = m.proxy_sm_err_address_edit();
+    if (editing && !valid(upstream)) {
+      error = kind === 'agent' ? m.proxy_sm_err_container() : m.proxy_sm_err_address_edit();
       return;
     }
     saving = true;
@@ -159,20 +225,50 @@
 
   <div class="ns">
     {#if editing || step === 1}
-      {#if !editing}
-        <div class="opts" role="radiogroup" aria-label={m.proxy_sm_where_aria({ host })}>
-          <span class="lbl">{m.proxy_sm_where_before()} <b class="dm-mono">{host}</b> {m.proxy_sm_where_after()}</span>
+      <div class="opts" role="radiogroup" aria-label={m.proxy_sm_where_aria({ host })}>
+        <span class="lbl">{m.proxy_sm_where_before()} <b class="dm-mono">{host}</b> {m.proxy_sm_where_after()}</span>
+        {#if !editing}
           <label class="opt" class:on={kind === 'container'}>
             <input type="radio" bind:group={kind} value="container" disabled={!targets.length} />
             <span><b>{m.proxy_sm_kind_container()}</b> <span class="dm-dim">{m.proxy_sm_kind_container_hint()}</span></span>
           </label>
-          <label class="opt" class:on={kind === 'address'}>
-            <input type="radio" bind:group={kind} value="address" />
-            <span><b>{m.proxy_sm_kind_address()}</b> <span class="dm-dim">{m.proxy_sm_kind_address_hint()}</span></span>
-          </label>
+        {/if}
+        <label class="opt" class:on={kind === 'agent'}>
+          <input type="radio" bind:group={kind} value="agent" disabled={!agentHosts.length && kind !== 'agent'} />
+          <span><b>{m.proxy_sm_kind_agent()}</b> <span class="dm-dim">{m.proxy_sm_kind_agent_hint()}</span></span>
+        </label>
+        <label class="opt" class:on={kind === 'address'}>
+          <input type="radio" bind:group={kind} value="address" />
+          <span><b>{m.proxy_sm_kind_address()}</b> <span class="dm-dim">{m.proxy_sm_kind_address_hint()}</span></span>
+        </label>
+      </div>
+      {#if kind === 'agent'}
+        <div class="grid3">
+          <div class="dm-field">
+            <label for="ns-ah">{m.common_host()}</label>
+            <select id="ns-ah" class="dm-input" bind:value={agentHost} onchange={() => { container = ''; port = ''; }}>
+              {#if agentHost && !agentHosts.some((h) => h.id === agentHost)}<option value={agentHost}>{agentHost}</option>{/if}
+              {#each agentHosts as h (h.id)}<option value={h.id}>{h.name}</option>{/each}
+            </select>
+          </div>
+          <div class="dm-field">
+            <label for="ns-act">{m.common_container()}</label>
+            <select id="ns-act" class="dm-input" bind:value={container} disabled={agentLoading}>
+              <option value="" disabled>{m.proxy_sm_pick_container()}</option>
+              {#if container && !agentTargets.some((t) => t.container === container)}<option value={container}>{container}</option>{/if}
+              {#each agentTargets as t (t.container)}
+                <option value={t.container}>{t.container}{t.stack ? ` · ${t.stack}` : ''}</option>
+              {/each}
+            </select>
+          </div>
+          <div class="dm-field">
+            <label for="ns-aport">{m.common_port()}</label>
+            <input id="ns-aport" class="dm-input dm-mono" bind:value={port} inputmode="numeric" list="ns-aports" autocomplete="off" />
+            <datalist id="ns-aports">{#each picked?.ports ?? [] as p (p)}<option value={String(p)}></option>{/each}</datalist>
+          </div>
         </div>
-      {/if}
-      {#if kind === 'container' && !editing}
+        <span class="hint">{m.proxy_sm_agent_hint({ label: TUNNEL_LABEL })}{#if !agentLoading && agentUnlabelled > 0} {m.proxy_sm_agent_unlabelled({ n: agentUnlabelled })}{/if}</span>
+      {:else if kind === 'container' && !editing}
         <div class="grid">
           <div class="dm-field">
             <label for="ns-ct">{m.common_container()}</label>
@@ -222,7 +318,7 @@
         {/each}
       </div>
       {#if !editing}
-        <p class="result"><b class="dm-mono">{host}</b> → <span class="dm-mono">{upstream}</span> {m.proxy_sm_result({ tls: TLS_LABEL[tls] })}</p>
+        <p class="result"><b class="dm-mono">{host}</b> → <span class="dm-mono">{shown}</span> {m.proxy_sm_result({ tls: TLS_LABEL[tls] })}</p>
       {/if}
     {/if}
 
@@ -253,6 +349,7 @@
 <style>
   .ns { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 10px; }
+  .grid3 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 90px; gap: 10px; }
   .hint { font-size: var(--fs-xs); color: var(--subtle); }
   .lbl { font-size: 12px; color: var(--muted); font-weight: 500; }
   .opts { display: flex; flex-direction: column; gap: 6px; }

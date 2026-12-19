@@ -40,16 +40,17 @@ Click **New site** and enter the hostname. The dialog then asks where the site s
 | Choice | What you pick |
 |---|---|
 | **A container** | A container on the server and one of its published ports; the upstream becomes `localhost:<port>` |
+| **A container on another host** | A host with an agent, one of its containers and a port; traffic goes through the agent's tunnel, no published port needed (see [Containers on agent hosts](#containers-on-agent-hosts)) |
 | **Another address** | Any `host:port`, such as a NAS, a router or a service on another machine (`192.168.10.40:5001`) |
 
-Caddy runs on the server's host network, so it reaches containers on the server through their published ports. Docker container names don't resolve there. Containers on agent hosts are reached like any other machine, by the host's address and a published port.
+Caddy runs on the server's host network, so it reaches containers on the server through their published ports. Docker container names don't resolve there. Containers on agent hosts can be reached through the agent tunnel, or like any other machine by the host's address and a published port.
 
 Then choose the certificate (see [TLS modes](#tls-modes)) and, optionally, open the **Advanced** step to set [site options](#site-options). **Create site** saves the site.
 
 Rules Dockmesh checks:
 
 - One hostname per site. It can't be `localhost`, a loopback address or a bare `*`.
-- The upstream must be a plain `host:port`: no scheme, path, placeholder or socket, and it can't point at the proxy's admin API.
+- The upstream must be a plain `host:port`: no scheme, path, placeholder or socket, and it can't point at the proxy's admin API. A container on an agent host is stored as `container:<host id>/<container name>:<port>`.
 
 A site that breaks these rules (for example one saved by an older version) isn't served, and admins get a notice listing it.
 
@@ -64,7 +65,40 @@ Every change sends the whole config to Caddy's `/load` endpoint, without restart
 | Edit sites and options, switch them on or off, change the Caddy version and proxy settings, change the image update mode, **Check now**, **Update now** | `proxy.update` |
 | Delete sites, stop the proxy | `proxy.delete` |
 
-The proxy is server-wide: these permissions only count from an assignment on everything. See [Permissions](../concepts/permissions.md).
+The proxy is server-wide: these permissions only count from an assignment on everything. See [Permissions](../concepts/permissions.md). A site whose upstream is a container on an agent host also needs `containers.view` on that container to be created, edited, switched on or off, or deleted.
+
+### Containers on agent hosts
+
+Caddy stays on the server. For a site that points at a container on an agent host, Dockmesh opens a unix socket next to the proxy's admin socket for Caddy to connect to (only Dockmesh and root can reach it), and carries each connection over the agent's existing outbound connection to the server. The agent host needs no open port and the container needs no published port, so this also works when the agent sits behind NAT. Certificates, DNS challenges and site options work as for any other site.
+
+The agent decides on its own which containers it connects to. It only connects to a container that:
+
+- carries the label `dockmesh.tunnel=true` set on the container itself (in the compose file under `labels:`, or `--label`); the same label inherited from the image doesn't count,
+- is running and doesn't use the host network,
+- exposes the port as TCP (`EXPOSE`, `expose:` or a published port),
+- has an address on a Docker bridge network (the default network of a stack is one). Overlay, macvlan and ipvlan addresses are never used, and the connection is bound to the bridge, so it can't reach the host's LAN or the host itself.
+
+The agent looks up the container's address for every new connection, so a recreated container with a new address keeps working. The dialog lists only containers with the label on the chosen host; until a container has it, every request answers 502 and the site page shows the agent's reason under **Last error**.
+
+```yaml
+services:
+  web:
+    image: ghcr.io/example/app:1.4
+    expose: ["8080"]
+    labels:
+      dockmesh.tunnel: "true"
+```
+
+The site page shows the tunnel traffic since the server started: open connections, connections since start, failed ones, bytes in and out, and the last error.
+
+How it works and what to expect:
+
+- Each agent keeps four tunnel connections to the server's agent port (the same port as its control connection, `8443` by default) and spreads requests over them, so a large download doesn't hold up small requests. WebSockets, HTTP/2 and long downloads work. They need an agent of this version or newer; older agents keep working, but sites to their containers answer 502.
+- When the agent's connection drops, new requests work again as soon as it reconnects (usually within a second after a clean drop). Connections that were open at that moment, such as a WebSocket or a long download, end and the client has to reconnect, as with a restarted backend.
+- All traffic goes through the server. When the server is in the cloud and the agent at home, every request crosses the home uplink, so throughput is bounded by the slower of the server's and the agent's connection.
+- On a link with about 100 ms round trip whose upload is saturated by a large download, small requests in parallel can take several hundred milliseconds. This is the uplink's queue and happens on a direct connection too.
+- The tunnel uses BBR congestion control when the kernel of the host already has it loaded, which keeps throughput up on links with packet loss. Dockmesh never loads kernel modules or changes sysctls; when a host with container sites runs without BBR, admins get a notice with the command to load it.
+- Connections that carried no data in either direction for an hour are closed, as are a site's open connections when it is switched off, deleted or pointed elsewhere. One site carries at most 1024 connections at a time.
 
 ## Site options
 

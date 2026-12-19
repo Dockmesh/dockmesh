@@ -6,10 +6,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/proxy"
@@ -201,6 +203,9 @@ func (h *Handlers) CreateProxyRoute(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !h.requireProxyTarget(w, r, req.Upstream) {
+		return
+	}
 	spec := proxy.RouteSpec{Host: req.Host, Upstream: req.Upstream, TLSMode: req.TLSMode, Options: opts}
 	if paths != nil {
 		spec.Paths = *paths
@@ -267,6 +272,9 @@ func (h *Handlers) UpdateProxyRoute(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !h.requireRouteTarget(w, r, id) || !h.requireProxyTarget(w, r, req.Upstream) {
+		return
+	}
 	changed, err := h.Proxy.UpdateRoute(r.Context(), id, req.Upstream, req.TLSMode, req.Enabled, opts, paths)
 	if writeProxyRouteError(w, err) {
 		return
@@ -275,7 +283,11 @@ func (h *Handlers) UpdateProxyRoute(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "proxy.route_update", idStr, map[string]any{"changed": orNone(changed)})
+	details := map[string]any{"changed": orNone(changed)}
+	if slices.Contains(changed, "upstream") {
+		details["upstream"] = req.Upstream
+	}
+	h.audit(r, "proxy.route_update", idStr, details)
 	route, err := h.Proxy.GetRoute(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -309,6 +321,9 @@ func (h *Handlers) SetProxyRouteEnabled(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	if !h.requireRouteTarget(w, r, id) {
 		return
 	}
 	err = h.Proxy.SetRouteEnabled(r.Context(), id, body.Enabled)
@@ -417,6 +432,9 @@ func (h *Handlers) DeleteProxyRoute(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if !h.requireRouteTarget(w, r, id) {
 		return
 	}
 	if err := h.Proxy.DeleteRoute(r.Context(), id); err != nil {
@@ -621,4 +639,50 @@ func (h *Handlers) UpdateProxySettings(w http.ResponseWriter, r *http.Request) {
 	after := h.Proxy.ProxySettings()
 	h.auditDetached(r, "proxy.settings_update", "", map[string]any{"before": before, "after": after})
 	writeJSON(w, http.StatusOK, after)
+}
+
+// requireProxyTarget checks a container upstream before it is saved: the
+// host must be an agent host and the caller must see that container. Other
+// upstreams pass. Writes the error and returns false otherwise.
+func (h *Handlers) requireProxyTarget(w http.ResponseWriter, r *http.Request, upstream string) bool {
+	if !proxy.IsContainerUpstream(upstream) {
+		return true
+	}
+	t, err := proxy.ParseContainerUpstream(upstream)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	if h.Agents == nil {
+		writeError(w, http.StatusBadRequest, "container targets need agent hosts")
+		return false
+	}
+	if _, err := h.Agents.Get(r.Context(), t.HostID); err != nil {
+		if errors.Is(err, agents.ErrNotFound) {
+			writeError(w, http.StatusBadRequest, "unknown host "+t.HostID)
+		} else {
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return false
+	}
+	return h.requireContainerScope(w, r, rbac.PermContainersView, t.HostID, t.Container)
+}
+
+// requireRouteTarget checks the stored upstream of route id like
+// requireProxyTarget, so a caller who can't see a route's container can't
+// change or remove the route either. A missing route passes; the action
+// reports it.
+func (h *Handlers) requireRouteTarget(w http.ResponseWriter, r *http.Request, id int64) bool {
+	cur, err := h.Proxy.GetRoute(r.Context(), id)
+	if errors.Is(err, proxy.ErrRouteNotFound) {
+		return true
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return false
+	}
+	if cur.Target == nil {
+		return true
+	}
+	return h.requireContainerScope(w, r, rbac.PermContainersView, cur.Target.HostID, cur.Target.Container)
 }

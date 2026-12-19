@@ -40,9 +40,13 @@ type Route struct {
 	Options SiteOptions `json:"options"`
 	// Paths are sorted in the order Caddy tries them; secret header
 	// values are returned empty (see publicPaths).
-	Paths     []PathRoute `json:"paths"`
-	CreatedAt time.Time   `json:"created_at"`
-	UpdatedAt time.Time   `json:"updated_at"`
+	Paths []PathRoute `json:"paths"`
+	// Target is the parsed upstream when it is a container on an agent
+	// host; Tunnel is its traffic since the server started.
+	Target    *ContainerTarget `json:"target,omitempty"`
+	Tunnel    *TunnelStats     `json:"tunnel,omitempty"`
+	CreatedAt time.Time        `json:"created_at"`
+	UpdatedAt time.Time        `json:"updated_at"`
 	// Cert metadata — populated by Service.EnrichWithCertInfo() for
 	// routes whose TLS is managed by Caddy. Empty for tls_mode=none.
 	CertIssuer    string     `json:"cert_issuer,omitempty"`
@@ -60,6 +64,9 @@ type Route struct {
 	stored      string
 	storedPaths string
 	appliedHash string
+	// dial is where Caddy connects for a container target (its forwarder
+	// socket); empty when the target has no forwarder.
+	dial string
 }
 
 // SkipsVerify reports whether the site dials any backend over HTTPS
@@ -175,6 +182,10 @@ type Service struct {
 	// containerState reports whether the managed container exists and runs;
 	// nil means ask Docker.
 	containerState func(ctx context.Context) (exists, running bool)
+
+	// fwd carries container targets through the agent tunnel; nil leaves
+	// such routes out of the config.
+	fwd *forwarder
 }
 
 func NewService(db *sql.DB, dockerCli *docker.Client, enabled bool) *Service {
@@ -221,6 +232,9 @@ func (s *Service) ListRoutes(ctx context.Context) ([]Route, error) {
 		routes[i].Options = routes[i].Options.Public()
 		routes[i].Paths = publicPaths(routes[i].Paths)
 	}
+	for i := range routes {
+		s.addTunnelStats(&routes[i])
+	}
 	return routes, nil
 }
 
@@ -232,6 +246,7 @@ func (s *Service) GetRoute(ctx context.Context, id int64) (*Route, error) {
 	}
 	r.Options = r.Options.Public()
 	r.Paths = publicPaths(r.Paths)
+	s.addTunnelStats(r)
 	return r, nil
 }
 
@@ -243,7 +258,7 @@ func (s *Service) CreateRoute(ctx context.Context, spec RouteSpec) (*Route, erro
 	if err := checkRouteHost(spec.Host); err != nil {
 		return nil, err
 	}
-	if err := checkUpstream(spec.Upstream); err != nil {
+	if err := checkSiteUpstream(spec.Upstream); err != nil {
 		return nil, err
 	}
 	var opts SiteOptions
@@ -321,7 +336,7 @@ func (s *Service) UpdateRoute(ctx context.Context, id int64, upstream, tlsMode s
 	if err := validateTLSMode(tlsMode); err != nil {
 		return nil, err
 	}
-	if err := checkUpstream(upstream); err != nil {
+	if err := checkSiteUpstream(upstream); err != nil {
 		return nil, err
 	}
 	cur, err := s.getRoute(ctx, id)
@@ -536,7 +551,7 @@ func (s *Service) SiteConfig(ctx context.Context, id int64, mask bool) (*SitePre
 		one.Paths = maskedPaths(one.Paths)
 		g = g.Masked()
 	}
-	cfg, blocked := buildConfigWith([]Route{one}, g, true)
+	cfg, blocked := buildConfigWith(s.previewDialable(one), g, true)
 	cfg.Admin = nil
 	return &SitePreview{RouteID: id, Enabled: site.Enabled, Blocked: len(blocked) > 0, Config: cfg}, nil
 }
@@ -554,7 +569,7 @@ func (s *Service) SetRouteEnabled(ctx context.Context, id int64, enabled bool) e
 			if err := checkRouteHost(r.Host); err != nil {
 				return err
 			}
-			if err := checkUpstream(r.Upstream); err != nil {
+			if err := checkSiteUpstream(r.Upstream); err != nil {
 				return err
 			}
 			if r.optionsErr != nil {
@@ -628,6 +643,9 @@ func scanRoute(row interface{ Scan(...any) error }) (*Route, error) {
 		return nil, err
 	}
 	r.Enabled = enabledInt != 0
+	if t, err := ParseContainerUpstream(r.Upstream); err == nil {
+		r.Target = &t
+	}
 	r.Options, r.optionsErr = decodeOptions([]byte(r.stored))
 	if r.optionsErr != nil {
 		slog.Warn("proxy: stored route options unreadable, route not served", "host", r.Host, "err", r.optionsErr)

@@ -13800,7 +13800,11 @@ components:
         host: {type: string, example: app.example.com}
         upstream:
           type: string
-          description: Dial address `host:port` the proxy forwards to, e.g. `127.0.0.1:8080`.
+          description: Dial address `host:port` the proxy forwards to, e.g. `127.0.0.1:8080`, or a container on an agent host as `container:<host id>/<container name>:<port>` (see `target`).
+        target:
+          $ref: "#/components/schemas/ProxyContainerTarget"
+        tunnel:
+          $ref: "#/components/schemas/ProxyTunnelStats"
         tls_mode:
           type: string
           enum: [auto, internal, none]
@@ -13817,6 +13821,26 @@ components:
           type: array
           items: {$ref: "#/components/schemas/ProxyPathRoute"}
           description: Path routes in the order Caddy tries them. Callers without `proxy.update` get every header value as `********`.
+    ProxyContainerTarget:
+      type: object
+      description: Set when the upstream is a container on an agent host. The agent resolves the container's address at every connection.
+      required: [host_id, container, port]
+      properties:
+        host_id: {type: string}
+        container: {type: string, description: Container name or ID on that host.}
+        port: {type: integer, minimum: 1, maximum: 65535}
+    ProxyTunnelStats:
+      type: object
+      description: Traffic of a container target since the server started.
+      required: [active, total, failed, bytes_in, bytes_out]
+      properties:
+        active: {type: integer, format: int64, description: Connections open now.}
+        total: {type: integer, format: int64, description: Connections accepted.}
+        failed: {type: integer, format: int64, description: Connections the tunnel could not open (Caddy answered 502).}
+        bytes_in: {type: integer, format: int64, description: Bytes from clients to the container.}
+        bytes_out: {type: integer, format: int64, description: Bytes from the container to clients.}
+        last_error: {type: string, description: Why the last failed connection failed, e.g. the agent's refusal.: ''}
+        last_error_at: {type: string, format: date-time}
     ProxyRouteInput:
       type: object
       required: [upstream]
@@ -13830,6 +13854,12 @@ components:
             `host:port` with a hostname or IP and a port from 1 to 65535. Schemes,
             paths, placeholders and unix sockets are rejected (400), as is the
             proxy's own admin API (port 2019 on a loopback address or any name).
+            Or `container:<host id>/<container name>:<port>`: a container on an
+            agent host, reached through the agent tunnel. The host must be an
+            agent host (400 otherwise) and the caller needs `containers.view`
+            on that container (403). The agent only connects to a running
+            container that carries the label `dockmesh.tunnel=true` itself, on a
+            TCP port it exposes, at its address on a Docker bridge network.
             Stored routes that fail these checks are not served, raise an admin
             notice, and can't be re-enabled until edited.
         tls_mode:
