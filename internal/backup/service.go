@@ -290,7 +290,7 @@ func onlyEnabledChanged(cur *Job, in JobInput) bool {
 		Name: cur.Name, HostID: cur.HostID, TargetType: cur.TargetType, TargetConfig: cur.TargetConfig,
 		Sources: cur.Sources, Schedule: cur.Schedule, RetentionCount: cur.RetentionCount,
 		RetentionDays: cur.RetentionDays, Encrypt: cur.Encrypt, PreHooks: cur.PreHooks,
-		PostHooks: cur.PostHooks, Enabled: in.Enabled,
+		PostHooks: cur.PostHooks, Enabled: in.Enabled, ClusterID: cur.ClusterID, SharedVolumes: cur.SharedVolumes,
 	}
 	a, errA := json.Marshal(normalizeInput(same))
 	b, errB := json.Marshal(normalizeInput(in))
@@ -303,6 +303,9 @@ func normalizeInput(in JobInput) JobInput {
 	}
 	if len(in.Sources) == 0 {
 		in.Sources = nil
+	}
+	if len(in.SharedVolumes) == 0 {
+		in.SharedVolumes = nil
 	}
 	if len(in.PreHooks) == 0 {
 		in.PreHooks = nil

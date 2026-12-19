@@ -27,7 +27,7 @@ paths:
         or its cluster when the stack runs on a Swarm cluster.
         A cluster job (`cluster_id`) needs the permission on the cluster, narrowed to the stack for a stack source;
         a host scope on one of its nodes does not cover it (403). Its stack must be deployed on that cluster and a
-        volume must exist on one of its nodes (400). Hooks and system sources are refused on cluster jobs (400).
+        volume must be mounted by a service on the cluster and exist on one of its nodes (400). Hooks and system sources are refused on cluster jobs (400).
       requestBody:
         required: true
         content:

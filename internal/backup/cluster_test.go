@@ -26,6 +26,7 @@ type fakeCluster struct {
 	vols    map[string]map[string]volumeFact
 	offline map[string]error
 	readErr error
+	asked   []string
 }
 
 func (f *fakeCluster) Snapshot(context.Context, string, string) (clusterSnapshot, error) {
@@ -40,6 +41,7 @@ func (f *fakeCluster) Snapshot(context.Context, string, string) (clusterSnapshot
 }
 
 func (f *fakeCluster) Volume(_ context.Context, hostID, name string) (volumeFact, error) {
+	f.asked = append(f.asked, hostID+"/"+name)
 	if err := f.offline[hostID]; err != nil {
 		return volumeFact{}, err
 	}
@@ -183,7 +185,7 @@ func TestPlanCluster(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			facts := &fakeCluster{snap: tt.snap, vols: tt.vols, offline: tt.offline}
-			plan, _, err := planCluster(context.Background(), facts, "c1", "app", []volumeSpec{tt.spec}, tt.shared)
+			plan, _, err := planCluster(context.Background(), facts, "c1", "app", []volumeSpec{tt.spec}, tt.shared, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -574,5 +576,47 @@ func TestClusterJobRules(t *testing.T) {
 	moved.HostID, moved.ClusterID = "", "c1"
 	if _, err := svc.UpdateJob(ctx, host.ID, moved); !errors.Is(err, ErrJobKindChanged) {
 		t.Fatalf("moving a host job to a cluster: %v", err)
+	}
+}
+
+// A cluster volume job only reaches volumes a service of the cluster
+// mounts: another volume on a member host is refused without asking any
+// host whether it exists, so the answer is the same either way.
+func TestClusterVolumeJobNeedsAServiceMount(t *testing.T) {
+	svc, facts, root := newClusterTest(t)
+	ctx := context.Background()
+	facts.vols["h1"]["billing_db"] = volumeFact{Driver: "local"}
+	in := clusterVolumeJob(root)
+	for _, name := range []string{"billing_db", "nowhere"} {
+		in.Name, in.Sources = "job-"+name, []Source{{Type: "volume", Name: name}}
+		plan, err := svc.PreviewCluster(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Blockers) != 1 || plan.Blockers[0].Code != BlockVolumeMissing || len(plan.Volumes[0].Copies) != 0 {
+			t.Fatalf("%s: %+v", name, plan)
+		}
+		if want := "volume " + name + " is not used by any service on cluster c1"; plan.Blockers[0].Message != want {
+			t.Errorf("message %q, want %q", plan.Blockers[0].Message, want)
+		}
+		job, err := svc.CreateJob(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := svc.RunNow(ctx, job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.Status != StatusFailed {
+			t.Fatalf("%s: run %s", name, run.Status)
+		}
+	}
+	for _, a := range facts.asked {
+		if strings.HasSuffix(a, "/billing_db") || strings.HasSuffix(a, "/nowhere") {
+			t.Errorf("host asked for an unmounted volume: %s", a)
+		}
+	}
+	if got := archives(t, root); len(got) != 0 {
+		t.Fatalf("archives written: %v", got)
 	}
 }

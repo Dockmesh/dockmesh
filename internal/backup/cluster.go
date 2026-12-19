@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/docker"
 )
 
 // Volume classes of a cluster plan: shared storage is one data set behind
@@ -118,6 +120,9 @@ type volumeSpec struct {
 	DriverOpts map[string]string
 }
 
+// nodeIDPattern holds Swarm node ids; they become archive entry names.
+var nodeIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+
 // sharedTypes are the driver_opts types of the local driver that mount
 // network storage.
 var sharedTypes = map[string]bool{"nfs": true, "nfs4": true, "cifs": true, "smb3": true}
@@ -168,10 +173,29 @@ type presentCopy struct {
 // node-local volume is read on every node that has it. A copy that can't
 // be read (node without agent, agent offline) or a volume that exists
 // nowhere is a blocker.
-func planCluster(ctx context.Context, facts clusterFacts, clusterID, stack string, specs []volumeSpec, shared []string) (*ClusterPlan, clusterSnapshot, error) {
+//
+// With mounted set, only volumes a service of the cluster mounts are
+// planned: a volume job on a cluster must not reach the other volumes of
+// its member hosts, which a cluster scope does not cover.
+func planCluster(ctx context.Context, facts clusterFacts, clusterID, stack string, specs []volumeSpec, shared []string, mounted bool) (*ClusterPlan, clusterSnapshot, error) {
 	snap, err := facts.Snapshot(ctx, clusterID, stack)
 	if err != nil {
 		return nil, snap, fmt.Errorf("read cluster %s: %w", clusterID, err)
+	}
+	for _, m := range snap.Members {
+		if !nodeIDPattern.MatchString(m.NodeID) {
+			return nil, snap, fmt.Errorf("cluster %s reports an invalid node id %q", clusterID, m.NodeID)
+		}
+	}
+	seen := map[string]bool{}
+	for _, spec := range specs {
+		if err := docker.CheckVolumeName(spec.Name); err != nil {
+			return nil, snap, fmt.Errorf("volume %q: %w", spec.Name, err)
+		}
+		if seen[spec.Name] {
+			return nil, snap, fmt.Errorf("volume %s is declared twice", spec.Name)
+		}
+		seen[spec.Name] = true
 	}
 	plan := &ClusterPlan{ClusterID: clusterID, Stack: stack, Volumes: []PlanVolume{}, Warnings: []string{}, Blockers: []PlanBlocker{}}
 	names := nodeNames(snap.Nodes)
@@ -192,6 +216,12 @@ func planCluster(ctx context.Context, facts clusterFacts, clusterID, stack strin
 		for _, svc := range users[spec.Name] {
 			pv.Services = append(pv.Services, svc.Name)
 			pv.serviceIDs = append(pv.serviceIDs, svc.ID)
+		}
+		if mounted && len(pv.serviceIDs) == 0 {
+			plan.Blockers = append(plan.Blockers, PlanBlocker{Code: BlockVolumeMissing, Volume: spec.Name,
+				Message: fmt.Sprintf("volume %s is not used by any service on cluster %s", spec.Name, clusterID)})
+			plan.Volumes = append(plan.Volumes, pv)
+			continue
 		}
 		var present []presentCopy
 		offline := map[string]error{}

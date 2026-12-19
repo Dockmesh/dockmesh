@@ -35,7 +35,7 @@ The wizard only offers hosts on which you may create (or, when editing, change) 
 
 ### Swarm clusters
 
-A stack deployed to a Swarm cluster, or a volume of such a stack, is backed up by a **cluster job**. The wizard picks the cluster for a stack on its own and offers clusters next to hosts for a volume job. A job stays on the host or cluster it was created for; to move it, create a new job.
+A stack deployed to a Swarm cluster, or a volume of such a stack, is backed up by a **cluster job**. The wizard picks the cluster for a stack on its own and offers clusters next to hosts for a volume job. A volume job on a cluster takes only volumes a service on that cluster mounts. A job stays on the host or cluster it was created for; to move it, create a new job.
 
 Swarm creates a stack's volume on every node a task of the stack lands on, so one volume can have several copies. Before each run, and in the wizard under **Where the data is**, Dockmesh reads the cluster's services and tasks through a manager and asks the agent of every node for the volume:
 

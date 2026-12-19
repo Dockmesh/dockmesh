@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
+	"github.com/dockmesh/dockmesh/internal/backup"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/rbac"
@@ -113,6 +114,9 @@ func (h *Handlers) clusterRunVisible(r *http.Request, ref string) bool {
 		return false
 	}
 	run, err := h.Backups.GetRun(r.Context(), id)
+	if errors.Is(err, backup.ErrRunNotFound) {
+		return h.callerIsAdmin(r)
+	}
 	if err != nil || run.ClusterID == "" {
 		return false
 	}

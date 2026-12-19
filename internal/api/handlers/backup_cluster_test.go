@@ -197,7 +197,7 @@ func TestClusterBackupJobPlacement(t *testing.T) {
 		{"swarm stack on a host", backupJobBody("s2", "local", "stack", "swarmapp"), http.StatusBadRequest, "", "runs on cluster c1"},
 		{"host stack on the cluster", clusterJobBody("s3", "stack", "web"), http.StatusBadRequest, "", "deployed on host agent-1"},
 		{"volume on a node", clusterJobBody("v1", "volume", "app_data"), http.StatusCreated, "c1", ""},
-		{"volume on no node", clusterJobBody("v2", "volume", "ghost"), http.StatusBadRequest, "", "not found on any node"},
+		{"volume on no node", clusterJobBody("v2", "volume", "ghost"), http.StatusBadRequest, "", "missing"},
 		{"hooks", hooked, http.StatusBadRequest, "", "hooks"},
 		{"unknown cluster", unknown, http.StatusBadRequest, "", "unknown cluster"},
 	}

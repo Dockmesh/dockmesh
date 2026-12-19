@@ -68,7 +68,7 @@ func (e *Executor) planJob(ctx context.Context, job *Job) (*ClusterPlan, cluster
 	if err != nil {
 		return nil, clusterSnapshot{}, err
 	}
-	return planCluster(ctx, facts, job.ClusterID, stack, specs, job.SharedVolumes)
+	return planCluster(ctx, facts, job.ClusterID, stack, specs, job.SharedVolumes, stack == "")
 }
 
 // prepareCluster plans a cluster run and records its copies before the
@@ -166,11 +166,11 @@ func (e *Executor) syncAgentNotices(ctx context.Context, job *Job, plan *Cluster
 		}
 	}
 	aud := notices.WithPermission(string(rbac.PermBackupsUpdate))
-	for nodeID, vols := range byNode {
+	for nodeID := range byNode {
 		if err := e.notices.Raise(ctx, notices.RaiseInput{
 			Key: nodeAgentNoticeKey(job.ClusterID, nodeID), Audience: aud, Severity: notices.SevWarning,
 			Title: i18n.Msg("notice.backup_node_agent.title", names[nodeID]),
-			Body:  i18n.Msg("notice.backup_node_agent.body", names[nodeID], strings.Join(vols, ", "), job.Name),
+			Body:  i18n.Msg("notice.backup_node_agent.body", names[nodeID]),
 			Link:  "/hosts?add=1&name=" + url.QueryEscape(names[nodeID]),
 		}); err != nil {
 			slog.Warn("backup node agent notice", "node", nodeID, "err", err)

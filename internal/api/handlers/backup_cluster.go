@@ -33,7 +33,7 @@ func (h *Handlers) checkClusterJobPlacement(w http.ResponseWriter, r *http.Reque
 	}
 	for _, b := range plan.Blockers {
 		if b.Code == backup.BlockVolumeMissing {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("volume %s not found on any node of cluster %s", b.Volume, in.ClusterID))
+			writeError(w, http.StatusBadRequest, b.Message)
 			return false
 		}
 	}
