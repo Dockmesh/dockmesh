@@ -338,7 +338,7 @@
   </section>
 
   <SystemRestoreDialog open={!!restorePreset && systemRun} {run} onclose={() => (restorePreset = null)} />
-  <ClusterRestoreDialog run={restorePreset && clusterRun ? run : null} onclose={() => (restorePreset = null)} />
+  <ClusterRestoreDialog run={restorePreset && clusterRun ? run : null} preset={restorePreset ?? 'alongside'} onclose={() => (restorePreset = null)} />
   <RestoreDialog
     run={restorePreset && !systemRun && !clusterRun ? run : null}
     preset={restorePreset ?? 'alongside'}

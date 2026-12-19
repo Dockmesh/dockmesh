@@ -274,7 +274,8 @@ func (s *Service) Restore(ctx context.Context, runID int64, opts RestoreOptions)
 type restoreDest struct {
 	Name string
 	Host hostBackupTarget
-	// Node names the Swarm node of a cluster restore, for the log.
+	// Node names the Swarm node of a cluster restore. Such volumes are
+	// checked for running containers in merge mode too.
 	Node string
 }
 
@@ -531,7 +532,7 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 			if !ok {
 				continue
 			}
-			if replace {
+			if replace || dest.Node != "" {
 				if err := checkVolumeFree(ctx, dest.Host, dest.Name); err != nil {
 					return err
 				}

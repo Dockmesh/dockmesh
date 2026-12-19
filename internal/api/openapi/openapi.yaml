@@ -12249,6 +12249,7 @@ components:
               node_name: {type: string}
               skipped: {type: string, description: Why the volume is left alone (a fixed name while restoring as another stack).}
               services: {type: array, items: {type: string}, description: Services that mount the volume.}
+              stack: {type: string, description: Stack of the services that mount the volume.}
               in_use: {type: array, items: {type: string}, description: Services with a running task that sees the volume; scale them to 0 first.}
               exists: {type: boolean, description: The volume exists on the node; a missing node-local volume is created.}
               placement_warning: {type: string}

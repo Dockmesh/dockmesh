@@ -1,12 +1,9 @@
 package backup
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"errors"
-	"io"
 	"strings"
 	"testing"
 
@@ -67,6 +64,7 @@ func TestPlanClusterRestore(t *testing.T) {
 		{name: "node without agent", copies: one, services: svc(), vols: both, choices: []ClusterVolumeChoice{{Volume: "app_data", Node: "w1"}}, err: "has no Dockmesh agent"},
 		{name: "unknown copy", copies: one, services: svc(), vols: both, choices: []ClusterVolumeChoice{{Volume: "app_data", CopyNode: "n1"}}, err: "no copy of app_data from node host-n1"},
 		{name: "unknown volume", copies: one, services: svc(), vols: both, choices: []ClusterVolumeChoice{{Volume: "other"}}, err: "holds no volume other"},
+		{name: "volume another stack uses", copies: one, services: append(svc(), clusterService{ID: "s9", Name: "other_db", Stack: "other", Volumes: []string{"app_data"}}), vols: both, copyNode: "n2", node: "n2", problem: "used by services outside stack app", placement: true},
 		{name: "fixed name as another stack", copies: []RunCopy{{Volume: "fixed", Class: ClassLocal, NodeID: "n1", Entry: "volumes/fixed@n1.tar.gz"}}, vols: both, target: "copy", skipped: true},
 	}
 	for _, tt := range tests {
@@ -137,7 +135,7 @@ func TestRestoreClusterRun(t *testing.T) {
 	}
 	h1 := newImportHost(&fakeHost{})
 	h2 := newImportHost(&fakeHost{})
-	svc.SetHostResolver(clusterHosts2{"h1": h1, "h2": h2})
+	svc.SetHostResolver(importHosts{"h1": h1, "h2": h2})
 
 	pick := []ClusterVolumeChoice{{Volume: "app_data", CopyNode: "n2", Node: "n1"}}
 	if _, err = svc.Restore(ctx, run.ID, RestoreOptions{Replace: true, Cluster: pick}); !errors.As(err, new(*ServiceInUseError)) {
@@ -164,7 +162,7 @@ func TestRestoreClusterRun(t *testing.T) {
 	if len(h2.imported) != 0 {
 		t.Errorf("copy restored on its old node too: %v", h2.imported)
 	}
-	if files := untarGz(t, h1.imported["app_data"]); files["node.txt"] != "two" {
+	if files := readTarGz(t, bytes.NewReader(h1.imported["app_data"])); string(files["node.txt"]) != "two" {
 		t.Errorf("node n1 got %q, want the copy of n2", files["node.txt"])
 	}
 	if len(facts.created) != 1 || facts.created[0] != "h1/app_data" {
@@ -181,36 +179,15 @@ func TestRestoreClusterRun(t *testing.T) {
 	}
 }
 
-// clusterHosts2 resolves member hosts to import fakes.
-type clusterHosts2 map[string]*importHost
+// importHosts resolves member hosts to import fakes.
+type importHosts map[string]*importHost
 
-func (c clusterHosts2) Pick(id string) (hostBackupTarget, error) {
+func (c importHosts) Pick(id string) (hostBackupTarget, error) {
 	h, ok := c[id]
 	if !ok {
 		return nil, errors.New("unknown host " + id)
 	}
 	return h, nil
-}
-
-func untarGz(t *testing.T, b []byte) map[string]string {
-	t.Helper()
-	gz, err := gzip.NewReader(bytes.NewReader(b))
-	if err != nil {
-		t.Fatal(err)
-	}
-	tr := tar.NewReader(gz)
-	out := map[string]string{}
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return out
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := io.ReadAll(tr)
-		out[hdr.Name] = string(body)
-	}
 }
 
 // A cluster stack run restores the stack's files on the server and each
@@ -247,13 +224,13 @@ func TestRestoreClusterStackRun(t *testing.T) {
 	}
 	facts.snap.Tasks = nil
 	h1, h2 := newImportHost(&fakeHost{}), newImportHost(&fakeHost{})
-	svc.SetHostResolver(clusterHosts2{"h1": h1, "h2": h2})
+	svc.SetHostResolver(importHosts{"h1": h1, "h2": h2})
 
 	report, err := svc.Restore(ctx, run.ID, RestoreOptions{Replace: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := untarGz(t, h1.imported["app_data"]); got["node.txt"] != "one" {
+	if got := readTarGz(t, bytes.NewReader(h1.imported["app_data"])); string(got["node.txt"]) != "one" {
 		t.Errorf("pinned node n1 got %q, want its own copy", got["node.txt"])
 	}
 	if len(h2.imported) != 0 {

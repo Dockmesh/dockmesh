@@ -510,13 +510,13 @@ func (h *Handlers) restoreRun(w http.ResponseWriter, r *http.Request, stackOnly 
 		writeError(w, http.StatusConflict, backup.ErrSystemRestore.Error())
 		return
 	}
-	if run.ClusterID != "" {
-		h.restoreClusterRun(w, r, run, req, stackOnly)
-		return
-	}
 	kind := ""
 	if len(run.Sources) > 0 {
 		kind = run.Sources[0].Type
+	}
+	if run.ClusterID != "" {
+		h.restoreClusterRun(w, r, run, kind, req, stackOnly)
+		return
 	}
 	if stackOnly && kind != "stack" {
 		writeError(w, http.StatusBadRequest, "run is not a stack backup")

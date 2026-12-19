@@ -176,13 +176,21 @@ func planClusterRestore(ctx context.Context, clusterID, source, target string, s
 			}
 		}
 		var users []clusterService
+		foreign := false
 		for _, svc := range snap.Services {
-			if slices.Contains(svc.Volumes, v.Dest) {
-				users = append(users, svc)
-				v.Services = append(v.Services, svc.Name)
-				if svc.Stack != "" && !slices.Contains(v.stacks, svc.Stack) {
-					v.stacks = append(v.stacks, svc.Stack)
-				}
+			if !slices.Contains(svc.Volumes, v.Dest) {
+				continue
+			}
+			// A stack run must not write a volume another stack's services
+			// use; the caller may have no access to that stack.
+			if stackRun && svc.Stack != target {
+				foreign = true
+				continue
+			}
+			users = append(users, svc)
+			v.Services = append(v.Services, svc.Name)
+			if svc.Stack != "" && !slices.Contains(v.stacks, svc.Stack) {
+				v.stacks = append(v.stacks, svc.Stack)
 			}
 		}
 		if len(v.stacks) > 0 {
@@ -225,6 +233,8 @@ func planClusterRestore(ctx context.Context, clusterID, source, target string, s
 		}
 
 		switch {
+		case foreign:
+			v.Problem = fmt.Sprintf("volume %s is also used by services outside stack %s; restore it from a backup of the volume instead", v.Dest, target)
 		case v.CopyNode == "":
 			v.Problem = fmt.Sprintf("volume %s has copies from several nodes; pick the one to restore", vol)
 		case v.Node == "":
@@ -245,14 +255,11 @@ func planClusterRestore(ctx context.Context, clusterID, source, target string, s
 			}
 		}
 		for _, svc := range users {
-			busy := false
 			for n := range taskNodesOf(snap.Tasks, svc.ID) {
 				if v.Class == ClassShared || n == v.Node {
-					busy = true
+					v.InUse = append(v.InUse, svc.Name)
+					break
 				}
-			}
-			if busy {
-				v.InUse = append(v.InUse, svc.Name)
 			}
 		}
 		if v.Class == ClassLocal && v.Node != "" && len(users) > 0 && pinned != v.Node {
@@ -340,15 +347,14 @@ func (s *Service) ClusterRestorePlan(ctx context.Context, runID int64, target st
 		return nil, err
 	}
 	if run.ClusterID == "" {
-		return nil, errors.New("not a cluster run")
+		return nil, fmt.Errorf("%w: not a cluster run", ErrRestoreChoice)
 	}
-	plan, _, err := s.planRunRestore(ctx, run, target, choices)
-	return plan, err
+	return s.planRunRestore(ctx, run, target, choices)
 }
 
-func (s *Service) planRunRestore(ctx context.Context, run *Run, target string, choices []ClusterVolumeChoice) (*ClusterRestorePlan, clusterSnapshot, error) {
+func (s *Service) planRunRestore(ctx context.Context, run *Run, target string, choices []ClusterVolumeChoice) (*ClusterRestorePlan, error) {
 	if len(run.Sources) == 0 {
-		return nil, clusterSnapshot{}, errors.New("run has no sources")
+		return nil, errors.New("run has no sources")
 	}
 	source := run.Sources[0].Name
 	stackRun := run.Sources[0].Type == "stack"
@@ -357,22 +363,18 @@ func (s *Service) planRunRestore(ctx context.Context, run *Run, target string, c
 	}
 	copies, err := s.store.runCopies(ctx, run.ID)
 	if err != nil {
-		return nil, clusterSnapshot{}, err
+		return nil, err
 	}
 	if len(copies) == 0 {
-		return nil, clusterSnapshot{}, fmt.Errorf("%w: the run recorded no volume copies", ErrNotRestorable)
+		return nil, fmt.Errorf("%w: the run recorded no volume copies", ErrNotRestorable)
 	}
 	facts := s.exec.clusterFacts()
 	if facts == nil {
-		return nil, clusterSnapshot{}, errClustersUnavailable
+		return nil, errClustersUnavailable
 	}
-	svcStack := ""
-	if stackRun {
-		svcStack = target
-	}
-	snap, err := facts.Snapshot(ctx, run.ClusterID, svcStack)
+	snap, err := facts.Snapshot(ctx, run.ClusterID, "")
 	if err != nil {
-		return nil, snap, fmt.Errorf("read cluster %s: %w", run.ClusterID, err)
+		return nil, fmt.Errorf("read cluster %s: %w", run.ClusterID, err)
 	}
 	inspect := func(ctx context.Context, hostID, name string) (volumeFact, bool, error) {
 		f, err := facts.Volume(ctx, hostID, name)
@@ -381,8 +383,7 @@ func (s *Service) planRunRestore(ctx context.Context, run *Run, target string, c
 		}
 		return f, err == nil, err
 	}
-	plan, err := planClusterRestore(ctx, run.ClusterID, source, target, stackRun, copies, snap, choices, inspect)
-	return plan, snap, err
+	return planClusterRestore(ctx, run.ClusterID, source, target, stackRun, copies, snap, choices, inspect)
 }
 
 // restoreCluster restores a cluster run: each volume's picked copy goes
@@ -392,7 +393,7 @@ func (s *Service) restoreCluster(ctx context.Context, run *Run, job *Job, kind s
 	if kind == "volume" && opts.Target != run.Sources[0].Name {
 		return nil, fmt.Errorf("%w: a volume of a cluster backup is restored under its own name", ErrRestoreChoice)
 	}
-	plan, _, err := s.planRunRestore(ctx, run, opts.Target, opts.Cluster)
+	plan, err := s.planRunRestore(ctx, run, opts.Target, opts.Cluster)
 	if err != nil {
 		return nil, err
 	}
@@ -410,15 +411,15 @@ func (s *Service) restoreCluster(ctx context.Context, run *Run, job *Job, kind s
 	if run.Unverified() {
 		report.Warnings = append(report.Warnings, "the backup has no recorded checksum; its archive was only checked for being complete and readable")
 	}
-	var lockStacks []string
+	var lockStacks, keys []string
+	stackName := ""
 	if kind == "stack" {
-		lockStacks = append(lockStacks, opts.Target)
+		stackName = opts.Target
+		report.StackName = opts.Target
+		lockStacks = []string{opts.Target}
+		keys = []string{"stack:" + opts.Target}
 	}
 	dests := map[string]restoreDest{}
-	keys := []string{}
-	if kind == "stack" {
-		keys = append(keys, "stack:"+opts.Target)
-	}
 	for _, v := range plan.Volumes {
 		if v.Skipped != "" {
 			report.Warnings = append(report.Warnings, v.Skipped)
@@ -438,10 +439,9 @@ func (s *Service) restoreCluster(ctx context.Context, run *Run, job *Job, kind s
 		}
 		entry := copyEntry(v.Volume, v.Class, v.CopyNode)
 		dests[strings.TrimSuffix(strings.TrimPrefix(entry, "volumes/"), ".tar.gz")] = restoreDest{Name: v.Dest, Host: h, Node: v.NodeName}
+		keys = append(keys, "volume:"+v.hostID+"/"+v.Dest)
 		if v.Class == ClassShared {
 			keys = append(keys, "volume:cluster:"+run.ClusterID+"/"+v.Dest)
-		} else {
-			keys = append(keys, "volume:"+v.hostID+"/"+v.Dest)
 		}
 		if opts.CheckVolume != nil {
 			if err := opts.CheckVolume(ctx, v.hostID, v.Dest); err != nil {
@@ -489,8 +489,17 @@ func (s *Service) restoreCluster(ctx context.Context, run *Run, job *Job, kind s
 
 	// The tasks may have started again while the archive downloaded.
 	op.StepStart(StepRestoreCheck, "")
-	again, _, err := s.planRunRestore(ctx, run, opts.Target, opts.Cluster)
+	picked := make([]ClusterVolumeChoice, 0, len(plan.Volumes))
+	for _, v := range plan.Volumes {
+		if v.Skipped == "" {
+			picked = append(picked, ClusterVolumeChoice{Volume: v.Volume, CopyNode: v.CopyNode, Node: v.Node})
+		}
+	}
+	again, err := s.planRunRestore(ctx, run, opts.Target, picked)
 	if err != nil {
+		return nil, err
+	}
+	if err := restoreProblems(again); err != nil {
 		return nil, err
 	}
 	if err := firstInUse(again); err != nil {
@@ -527,11 +536,6 @@ func (s *Service) restoreCluster(ctx context.Context, run *Run, job *Job, kind s
 	plain, err := s.plaintext(stored, run)
 	if err != nil {
 		return nil, err
-	}
-	stackName := ""
-	if kind == "stack" {
-		stackName = opts.Target
-		report.StackName = opts.Target
 	}
 	return report, s.restoreStackInto(ctx, stackName, plain, dests, check.diskNeed, opts.Replace, report)
 }

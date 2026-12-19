@@ -625,7 +625,7 @@
   onclose={() => { wizardTargetOpen = false; wizardTargetEdit = null; }}
   onsave={wizardSaveTarget}
 />
-<ClusterRestoreDialog run={restoreRun?.cluster_id ? restoreRun : null} onclose={() => (restoreRun = null)} />
+<ClusterRestoreDialog run={restoreRun?.cluster_id ? restoreRun : null} preset={restorePreset} onclose={() => (restoreRun = null)} />
 <RestoreDialog
   run={restoreRun?.cluster_id ? null : restoreRun}
   preset={restorePreset}

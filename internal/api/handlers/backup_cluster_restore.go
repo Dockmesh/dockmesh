@@ -54,11 +54,8 @@ func (h *Handlers) PlanClusterRestore(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if run.Sources[0].Type == "stack" && target != run.Sources[0].Name {
-		if res := (rbac.Resource{ClusterID: run.ClusterID, StackName: target}); !h.allowedOn(r, res) {
-			h.writeScopeDenied(w, r, rbac.PermBackupsRestore, res, "stack "+target)
-			return
-		}
+	if run.Sources[0].Type == "stack" && !h.requireClusterStackRestoreTarget(w, r, run.ClusterID, target) {
+		return
 	}
 	plan, err := h.Backups.ClusterRestorePlan(r.Context(), run.ID, target, req.Volumes)
 	switch {
@@ -113,11 +110,7 @@ func clusterRestoreTarget(w http.ResponseWriter, run *backup.Run, targetStack, d
 // server. It needs backups.restore on the cluster (checked by
 // runForAccess) and, for stack files, the stack permission on the
 // cluster.
-func (h *Handlers) restoreClusterRun(w http.ResponseWriter, r *http.Request, run *backup.Run, req restoreRequest, stackOnly bool) {
-	kind := ""
-	if len(run.Sources) > 0 {
-		kind = run.Sources[0].Type
-	}
+func (h *Handlers) restoreClusterRun(w http.ResponseWriter, r *http.Request, run *backup.Run, kind string, req restoreRequest, stackOnly bool) {
 	if stackOnly && kind != "stack" {
 		writeError(w, http.StatusBadRequest, "run is not a stack backup")
 		return
@@ -216,8 +209,8 @@ func (h *Handlers) writeClusterRestoreError(w http.ResponseWriter, r *http.Reque
 
 // requireClusterStackRestoreTarget guards writing a stack's files from a
 // cluster backup: it needs stacks.update (or stacks.create for a new
-// stack) on the cluster, and the stack must be on that cluster or not
-// deployed at all.
+// stack) on the cluster, and the stack must be on that cluster or have no
+// target; an existing stack without a target also needs its own scope.
 func (h *Handlers) requireClusterStackRestoreTarget(w http.ResponseWriter, r *http.Request, clusterID, stack string) bool {
 	perm := rbac.PermStacksCreate
 	if h.Stacks != nil {
@@ -237,14 +230,24 @@ func (h *Handlers) requireClusterStackRestoreTarget(w http.ResponseWriter, r *ht
 	if h.Deployments == nil {
 		return true
 	}
-	dep, err := h.Deployments.Get(r.Context(), stack)
+	target, err := h.Deployments.TargetOf(r.Context(), stack)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return false
 	}
-	if dep != nil && (dep.TargetKind != stacks.TargetCluster || dep.TargetID != clusterID) {
+	switch {
+	case target.Kind == stacks.TargetCluster && target.ID == clusterID:
+		return true
+	case target.ID != "":
 		writeError(w, http.StatusConflict, "stack "+stack+" is deployed elsewhere; restore the backup as another stack name")
 		return false
+	case perm == rbac.PermStacksUpdate:
+		// An existing stack without a target belongs to no cluster, so a
+		// cluster scope does not reach it.
+		if res := h.stackScopeReq("", stack); !h.allowedOn(r, res, perm) {
+			h.writeScopeDenied(w, r, perm, res, "stack "+stack)
+			return false
+		}
 	}
 	return true
 }

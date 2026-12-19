@@ -316,7 +316,13 @@ func readArchive(t *testing.T, path string) map[string][]byte {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	gz, err := gzip.NewReader(f)
+	return readTarGz(t, f)
+}
+
+// readTarGz returns the entries of a tar.gz stream by name.
+func readTarGz(t *testing.T, r io.Reader) map[string][]byte {
+	t.Helper()
+	gz, err := gzip.NewReader(r)
 	if err != nil {
 		t.Fatal(err)
 	}

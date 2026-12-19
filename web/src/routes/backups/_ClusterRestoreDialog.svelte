@@ -90,7 +90,6 @@
     return c.node_name || c.node_id || '';
   }
 
-
   async function submit() {
     if (!run || !plan || !canSubmit) return;
     busy = true;

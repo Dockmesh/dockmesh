@@ -244,6 +244,12 @@ func TestClusterRestoreRefusals(t *testing.T) {
 	if err := e.h.Deployments.Set(ctx, "hostapp", "agent-1", "deployed"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.h.Stacks.Create("staged", "services:\n  app:\n    image: nginx\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.h.Deployments.SetTarget(ctx, "staged", "agent-1", ""); err != nil {
+		t.Fatal(err)
+	}
 	for _, body := range []map[string]any{clusterJobBody("vol", "volume", "app_data"), clusterJobBody("stk", "stack", "swarmapp")} {
 		if rr := e.do(http.MethodPost, "/backups/jobs", boss, body); rr.Code != http.StatusCreated {
 			t.Fatalf("create: %d %s", rr.Code, rr.Body)
@@ -263,6 +269,8 @@ func TestClusterRestoreRefusals(t *testing.T) {
 		{"renamed volume", "/backups/runs/60/restore", map[string]any{"dest_volume": "other"}, 400, "restored under its own name"},
 		{"volume run as stack", "/backups/runs/60/restore-stack", map[string]any{}, 400, "not a stack backup"},
 		{"stack on another target", "/backups/runs/61/restore-stack", map[string]any{"target_stack": "hostapp"}, 409, "deployed elsewhere"},
+		{"stack staged for a host", "/backups/runs/61/restore-stack", map[string]any{"target_stack": "staged"}, 409, "deployed elsewhere"},
+		{"plan into a stack staged for a host", "/backups/runs/61/restore-plan", map[string]any{"target_stack": "staged"}, 409, "deployed elsewhere"},
 		{"invalid target stack", "/backups/runs/61/restore-plan", map[string]any{"target_stack": "bad name"}, 400, "invalid stack name"},
 	}
 	for _, tt := range tests {
