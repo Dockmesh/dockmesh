@@ -161,7 +161,9 @@ func (s *Service) probeRoutes(ctx context.Context) map[string]routeHealth {
 	probe := s.probeRoute
 	if probe == nil {
 		roots := probeRoots(ctx)
-		probe = func(ctx context.Context, host string, useTLS bool) routeHealth { return probeRoute(ctx, host, useTLS, roots) }
+		probe = func(ctx context.Context, host string, useTLS bool) routeHealth {
+			return probeRoute(ctx, host, useTLS, roots)
+		}
 	}
 	out := make(map[string]routeHealth, len(hosts))
 	var mu sync.Mutex
