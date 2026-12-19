@@ -93,7 +93,7 @@ func (f *registryFacts) Volume(ctx context.Context, hostID, name string) (volume
 	if err != nil {
 		return volumeFact{}, err
 	}
-	return volumeFact{Driver: v.Driver, Options: v.Options, Labels: v.Labels}, nil
+	return volumeFact{Driver: v.Driver, Options: v.Options}, nil
 }
 
 func (f *registryFacts) CreateVolume(ctx context.Context, hostID, name, driver string, labels map[string]string) error {

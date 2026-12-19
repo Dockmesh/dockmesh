@@ -102,7 +102,6 @@ type clusterSnapshot struct {
 type volumeFact struct {
 	Driver  string
 	Options map[string]string
-	Labels  map[string]string
 }
 
 // clusterFacts reads what a cluster plan is built from.

@@ -273,6 +273,13 @@ func TestClusterRestoreRefusals(t *testing.T) {
 		{"plan into a stack staged for a host", "/backups/runs/61/restore-plan", map[string]any{"target_stack": "staged"}, 409, "deployed elsewhere"},
 		{"invalid target stack", "/backups/runs/61/restore-plan", map[string]any{"target_stack": "bad name"}, 400, "invalid stack name"},
 	}
+	if _, err := e.h.Stacks.Create("loose", "services:\n  app:\n    image: nginx\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	cadmin := e.clusterUser("cadmin", rbac.RoleHostAdmin)
+	if rr := e.do(http.MethodPost, "/backups/runs/61/restore-stack", cadmin, map[string]any{"target_stack": "loose"}); rr.Code != http.StatusForbidden {
+		t.Errorf("cluster admin into a stack without target: %d %s, want 403", rr.Code, rr.Body)
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rr := e.do(http.MethodPost, tt.path, boss, tt.body)

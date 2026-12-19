@@ -60,7 +60,7 @@ func (f *fakeCluster) CreateVolume(_ context.Context, hostID, name, driver strin
 	if f.vols[hostID] == nil {
 		f.vols[hostID] = map[string]volumeFact{}
 	}
-	f.vols[hostID][name] = volumeFact{Driver: driver, Labels: labels}
+	f.vols[hostID][name] = volumeFact{Driver: driver}
 	f.created = append(f.created, hostID+"/"+name)
 	return nil
 }

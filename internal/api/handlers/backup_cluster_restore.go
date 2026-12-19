@@ -214,7 +214,9 @@ func (h *Handlers) writeClusterRestoreError(w http.ResponseWriter, r *http.Reque
 func (h *Handlers) requireClusterStackRestoreTarget(w http.ResponseWriter, r *http.Request, clusterID, stack string) bool {
 	perm := rbac.PermStacksCreate
 	if h.Stacks != nil {
-		if _, err := h.Stacks.Get(stack); err == nil {
+		// A directory without compose.yaml still holds another stack's
+		// files, so it counts as existing.
+		if h.Stacks.DirExists(stack) {
 			perm = rbac.PermStacksUpdate
 		}
 	}
