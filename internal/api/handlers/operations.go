@@ -76,7 +76,7 @@ func (h *Handlers) operationVisible(r *http.Request, op *operations.Operation) b
 	switch {
 	case strings.HasPrefix(op.Kind, "image."):
 		return h.inReadScope(r, hostID, op.Stack)
-	case strings.HasPrefix(op.Kind, "backup.") && op.HostID == "" && op.Kind != opBackupRestore:
+	case strings.HasPrefix(op.Kind, "backup.") && op.HostID == "":
 		return h.clusterRunVisible(r, op.Ref)
 	case strings.HasPrefix(op.Kind, "backup."):
 		if !h.inReadScope(r, hostID, "") {

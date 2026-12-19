@@ -469,6 +469,8 @@ type restoreRequest struct {
 	// AcceptUnverified confirms restoring a run without a recorded
 	// checksum.
 	AcceptUnverified bool `json:"accept_unverified"`
+	// Volumes picks copy and node per volume of a cluster run.
+	Volumes []backup.ClusterVolumeChoice `json:"volumes,omitempty"`
 }
 
 // RestoreBackup restores a volume run into dest_volume (default: the
@@ -508,13 +510,13 @@ func (h *Handlers) restoreRun(w http.ResponseWriter, r *http.Request, stackOnly 
 		writeError(w, http.StatusConflict, backup.ErrSystemRestore.Error())
 		return
 	}
-	if run.ClusterID != "" {
-		writeError(w, http.StatusConflict, backup.ErrClusterRestore.Error())
-		return
-	}
 	kind := ""
 	if len(run.Sources) > 0 {
 		kind = run.Sources[0].Type
+	}
+	if run.ClusterID != "" {
+		h.restoreClusterRun(w, r, run, kind, req, stackOnly)
+		return
 	}
 	if stackOnly && kind != "stack" {
 		writeError(w, http.StatusBadRequest, "run is not a stack backup")

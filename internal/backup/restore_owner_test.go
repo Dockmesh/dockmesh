@@ -72,7 +72,7 @@ func TestRestoreStackOwnersWithoutDocker(t *testing.T) {
 			t.Cleanup(func() { m.Close() })
 			s := &Service{stacks: m}
 			report := &RestoreReport{}
-			if err := s.restoreStackInto(context.Background(), "db", ownerArchive(t, tt.owner), nil, nil, nil, false, report); err != nil {
+			if err := s.restoreStackInto(context.Background(), "db", ownerArchive(t, tt.owner), nil, nil, false, report); err != nil {
 				t.Fatal(err)
 			}
 			if b, err := os.ReadFile(filepath.Join(root, "db", "pgdata", "PG_VERSION")); err != nil || string(b) != "17\n" {

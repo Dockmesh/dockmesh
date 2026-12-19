@@ -1889,12 +1889,47 @@ export interface BackupRestoreOptions {
   mode?: 'merge' | 'replace';
   // Confirms restoring a run without a recorded checksum.
   accept_unverified?: boolean;
+  // Cluster runs: copy and node per volume.
+  volumes?: BackupClusterVolumeChoice[];
+}
+
+export interface BackupClusterVolumeChoice {
+  volume: string;
+  copy_node?: string;
+  node?: string;
+}
+
+/** Which copy of each volume of a cluster run a restore takes, and where to. */
+export interface BackupClusterRestorePlan {
+  cluster_id: string;
+  stack?: string;
+  nodes: { node_id: string; node_name: string; host_id: string }[];
+  volumes: {
+    volume: string;
+    dest: string;
+    class: 'shared' | 'local';
+    copies: BackupRunCopy[];
+    copy_node: string;
+    node: string;
+    node_name?: string;
+    skipped?: string;
+    services: string[];
+    // Stack of the services that mount the volume.
+    stack?: string;
+    in_use: string[];
+    exists: boolean;
+    placement_warning?: string;
+    constraint?: string;
+    problem?: string;
+  }[];
 }
 
 export interface BackupRestoreReport {
   kind: 'volume' | 'stack';
   stack_name?: string;
   host_id: string;
+  cluster_id?: string;
+  copies?: { volume: string; from_node?: string; node: string; node_name: string; created?: boolean }[];
   mode: 'merge' | 'replace';
   files_restored: string[];
   volumes_restored: string[];
@@ -3284,6 +3319,12 @@ export const api = {
       }),
     restoreStack: (runId: number, opts: BackupRestoreOptions) =>
       request<BackupRestoreReport>(`/backups/runs/${runId}/restore-stack`, {
+        method: 'POST',
+        body: JSON.stringify(opts)
+      }),
+    // Cluster runs: the copy and node each volume would be restored with.
+    restorePlan: (runId: number, opts: { target_stack?: string; volumes?: BackupClusterVolumeChoice[] }) =>
+      request<BackupClusterRestorePlan>(`/backups/runs/${runId}/restore-plan`, {
         method: 'POST',
         body: JSON.stringify(opts)
       }),

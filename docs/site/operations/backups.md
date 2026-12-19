@@ -50,7 +50,7 @@ Each copy is read through the agent of its node, one after the other, into the s
 
 After the archive is written and read back, Dockmesh checks where the tasks run now. A task that moved to a node whose copy is not in the archive (a node failure, drain or update during the run) leaves the run **successful with warnings**, naming the service and both nodes: the archive holds the copy from the old node, and the new node's copy is not in this backup.
 
-Cluster jobs have no hooks yet, and their runs can be downloaded and verified but not restored from Dockmesh: to restore a copy by hand, take its `volumes/<volume>@<node id>.tar.gz` entry from the downloaded archive. A volume job on a node's own host still backs up only that node's copy and restores as any host job.
+Cluster jobs have no hooks yet. Their runs restore per volume and node ([Restore a Swarm backup](#restore-a-swarm-backup)). A volume job on a node's own host still backs up only that node's copy and restores as any host job.
 
 Volume backups use a short-lived helper container: `alpine:3.24` on the server's host, `busybox:1.38` on agent hosts, both pinned by digest. Dockmesh pulls the image if it is missing and stops with the registry's error if that fails. On a host without internet access, see [outbound connections](./hardening.md). Archives of agent hosts stream through the server to the target.
 
@@ -207,6 +207,19 @@ A few old runs have no recorded checksum. Dockmesh then can't tell whether the a
 - **Stack run**: the stack files are written to the stack directory on the server and the volumes go to the chosen host. Restoring under another stack name gives the copy its own volumes (`<new-stack>_<volume>`); volumes with a fixed `name:` are left alone and listed as warnings. The stack is not redeployed; deploy it afterwards. The stack page of a stack whose `compose.yaml` is missing offers **Restore from last backup**, which restores its newest stack run in place with **Replace**, or with **Merge** when that run has no recorded checksum.
 - **System run**: see [Restoring the whole system](#restoring-the-whole-system).
 
+### Restore a Swarm backup
+
+A run of a cluster job lists every volume with its copies. For each volume pick the **copy** to restore (one per node for a node-local volume) and the **node** it goes to; only nodes with a Dockmesh agent are offered. Dockmesh suggests:
+
+- the copy: the one from the node a service of the volume is pinned to (`node.hostname == …` or `node.id == …`), else the only copy. With copies from several nodes and no pinned service you pick it yourself.
+- the node: the pinned node, else the node a task of the service runs on, else the node the copy came from.
+
+A node-local volume that doesn't exist on the node yet is created there with the stack's namespace label, so Swarm uses it when a task lands on that node. A network volume (NFS, CIFS or a volume plugin) has to exist on the picked node already; its data is restored once. A node-local volume with driver options (a bind to a node path) has to exist on the node too.
+
+Dockmesh doesn't stop or scale services for a restore. While a running task of a service sees the volume (on the picked node, or anywhere for a network volume), the volume is marked **in use** with a link to scale that service to 0, and the restore is refused with `409` (`volume_in_use`), in both modes. Scale the service back up afterwards. When the service isn't pinned to the node you restored to, the dialog warns that it may start on another node and see an empty volume, and shows the constraint that pins it, for example `deploy.placement.constraints: [node.hostname == m2]`. Dockmesh doesn't change the compose file for you.
+
+Stack files go to the stack directory on the server, as for host stacks. Restoring under another name works if that stack is not deployed or runs on the same cluster. While a restore runs, the stacks of its volumes can't be deployed or scaled on the cluster. In the API, `POST /api/v1/backups/runs/{id}/restore-plan` shows the same choices, defaults and checks without writing anything, and `volumes` in the restore request picks copy and node per volume.
+
 Restoring into one of Dockmesh's own volumes (the proxy and agent volumes, or any volume a server, proxy or agent container mounts) is refused for non-admins.
 
 The run page also offers **Download archive**, which streams the archive decrypted, as plain `.tar.gz`.
@@ -244,7 +257,7 @@ Further rules:
 
 - The host of a run is the one it was taken on, even if its job was moved later; viewing and restoring a run, and where a restore goes by default, follow that host. Restoring onto another host needs that host in scope too.
 - Restoring a stack run writes the stack's compose file and environment, so it also needs **Deploy** on that stack (**Manage** to create a new one), on the restore host and on the host the stack is deployed on.
-- A cluster job and its runs need the Backups level on the cluster (a `cluster` assignment, or one on everything), narrowed to the stack for a stack job. A role on a host that is a node of the cluster does not reach them, also not for that node's copy. **Where the data is** needs View there and lists only the volumes of the job's source.
+- A cluster job and its runs need the Backups level on the cluster (a `cluster` assignment, or one on everything), narrowed to the stack for a stack job. A role on a host that is a node of the cluster does not reach them, also not for that node's copy. **Where the data is** needs View there and lists only the volumes of the job's source. Restoring a cluster run needs Operate there; its stack files also need **Deploy** on the stack on the cluster (**Manage** to create a new one).
 - Testing, editing or deleting a saved target needs access to every job that uses it.
 - System backup jobs, their runs and their targets are admin-only (Settings & audit: Manage on everything), as is the target the audit log is archived to. Jobs and runs that back up Dockmesh's own volumes are admin-only too, since those volumes hold the proxy's TLS keys.
 

@@ -2029,7 +2029,7 @@
             </div>
           {:else if cluster}
             {#if swarmServices?.length}
-              <SwarmServices stack={name} services={swarmServices} onchanged={loadSwarmServices} />
+              <SwarmServices stack={name} services={swarmServices} onchanged={loadSwarmServices} scaleService={page.url.searchParams.get('scale') ?? ''} />
             {:else}
               <div class="dm-tbl"><div class="dm-empty">{swarmServices ? m.stacks_d_cluster_no_services() : swarmError || m.common_loading()}</div></div>
             {/if}

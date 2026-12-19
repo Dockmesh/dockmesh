@@ -49,7 +49,7 @@ func TestRestoreRecordsRestoredStackFiles(t *testing.T) {
 	}
 
 	s := &Service{stacks: m}
-	if err := s.restoreStackInto(context.Background(), "app", &buf, nil, nil, nil, false, &RestoreReport{}); err != nil {
+	if err := s.restoreStackInto(context.Background(), "app", &buf, nil, nil, false, &RestoreReport{}); err != nil {
 		t.Fatal(err)
 	}
 	if changed, err := m.ModifiedOutside("app"); err != nil || len(changed) != 0 {

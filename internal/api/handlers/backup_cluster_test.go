@@ -53,6 +53,8 @@ func newClusterBackupEnv(t *testing.T) *authzEnv {
 		r.With(middleware.RequirePerm(rbac.PermBackupsView)).Get("/backups/runs", e.h.ListBackupRuns)
 		r.With(middleware.RequirePerm(rbac.PermBackupsView)).Get("/backups/runs/{id}", e.h.GetBackupRun)
 		r.With(middleware.RequirePerm(rbac.PermBackupsRestore)).Post("/backups/runs/{id}/restore", e.h.RestoreBackup)
+		r.With(middleware.RequirePerm(rbac.PermBackupsRestore)).Post("/backups/runs/{id}/restore-stack", e.h.RestoreStackBackup)
+		r.With(middleware.RequirePerm(rbac.PermBackupsRestore)).Post("/backups/runs/{id}/restore-plan", e.h.PlanClusterRestore)
 		r.With(middleware.RequirePerm(rbac.PermBackupsDelete)).Delete("/backups/jobs/{id}", e.h.DeleteBackupJob)
 	})
 	return e
@@ -112,16 +114,19 @@ func TestClusterBackupScopeMatrix(t *testing.T) {
 	create := call{http.MethodPost, "/backups/jobs", clusterJobBody("x", "volume", "app_data")}
 	run := call{http.MethodGet, "/backups/runs/50", nil}
 	restore := call{http.MethodPost, "/backups/runs/50/restore", map[string]any{}}
+	restorePlan := call{http.MethodPost, "/backups/runs/50/restore-plan", map[string]any{}}
+	// The fixture run recorded no copies, so a caller who gets past the
+	// checks is told it can't be restored.
 	tests := []struct {
-		role                               string
-		preview, create, run, restore, del int
-		listed                             bool
+		role                                     string
+		preview, create, run, restore, plan, del int
+		listed                                   bool
 	}{
-		{rbac.RoleHostAdmin, 200, 201, 200, 409, 204, true},
-		{rbac.RoleDeployer, 200, 403, 200, 403, 403, true},
-		{rbac.RoleOperator, 200, 403, 200, 403, 403, true},
-		{rbac.RoleViewer, 200, 403, 200, 403, 403, true},
-		{"node host-admin", 403, 403, 404, 403, 403, false},
+		{rbac.RoleHostAdmin, 200, 201, 200, 409, 409, 204, true},
+		{rbac.RoleDeployer, 200, 403, 200, 403, 403, 403, true},
+		{rbac.RoleOperator, 200, 403, 200, 403, 403, 403, true},
+		{rbac.RoleViewer, 200, 403, 200, 403, 403, 403, true},
+		{"node host-admin", 403, 403, 404, 403, 403, 403, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.role, func(t *testing.T) {
@@ -129,7 +134,7 @@ func TestClusterBackupScopeMatrix(t *testing.T) {
 			for _, c := range []struct {
 				call
 				want int
-			}{{preview, tt.preview}, {create, tt.create}, {run, tt.run}, {restore, tt.restore}} {
+			}{{preview, tt.preview}, {create, tt.create}, {run, tt.run}, {restore, tt.restore}, {restorePlan, tt.plan}} {
 				body := c.body
 				if c.path == "/backups/jobs" {
 					body = clusterJobBody("x-"+strings.ReplaceAll(tt.role, " ", "-"), "volume", "app_data")
@@ -223,5 +228,64 @@ func TestClusterBackupJobPlacement(t *testing.T) {
 	moved := backupJobBody("v1", "agent-1", "volume", "pgdata")
 	if rr := e.do(http.MethodPut, "/backups/jobs/"+strconv.FormatInt(ids["volume on a node"], 10), boss, moved); rr.Code != http.StatusConflict {
 		t.Errorf("moving a cluster job to a host: %d %s", rr.Code, rr.Body)
+	}
+}
+
+// A restore of a cluster run picks nodes, not a host, keeps a volume's
+// name, and never writes a stack's files over a stack on another target.
+func TestClusterRestoreRefusals(t *testing.T) {
+	e := newClusterBackupEnv(t)
+	e.user("boss", "admin")
+	boss := e.login("boss").AccessToken
+	ctx := context.Background()
+	if _, err := e.h.Stacks.Create("hostapp", "services:\n  app:\n    image: nginx\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.h.Deployments.Set(ctx, "hostapp", "agent-1", "deployed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.h.Stacks.Create("staged", "services:\n  app:\n    image: nginx\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.h.Deployments.SetTarget(ctx, "staged", "agent-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []map[string]any{clusterJobBody("vol", "volume", "app_data"), clusterJobBody("stk", "stack", "swarmapp")} {
+		if rr := e.do(http.MethodPost, "/backups/jobs", boss, body); rr.Code != http.StatusCreated {
+			t.Fatalf("create: %d %s", rr.Code, rr.Body)
+		}
+	}
+	if _, err := e.db.Exec(`INSERT INTO backup_runs (id, job_id, job_name, host_id, cluster_id, status, sources_json)
+		SELECT CASE name WHEN 'vol' THEN 60 ELSE 61 END, id, name, '', 'c1', 'success', sources FROM backup_jobs WHERE name IN ('vol', 'stk')`); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, path string
+		body       map[string]any
+		want       int
+		msg        string
+	}{
+		{"host instead of nodes", "/backups/runs/60/restore", map[string]any{"host_id": "agent-1"}, 400, "pick the node per volume"},
+		{"renamed volume", "/backups/runs/60/restore", map[string]any{"dest_volume": "other"}, 400, "restored under its own name"},
+		{"volume run as stack", "/backups/runs/60/restore-stack", map[string]any{}, 400, "not a stack backup"},
+		{"stack on another target", "/backups/runs/61/restore-stack", map[string]any{"target_stack": "hostapp"}, 409, "deployed elsewhere"},
+		{"stack staged for a host", "/backups/runs/61/restore-stack", map[string]any{"target_stack": "staged"}, 409, "deployed elsewhere"},
+		{"plan into a stack staged for a host", "/backups/runs/61/restore-plan", map[string]any{"target_stack": "staged"}, 409, "deployed elsewhere"},
+		{"invalid target stack", "/backups/runs/61/restore-plan", map[string]any{"target_stack": "bad name"}, 400, "invalid stack name"},
+	}
+	if _, err := e.h.Stacks.Create("loose", "services:\n  app:\n    image: nginx\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	cadmin := e.clusterUser("cadmin", rbac.RoleHostAdmin)
+	if rr := e.do(http.MethodPost, "/backups/runs/61/restore-stack", cadmin, map[string]any{"target_stack": "loose"}); rr.Code != http.StatusForbidden {
+		t.Errorf("cluster admin into a stack without target: %d %s, want 403", rr.Code, rr.Body)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rr := e.do(http.MethodPost, tt.path, boss, tt.body)
+			if rr.Code != tt.want || !strings.Contains(rr.Body.String(), tt.msg) {
+				t.Fatalf("%d %s, want %d %q", rr.Code, rr.Body, tt.want, tt.msg)
+			}
+		})
 	}
 }

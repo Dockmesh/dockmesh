@@ -64,6 +64,11 @@ type RestoreOptions struct {
 	// CheckVolume, when set, may refuse a destination volume before
 	// anything is written to it.
 	CheckVolume func(ctx context.Context, hostID, volume string) error
+	// Cluster picks copy and node per volume of a cluster run.
+	Cluster []ClusterVolumeChoice
+	// LockStack, when set, holds a stack on a cluster for the restore of
+	// a cluster run.
+	LockStack func(clusterID, stack string) (func(), error)
 }
 
 // RestoreReport says what a restore did.
@@ -71,10 +76,13 @@ type RestoreReport struct {
 	Kind            string   `json:"kind"` // "volume" | "stack"
 	StackName       string   `json:"stack_name,omitempty"`
 	HostID          string   `json:"host_id"`
+	ClusterID       string   `json:"cluster_id,omitempty"`
 	Mode            string   `json:"mode"` // "replace" | "merge"
 	FilesRestored   []string `json:"files_restored"`
 	VolumesRestored []string `json:"volumes_restored"`
-	Warnings        []string `json:"warnings,omitempty"`
+	// Copies says, for a cluster run, which node each volume went to.
+	Copies   []RestoredCopy `json:"copies,omitempty"`
+	Warnings []string       `json:"warnings,omitempty"`
 }
 
 // ErrArchiveInvalid is returned when the pre-restore check of the archive
@@ -85,9 +93,6 @@ var (
 	// ErrRestoreBusy refuses a restore while another one writes the same
 	// volume or stack, or too many restores run.
 	ErrRestoreBusy = errors.New("another restore is in progress")
-	// ErrClusterRestore refuses restoring a cluster job's run here: its
-	// copies come from several nodes and need a node picked per volume.
-	ErrClusterRestore = errors.New("backups of Swarm clusters can't be restored from Dockmesh yet; download the archive to restore a copy by hand")
 	// ErrUnverified refuses restoring a run with no recorded checksum
 	// until the caller confirms it.
 	ErrUnverified = errors.New("this backup has no recorded checksum, so Dockmesh can't tell whether its archive was changed or damaged since; confirm to restore it anyway")
@@ -126,9 +131,6 @@ func (s *Service) Restore(ctx context.Context, runID int64, opts RestoreOptions)
 	if HasSystemSource(run.Sources) {
 		return nil, ErrSystemRestore
 	}
-	if run.ClusterID != "" {
-		return nil, ErrClusterRestore
-	}
 	if !run.Restorable() {
 		return nil, ErrNotRestorable
 	}
@@ -161,6 +163,9 @@ func (s *Service) Restore(ctx context.Context, runID int64, opts RestoreOptions)
 	job, err := s.jobOfRun(ctx, run)
 	if err != nil {
 		return nil, err
+	}
+	if run.ClusterID != "" {
+		return s.restoreCluster(ctx, run, job, kind, opts)
 	}
 	if opts.HostID == "" {
 		opts.HostID = RunHostOf(run, job)
@@ -257,7 +262,21 @@ func (s *Service) Restore(ctx context.Context, runID int64, opts RestoreOptions)
 		return report, nil
 	}
 	report.StackName = opts.Target
-	return report, s.restoreStackInto(ctx, opts.Target, plain, host, plan, check.diskNeed, opts.Replace, report)
+	dests := map[string]restoreDest{}
+	for v, dest := range plan {
+		dests[v] = restoreDest{Name: dest, Host: host}
+	}
+	return report, s.restoreStackInto(ctx, opts.Target, plain, dests, check.diskNeed, opts.Replace, report)
+}
+
+// restoreDest is the volume and host one volume entry of an archive is
+// restored into.
+type restoreDest struct {
+	Name string
+	Host hostBackupTarget
+	// Node names the Swarm node of a cluster restore. Such volumes are
+	// checked for running containers in merge mode too.
+	Node string
 }
 
 // fetchVerified downloads a run's archive into a temp copy and verifies
@@ -289,9 +308,12 @@ func (s *Service) fetchVerified(ctx context.Context, run *Run, job *Job, kind st
 	if err != nil {
 		return nil, nil, err
 	}
-	if kind == "stack" {
+	switch {
+	case run.ClusterID != "":
+		verifyClusterArchive(check, plain, kind == "stack")
+	case kind == "stack":
 		verifyStackArchive(check, plain)
-	} else {
+	default:
 		verifyVolumeArchive(check, plain)
 	}
 	if err := ctx.Err(); err != nil {
@@ -402,26 +424,31 @@ func failedChecks(r *VerifyResult) string {
 	return strings.Join(out, "; ")
 }
 
-// restoreStackInto extracts a stack archive (layout in tarStackWithVolumes):
-// stack/<rel> goes to the stack directory on the server, each
-// volumes/<vol>.tar.gz named in plan is streamed into plan[vol] on host.
-// Links in the archive are skipped; writes go through an os.Root.
-func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io.Reader, host hostBackupTarget, plan map[string]string, need map[string]int64, replace bool, report *RestoreReport) error {
-	if s.stacks == nil {
-		return errors.New("stacks manager not configured")
+// restoreStackInto extracts a stack archive (layout in tarStackWithVolumes
+// and tarCluster): stack/<rel> goes to the stack directory on the server,
+// each volumes/<name>.tar.gz named in dests is streamed into its volume on
+// its host. With stackName empty (volumes of a cluster volume run) the
+// archive holds no stack files. Links in the archive are skipped; writes
+// go through an os.Root.
+func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io.Reader, dests map[string]restoreDest, need map[string]int64, replace bool, report *RestoreReport) error {
+	var root *os.Root
+	stackDir := ""
+	if stackName != "" {
+		if s.stacks == nil {
+			return errors.New("stacks manager not configured")
+		}
+		var err error
+		if stackDir, err = s.stacks.Dir(stackName); err != nil {
+			return fmt.Errorf("resolve stack dir: %w", err)
+		}
+		if err := os.MkdirAll(stackDir, 0o755); err != nil {
+			return fmt.Errorf("create stack dir: %w", err)
+		}
+		if root, err = os.OpenRoot(stackDir); err != nil {
+			return fmt.Errorf("open stack dir: %w", err)
+		}
+		defer root.Close()
 	}
-	stackDir, err := s.stacks.Dir(stackName)
-	if err != nil {
-		return fmt.Errorf("resolve stack dir: %w", err)
-	}
-	if err := os.MkdirAll(stackDir, 0o755); err != nil {
-		return fmt.Errorf("create stack dir: %w", err)
-	}
-	root, err := os.OpenRoot(stackDir)
-	if err != nil {
-		return fmt.Errorf("open stack dir: %w", err)
-	}
-	defer root.Close()
 
 	gz, err := gzip.NewReader(src)
 	if err != nil {
@@ -433,7 +460,10 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	var composeContent, envContent string
 	var restored []string
 	var manifest *stackManifest
-	owned := newOwnedRestore(ctx, stackFiles(s.docker), stackDir)
+	owned := &ownedRestore{}
+	if stackName != "" {
+		owned = newOwnedRestore(ctx, stackFiles(s.docker), stackDir)
+	}
 	defer owned.abort()
 	entries := 0
 	for {
@@ -456,7 +486,7 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 			}
 		case strings.HasPrefix(name, "stack/"):
 			rel := strings.TrimPrefix(name, "stack/")
-			if rel == "" {
+			if rel == "" || stackName == "" {
 				continue
 			}
 			if !safeRelPath(rel) {
@@ -498,24 +528,31 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 			if hdr.Typeflag != tar.TypeReg {
 				return fmt.Errorf("archive entry %s is not a regular file", name)
 			}
-			dest, ok := plan[volName]
+			dest, ok := dests[volName]
 			if !ok {
 				continue
 			}
-			if replace {
-				if err := checkVolumeFree(ctx, host, dest); err != nil {
+			if replace || dest.Node != "" {
+				if err := checkVolumeFree(ctx, dest.Host, dest.Name); err != nil {
 					return err
 				}
 			}
-			operations.FromContext(ctx).Logf("info", "restoring volume %s", dest)
-			if err := host.VolumeImport(ctx, dest, io.LimitReader(tr, hdr.Size), replace, need[volName]); err != nil {
-				return fmt.Errorf("restore volume %s: %w", dest, err)
+			if dest.Node != "" {
+				operations.FromContext(ctx).Logf("info", "restoring volume %s on node %s", dest.Name, dest.Node)
+			} else {
+				operations.FromContext(ctx).Logf("info", "restoring volume %s", dest.Name)
 			}
-			report.VolumesRestored = append(report.VolumesRestored, dest)
+			if err := dest.Host.VolumeImport(ctx, dest.Name, io.LimitReader(tr, hdr.Size), replace, need[volName]); err != nil {
+				return fmt.Errorf("restore volume %s: %w", dest.Name, err)
+			}
+			report.VolumesRestored = append(report.VolumesRestored, dest.Name)
 		}
 	}
 	if err := owned.finish(); err != nil {
 		return fmt.Errorf("restore files of other owners: %w", err)
+	}
+	if stackName == "" {
+		return nil
 	}
 	if owned.lostOwners > 0 {
 		report.Warnings = append(report.Warnings, fmt.Sprintf(

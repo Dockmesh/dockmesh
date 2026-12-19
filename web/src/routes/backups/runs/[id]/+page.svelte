@@ -4,6 +4,7 @@
   import { api, ApiError, runRestorable, type BackupRun, type BackupJob } from '$lib/api';
   import { allowed } from '$lib/rbac.svelte';
   import RestoreDialog from '../../_RestoreDialog.svelte';
+  import ClusterRestoreDialog from '../../_ClusterRestoreDialog.svelte';
   import SystemRestoreDialog from '../../_SystemRestoreDialog.svelte';
   import { Skeleton, EmptyState, StatBar, StatusChip } from '$lib/components/ui';
   import OperationSteps from '$lib/components/operations/OperationSteps.svelte';
@@ -104,7 +105,7 @@
   const systemRun = $derived(run ? isSystemRun(run) : false);
   const canDownload = $derived(run ? mayOnJob('backups.download', run) : false);
   const clusterRun = $derived(!!run?.cluster_id);
-  const canRestore = $derived(run ? !clusterRun && runRestorable(run) && mayOnJob('backups.restore', run) : false);
+  const canRestore = $derived(run ? runRestorable(run) && mayOnJob('backups.restore', run) : false);
 
   async function download() {
     if (!run) return;
@@ -329,8 +330,6 @@
         </section>
         {#if run.status === 'failed'}
           <p class="dm-sub">{m.backups_run_not_restorable()}</p>
-        {:else if clusterRun && runRestorable(run)}
-          <p class="dm-sub">{m.backups_cluster_restore_note()}</p>
         {:else if systemRun && runRestorable(run)}
           <p class="dm-sub">{m.backups_system_restore_note()}</p>
         {/if}
@@ -339,8 +338,9 @@
   </section>
 
   <SystemRestoreDialog open={!!restorePreset && systemRun} {run} onclose={() => (restorePreset = null)} />
+  <ClusterRestoreDialog run={restorePreset && clusterRun ? run : null} preset={restorePreset ?? 'alongside'} onclose={() => (restorePreset = null)} />
   <RestoreDialog
-    run={restorePreset && !systemRun ? run : null}
+    run={restorePreset && !systemRun && !clusterRun ? run : null}
     preset={restorePreset ?? 'alongside'}
     originHost={job?.host_id ?? ''}
     onclose={() => (restorePreset = null)}
