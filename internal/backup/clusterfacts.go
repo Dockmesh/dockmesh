@@ -79,6 +79,13 @@ func (f *registryFacts) Volume(ctx context.Context, hostID, name string) (volume
 	if err != nil {
 		return volumeFact{}, err
 	}
+	// A run can't read through a host that waits for setup, so the plan
+	// must not count on it either.
+	if sc, ok := h.(host.SetupChecker); ok {
+		if err := sc.SetupError(ctx); err != nil {
+			return volumeFact{}, err
+		}
+	}
 	v, err := h.InspectVolume(ctx, name)
 	if host.VolumeMissing(err) {
 		return volumeFact{}, errVolumeAbsent
