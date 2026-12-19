@@ -3,5 +3,5 @@ body: The built-in Admin role gains the extra Manage DNS provider credentials of
 time: 2026-12-19T18:55:42.073107668Z
 custom:
     Audience: admins
-    Gate: proxy-dns-admin-permission proxy-dns-admin-extra proxy-dns-catalog-extra
+    Gate: proxy-dns-admin-permission proxy-dns-admin-extra proxy-dns-catalog-extra proxy-dns-access-admin proxy-dns-access-others
     Id: proxy-dns-permission
