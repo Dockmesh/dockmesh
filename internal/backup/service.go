@@ -229,6 +229,9 @@ func (s *Service) UpdateJob(ctx context.Context, id int64, in JobInput) (*Job, e
 	if err != nil {
 		return nil, err
 	}
+	if prev.ClusterID != in.ClusterID {
+		return nil, ErrJobKindChanged
+	}
 	// Keeping the inline target would save it without the credential that
 	// can't be decrypted, losing it even once the key is back.
 	if in.TargetID == 0 && len(prev.unreadable) > 0 {
@@ -396,7 +399,32 @@ func (s *Service) LatestRuns(ctx context.Context) ([]Run, error) {
 // the archive-download endpoint; the latter needs to assert the run
 // succeeded (and exists) before streaming bytes.
 func (s *Service) GetRun(ctx context.Context, id int64) (*Run, error) {
-	return s.store.getRun(ctx, id)
+	run, err := s.store.getRun(ctx, id)
+	if err != nil || run.ClusterID == "" {
+		return run, err
+	}
+	if run.Copies, err = s.store.runCopies(ctx, id); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+// SetClusterFacts lets jobs back up Swarm stacks and volumes across the
+// nodes of a cluster.
+func (s *Service) SetClusterFacts(f clusterFacts) { s.exec.cluster.Store(&clusterFactsRef{facts: f}) }
+
+// PreviewCluster resolves where the volumes of a cluster job's source live
+// right now, as a run would.
+func (s *Service) PreviewCluster(ctx context.Context, in JobInput) (*ClusterPlan, error) {
+	if in.ClusterID == "" {
+		return nil, errors.New("cluster_id required")
+	}
+	if len(in.Sources) != 1 || HasSystemSource(in.Sources) {
+		return nil, errors.New("a cluster job backs up exactly one stack or volume")
+	}
+	job := &Job{ClusterID: in.ClusterID, Sources: in.Sources, SharedVolumes: in.SharedVolumes}
+	plan, _, err := s.exec.planJob(ctx, job)
+	return plan, err
 }
 
 // RemoveMissingRun deletes a run whose archive was found missing, with
@@ -506,9 +534,42 @@ func validateJob(in JobInput) error {
 			}
 		}
 	}
+	if err := validateClusterJob(in); err != nil {
+		return err
+	}
 	if in.Schedule != "" {
 		if _, err := cronsched.Parse(in.Schedule); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// ErrJobKindChanged refuses moving a job between a host and a cluster, or
+// to another cluster: its runs were taken where it ran before.
+var ErrJobKindChanged = errors.New("a backup job can't move between a host and a cluster or to another cluster; create a new job instead")
+
+// validateClusterJob applies the rules of cluster jobs: no host, no system
+// source, no hooks, and shared volumes only there.
+func validateClusterJob(in JobInput) error {
+	if in.ClusterID == "" {
+		if len(in.SharedVolumes) > 0 {
+			return errors.New("shared_volumes only applies to cluster jobs")
+		}
+		return nil
+	}
+	if in.HostID != "" {
+		return errors.New("a cluster job has no host_id")
+	}
+	if HasSystemSource(in.Sources) {
+		return errors.New("system backups run on the server host only")
+	}
+	if len(in.PreHooks) > 0 || len(in.PostHooks) > 0 {
+		return errClusterHooks
+	}
+	for _, v := range in.SharedVolumes {
+		if err := docker.CheckVolumeName(v); err != nil {
+			return fmt.Errorf("shared volume %q: %w", v, err)
 		}
 	}
 	return nil
