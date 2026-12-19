@@ -578,9 +578,9 @@ func (s *Service) refreshSecrets(ctx context.Context) error {
 			slog.Warn("proxy: key of an uploaded certificate can't be opened; sites using it are left out", "certificate", r.Name, "err", err)
 			continue
 		}
-		certFile, keyFile := ownCertFiles(r.ID, r.leaf)
+		certFile, keyFile := ownCertFiles(r.ID, []byte(r.certPEM))
 		files[certFile], files[keyFile] = []byte(r.certPEM), key
-		certs[r.ID] = r.leaf
+		certs[r.ID] = &loadedCert{leaf: r.leaf, certPEM: []byte(r.certPEM)}
 	}
 	if len(files) > 0 || s.secretsDirExists() {
 		if err := s.writeSecretFiles(files); err != nil {

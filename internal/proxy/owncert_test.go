@@ -106,15 +106,6 @@ func (p *testPKI) valid(names ...string) (string, string) {
 	return p.leaf(names, time.Now().Add(-time.Hour), time.Now().Add(90*24*time.Hour))
 }
 
-func leafOf(t *testing.T, certPEM string) *x509.Certificate {
-	t.Helper()
-	certs, err := parseCertificates(certPEM)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return certs[0]
-}
-
 func certService(t *testing.T) (*Service, *testPKI) {
 	t.Helper()
 	s, _ := dnsService(t)
@@ -239,7 +230,7 @@ func TestOwnCertKeyIsWriteOnly(t *testing.T) {
 	if binds := s.proxyBindsFor(DefaultProxyImage); len(binds) != 4 || binds[3] != s.secretsDir()+":"+SecretsMountDir+":ro,Z" {
 		t.Fatalf("binds = %v", binds)
 	}
-	certFile, keyFile := ownCertFiles(c.ID, leafOf(t, cert))
+	certFile, keyFile := ownCertFiles(c.ID, []byte(cert))
 	for name, want := range map[string]string{certFile: cert, keyFile: key} {
 		b, err := os.ReadFile(filepath.Join(s.secretsDir(), name))
 		if err != nil || strings.TrimSpace(string(b)) != strings.TrimSpace(want) {
@@ -276,7 +267,7 @@ func TestOwnCertKeyIsWriteOnly(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(s.secretsDir(), keyFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("files of the replaced certificate left: %v", err)
 	}
-	certFile, keyFile = ownCertFiles(c.ID, leafOf(t, cert2))
+	certFile, keyFile = ownCertFiles(c.ID, []byte(cert2))
 	if b, _ := os.ReadFile(filepath.Join(s.secretsDir(), keyFile)); strings.TrimSpace(string(b)) != strings.TrimSpace(key2) {
 		t.Fatalf("key file after replace = %q", b)
 	}
@@ -415,7 +406,7 @@ func TestOwnCertConfig(t *testing.T) {
 	if bytes.Contains(raw, []byte("PRIVATE KEY")) || bytes.Contains(raw, []byte(strings.Split(key, "\n")[1])) {
 		t.Fatalf("config holds the key: %s", raw)
 	}
-	certFile, keyFile := ownCertFiles(c.ID, leafOf(t, cert))
+	certFile, keyFile := ownCertFiles(c.ID, []byte(cert))
 	want := []caddyCertFile{{Certificate: SecretsMountDir + "/" + certFile, Key: SecretsMountDir + "/" + keyFile, Format: "pem", Tags: []string{certTag(c.ID)}}}
 	if tls := cfg.Apps.TLS; tls == nil || tls.Certificates == nil || len(tls.Certificates.LoadFiles) != 1 ||
 		!slices.Equal(tls.Certificates.LoadFiles[0].Tags, want[0].Tags) || tls.Certificates.LoadFiles[0].Key != want[0].Key {
@@ -462,7 +453,7 @@ func TestLoadSecretsTwiceWithCerts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	certFile, keyFile := ownCertFiles(c.ID, leafOf(t, cert))
+	certFile, keyFile := ownCertFiles(c.ID, []byte(cert))
 	if err := os.Remove(filepath.Join(s.secretsDir(), keyFile)); err != nil {
 		t.Fatal(err)
 	}
@@ -624,5 +615,40 @@ func TestOwnCertUnreadableRow(t *testing.T) {
 	}
 	if _, err := s.DeleteOwnCert(ctx, bad); err != nil {
 		t.Fatalf("delete of the unreadable certificate: %v", err)
+	}
+}
+
+// Sites saved at the same moment can still end up sharing an exact name
+// with a used certificate; the config then leaves the other site out.
+func TestOwnCertOverlapBlockedAtBuild(t *testing.T) {
+	pki := newTestPKI(t)
+	cert, _ := pki.valid("a.example.com", "b.example.com")
+	certs, err := parseCertificates(cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := Route{ID: 1, Host: "a.example.com", Upstream: "10.0.0.2:80", TLSMode: "own", Enabled: true}
+	own.Options.HTTPS.Certificate = 7
+	auto := Route{ID: 2, Host: "b.example.com", Upstream: "10.0.0.3:80", TLSMode: "auto", Enabled: true}
+	other := Route{ID: 3, Host: "c.example.com", Upstream: "10.0.0.4:80", TLSMode: "auto", Enabled: true}
+	g := Settings{certs: &ownCertSet{7: &loadedCert{leaf: certs[0], certPEM: []byte(cert)}}}
+	if _, blocked := buildConfig([]Route{own, auto, other}, g); !slices.Equal(blocked, []string{"b.example.com"}) {
+		t.Fatalf("blocked = %v", blocked)
+	}
+	own.Enabled = false
+	if _, blocked := buildConfig([]Route{own, auto, other}, g); len(blocked) != 0 {
+		t.Fatalf("blocked with the own site off = %v", blocked)
+	}
+}
+
+// A replacement that only changes the chain gets new file names too.
+func TestOwnCertFilesFollowTheChain(t *testing.T) {
+	pki := newTestPKI(t)
+	cert, _ := pki.valid("a.example.com")
+	leafOnly := cert[:strings.Index(cert, pki.interPEM)]
+	a, _ := ownCertFiles(1, []byte(leafOnly))
+	b, _ := ownCertFiles(1, []byte(cert))
+	if a == b {
+		t.Fatalf("same file name %s for a different chain", a)
 	}
 }

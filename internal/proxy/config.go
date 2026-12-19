@@ -298,6 +298,12 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 	var plain, secure []caddyRoute
 	plainLogs, secureLogs := map[string][]string{}, map[string][]string{}
 	var blocked []string
+	used := map[int64]bool{}
+	for _, r := range routes {
+		if r.Enabled && r.TLSMode == "own" && g.hasCertFor(r) {
+			used[r.Options.HTTPS.Certificate] = true
+		}
+	}
 	for _, r := range routes {
 		// Disabled routes stay in the DB but are not pushed to Caddy —
 		// traffic stops flowing without losing the host/upstream
@@ -307,7 +313,7 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 		}
 		if checkRouteHost(r.Host) != nil || !siteDialable(r) ||
 			r.optionsErr != nil || r.Options.validate(r.Host, r.TLSMode) != nil ||
-			r.pathsErr != nil || validatePaths(r.Paths) != nil || !g.hasDNSFor(r) || !g.hasCertFor(r) {
+			r.pathsErr != nil || validatePaths(r.Paths) != nil || !g.hasDNSFor(r) || !g.hasCertFor(r) || namedByUsedCert(r, g, used) {
 			blocked = append(blocked, r.Host)
 			continue
 		}
@@ -400,7 +406,7 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 			cfg.Apps.TLS.Certificates = &caddyCertificates{Automate: automate}
 		}
 		for _, id := range loaded {
-			certFile, keyFile := ownCertFiles(id, (*g.certs)[id])
+			certFile, keyFile := ownCertFiles(id, (*g.certs)[id].certPEM)
 			cfg.Apps.TLS.Certificates.LoadFiles = append(cfg.Apps.TLS.Certificates.LoadFiles, caddyCertFile{
 				Certificate: SecretsMountDir + "/" + certFile, Key: SecretsMountDir + "/" + keyFile, Format: "pem", Tags: []string{certTag(id)}})
 		}
@@ -417,7 +423,27 @@ func (g Settings) hasCertFor(r Route) bool {
 	if g.certs == nil || (*g.certs)[r.Options.HTTPS.Certificate] == nil {
 		return false
 	}
-	return (&parsedCert{leaf: (*g.certs)[r.Options.HTTPS.Certificate]}).covers(certHosts(r)...) == nil
+	return (&parsedCert{leaf: (*g.certs)[r.Options.HTTPS.Certificate].leaf}).covers(certHosts(r)...) == nil
+}
+
+// namedByUsedCert reports whether a site in another TLS mode has a name an
+// uploaded certificate of an own site names exactly; Caddy could serve it
+// that certificate. Saving refuses this, the check here covers concurrent
+// saves.
+func namedByUsedCert(r Route, g Settings, used map[int64]bool) bool {
+	if r.TLSMode == "own" || r.TLSMode == "none" || g.certs == nil {
+		return false
+	}
+	for id := range used {
+		if c := (*g.certs)[id]; c != nil {
+			for _, h := range certHosts(r) {
+				if namesExactly(c.leaf, h) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // hasDNSFor reports whether a route that gets its certificate by DNS

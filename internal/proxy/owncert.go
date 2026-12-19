@@ -78,11 +78,12 @@ func certErr(field, format string, args ...any) error {
 	return &DNSInputError{Field: field, Msg: fmt.Sprintf(format, args...)}
 }
 
-// ownCertFiles names the files of a certificate after its fingerprint too:
-// a replacement then changes the config, and Caddy only reads the files
-// again when the config changes.
-func ownCertFiles(id int64, leaf *x509.Certificate) (cert, key string) {
-	sum := sha256.Sum256(leaf.Raw)
+// ownCertFiles names the files of a certificate after the hash of its PEM
+// chain too: a replacement then changes the config, and Caddy only reads
+// the files again when the config changes. A new key always comes with a
+// new certificate.
+func ownCertFiles(id int64, certPEM []byte) (cert, key string) {
+	sum := sha256.Sum256(certPEM)
 	n := strconv.FormatInt(id, 10) + "-" + hex.EncodeToString(sum[:8])
 	return "cert-" + n + ".pem", "cert-" + n + ".key"
 }
@@ -671,7 +672,12 @@ func (s *Service) openKey(sealed []byte) ([]byte, error) {
 
 // ownCertSet are the uploaded certificates by ID, as the config builder
 // sees them.
-type ownCertSet map[int64]*x509.Certificate
+type ownCertSet map[int64]*loadedCert
+
+type loadedCert struct {
+	leaf    *x509.Certificate
+	certPEM []byte
+}
 
 // only returns the set with id alone, for the preview of one site.
 func (c *ownCertSet) only(id int64) *ownCertSet {

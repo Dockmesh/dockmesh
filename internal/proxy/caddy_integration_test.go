@@ -291,7 +291,7 @@ func TestOwnCertAgainstCaddy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, blocked := buildConfig([]Route{own, other}, Settings{certs: &ownCertSet{7: certs[0]}})
+	cfg, blocked := buildConfig([]Route{own, other}, Settings{certs: &ownCertSet{7: &loadedCert{leaf: certs[0], certPEM: []byte(certPEM)}}})
 	if len(blocked) > 0 {
 		t.Fatalf("blocked %v", blocked)
 	}
@@ -350,7 +350,7 @@ func TestOwnCertReplacementAgainstCaddy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg, blocked := buildConfig([]Route{own}, Settings{certs: &ownCertSet{7: certs[0]}})
+		cfg, blocked := buildConfig([]Route{own}, Settings{certs: &ownCertSet{7: &loadedCert{leaf: certs[0], certPEM: []byte(certPEM)}}})
 		if len(blocked) > 0 {
 			t.Fatalf("blocked %v", blocked)
 		}

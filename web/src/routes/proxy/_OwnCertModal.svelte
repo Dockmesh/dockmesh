@@ -20,8 +20,13 @@
   let certFile = $state<HTMLInputElement>();
   let keyFile = $state<HTMLInputElement>();
 
+  // The key is dropped from memory when the dialog closes, not only on the
+  // next open.
   $effect(() => {
-    if (!open) return;
+    if (!open) {
+      form = toCertForm(null);
+      return;
+    }
     form = toCertForm(editing);
     replacingKey = false;
     error = '';
