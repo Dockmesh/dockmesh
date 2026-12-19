@@ -127,7 +127,7 @@ The cluster page's **Stacks** tab marks stacks deployed with `docker stack deplo
 Planned for 0.7.0:
 
 - Managing overlay networks on the cluster page, and proxy routes to Swarm services. A deploy creates the networks its stack needs, a manager's host can create and remove plain overlay networks ([Networks](./networks.md)), and a route can point at a published port of a node like any other upstream.
-- Backups of a Swarm stack. A volume job on a node host backs up the copy of the volume on that node.
+- Restoring backups of a Swarm stack from Dockmesh, and hooks on such backups. Cluster jobs back up a Swarm stack's volumes on every node that holds them ([Swarm clusters](../operations/backups.md#swarm-clusters)); their archives can be downloaded and verified.
 - Swarm secrets and configs. A stack can use external ones that exist on the Swarm.
 - Node availability, and adding or removing nodes.
 
@@ -157,7 +157,8 @@ A role can be assigned on a cluster (scope type `cluster`). It covers the cluste
 - adopting an External stack with `stacks.adopt` (Stacks: Manage) and `containers.env`;
 - deploying the stacks already on the cluster with Stacks: Deploy, which also checks images, scales services, resumes a paused update and keeps the running state;
 - changes made outside Dockmesh with Stacks: View; the changed values, apart from replicas, only with Stacks: Deploy or `containers.env`;
-- rolling back a service of a stack on the cluster with Stacks: Operate.
+- rolling back a service of a stack on the cluster with Stacks: Operate;
+- backup jobs of the cluster's stacks and volumes with the Backups level ([Backups](../operations/backups.md#permissions)).
 
 A stack that was never deployed and wasn't created for a host has no target; its first deploy to a cluster needs an assignment on everything or on the stack. One created for a host needs Stacks: Deploy on that host and on the cluster.
 
@@ -167,7 +168,7 @@ A deploy runs its services on any node of the Swarm, so Stacks: Deploy on a clus
 
 ## Nodes without an agent
 
-A node needs no Dockmesh agent to appear: the manager's node list includes every node, and service logs come through the manager, so they include tasks on such nodes. A node without an agent is not a host in Dockmesh, though. It has no host page, its containers and metrics are not shown, and its volumes are not read, so the volume list leaves it out. The Hosts page counts these nodes on the cluster's row; the cluster page lists them with their tasks and says why their CPU and memory are missing.
+A node needs no Dockmesh agent to appear: the manager's node list includes every node, and service logs come through the manager, so they include tasks on such nodes. A node without an agent is not a host in Dockmesh, though. It has no host page, its containers and metrics are not shown, and its volumes are not read, so the volume list leaves it out, and a backup of a volume that has data on it fails until it has an agent. The Hosts page counts these nodes on the cluster's row; the cluster page lists them with their tasks and says why their CPU and memory are missing.
 
 ## Resilience
 
