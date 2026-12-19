@@ -39,6 +39,7 @@ func TestClusterHooks(t *testing.T) {
 		{name: "planned node without a task", hook: "web", tasks: nil, err: "no running task"},
 		{name: "node without agent", hook: "db", tasks: []agents.SwarmTask{tk("s2", "w1", 1)}, err: "node host-w1, which has no Dockmesh agent"},
 		{name: "unknown service", hook: "cache", err: "service cache is not running"},
+		{name: "dockmesh image", hook: "db", tasks: []agents.SwarmTask{{ServiceID: "s2", NodeID: "n1", ContainerID: "c", Image: "ghcr.io/dockmesh/dockmesh:0.7.0", State: "running", DesiredState: "running"}}, err: "runs a Dockmesh image"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -61,6 +62,20 @@ func TestClusterHooks(t *testing.T) {
 				t.Errorf("containers %v, want %v", ids, tt.want)
 			}
 		})
+	}
+}
+
+// A volume job's hook only reaches services that mount its volume.
+func TestClusterHooksVolumeJob(t *testing.T) {
+	snap := clusterSnapshot{
+		Members:  []clusterMember{{HostID: "h1", NodeID: "n1"}},
+		Nodes:    swarmNodes("n1"),
+		Services: []clusterService{{ID: "s1", Name: "app_web", Volumes: []string{"app_data"}}, {ID: "s9", Name: "other_db"}},
+		Tasks:    []agents.SwarmTask{{ServiceID: "s9", NodeID: "n1", ContainerID: "c9", State: "running", DesiredState: "running"}},
+	}
+	plan := &ClusterPlan{ClusterID: "c1", Volumes: []PlanVolume{{Name: "app_data", Class: ClassLocal, Services: []string{"app_web"}, Copies: []PlanCopy{{NodeID: "n1"}}}}}
+	if _, err := clusterHooks([]Hook{{Service: "other_db", Cmd: []string{"true"}}}, plan, snap); !errors.Is(err, ErrHookTask) || !strings.Contains(err.Error(), "does not mount") {
+		t.Fatalf("hook in a service without the volume: %v", err)
 	}
 }
 

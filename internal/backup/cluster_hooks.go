@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 )
@@ -14,6 +15,10 @@ import (
 // ErrHookTask fails a cluster run whose hooks can't all be placed in a
 // running task on a node with an agent; no hook has run then.
 var ErrHookTask = errors.New("a hook of the job can't run")
+
+// ownImagePrefix marks images of Dockmesh's own containers (server, proxy,
+// agent), whose data includes the keys of the whole install.
+const ownImagePrefix = "ghcr.io/dockmesh/"
 
 // hookTask is one container a cluster hook runs in.
 type hookTask struct {
@@ -38,6 +43,11 @@ func clusterHooks(hooks []Hook, plan *ClusterPlan, snap clusterSnapshot) ([]hook
 		svc, ok := hookService(h.Service, plan.Stack, snap.Services)
 		if !ok {
 			return nil, fmt.Errorf("%w: service %s is not running on cluster %s", ErrHookTask, h.Service, plan.ClusterID)
+		}
+		// A volume job's scope is the volume, so its hooks only reach the
+		// services that mount it.
+		if plan.Stack == "" && !slices.ContainsFunc(plan.Volumes, func(pv PlanVolume) bool { return slices.Contains(pv.Services, svc.Name) }) {
+			return nil, fmt.Errorf("%w: service %s does not mount the job's volume", ErrHookTask, svc.Name)
 		}
 		planned := map[string]bool{}
 		for _, pv := range plan.Volumes {
@@ -69,6 +79,9 @@ func clusterHooks(hooks []Hook, plan *ClusterPlan, snap clusterSnapshot) ([]hook
 			return nil, fmt.Errorf("%w: service %s has no running task on a node whose data is backed up", ErrHookTask, svc.Name)
 		}
 		for _, t := range tasks {
+			if strings.HasPrefix(t.Image, ownImagePrefix) {
+				return nil, fmt.Errorf("%w: service %s runs a Dockmesh image; hooks don't run in Dockmesh's own containers", ErrHookTask, svc.Name)
+			}
 			if hostOf[t.NodeID] == "" {
 				return nil, fmt.Errorf("%w: service %s runs on node %s, which has no Dockmesh agent", ErrHookTask, svc.Name, names.of(t.NodeID))
 			}
