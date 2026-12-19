@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 func inspectOf(vols map[string]map[string]volumeFact) inspectFn {
@@ -209,5 +210,60 @@ func untarGz(t *testing.T, b []byte) map[string]string {
 		}
 		body, _ := io.ReadAll(tr)
 		out[hdr.Name] = string(body)
+	}
+}
+
+// A cluster stack run restores the stack's files on the server and each
+// volume's picked copy on its node; the format-2 manifest is read like a
+// host stack's.
+func TestRestoreClusterStackRun(t *testing.T) {
+	svc, facts, root := newClusterTest(t)
+	mgr, err := stacks.NewManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.stacks = mgr
+	svc.exec.stacks = mgr
+	compose := "services:\n  web:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data: {}\n"
+	if _, err := mgr.Create("app", compose, ""); err != nil {
+		t.Fatal(err)
+	}
+	facts.snap.Services[0].Stack = "app"
+	facts.snap.Services[0].Constraints = []string{"node.hostname == host-n1"}
+	ctx := context.Background()
+	in := clusterVolumeJob(root)
+	in.Name = "swarm-stack"
+	in.Sources = []Source{{Type: "stack", Name: "app"}}
+	job, err := svc.CreateJob(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := svc.RunNow(ctx, job.ID)
+	if err != nil || run.Status != StatusSuccess {
+		t.Fatalf("run: %v %+v", err, run)
+	}
+	if _, err := mgr.Update("app", "services: {}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	facts.snap.Tasks = nil
+	h1, h2 := newImportHost(&fakeHost{}), newImportHost(&fakeHost{})
+	svc.SetHostResolver(clusterHosts2{"h1": h1, "h2": h2})
+
+	report, err := svc.Restore(ctx, run.ID, RestoreOptions{Replace: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := untarGz(t, h1.imported["app_data"]); got["node.txt"] != "one" {
+		t.Errorf("pinned node n1 got %q, want its own copy", got["node.txt"])
+	}
+	if len(h2.imported) != 0 {
+		t.Errorf("unpinned node got %v", h2.imported)
+	}
+	if report.StackName != "app" || len(report.Warnings) != 0 {
+		t.Errorf("report %+v", report)
+	}
+	st, err := mgr.Get("app")
+	if err != nil || st.Compose != compose {
+		t.Errorf("compose after restore %q, %v", st.Compose, err)
 	}
 }

@@ -1,0 +1,3 @@
+kind: Added
+body: 'Backups of Swarm clusters restore from Dockmesh: pick the copy and the node per volume; volumes that running tasks use are refused with a link to scale the service to 0.'
+time: 2026-12-19T16:16:51.158324046Z

@@ -18,6 +18,7 @@
   import TargetWizard from './_TargetWizard.svelte';
   import WritableDirs from './_WritableDirs.svelte';
   import RestoreDialog from './_RestoreDialog.svelte';
+  import ClusterRestoreDialog from './_ClusterRestoreDialog.svelte';
   import SystemRestoreDialog from './_SystemRestoreDialog.svelte';
   import {
     fmtBytes, fmtAgo, fmtUntil, fmtDuration, cronHuman, targetTypeLabel,
@@ -624,8 +625,9 @@
   onclose={() => { wizardTargetOpen = false; wizardTargetEdit = null; }}
   onsave={wizardSaveTarget}
 />
+<ClusterRestoreDialog run={restoreRun?.cluster_id ? restoreRun : null} onclose={() => (restoreRun = null)} />
 <RestoreDialog
-  run={restoreRun}
+  run={restoreRun?.cluster_id ? null : restoreRun}
   preset={restorePreset}
   originHost={jobs.find((j) => j.id === restoreRun?.job_id)?.host_id ?? ''}
   onclose={() => (restoreRun = null)}

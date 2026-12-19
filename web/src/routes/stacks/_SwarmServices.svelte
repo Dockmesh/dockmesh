@@ -7,12 +7,24 @@
   import Menu, { type MenuItem } from '$lib/components/ui/Menu.svelte';
   import ScaleServiceDialog from '../clusters/[id]/_ScaleServiceDialog.svelte';
 
-  let { stack, services, onchanged }: { stack: string; services: SwarmService[]; onchanged: () => void } = $props();
+  // scaleService opens the scale dialog of that service once (a link such
+  // as "scale to 0 first" from a refused restore).
+  let { stack, services, onchanged, scaleService = '' }: { stack: string; services: SwarmService[]; onchanged: () => void; scaleService?: string } = $props();
 
   const COLS = '20px minmax(150px, 1.3fr) 92px 74px minmax(160px, 1.6fr) 34px';
   let acting = $state('');
   let scaleOf = $state<SwarmService | null>(null);
   let scaleOpen = $state(false);
+  let scaleLinkDone = false;
+
+  $effect(() => {
+    if (scaleLinkDone || !scaleService || !allowed('stacks.deploy')) return;
+    const s = services.find((x) => x.name === scaleService || x.name === `${stack}_${scaleService}`);
+    if (!s) return;
+    scaleLinkDone = true;
+    scaleOf = s;
+    scaleOpen = true;
+  });
 
   async function run(s: SwarmService, action: 'rollback' | 'resume') {
     if (await swarmServiceAction(stack, s, action, (on) => (acting = on ? s.id : ''))) onchanged();

@@ -53,6 +53,8 @@ type RestoreVolumePlan struct {
 	// restoring as another stack).
 	Skipped  string   `json:"skipped,omitempty"`
 	Services []string `json:"services"`
+	// Stack is the stack of the services that mount the volume.
+	Stack string `json:"stack,omitempty"`
 	// InUse names the services with a running task that sees the volume
 	// on the picked node (any node for shared storage).
 	InUse []string `json:"in_use"`
@@ -115,11 +117,7 @@ func restoreProblems(plan *ClusterRestorePlan) error {
 func firstInUse(plan *ClusterRestorePlan) error {
 	for _, v := range plan.Volumes {
 		if v.Skipped == "" && len(v.InUse) > 0 {
-			stack := ""
-			if len(v.stacks) > 0 {
-				stack = v.stacks[0]
-			}
-			return &ServiceInUseError{Volume: v.Dest, Services: v.InUse, Stack: stack}
+			return &ServiceInUseError{Volume: v.Dest, Services: v.InUse, Stack: v.Stack}
 		}
 	}
 	return nil
@@ -186,6 +184,9 @@ func planClusterRestore(ctx context.Context, clusterID, source, target string, s
 					v.stacks = append(v.stacks, svc.Stack)
 				}
 			}
+		}
+		if len(v.stacks) > 0 {
+			v.Stack = v.stacks[0]
 		}
 		pinned := pinnedNode(users, byHostname)
 		_, running := taskNodes(snap.Tasks, serviceIDs(users))
