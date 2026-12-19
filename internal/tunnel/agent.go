@@ -93,7 +93,7 @@ func (a *Agent) serve(ctx context.Context, st net.Conn) {
 		_ = st.Close()
 		return
 	}
-	addr, err := a.Auth.Authorize(ctx, token)
+	t, err := a.Auth.Authorize(ctx, token)
 	if err != nil {
 		slog.Warn("tunnel dial refused", "err", err)
 		_ = writeReply(st, refusal(err))
@@ -101,8 +101,11 @@ func (a *Agent) serve(ctx context.Context, st net.Conn) {
 		return
 	}
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	var nd net.Dialer
-	target, err := nd.DialContext(dctx, "tcp", addr)
+	nd := net.Dialer{Control: bindTo(t.Bridge)}
+	if a.Auth.allowLoopback {
+		nd.Control = nil
+	}
+	target, err := nd.DialContext(dctx, "tcp", t.Addr)
 	cancel()
 	if err != nil {
 		_ = writeReply(st, "connection to the container failed")

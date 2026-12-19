@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"net"
+	"syscall"
 	"os"
 	"slices"
 	"strings"
@@ -66,4 +67,20 @@ func tune(c net.Conn) {
 			_ = unix.SetsockoptString(s, unix.IPPROTO_TCP, unix.TCP_CONGESTION, "bbr")
 		}
 	})
+}
+
+// bindTo binds a dial to the bridge interface, so a container address can
+// only be reached through its bridge and never through a LAN route that
+// happens to cover the same address.
+func bindTo(iface string) func(string, string, syscall.RawConn) error {
+	return func(_, _ string, rc syscall.RawConn) error {
+		var serr error
+		err := rc.Control(func(fd uintptr) {
+			serr = unix.SetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE, iface) //nolint:gosec // fd fits int
+		})
+		if err != nil {
+			return err
+		}
+		return serr
+	}
 }

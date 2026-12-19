@@ -33,8 +33,9 @@ const (
 	// tolerates.
 	ClockSkew = time.Minute
 	// maxReplayEntries bounds the agent's replay cache; when it is full of
-	// unexpired grants, new dials are refused rather than unchecked.
-	maxReplayEntries = 1 << 16
+	// unexpired grants, new dials are refused rather than unchecked. Entries
+	// live about RouteTTL+ClockSkew, so this allows ~2900 dials a second.
+	maxReplayEntries = 1 << 18
 )
 
 var (
@@ -106,10 +107,12 @@ func parseRoute(token string, pub ed25519.PublicKey, self string, now time.Time)
 }
 
 // replayCache remembers the JTIs of routes until they could no longer pass
-// the expiry check.
+// the expiry check. order holds them by insertion, which is close to expiry
+// order, so expired ones are dropped from the front.
 type replayCache struct {
-	mu   sync.Mutex
-	seen map[string]time.Time
+	mu    sync.Mutex
+	seen  map[string]time.Time
+	order []string
 }
 
 func (c *replayCache) use(r Route, now time.Time) error {
@@ -118,19 +121,17 @@ func (c *replayCache) use(r Route, now time.Time) error {
 	if c.seen == nil {
 		c.seen = map[string]time.Time{}
 	}
+	for len(c.order) > 0 && now.After(c.seen[c.order[0]]) {
+		delete(c.seen, c.order[0])
+		c.order = c.order[1:]
+	}
 	if _, ok := c.seen[r.JTI]; ok {
 		return ErrRouteReplayed
 	}
 	if len(c.seen) >= maxReplayEntries {
-		for k, until := range c.seen {
-			if now.After(until) {
-				delete(c.seen, k)
-			}
-		}
-		if len(c.seen) >= maxReplayEntries {
-			return ErrReplayFull
-		}
+		return ErrReplayFull
 	}
 	c.seen[r.JTI] = time.Unix(r.Exp, 0).Add(ClockSkew)
+	c.order = append(c.order, r.JTI)
 	return nil
 }
