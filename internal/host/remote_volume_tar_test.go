@@ -24,6 +24,7 @@ func TestRequireRemoteVolume(t *testing.T) {
 	}{
 		{"exists", nil, false, false},
 		{"missing", errors.New("Error response from daemon: get pgdata: no such volume"), true, true},
+		{"missing on engine 29", errors.New("agent: Error response from daemon: volume pgdata not found"), true, true},
 		{"agent error", errors.New("agent offline"), false, true},
 	}
 	for _, tc := range tests {
