@@ -378,7 +378,8 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 	if len(secure) > 0 {
 		srv := caddyServer{Listen: []string{":443"}, Routes: secure, Logs: serverLogs(secureLogs), TrustedProxies: g.trustedProxies(), ClientIPHeaders: g.clientIPHeaders()}
 		if len(ownHosts) > 0 {
-			srv.TLSPolicies = append(tlsPolicies, caddyTLSPolicy{})
+			tlsPolicies = append(tlsPolicies, caddyTLSPolicy{})
+			srv.TLSPolicies = tlsPolicies
 			srv.AutoHTTPS = &caddyAutoHTTPS{SkipCertificates: ownHosts, IgnoreLoadedCertificates: true}
 		}
 		cfg.Apps.HTTP.Servers[serverHTTPS] = srv

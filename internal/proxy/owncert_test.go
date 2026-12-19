@@ -118,7 +118,7 @@ func TestCheckOwnCert(t *testing.T) {
 	pki := newTestPKI(t)
 	now := time.Now()
 	cert, key := pki.valid("app.example.com", "*.example.com")
-	leafOnly := cert[:strings.Index(cert, pki.interPEM)]
+	leafOnly, _, _ := strings.Cut(cert, pki.interPEM)
 	_, otherKey := pki.valid("other.example.com")
 	expired, expiredKey := pki.leaf([]string{"old.example.com"}, now.Add(-48*time.Hour), now.Add(-24*time.Hour))
 	future, futureKey := pki.leaf([]string{"new.example.com"}, now.Add(24*time.Hour), now.Add(48*time.Hour))
@@ -645,7 +645,7 @@ func TestOwnCertOverlapBlockedAtBuild(t *testing.T) {
 func TestOwnCertFilesFollowTheChain(t *testing.T) {
 	pki := newTestPKI(t)
 	cert, _ := pki.valid("a.example.com")
-	leafOnly := cert[:strings.Index(cert, pki.interPEM)]
+	leafOnly, _, _ := strings.Cut(cert, pki.interPEM)
 	a, _ := ownCertFiles(1, []byte(leafOnly))
 	b, _ := ownCertFiles(1, []byte(cert))
 	if a == b {
