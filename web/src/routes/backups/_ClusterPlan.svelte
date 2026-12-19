@@ -1,8 +1,8 @@
 <script lang="ts">
   // Where the volumes of a cluster job live right now: per volume shared
   // storage (read once) or node-local (one copy per node), what a run
-  // warns about and what would fail it. Read-only; the "treat as shared"
-  // boxes write back into `shared`.
+  // warns about and what would fail it. The "treat as shared" boxes report
+  // changes through `onshared`.
   import { api, ApiError, type BackupClusterPlan, type BackupSource } from '$lib/api';
   import { RefreshCw } from 'lucide-svelte';
   import { m } from '$lib/paraglide/messages.js';

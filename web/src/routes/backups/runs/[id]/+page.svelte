@@ -100,9 +100,9 @@
   });
 
   let restorePreset = $state<'in-place' | 'alongside' | null>(null);
+  const COPY_COLS = 'minmax(0, 1.6fr) minmax(0, 1fr) 100px 90px';
   const systemRun = $derived(run ? isSystemRun(run) : false);
   const canDownload = $derived(run ? mayOnJob('backups.download', run) : false);
-  const COPY_COLS = 'minmax(0, 1.6fr) minmax(0, 1fr) 100px 90px';
   const clusterRun = $derived(!!run?.cluster_id);
   const canRestore = $derived(run ? !clusterRun && runRestorable(run) && mayOnJob('backups.restore', run) : false);
 

@@ -61,7 +61,7 @@
   $effect(() => {
     void loadClusterNames().then((n) => (clusterNames = n));
   });
-  const hostName = $derived(job ? jobPlace(job, clusterNames) : '');
+  const placeName = $derived(job ? jobPlace(job, clusterNames) : '');
   const hookCount = $derived((job?.pre_hooks?.length ?? 0) + (job?.post_hooks?.length ?? 0));
 
   let startedRunId = $state<number | null>(null);
@@ -118,7 +118,7 @@
     <div class="dm-ph">
       <div class="title">
         <h1>{job.name}</h1>
-        <div class="dm-sub">{m.backups_job_sub({ source: jobSourceName(job), host: hostName, target: target?.name ?? targetTypeLabel(job.target_type) })}{job.enabled ? '' : ` · ${m.backups_job_disabled()}`}</div>
+        <div class="dm-sub">{m.backups_job_sub({ source: jobSourceName(job), host: placeName, target: target?.name ?? targetTypeLabel(job.target_type) })}{job.enabled ? '' : ` · ${m.backups_job_disabled()}`}</div>
       </div>
       <span class="dm-sp"></span>
       {#if mayOnJob('backups.delete', job)}
@@ -187,7 +187,7 @@
         <h2 class="dm-h2">{m.common_details()}</h2>
         <dl class="dm-kv">
           <dt>{m.backups_col_what()}</dt><dd>{jobSourceName(job)} <span class="dm-dim">({jobSourceKind(job)})</span></dd>
-          <dt>{m.backups_runs_on()}</dt><dd>{#if job.cluster_id}<a href="/clusters/{job.cluster_id}">{hostName}</a>{:else if job.host_id && job.host_id !== 'local'}<a href="/hosts/{job.host_id}">{hostName}</a>{:else}{hostName}{/if}</dd>
+          <dt>{m.backups_runs_on()}</dt><dd>{#if job.cluster_id}<a href="/clusters/{job.cluster_id}">{placeName}</a>{:else if job.host_id && job.host_id !== 'local'}<a href="/hosts/{job.host_id}">{placeName}</a>{:else}{placeName}{/if}</dd>
           <dt>{m.common_target()}</dt>
           <dd>
             {#if target}<a href="/backups/targets/{target.id}">{target.name}</a> <span class="dm-dim">({targetTypeLabel(target.type)})</span>

@@ -275,8 +275,8 @@ func blockUnread(block func(code, nodeID, msg string), volume string, created ma
 			return
 		}
 	}
-	for _, nodeID := range sortedKeys(offline) {
-		block(BlockAgentOffline, nodeID, fmt.Sprintf("volume %s can't be read: the agent of node %s can't be reached: %s", volume, names.of(nodeID), offline[nodeID]))
+	if keys := sortedKeys(offline); len(keys) > 0 {
+		block(BlockAgentOffline, keys[0], fmt.Sprintf("volume %s can't be read: the agent of node %s can't be reached: %s", volume, names.of(keys[0]), offline[keys[0]]))
 		return
 	}
 	block(BlockVolumeMissing, "", fmt.Sprintf("volume %s does not exist on any node yet; start the services that use it, then run the backup again", volume))

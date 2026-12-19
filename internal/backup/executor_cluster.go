@@ -15,13 +15,13 @@ import (
 	"github.com/dockmesh/dockmesh/internal/rbac"
 )
 
-// errClusterHooks refuses hooks on a cluster job: they name a container on
+// ErrClusterHooks refuses hooks on a cluster job: they name a container on
 // one host, while a cluster job's tasks move between nodes.
-var errClusterHooks = errors.New("hooks are not supported on cluster backup jobs yet")
+var ErrClusterHooks = errors.New("hooks are not supported on cluster backup jobs yet")
 
-// ErrClustersUnavailable is returned for cluster jobs on a server without
+// errClustersUnavailable is returned for cluster jobs on a server without
 // Swarm support.
-var ErrClustersUnavailable = errors.New("clusters are not available")
+var errClustersUnavailable = errors.New("clusters are not available")
 
 // clusterSpecs returns the volumes a cluster job's source covers and the
 // stack whose services mount them ("" for a volume job: any service).
@@ -62,7 +62,7 @@ func (e *Executor) clusterFacts() clusterFacts {
 func (e *Executor) planJob(ctx context.Context, job *Job) (*ClusterPlan, clusterSnapshot, error) {
 	facts := e.clusterFacts()
 	if facts == nil {
-		return nil, clusterSnapshot{}, ErrClustersUnavailable
+		return nil, clusterSnapshot{}, errClustersUnavailable
 	}
 	specs, stack, err := e.clusterSpecs(ctx, job)
 	if err != nil {
@@ -76,7 +76,7 @@ func (e *Executor) planJob(ctx context.Context, job *Job) (*ClusterPlan, cluster
 // written.
 func (e *Executor) prepareCluster(ctx context.Context, job *Job, runID int64) (*ClusterPlan, error) {
 	if len(job.PreHooks) > 0 || len(job.PostHooks) > 0 {
-		return nil, errClusterHooks
+		return nil, ErrClusterHooks
 	}
 	plan, snap, err := e.planJob(ctx, job)
 	if err != nil {

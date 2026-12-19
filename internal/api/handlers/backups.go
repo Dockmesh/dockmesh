@@ -681,7 +681,7 @@ func (h *Handlers) syncBackupNameNotice(r *http.Request) {
 func (h *Handlers) checkBackupJobScope(w http.ResponseWriter, r *http.Request, in backup.JobInput) bool {
 	if in.ClusterID != "" {
 		if len(in.PreHooks) > 0 || len(in.PostHooks) > 0 {
-			writeError(w, http.StatusBadRequest, "hooks are not supported on cluster backup jobs yet")
+			writeError(w, http.StatusBadRequest, backup.ErrClusterHooks.Error())
 			return false
 		}
 		return h.requireSourcesNotOwn(w, r, in.Sources)

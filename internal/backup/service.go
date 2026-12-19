@@ -565,7 +565,7 @@ func validateClusterJob(in JobInput) error {
 		return errors.New("system backups run on the server host only")
 	}
 	if len(in.PreHooks) > 0 || len(in.PostHooks) > 0 {
-		return errClusterHooks
+		return ErrClusterHooks
 	}
 	for _, v := range in.SharedVolumes {
 		if err := docker.CheckVolumeName(v); err != nil {
