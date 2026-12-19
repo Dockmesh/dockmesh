@@ -1945,6 +1945,56 @@ paths:
                 type: array
                 items: {$ref: "#/components/schemas/BackupRun"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /backups/runs/{id}/restore-plan:
+    post:
+      operationId: backups.restore_plan
+      tags: [backups]
+      summary: Which copy of a cluster run goes to which node
+      description: |
+        For a run of a cluster job: per volume the copies in the archive, the
+        copy and node a restore takes (the body's `volumes` choices, else the
+        defaults: the copy of the node a service is pinned to, else the only
+        copy; the pinned node, else the node of a running task, else the node
+        the copy came from), whether the volume exists there, the services
+        whose running tasks keep it busy, a placement warning with the
+        constraint that pins the service, and what keeps the restore from
+        running (`problem`). Only nodes with a Dockmesh agent are offered.
+        Nothing is written. 400 for host runs and invalid choices; needs
+        backups.restore on the cluster, narrowed to the stack and to
+        `target_stack` (403).
+      parameters:
+        - $ref: "#/components/parameters/IntIDPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                target_stack: {type: string, description: Stack runs. Stack to restore into; default the backed-up stack.}
+                volumes:
+                  type: array
+                  items: {$ref: "#/components/schemas/BackupClusterVolumeChoice"}
+      responses:
+        "200":
+          description: The plan.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BackupClusterRestorePlan"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "502":
+          description: The cluster's Swarm state can't be read.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager of the cluster can be read, or clusters are not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /backups/runs/{id}/restore-stack:
     post:
       operationId: backups.restore_stack
@@ -1972,8 +2022,21 @@ paths:
         downloads or verifies the archive (409 here, nothing written); once
         it writes it runs to the end.
 
-        Runs of cluster jobs (`cluster_id`) are refused with 409: download
-        the archive to restore a node's copy by hand.
+        Runs of cluster jobs (`cluster_id`): `volumes` picks per volume the
+        copy (`copy_node`) and the node it goes to (`node`); empty fields take
+        the defaults `POST /backups/runs/{id}/restore-plan` shows, an
+        undecidable default (copies from several nodes, no pinned service) is
+        refused with 400. `host_id` is refused (400); stack files go to the
+        server, a node-local volume missing on the node is created with the
+        stack's namespace label. A volume that a running task uses is refused
+        in both modes with 409 `volume_in_use` (on the picked node; for shared
+        storage on any node) naming the services and a `link` to scale the
+        first to 0: the restore never scales services. Needs backups.restore on
+        the cluster (narrowed to the stack), and for stack files
+        `stacks.update`/`stacks.create` on the cluster; the target stack must
+        be on the same cluster or not deployed (409). Holds the stacks of the
+        restored volumes on the cluster (409 `stack_busy` while a deploy or
+        scale runs).
 
         Requires the host the run was taken on and the destination host
         within the caller's scope (403). Non-admins can't restore into
@@ -2029,8 +2092,9 @@ paths:
         For stack backups `target_stack` (or, for older clients,
         `dest_volume`) names the stack.
 
-        Runs of cluster jobs (`cluster_id`) are refused with 409: download
-        the archive to restore a node's copy by hand.
+        Runs of cluster jobs (`cluster_id`) restore each volume's picked copy
+        to its picked node, as described for `restore-stack`; a volume of a
+        cluster volume run keeps its name (400 for another `dest_volume`).
 
         Requires the host the run was taken on and the destination host
         within the caller's scope (403). Non-admins can't restore into
@@ -12038,7 +12102,7 @@ components:
         job_id: {type: integer, format: int64}
         job_name: {type: string}
         host_id: {type: string, description: Host the run was taken on (`local` for the server); empty for runs of cluster jobs. Access to the run and the default restore host follow it, not the job's current host.: ''}
-        cluster_id: {type: string, description: "Cluster a run of a cluster job read its copies from; empty for host runs. Such runs can be downloaded and verified; restoring them answers 409."}
+        cluster_id: {type: string, description: "Cluster a run of a cluster job read its copies from; empty for host runs. Restoring such a run picks a copy and a node per volume."}
         copies:
           type: array
           description: "Only in `GET /backups/runs/{id}` of a cluster run: every volume copy in the archive."
@@ -12143,15 +12207,75 @@ components:
           type: boolean
           default: false
           description: Confirms restoring a run without a recorded checksum (`sha256` empty), whose archive can't be checked for changes. Such a run is refused with 409 `backup_unverified` otherwise, and only `merge` is possible.
+        volumes:
+          type: array
+          description: Cluster runs only. Copy and node per volume; volumes left out take the defaults.
+          items: {$ref: "#/components/schemas/BackupClusterVolumeChoice"}
+    BackupClusterVolumeChoice:
+      type: object
+      required: [volume]
+      properties:
+        volume: {type: string, description: Backed-up volume name.}
+        copy_node: {type: string, description: Swarm node id whose copy is restored.}
+        node: {type: string, description: Swarm node id (with a Dockmesh agent) to restore to.}
+    BackupClusterRestorePlan:
+      type: object
+      required: [cluster_id, volumes, nodes]
+      properties:
+        cluster_id: {type: string}
+        stack: {type: string, description: Stack the run is restored into (stack runs).}
+        nodes:
+          type: array
+          description: Nodes with a Dockmesh agent; only these can receive a volume.
+          items:
+            type: object
+            required: [node_id, node_name, host_id]
+            properties:
+              node_id: {type: string}
+              node_name: {type: string}
+              host_id: {type: string}
+        volumes:
+          type: array
+          items:
+            type: object
+            required: [volume, dest, class, copies, copy_node, node, services, in_use, exists]
+            properties:
+              volume: {type: string}
+              dest: {type: string, description: Volume the copy is restored into.}
+              class: {type: string, enum: [local, shared]}
+              copies: {type: array, items: {$ref: "#/components/schemas/BackupRunCopy"}}
+              copy_node: {type: string, description: Node whose copy is restored; empty until picked.}
+              node: {type: string, description: Node it is restored to; empty until picked.}
+              node_name: {type: string}
+              skipped: {type: string, description: Why the volume is left alone (a fixed name while restoring as another stack).}
+              services: {type: array, items: {type: string}, description: Services that mount the volume.}
+              in_use: {type: array, items: {type: string}, description: Services with a running task that sees the volume; scale them to 0 first.}
+              exists: {type: boolean, description: The volume exists on the node; a missing node-local volume is created.}
+              placement_warning: {type: string}
+              constraint: {type: string, description: Placement constraint that pins the service to the node.}
+              problem: {type: string, description: Why the volume can't be restored with these choices.}
     BackupRestoreReport:
       type: object
       properties:
         kind: {type: string, enum: [volume, stack]}
         stack_name: {type: string}
         host_id: {type: string}
+        cluster_id: {type: string, description: Set for runs of cluster jobs.}
         mode: {type: string, enum: [merge, replace]}
         files_restored: {type: array, items: {type: string}}
         volumes_restored: {type: array, items: {type: string}}
+        copies:
+          type: array
+          description: Cluster runs. Where each volume went.
+          items:
+            type: object
+            required: [volume, node, node_name]
+            properties:
+              volume: {type: string}
+              from_node: {type: string, description: Node id of the restored copy (node-local volumes).}
+              node: {type: string}
+              node_name: {type: string}
+              created: {type: boolean, description: The volume was created on the node.}
         warnings: {type: array, items: {type: string}}
     BackupVerifyResult:
       type: object

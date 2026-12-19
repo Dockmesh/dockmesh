@@ -82,10 +82,12 @@ type clusterMember struct {
 }
 
 type clusterService struct {
-	ID      string
-	Name    string
-	Mode    string
-	Volumes []string
+	ID          string
+	Name        string
+	Mode        string
+	Stack       string
+	Volumes     []string
+	Constraints []string
 }
 
 // clusterSnapshot is the Swarm's state as one manager reports it, plus the
@@ -100,6 +102,7 @@ type clusterSnapshot struct {
 type volumeFact struct {
 	Driver  string
 	Options map[string]string
+	Labels  map[string]string
 }
 
 // clusterFacts reads what a cluster plan is built from.
@@ -110,6 +113,8 @@ type clusterFacts interface {
 	// Volume inspects volume name on a member host; errVolumeAbsent when
 	// it doesn't exist there.
 	Volume(ctx context.Context, hostID, name string) (volumeFact, error)
+	// CreateVolume creates volume name on a member host.
+	CreateVolume(ctx context.Context, hostID, name, driver string, labels map[string]string) error
 }
 
 // volumeSpec is a volume as the stack's compose file declares it; Driver

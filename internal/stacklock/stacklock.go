@@ -86,6 +86,9 @@ const (
 	// OpDependency leaves out which stack needs the dependency: the caller
 	// who finds it busy may have no access to that stack.
 	OpDependency = "dependency deploy"
+	// OpRestore holds a stack on a cluster while a backup restores its
+	// volumes.
+	OpRestore = "backup restore"
 )
 
 // ErrBusy matches every BusyError.

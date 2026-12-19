@@ -201,8 +201,29 @@ type stackManifest struct {
 }
 
 func readStackManifest(r io.Reader) (*stackManifest, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", stackManifestName, err)
+	}
+	var head struct {
+		Format int `json:"format"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", stackManifestName, err)
+	}
+	if head.Format == clusterManifestFormat {
+		var cm clusterManifest
+		if err := json.Unmarshal(raw, &cm); err != nil {
+			return nil, fmt.Errorf("decode %s: %w", stackManifestName, err)
+		}
+		m := &stackManifest{Format: cm.Format, Stack: cm.Stack, OwnerUID: cm.OwnerUID, OwnerGID: cm.OwnerGID}
+		for _, v := range cm.Volumes {
+			m.Volumes = append(m.Volumes, v.Name)
+		}
+		return m, nil
+	}
 	var m stackManifest
-	if err := json.NewDecoder(io.LimitReader(r, 1<<20)).Decode(&m); err != nil {
+	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", stackManifestName, err)
 	}
 	return &m, nil

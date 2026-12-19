@@ -55,7 +55,7 @@ func (f *registryFacts) Snapshot(ctx context.Context, clusterID, stack string) (
 		if err != nil {
 			return out, fmt.Errorf("inspect service %s: %w", s.Name, err)
 		}
-		cs := clusterService{ID: s.ID, Name: s.Name, Mode: s.Mode}
+		cs := clusterService{ID: s.ID, Name: s.Name, Mode: s.Mode, Stack: s.Stack, Constraints: s.Constraints}
 		for _, m := range d.Mounts {
 			if m.Type == "volume" && m.Source != "" {
 				cs.Volumes = append(cs.Volumes, m.Source)
@@ -93,5 +93,14 @@ func (f *registryFacts) Volume(ctx context.Context, hostID, name string) (volume
 	if err != nil {
 		return volumeFact{}, err
 	}
-	return volumeFact{Driver: v.Driver, Options: v.Options}, nil
+	return volumeFact{Driver: v.Driver, Options: v.Options, Labels: v.Labels}, nil
+}
+
+func (f *registryFacts) CreateVolume(ctx context.Context, hostID, name, driver string, labels map[string]string) error {
+	h, err := f.reg.Pick(hostID)
+	if err != nil {
+		return err
+	}
+	_, err = h.CreateVolume(ctx, name, driver, labels)
+	return err
 }

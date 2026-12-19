@@ -848,6 +848,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				// Stack-typed runs need their own entry point that writes
 				// stack/<rel> plus each volume.
 				r.Post("/backups/runs/{id}/restore-stack", h.RestoreStackBackup)
+				r.Post("/backups/runs/{id}/restore-plan", h.PlanClusterRestore)
 			})
 			// The key decrypts every backup and stored secret.
 			r.With(middleware.RequirePerm(rbac.PermBackupsKeyExport)).Get("/system/backup-key/export", h.ExportBackupKey)

@@ -27,6 +27,7 @@ type fakeCluster struct {
 	offline map[string]error
 	readErr error
 	asked   []string
+	created []string
 }
 
 func (f *fakeCluster) Snapshot(context.Context, string, string) (clusterSnapshot, error) {
@@ -50,6 +51,18 @@ func (f *fakeCluster) Volume(_ context.Context, hostID, name string) (volumeFact
 		return volumeFact{}, errVolumeAbsent
 	}
 	return v, nil
+}
+
+func (f *fakeCluster) CreateVolume(_ context.Context, hostID, name, driver string, labels map[string]string) error {
+	if f.vols == nil {
+		f.vols = map[string]map[string]volumeFact{}
+	}
+	if f.vols[hostID] == nil {
+		f.vols[hostID] = map[string]volumeFact{}
+	}
+	f.vols[hostID][name] = volumeFact{Driver: driver, Labels: labels}
+	f.created = append(f.created, hostID+"/"+name)
+	return nil
 }
 
 func swarmNodes(ids ...string) []agents.SwarmNode {
@@ -379,8 +392,8 @@ func TestClusterRunArchivesEveryCopy(t *testing.T) {
 	if !res.Passed {
 		t.Fatalf("verify: %+v", res.Checks)
 	}
-	if _, err := svc.Restore(ctx, run.ID, RestoreOptions{}); !errors.Is(err, ErrClusterRestore) {
-		t.Fatalf("restore of a cluster run: %v", err)
+	if _, err := svc.Restore(ctx, run.ID, RestoreOptions{}); !errors.Is(err, ErrRestoreChoice) {
+		t.Fatalf("restore of two copies without a pick: %v", err)
 	}
 }
 
