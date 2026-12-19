@@ -19,6 +19,7 @@
   import ImportModal from './_ImportModal.svelte';
   import { goto } from '$app/navigation';
   import CaddyTab from './_CaddyTab.svelte';
+  import DNSTab from './_DNSTab.svelte';
   import { TLS_LABEL, certExpiresSoon, certNeedsAttention, optionSummary, skipsVerify, upstreamLabel, type Site, type ProxyStatus, type ACMEEvent } from './_site';
 
   type MetricsSnapshot = {
@@ -33,8 +34,8 @@
   const canUpdate = $derived(allowed('proxy.update'));
   const canDelete = $derived(allowed('proxy.delete'));
 
-  type TabKey = 'sites' | 'certificates' | 'activity' | 'caddy';
-  const TABS: TabKey[] = ['sites', 'certificates', 'activity', 'caddy'];
+  type TabKey = 'sites' | 'certificates' | 'dns' | 'activity' | 'caddy';
+  const TABS: TabKey[] = ['sites', 'certificates', 'dns', 'activity', 'caddy'];
   const tabs = urlTab(TABS, 'sites');
   const tab = $derived(tabs.current);
   const setTab = (k: string) => tabs.set(k);
@@ -296,6 +297,7 @@
     tabs={[
       { key: 'sites', label: m.proxy_tab_sites(), count: routes.length },
       { key: 'certificates', label: m.proxy_tab_certificates(), count: certSites.length || null, dot: certWarn > 0 },
+      { key: 'dns', label: m.proxy_tab_dns() },
       { key: 'activity', label: m.proxy_tab_activity() },
       { key: 'caddy', label: 'Caddy' }
     ]}
@@ -406,6 +408,8 @@
       </div>
       <p class="dm-sub px-foot">{m.proxy_renew_note()} <InfoTip text={m.proxy_renew_tip()} /></p>
     {/if}
+  {:else if tab === 'dns'}
+    <DNSTab onchanged={load} />
   {:else if tab === 'activity'}
     {#if activity.length === 0}
       <EmptyState title={m.proxy_no_activity_title()} description={m.proxy_no_activity_hint()} />

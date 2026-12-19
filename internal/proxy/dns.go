@@ -38,26 +38,26 @@ type DNSProviderKind struct {
 	Key    string     `json:"key"`
 	Label  string     `json:"label"`
 	Fields []DNSField `json:"fields"`
-	// TokenHelp says which least-privilege credential to create.
-	TokenHelp string `json:"token_help"`
+	// Guide says which least-privilege credential to create.
+	Guide string `json:"token_help"`
 }
 
 // DNSProviderKinds is the catalog of guided providers, in display order.
 var DNSProviderKinds = []DNSProviderKind{
 	{Key: "cloudflare", Label: "Cloudflare",
-		TokenHelp: "Create an API token (My Profile › API Tokens) with Zone › DNS › Edit and Zone › Zone › Read, limited to the zone under Zone Resources.",
+		Guide: "Create an API token (My Profile › API Tokens) with Zone › DNS › Edit and Zone › Zone › Read, limited to the zone under Zone Resources.",
 		Fields: []DNSField{
 			{Key: "api_token", Label: "API token", Help: "Token with DNS edit rights on the zone.", Secret: true, Required: true},
 			{Key: "zone_token", Label: "Zone token (optional)", Help: "Only when the API token can't read zones: a second token with Zone › Zone › Read.", Secret: true},
 		}},
 	{Key: "googleclouddns", Label: "Google Cloud DNS",
-		TokenHelp: "Create a service account with a custom role holding dns.changes.create, dns.changes.get, dns.managedZones.list, dns.resourceRecordSets.* on the project, and paste its JSON key.",
+		Guide: "Create a service account with a custom role holding dns.changes.create, dns.changes.get, dns.managedZones.list, dns.resourceRecordSets.* on the project, and paste its JSON key.",
 		Fields: []DNSField{
 			{Key: "gcp_project", Label: "Project ID", Help: "The Google Cloud project that holds the zone.", Required: true},
 			{Key: "gcp_application_default", Label: "Service account key (JSON)", Help: "The JSON key file of the service account.", Secret: true, Required: true, Multiline: true, path: true},
 		}},
 	{Key: "route53", Label: "Amazon Route 53",
-		TokenHelp: "Create an IAM user whose policy allows route53:ListResourceRecordSets, route53:ChangeResourceRecordSets and route53:GetChange on the hosted zone, and route53:ListHostedZonesByName.",
+		Guide: "Create an IAM user whose policy allows route53:ListResourceRecordSets, route53:ChangeResourceRecordSets and route53:GetChange on the hosted zone, and route53:ListHostedZonesByName.",
 		Fields: []DNSField{
 			{Key: "access_key_id", Label: "Access key ID", Help: "The IAM user's access key ID.", Required: true},
 			{Key: "secret_access_key", Label: "Secret access key", Help: "The IAM user's secret access key.", Secret: true, Required: true},
@@ -65,12 +65,12 @@ var DNSProviderKinds = []DNSProviderKind{
 			{Key: "hosted_zone_id", Label: "Hosted zone ID (optional)", Help: "Set it when the policy can't list hosted zones."},
 		}},
 	{Key: "hetzner", Label: "Hetzner",
-		TokenHelp: "Create an API token with Read & Write in the Hetzner Console project that holds the DNS zone.",
+		Guide: "Create an API token with Read & Write in the Hetzner Console project that holds the DNS zone.",
 		Fields: []DNSField{
 			{Key: "api_token", Label: "API token", Help: "Hetzner Console API token of the project with the zone.", Secret: true, Required: true},
 		}},
 	{Key: "ovh", Label: "OVHcloud",
-		TokenHelp: "Create an application and a consumer key whose access rules allow GET, POST, PUT and DELETE on /domain/zone/<your zone>/* only.",
+		Guide: "Create an application and a consumer key whose access rules allow GET, POST, PUT and DELETE on /domain/zone/<your zone>/* only.",
 		Fields: []DNSField{
 			{Key: "endpoint", Label: "Endpoint", Help: "ovh-eu, ovh-ca or ovh-us.", Required: true},
 			{Key: "application_key", Label: "Application key", Help: "The application key of your OVH application.", Required: true},
@@ -78,7 +78,7 @@ var DNSProviderKinds = []DNSProviderKind{
 			{Key: "consumer_key", Label: "Consumer key", Help: "The consumer key limited to the zone.", Secret: true, Required: true},
 		}},
 	{Key: "duckdns", Label: "DuckDNS",
-		TokenHelp: "Copy the token shown on duckdns.org after signing in. DuckDNS tokens always cover every subdomain of the account.",
+		Guide: "Copy the token shown on duckdns.org after signing in. DuckDNS tokens always cover every subdomain of the account.",
 		Fields: []DNSField{
 			{Key: "api_token", Label: "Token", Help: "The 36-character account token.", Secret: true, Required: true},
 			{Key: "override_domain", Label: "Override domain (optional)", Help: "Only when the challenge must go to another DuckDNS name (CNAME delegation)."},

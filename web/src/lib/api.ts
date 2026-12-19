@@ -2328,6 +2328,51 @@ export interface ProxySettings {
   acme_ca: string;
   trusted_proxies: string;
 }
+export interface ProxyDNSField {
+  key: string;
+  label: string;
+  help: string;
+  secret: boolean;
+  required: boolean;
+  multiline?: boolean;
+}
+export interface ProxyDNSProviderKind {
+  key: string;
+  label: string;
+  token_help: string;
+  fields: ProxyDNSField[];
+}
+export interface ProxyDNSProvider {
+  id: number;
+  name: string;
+  provider: string;
+  config: Record<string, string>;
+  secrets_set: string[];
+  zone: string;
+  wildcards: string[];
+  resolvers: string[];
+  expires_at?: string;
+  secret_changed_by: string;
+  secret_changed_at: string;
+  used_by: string[];
+  created_at?: string;
+  updated_at?: string;
+}
+export interface ProxyDNSProviderInput {
+  name: string;
+  provider: string;
+  config: Record<string, string>;
+  secrets: Record<string, string>;
+  zone: string;
+  wildcards: string[];
+  resolvers: string[];
+  expires_at: string | null;
+}
+export interface ProxyDNSTestResult {
+  ok: boolean;
+  message: string;
+  warnings: string[];
+}
 export interface ProxyImportSite {
   host: string;
   upstream: string;
@@ -3676,11 +3721,11 @@ export const api = {
       request<{ enabled: boolean; running: boolean; admin_ok: boolean; version?: string; container?: string; foreign_ports?: number[] }>('/proxy/status'),
     enable: () => request<any>('/proxy/enable', { method: 'POST' }),
     disable: () => request<void>('/proxy/disable', { method: 'POST' }),
-    // tls_mode is narrowed to its three valid values so the proxy page's
+    // tls_mode is narrowed to its valid values so the proxy page's
     // local ProxyRoute interface can assign the response directly without
     // casting. The backend validates the mode on write anyway.
     listRoutes: () =>
-      request<Array<{ id: number; host: string; upstream: string; tls_mode: 'auto' | 'internal' | 'none'; enabled: boolean; created_at: string; updated_at: string }>>('/proxy/routes'),
+      request<Array<{ id: number; host: string; upstream: string; tls_mode: 'auto' | 'internal' | 'none' | 'dns'; enabled: boolean; created_at: string; updated_at: string }>>('/proxy/routes'),
     // options left out keep the stored ones on update and mean Caddy's
     // defaults on create.
     createRoute: (host: string, upstream: string, tls_mode: string, options?: object) =>
@@ -3755,7 +3800,16 @@ export const api = {
       request<ProxySettings>('/proxy/settings', { method: 'PUT', body: JSON.stringify(input) }),
     importCaddyfile: (caddyfile: string, dryRun: boolean) =>
       request<ProxyImportResult>('/proxy/import', { method: 'POST', body: JSON.stringify({ caddyfile, dry_run: dryRun }) }),
-    routeConfig: (id: number) => request<{ blocked: boolean; config: unknown }>(`/proxy/routes/${id}/config`)
+    routeConfig: (id: number) => request<{ blocked: boolean; config: unknown }>(`/proxy/routes/${id}/config`),
+    dnsProviders: () => request<{ providers: ProxyDNSProvider[]; kinds: ProxyDNSProviderKind[] }>('/proxy/dns-providers'),
+    createDNSProvider: (input: ProxyDNSProviderInput) =>
+      request<ProxyDNSProvider>('/proxy/dns-providers', { method: 'POST', body: JSON.stringify(input) }),
+    updateDNSProvider: (id: number, input: ProxyDNSProviderInput) =>
+      request<ProxyDNSProvider>(`/proxy/dns-providers/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+    deleteDNSProvider: (id: number) => request<void>(`/proxy/dns-providers/${id}`, { method: 'DELETE' }),
+    // With id, secret fields left empty are tested with the stored values.
+    testDNSProvider: (input: ProxyDNSProviderInput, id?: number) =>
+      request<ProxyDNSTestResult>('/proxy/dns-providers/test', { method: 'POST', body: JSON.stringify(id ? { ...input, id } : input) })
   },
 
   attention: {

@@ -43,7 +43,7 @@ var (
 	duckdnsAPI    = "https://www.duckdns.org"
 	route53API    = "https://route53.amazonaws.com"
 	googleDNSAPI  = "https://dns.googleapis.com/dns/v1"
-	googleToken   = "https://oauth2.googleapis.com/token"
+	googleToken   = "https://oauth2.googleapis.com/token" //nolint:gosec // G101: an endpoint URL, not a credential
 	ovhAPIs       = map[string]string{
 		"ovh-eu": "https://eu.api.ovh.com/1.0",
 		"ovh-ca": "https://ca.api.ovh.com/1.0",
@@ -398,16 +398,16 @@ func (t *dnsTester) google(ctx context.Context) (*DNSTestResult, error) {
 		PrivateKey string `json:"private_key"`
 	}
 	if err := json.Unmarshal([]byte(t.sec["gcp_application_default"]), &key); err != nil || key.Email == "" || key.PrivateKey == "" {
-		return &DNSTestResult{Message: "The key file has no client_email or private_key; download a JSON key of the service account."}, nil
+		return nil, errors.New("the key file has no client_email or private_key; download a JSON key of the service account")
 	}
 	block, _ := pem.Decode([]byte(key.PrivateKey))
 	if block == nil {
-		return &DNSTestResult{Message: "The key file's private_key is not a PEM key."}, nil
+		return nil, errors.New("the key file's private_key is not a PEM key")
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	rsaKey, ok := parsed.(*rsa.PrivateKey)
 	if err != nil || !ok {
-		return &DNSTestResult{Message: "The key file's private_key is not an RSA key."}, nil
+		return nil, errors.New("the key file's private_key is not an RSA key")
 	}
 	now := time.Now().Unix()
 	enc := base64.RawURLEncoding
@@ -520,7 +520,7 @@ func (t *dnsTester) ovh(ctx context.Context) (*DNSTestResult, error) {
 			return nil, err
 		}
 		if _, err := t.call(req, nil); err != nil {
-			return &DNSTestResult{Message: "The consumer key can't read the zone " + t.zone + "."}, nil
+			return nil, fmt.Errorf("the consumer key can't read the zone %s: %w", t.zone, err)
 		}
 		res.Message = "The consumer key is valid and can read " + t.zone + "."
 	}
