@@ -31,6 +31,13 @@ const (
 var ManagedSettingKeys = []string{KeyACMEEmail, KeyACMECA, KeyTrustedProxies, KeyCaddyVersion, KeyCaddyPrevious,
 	KeyCaddyImage, KeyCaddyImagePrevious, KeyImageUpdates, KeyImageState}
 
+// WrittenInBackground reports the keys image updates change on their
+// own. The settings page sends back every key it read, so listing them
+// would make a save fail after a check changed one.
+func WrittenInBackground(key string) bool {
+	return key == KeyImageState || key == KeyCaddyImage || key == KeyCaddyImagePrevious
+}
+
 // Settings apply to every site. The zero value means Let's Encrypt
 // without an account email and client addresses taken from the
 // connection.

@@ -71,6 +71,15 @@ func TestProxyImageUpdateEndpoints(t *testing.T) {
 		t.Fatalf("apply without a manifest: %d %s", rr.Code, rr.Body)
 	}
 
+	if err := e.h.Settings.Set(context.Background(), proxy.KeyImageState, `{"serial":1}`); err != nil {
+		t.Fatal(err)
+	}
+	rr = httptest.NewRecorder()
+	e.h.ListSettings(rr, httptest.NewRequest(http.MethodGet, "/settings", nil))
+	if strings.Contains(rr.Body.String(), proxy.KeyImageState) {
+		t.Fatalf("GET /settings lists the updater state: %s", rr.Body)
+	}
+
 	// The state the updater keeps can't be written through the generic
 	// settings API.
 	for _, key := range []string{proxy.KeyImageState, proxy.KeyImageUpdates, proxy.KeyCaddyImage, proxy.KeyCaddyImagePrevious} {
