@@ -421,6 +421,11 @@ func (s *Service) DisableProxy(ctx context.Context) error {
 	}
 	s.enabled.Store(false)
 	s.adminID.Store(nil)
+	if s.fwd != nil {
+		s.mu.Lock()
+		s.fwd.retain(nil)
+		s.mu.Unlock()
+	}
 	return nil
 }
 

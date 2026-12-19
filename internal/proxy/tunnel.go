@@ -111,10 +111,14 @@ func (s *Service) previewDialable(r Route) []Route {
 }
 
 // socketName is the forwarder socket of t, the same across restarts.
+// Callers pick container names, so the name keeps 128 bits of the hash.
 func socketName(t ContainerTarget) string {
 	sum := sha256.Sum256([]byte(t.Upstream()))
-	return "t-" + hex.EncodeToString(sum[:6]) + ".sock"
+	return "t-" + hex.EncodeToString(sum[:16]) + ".sock"
 }
+
+// socketNameLen is the length of every socketName.
+const socketNameLen = len("t-") + 32 + len(".sock")
 
 // caddyDial is how Caddy, which sees the socket directory at
 // adminMountDir, dials the forwarder of t.
@@ -169,6 +173,11 @@ func (f *forwarder) open(t ContainerTarget) error {
 	path := filepath.Join(f.dir, socketName(t))
 	if len(path) > maxSocketPath {
 		return errors.New("the data directory is too long for the forwarder's unix socket path")
+	}
+	for other, l := range f.listeners {
+		if l.path == path && other != t {
+			return errors.New("socket name taken by another target")
+		}
 	}
 	// A socket left by an earlier run of the server.
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

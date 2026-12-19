@@ -194,3 +194,11 @@ func mustJSON(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+func TestSocketNameIsFixedLength(t *testing.T) {
+	for _, tgt := range []ContainerTarget{{HostID: "h", Container: "a", Port: 1}, {HostID: strings.Repeat("h", 64), Container: strings.Repeat("c", 128), Port: 65535}} {
+		if n := socketName(tgt); len(n) != socketNameLen {
+			t.Errorf("socketName(%v) = %q, want length %d", tgt, n, socketNameLen)
+		}
+	}
+}
