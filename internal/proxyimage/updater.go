@@ -108,15 +108,17 @@ type Auditor interface {
 // state is what the updater keeps between checks, in KeyImageState.
 type state struct {
 	// Serial is the highest serial verified so far.
-	Serial     int64           `json:"serial"`
-	Manifest   json.RawMessage `json:"manifest,omitempty"`
-	Bundle     json.RawMessage `json:"bundle,omitempty"`
-	VerifiedAt time.Time       `json:"verified_at"`
-	FirstCheck time.Time       `json:"first_check"`
-	LastCheck  time.Time       `json:"last_check"`
-	LastError  string          `json:"last_error,omitempty"`
-	RolloutID  string          `json:"rollout_id"`
-	Skipped    []Skipped       `json:"skipped,omitempty"`
+	Serial int64 `json:"serial"`
+	// Manifest is stored as bytes: the signature covers them exactly and a
+	// JSON round trip would reformat them.
+	Manifest   []byte    `json:"manifest,omitempty"`
+	Bundle     []byte    `json:"bundle,omitempty"`
+	VerifiedAt time.Time `json:"verified_at"`
+	FirstCheck time.Time `json:"first_check"`
+	LastCheck  time.Time `json:"last_check"`
+	LastError  string    `json:"last_error,omitempty"`
+	RolloutID  string    `json:"rollout_id"`
+	Skipped    []Skipped `json:"skipped,omitempty"`
 }
 
 type Skipped struct {

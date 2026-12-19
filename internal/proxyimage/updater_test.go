@@ -1,6 +1,7 @@
 package proxyimage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -480,6 +481,32 @@ func TestNotifyAndPinnedModes(t *testing.T) {
 	}
 	if err := e.u.SetMode(ctx, "sometimes"); err == nil {
 		t.Fatal("unknown mode accepted")
+	}
+}
+
+// The signature covers the manifest's exact bytes, so a manifest that isn't
+// compact JSON must still verify after the state is stored and read back.
+func TestApplyAfterRestartVerifiesStoredManifest(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, manifestSpec{serial: MinSerial + 10, issued: t0, version: "2.11.9", digest: d119, percent: 100}.json(t), "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	e.publish(t, pretty.Bytes(), SignerIdentity)
+	if err := e.u.SetMode(ctx, ModeNotify); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.u.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restarted := New(e.px, e.st, e.u.verifier)
+	restarted.now = e.u.now
+	if _, err := restarted.Apply(ctx, d119, "admin-1"); err != nil {
+		t.Fatalf("apply after restart: %v", err)
+	}
+	if len(e.px.switched) != 1 || e.px.switched[0] != ref("2.11.9", d119) {
+		t.Fatalf("switched = %v", e.px.switched)
 	}
 }
 
