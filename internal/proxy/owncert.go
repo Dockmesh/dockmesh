@@ -68,6 +68,7 @@ const (
 	maxKeyPEM      = 16 << 10
 	maxCertChain   = 10
 	minRSAKeyBits  = 2048
+	maxRSAKeyBits  = 8192
 	ownCertTagPref = "dockmesh-cert-"
 	// certExpiryWarn is how long before a certificate's expiry admins are
 	// told, as for DNS tokens.
@@ -78,8 +79,12 @@ func certErr(field, format string, args ...any) error {
 	return &DNSInputError{Field: field, Msg: fmt.Sprintf(format, args...)}
 }
 
-func ownCertFiles(id int64) (cert, key string) {
-	n := strconv.FormatInt(id, 10)
+// ownCertFiles names the files of a certificate after its fingerprint too:
+// a replacement then changes the config, and Caddy only reads the files
+// again when the config changes.
+func ownCertFiles(id int64, leaf *x509.Certificate) (cert, key string) {
+	sum := sha256.Sum256(leaf.Raw)
+	n := strconv.FormatInt(id, 10) + "-" + hex.EncodeToString(sum[:8])
 	return "cert-" + n + ".pem", "cert-" + n + ".key"
 }
 
@@ -160,8 +165,8 @@ func parsePrivateKey(s string) (crypto.Signer, []byte, error) {
 	var signer crypto.Signer
 	switch k := key.(type) {
 	case *rsa.PrivateKey:
-		if k.N.BitLen() < minRSAKeyBits {
-			return nil, nil, certErr("private_key", "RSA keys need at least %d bits", minRSAKeyBits)
+		if k.N.BitLen() < minRSAKeyBits || k.N.BitLen() > maxRSAKeyBits {
+			return nil, nil, certErr("private_key", "RSA keys need %d to %d bits", minRSAKeyBits, maxRSAKeyBits)
 		}
 		signer = k
 	case *ecdsa.PrivateKey:
@@ -285,7 +290,9 @@ type ownCertRow struct {
 	OwnCert
 	certPEM string
 	sealed  []byte
-	leaf    *x509.Certificate
+	// leaf is nil when the stored certificate can't be read; such a row
+	// is listed and can be deleted, its sites are left out.
+	leaf *x509.Certificate
 }
 
 func scanOwnCert(sc interface{ Scan(...any) error }) (*ownCertRow, error) {
@@ -293,9 +300,11 @@ func scanOwnCert(sc interface{ Scan(...any) error }) (*ownCertRow, error) {
 	if err := sc.Scan(&r.ID, &r.Name, &r.certPEM, &r.sealed, &r.KeyChangedBy, &r.KeyChangedAt, &r.CreatedAt, &r.UpdatedAt); err != nil {
 		return nil, err
 	}
+	r.Domains, r.UsedBy = []string{}, []string{}
 	certs, err := parseCertificates(r.certPEM)
 	if err != nil {
-		return nil, fmt.Errorf("certificate %q: %w", r.Name, err)
+		slog.Warn("proxy: stored certificate can't be read; sites using it are left out", "certificate", r.Name, "err", err)
+		return &r, nil
 	}
 	r.leaf = certs[0]
 	sum := sha256.Sum256(r.leaf.Raw)
@@ -402,10 +411,72 @@ func (s *Service) checkRouteCert(ctx context.Context, r Route) error {
 	if err != nil {
 		return err
 	}
+	if row.leaf == nil {
+		return optErr("https.certificate", "certificate %q can't be read; replace it", row.Name)
+	}
 	if err := (&parsedCert{leaf: row.leaf}).covers(certHosts(r)...); err != nil {
 		return optErr("https.certificate", "%v", err)
 	}
+	return s.checkCertNamesFree(ctx, r.ID, row.leaf)
+}
+
+// checkCertNamesFree refuses a certificate naming exactly the host of a
+// site that gets its certificate another way: Caddy picks among the
+// certificates of an exact name freely, so that site could be served the
+// uploaded one. except is the route being saved.
+func (s *Service) checkCertNamesFree(ctx context.Context, except int64, leaf *x509.Certificate) error {
+	routes, err := s.listRoutes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, o := range routes {
+		if o.ID == except || o.TLSMode == "own" || o.TLSMode == "none" {
+			continue
+		}
+		for _, h := range certHosts(o) {
+			if namesExactly(leaf, h) {
+				return optErr("https.certificate", "the certificate names %s, which is a site with its own certificate; set that site to Own certificate too or upload a certificate without that name", h)
+			}
+		}
+	}
 	return nil
+}
+
+// checkHostNotUploaded refuses a site in an ACME or internal mode whose
+// name an uploaded certificate in use names exactly (see
+// checkCertNamesFree).
+func (s *Service) checkHostNotUploaded(ctx context.Context, r Route) error {
+	if r.TLSMode == "own" || r.TLSMode == "none" {
+		return nil
+	}
+	users, err := s.routeCertUsers(ctx)
+	if err != nil {
+		return err
+	}
+	for id, rs := range users {
+		if len(rs) == 1 && rs[0].ID == r.ID {
+			continue
+		}
+		row, err := s.ownCertRow(ctx, id)
+		if err != nil || row.leaf == nil {
+			continue
+		}
+		for _, h := range certHosts(r) {
+			if namesExactly(row.leaf, h) {
+				return optErr("tls_mode", "%s is named by the uploaded certificate %q, which sites use; choose Own certificate for this site", h, row.Name)
+			}
+		}
+	}
+	return nil
+}
+
+func namesExactly(leaf *x509.Certificate, host string) bool {
+	for _, n := range leaf.DNSNames {
+		if strings.EqualFold(n, host) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeCertInput(in *OwnCertInput) {
@@ -516,6 +587,11 @@ func (s *Service) UpdateOwnCert(ctx context.Context, id int64, in OwnCertInput, 
 				return nil, certErr("certificate", "%v, which uses it", err)
 			}
 		}
+		if len(users[id]) > 0 {
+			if err := s.checkCertNamesFree(ctx, 0, p.leaf); err != nil {
+				return nil, certErr("certificate", "%v", err)
+			}
+		}
 		certPEM = string(p.certPEM)
 		if in.PrivateKey != "" {
 			if sealed, err = s.sealKey(p.keyPEM); err != nil {
@@ -586,15 +662,15 @@ func (s *Service) openKey(sealed []byte) ([]byte, error) {
 	return s.secrets.Decrypt(sealed)
 }
 
-// ownCertSet are the IDs of the uploaded certificates, as the config
-// builder sees them.
-type ownCertSet map[int64]bool
+// ownCertSet are the uploaded certificates by ID, as the config builder
+// sees them.
+type ownCertSet map[int64]*x509.Certificate
 
 // only returns the set with id alone, for the preview of one site.
 func (c *ownCertSet) only(id int64) *ownCertSet {
 	out := ownCertSet{}
-	if c != nil && (*c)[id] {
-		out[id] = true
+	if c != nil && (*c)[id] != nil {
+		out[id] = (*c)[id]
 	}
 	return &out
 }
@@ -619,6 +695,9 @@ func (s *Service) checkCertExpiry(ctx context.Context) {
 		return
 	}
 	for _, r := range rows {
+		if r.leaf == nil {
+			continue
+		}
 		t := r.NotAfter
 		s.setCertExpiryNotice(ctx, r.ID, r.Name, &t)
 	}

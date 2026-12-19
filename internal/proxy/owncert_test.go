@@ -106,6 +106,15 @@ func (p *testPKI) valid(names ...string) (string, string) {
 	return p.leaf(names, time.Now().Add(-time.Hour), time.Now().Add(90*24*time.Hour))
 }
 
+func leafOf(t *testing.T, certPEM string) *x509.Certificate {
+	t.Helper()
+	certs, err := parseCertificates(certPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return certs[0]
+}
+
 func certService(t *testing.T) (*Service, *testPKI) {
 	t.Helper()
 	s, _ := dnsService(t)
@@ -230,7 +239,7 @@ func TestOwnCertKeyIsWriteOnly(t *testing.T) {
 	if binds := s.proxyBindsFor(DefaultProxyImage); len(binds) != 4 || binds[3] != s.secretsDir()+":"+SecretsMountDir+":ro,Z" {
 		t.Fatalf("binds = %v", binds)
 	}
-	certFile, keyFile := ownCertFiles(c.ID)
+	certFile, keyFile := ownCertFiles(c.ID, leafOf(t, cert))
 	for name, want := range map[string]string{certFile: cert, keyFile: key} {
 		b, err := os.ReadFile(filepath.Join(s.secretsDir(), name))
 		if err != nil || strings.TrimSpace(string(b)) != strings.TrimSpace(want) {
@@ -264,6 +273,10 @@ func TestOwnCertKeyIsWriteOnly(t *testing.T) {
 	if err != nil || replaced.KeyChangedBy != "bob" || replaced.Fingerprint == c.Fingerprint {
 		t.Fatalf("replace = %+v, %v", replaced, err)
 	}
+	if _, err := os.Stat(filepath.Join(s.secretsDir(), keyFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("files of the replaced certificate left: %v", err)
+	}
+	certFile, keyFile = ownCertFiles(c.ID, leafOf(t, cert2))
 	if b, _ := os.ReadFile(filepath.Join(s.secretsDir(), keyFile)); strings.TrimSpace(string(b)) != strings.TrimSpace(key2) {
 		t.Fatalf("key file after replace = %q", b)
 	}
@@ -402,7 +415,7 @@ func TestOwnCertConfig(t *testing.T) {
 	if bytes.Contains(raw, []byte("PRIVATE KEY")) || bytes.Contains(raw, []byte(strings.Split(key, "\n")[1])) {
 		t.Fatalf("config holds the key: %s", raw)
 	}
-	certFile, keyFile := ownCertFiles(c.ID)
+	certFile, keyFile := ownCertFiles(c.ID, leafOf(t, cert))
 	want := []caddyCertFile{{Certificate: SecretsMountDir + "/" + certFile, Key: SecretsMountDir + "/" + keyFile, Format: "pem", Tags: []string{certTag(c.ID)}}}
 	if tls := cfg.Apps.TLS; tls == nil || tls.Certificates == nil || len(tls.Certificates.LoadFiles) != 1 ||
 		!slices.Equal(tls.Certificates.LoadFiles[0].Tags, want[0].Tags) || tls.Certificates.LoadFiles[0].Key != want[0].Key {
@@ -449,7 +462,7 @@ func TestLoadSecretsTwiceWithCerts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	certFile, keyFile := ownCertFiles(c.ID)
+	certFile, keyFile := ownCertFiles(c.ID, leafOf(t, cert))
 	if err := os.Remove(filepath.Join(s.secretsDir(), keyFile)); err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +493,7 @@ func TestLoadSecretsTwiceWithCerts(t *testing.T) {
 		if err := next.LoadSecrets(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if !next.certsOn.Load() || !(*next.certSnapshot())[c.ID] {
+		if !next.certsOn.Load() || (*next.certSnapshot())[c.ID] == nil {
 			t.Fatal("certificates not loaded")
 		}
 		if next.currentImage() != DefaultProxyImage {
@@ -530,5 +543,86 @@ func TestCertExpiryNotice(t *testing.T) {
 	}
 	if len(n.open) != 0 {
 		t.Fatalf("notices after delete = %v", n.open)
+	}
+}
+
+// Caddy picks freely among certificates of an exact name, so a site with
+// another mode must not share an exact name with an uploaded certificate
+// in use.
+func TestOwnCertExactNameOverlap(t *testing.T) {
+	ctx := context.Background()
+	s, pki := certService(t)
+	both, bothKey := pki.valid("a.example.com", "b.example.com")
+	c, err := s.CreateOwnCert(ctx, OwnCertInput{Name: "both", Certificate: both, PrivateKey: bothKey}, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRoute(ctx, RouteSpec{Host: "b.example.com", Upstream: "10.0.0.3:80", TLSMode: "auto"}); err != nil {
+		t.Fatal(err)
+	}
+	own := RouteSpec{Host: "a.example.com", Upstream: "10.0.0.2:80", TLSMode: "own", Options: &SiteOptions{HTTPS: HTTPSOptions{Certificate: c.ID}}}
+	var oe *OptionError
+	if _, err := s.CreateRoute(ctx, own); !errors.As(err, &oe) || !strings.Contains(err.Error(), "b.example.com") {
+		t.Fatalf("certificate naming an ACME site: %v", err)
+	}
+	routes, err := s.listRoutes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteRoute(ctx, routes[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRoute(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRoute(ctx, RouteSpec{Host: "b.example.com", Upstream: "10.0.0.3:80", TLSMode: "internal"}); !errors.As(err, &oe) || oe.Field != "tls_mode" {
+		t.Fatalf("internal-CA site named by a used certificate: %v", err)
+	}
+	if _, err := s.CreateRoute(ctx, RouteSpec{Host: "c.example.com", Upstream: "10.0.0.4:80", TLSMode: "auto"}); err != nil {
+		t.Fatal(err)
+	}
+	wider, widerKey := pki.valid("a.example.com", "c.example.com")
+	if _, err := s.UpdateOwnCert(ctx, c.ID, OwnCertInput{Name: "both", Certificate: wider, PrivateKey: widerKey}, "bob"); err == nil ||
+		!strings.Contains(err.Error(), "c.example.com") {
+		t.Fatalf("replacement naming an ACME site: %v", err)
+	}
+}
+
+// A stored certificate that can't be read leaves out only its sites and
+// can still be deleted.
+func TestOwnCertUnreadableRow(t *testing.T) {
+	ctx := context.Background()
+	s, pki := certService(t)
+	good, goodKey := pki.valid("good.example.com")
+	g, err := s.CreateOwnCert(ctx, OwnCertInput{Name: "good", Certificate: good, PrivateKey: goodKey}, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := s.sealKey([]byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.db.Exec(`INSERT INTO proxy_certificates (name, certificate, private_key) VALUES ('broken', 'not a certificate', ?)`, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad, _ := res.LastInsertId()
+	if err := s.LoadSecrets(ctx); err != nil {
+		t.Fatalf("one unreadable certificate stopped the others: %v", err)
+	}
+	if set := *s.certSnapshot(); set[g.ID] == nil || set[bad] != nil {
+		t.Fatalf("loaded = %v", set)
+	}
+	list, err := s.ListOwnCerts(ctx)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list = %v, %v", list, err)
+	}
+	var oe *OptionError
+	if _, err := s.CreateRoute(ctx, RouteSpec{Host: "good.example.com", Upstream: "10.0.0.2:80", TLSMode: "own",
+		Options: &SiteOptions{HTTPS: HTTPSOptions{Certificate: bad}}}); !errors.As(err, &oe) {
+		t.Fatalf("site with the unreadable certificate: %v", err)
+	}
+	if _, err := s.DeleteOwnCert(ctx, bad); err != nil {
+		t.Fatalf("delete of the unreadable certificate: %v", err)
 	}
 }

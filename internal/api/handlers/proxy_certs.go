@@ -7,6 +7,9 @@ import (
 	"github.com/dockmesh/dockmesh/internal/proxy"
 )
 
+// maxCertBody bounds an upload: a certificate chain and a key in PEM.
+const maxCertBody = 256 << 10
+
 // ListProxyCertificates returns the uploaded certificates without their
 // private keys.
 //
@@ -32,6 +35,7 @@ func (h *Handlers) CreateProxyCertificate(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusServiceUnavailable, "proxy not configured")
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxCertBody)
 	var in proxy.OwnCertInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid body")
@@ -58,6 +62,7 @@ func (h *Handlers) UpdateProxyCertificate(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxCertBody)
 	var in proxy.OwnCertInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid body")

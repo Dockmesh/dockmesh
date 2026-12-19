@@ -287,7 +287,11 @@ func TestOwnCertAgainstCaddy(t *testing.T) {
 	own := Route{ID: 1, Host: "own.example.com", Upstream: up, TLSMode: "own", Enabled: true}
 	own.Options.HTTPS.Certificate = 7
 	other := Route{ID: 2, Host: "int.example.com", Upstream: up, TLSMode: "internal", Enabled: true}
-	cfg, blocked := buildConfig([]Route{own, other}, Settings{certs: &ownCertSet{7: true}})
+	certs, err := parseCertificates(certPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, blocked := buildConfig([]Route{own, other}, Settings{certs: &ownCertSet{7: certs[0]}})
 	if len(blocked) > 0 {
 		t.Fatalf("blocked %v", blocked)
 	}
@@ -326,5 +330,66 @@ func TestOwnCertAgainstCaddy(t *testing.T) {
 	}
 	if bytes.Equal(c.Raw, uploaded.Bytes) || !slices.Contains(c.DNSNames, "int.example.com") {
 		t.Fatalf("int.example.com got %v from %v; the uploaded wildcard took over", c.DNSNames, c.Issuer)
+	}
+}
+
+// A replaced certificate reaches Caddy: the files get new names, so the
+// config changes and Caddy loads them again.
+func TestOwnCertReplacementAgainstCaddy(t *testing.T) {
+	admin := startCaddy(t)
+	backend := httptest.NewServer(echoHandler("own"))
+	defer backend.Close()
+	pki := newTestPKI(t)
+	dir := t.TempDir()
+	own := Route{ID: 1, Host: "own.example.com", Upstream: strings.TrimPrefix(backend.URL, "http://"), TLSMode: "own", Enabled: true}
+	own.Options.HTTPS.Certificate = 7
+	httpPort, httpsPort := freePort(t), freePort(t)
+	load := func(certPEM, keyPEM string) {
+		t.Helper()
+		certs, err := parseCertificates(certPEM)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, blocked := buildConfig([]Route{own}, Settings{certs: &ownCertSet{7: certs[0]}})
+		if len(blocked) > 0 {
+			t.Fatalf("blocked %v", blocked)
+		}
+		f := &cfg.Apps.TLS.Certificates.LoadFiles[0]
+		f.Certificate, f.Key = filepath.Join(dir, filepath.Base(f.Certificate)), filepath.Join(dir, filepath.Base(f.Key))
+		if err := os.WriteFile(f.Certificate, []byte(certPEM), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f.Key, []byte(keyPEM), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loadForTest(t, admin, cfg, httpPort, httpsPort)
+	}
+	served := func() []byte {
+		t.Helper()
+		var last error
+		for i := 0; i < 50; i++ {
+			conn, err := tls.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", httpsPort), &tls.Config{ServerName: "own.example.com", InsecureSkipVerify: true}) //nolint:gosec // only the served certificate is read
+			if err == nil {
+				raw := conn.ConnectionState().PeerCertificates[0].Raw
+				conn.Close()
+				return raw
+			}
+			last = err
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("handshake: %v", last)
+		return nil
+	}
+	first, firstKey := pki.valid("own.example.com")
+	load(first, firstKey)
+	b, _ := pem.Decode([]byte(first))
+	if !bytes.Equal(served(), b.Bytes) {
+		t.Fatal("first certificate not served")
+	}
+	second, secondKey := pki.valid("own.example.com")
+	load(second, secondKey)
+	b, _ = pem.Decode([]byte(second))
+	if !bytes.Equal(served(), b.Bytes) {
+		t.Fatal("Caddy still serves the replaced certificate")
 	}
 }

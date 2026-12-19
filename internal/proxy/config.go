@@ -61,8 +61,8 @@ type caddyCertSelector struct {
 }
 
 // caddyAutoHTTPS keeps Caddy from obtaining certificates for sites served
-// with an uploaded one, and from serving an uploaded certificate to sites
-// that should get their own because it happens to cover them.
+// with an uploaded one, and makes it obtain one for every other site even
+// when an uploaded wildcard covers its name.
 type caddyAutoHTTPS struct {
 	SkipCertificates         []string `json:"skip_certificates,omitempty"`
 	IgnoreLoadedCertificates bool     `json:"ignore_loaded_certificates,omitempty"`
@@ -400,7 +400,7 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 			cfg.Apps.TLS.Certificates = &caddyCertificates{Automate: automate}
 		}
 		for _, id := range loaded {
-			certFile, keyFile := ownCertFiles(id)
+			certFile, keyFile := ownCertFiles(id, (*g.certs)[id])
 			cfg.Apps.TLS.Certificates.LoadFiles = append(cfg.Apps.TLS.Certificates.LoadFiles, caddyCertFile{
 				Certificate: SecretsMountDir + "/" + certFile, Key: SecretsMountDir + "/" + keyFile, Format: "pem", Tags: []string{certTag(id)}})
 		}
@@ -409,9 +409,15 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 }
 
 // hasCertFor reports whether a route served with an uploaded certificate
-// has it; other routes need none.
+// has it and is covered by it; other routes need none.
 func (g Settings) hasCertFor(r Route) bool {
-	return r.TLSMode != "own" || (g.certs != nil && (*g.certs)[r.Options.HTTPS.Certificate])
+	if r.TLSMode != "own" {
+		return true
+	}
+	if g.certs == nil || (*g.certs)[r.Options.HTTPS.Certificate] == nil {
+		return false
+	}
+	return (&parsedCert{leaf: (*g.certs)[r.Options.HTTPS.Certificate]}).covers(certHosts(r)...) == nil
 }
 
 // hasDNSFor reports whether a route that gets its certificate by DNS

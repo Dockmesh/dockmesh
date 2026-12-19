@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"regexp"
@@ -300,12 +301,15 @@ func validResolver(r string) bool {
 
 // dnsIssuer is what the Caddy config needs of a provider.
 type dnsIssuer struct {
-	id        int64
-	provider  string
-	config    map[string]string
-	secrets   []string
-	wildcards []string
-	resolvers []string
+	id int64
+	// secretsSet is when the secret values were set, part of the file
+	// names.
+	secretsSet time.Time
+	provider   string
+	config     map[string]string
+	secrets    []string
+	wildcards  []string
+	resolvers  []string
 }
 
 // dnsSet are the stored providers by ID, as the config builder sees them.
@@ -334,8 +338,11 @@ func (d *dnsSet) only(id int64) *dnsSet {
 // SecretsMountDir is where the proxy container sees the secret files.
 const SecretsMountDir = "/run/secrets/dockmesh"
 
-func dnsSecretFile(id int64, key string) string {
-	return "dns-" + strconv.FormatInt(id, 10) + "-" + key
+// dnsSecretFile names a secret file after the time its values were set
+// too: a new token then changes the config, and Caddy only reads the
+// files again when the config changes.
+func dnsSecretFile(id int64, key string, set time.Time) string {
+	return "dns-" + strconv.FormatInt(id, 10) + "-" + strconv.FormatInt(set.UnixNano(), 36) + "-" + key
 }
 
 // caddyProvider is the provider object of an ACME DNS challenge. Secret
@@ -352,9 +359,9 @@ func (d dnsIssuer) caddyProvider() map[string]string {
 			}
 		case !slices.Contains(d.secrets, f.Key):
 		case f.path:
-			p[f.Key] = SecretsMountDir + "/" + dnsSecretFile(d.id, f.Key)
+			p[f.Key] = SecretsMountDir + "/" + dnsSecretFile(d.id, f.Key, d.secretsSet)
 		default:
-			p[f.Key] = "{file." + SecretsMountDir + "/" + dnsSecretFile(d.id, f.Key) + "}"
+			p[f.Key] = "{file." + SecretsMountDir + "/" + dnsSecretFile(d.id, f.Key, d.secretsSet) + "}"
 		}
 	}
 	return p
@@ -523,7 +530,7 @@ func (s *Service) loadDNSSet(ctx context.Context) (*dnsSet, error) {
 		if err != nil {
 			return nil, err
 		}
-		d := dnsIssuer{id: r.ID, provider: r.Provider, config: r.Config, wildcards: r.Wildcards, resolvers: r.Resolvers}
+		d := dnsIssuer{id: r.ID, secretsSet: r.SecretChangedAt, provider: r.Provider, config: r.Config, wildcards: r.Wildcards, resolvers: r.Resolvers}
 		for k, v := range sec {
 			if v != "" {
 				d.secrets = append(d.secrets, k)
@@ -556,20 +563,24 @@ func (s *Service) refreshSecrets(ctx context.Context) error {
 		}
 		for k, v := range sec {
 			if v != "" {
-				files[dnsSecretFile(r.ID, k)] = []byte(v)
+				files[dnsSecretFile(r.ID, k, r.SecretChangedAt)] = []byte(v)
 				values = append(values, v)
 			}
 		}
 	}
 	certs := ownCertSet{}
 	for _, r := range certRows {
+		if r.leaf == nil {
+			continue
+		}
 		key, err := s.openKey(r.sealed)
 		if err != nil {
-			return fmt.Errorf("certificate %q: %w", r.Name, err)
+			slog.Warn("proxy: key of an uploaded certificate can't be opened; sites using it are left out", "certificate", r.Name, "err", err)
+			continue
 		}
-		certFile, keyFile := ownCertFiles(r.ID)
+		certFile, keyFile := ownCertFiles(r.ID, r.leaf)
 		files[certFile], files[keyFile] = []byte(r.certPEM), key
-		certs[r.ID] = true
+		certs[r.ID] = r.leaf
 	}
 	if len(files) > 0 || s.secretsDirExists() {
 		if err := s.writeSecretFiles(files); err != nil {

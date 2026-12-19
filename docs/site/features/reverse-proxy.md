@@ -352,7 +352,9 @@ When you pick it for a site, the certificate must cover the site's host and, wit
 
 **Renewal.** Caddy doesn't renew an uploaded certificate. Dockmesh raises a notice 14 days before it expires and a critical one once it has. Get the renewed certificate from your CA and use **Replace**: paste the new certificate and, if the CA issued it for a new key, the new key; without a new key the stored one is used and must match. The replacement must still cover every site using the certificate. A certificate that sites use can't be deleted.
 
-Sites with other TLS modes keep their own certificates even when an uploaded certificate covers their name: Caddy still requests theirs, and only the sites set to **Own certificate** are served with it.
+Sites with other TLS modes keep their own certificates when an uploaded wildcard covers their name: Caddy still requests theirs. Until it has one (a new site, or while requests fail), Caddy answers that name with the uploaded wildcard. A certificate that names a site's host exactly can only be used while that site is set to **Own certificate** too; Dockmesh refuses the combination either way round, because Caddy would choose freely between the two certificates.
+
+Anyone who may edit sites can serve an uploaded certificate on any name it covers, with an upstream of their choice. For a wildcard from your internal CA that is a certificate your clients trust for every name under it, so keep that in mind when you give out `proxy.update`.
 
 The API is `GET` and `POST /api/v1/proxy/certificates` and `PUT` and `DELETE /api/v1/proxy/certificates/{id}` with `name`, `certificate` and `private_key`; on `PUT` empty fields keep the stored values. A site uses a certificate with `"tls_mode": "own"` and `"options": {"https": {"certificate": <id>}}`.
 

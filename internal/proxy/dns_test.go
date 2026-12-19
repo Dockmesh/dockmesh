@@ -85,7 +85,7 @@ func TestDNSProviderSecretsAreWriteOnly(t *testing.T) {
 		t.Fatal("the token is stored in clear text")
 	}
 
-	file := filepath.Join(s.secretsDir(), dnsSecretFile(p.ID, "api_token"))
+	file := filepath.Join(s.secretsDir(), dnsSecretFile(p.ID, "api_token", p.SecretChangedAt))
 	if b, err := os.ReadFile(file); err != nil || string(b) != cfTok("cf-token-1") {
 		t.Fatalf("secret file = %q, %v", b, err)
 	}
@@ -119,8 +119,17 @@ func TestDNSProviderSecretsAreWriteOnly(t *testing.T) {
 	if p3.SecretChangedBy != "bob" {
 		t.Fatalf("replaced = %+v", p3)
 	}
+	// A new token gets a new file name, so the config changes and Caddy
+	// reads it; the old file goes.
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("file of the replaced token: %v", err)
+	}
+	file = filepath.Join(s.secretsDir(), dnsSecretFile(p.ID, "api_token", p3.SecretChangedAt))
 	if b, _ := os.ReadFile(file); string(b) != cfTok("cf-token-2") {
 		t.Fatalf("secret file after replace = %q", b)
+	}
+	if raw, _ := json.Marshal(s.dnsSnapshot().byID[p.ID].caddyProvider()); !bytes.Contains(raw, []byte(filepath.Base(file))) {
+		t.Fatalf("provider config after replace = %s", raw)
 	}
 
 	if _, err := s.CreateRoute(ctx, RouteSpec{Host: "app.example.com", Upstream: "10.0.0.2:80", TLSMode: "dns",
@@ -162,7 +171,7 @@ func TestDNSConfigNeverHoldsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyFile, err := os.ReadFile(filepath.Join(s.secretsDir(), dnsSecretFile(gcp.ID, "gcp_application_default")))
+	keyFile, err := os.ReadFile(filepath.Join(s.secretsDir(), dnsSecretFile(gcp.ID, "gcp_application_default", gcp.SecretChangedAt)))
 	if err != nil || bytes.Contains(keyFile, []byte("attacker")) || !bytes.Contains(keyFile, []byte(`"token_uri":"https://oauth2.googleapis.com/token"`)) {
 		t.Fatalf("stored key file = %s, %v", keyFile, err)
 	}
@@ -206,7 +215,7 @@ func TestDNSConfigNeverHoldsSecrets(t *testing.T) {
 			issuers[subj] = p.Issuers[0]
 		}
 	}
-	wantCF := map[string]string{"name": "cloudflare", "api_token": "{file./run/secrets/dockmesh/" + dnsSecretFile(cf.ID, "api_token") + "}"}
+	wantCF := map[string]string{"name": "cloudflare", "api_token": "{file./run/secrets/dockmesh/" + dnsSecretFile(cf.ID, "api_token", cf.SecretChangedAt) + "}"}
 	for _, subj := range []string{"*.example.com", "*.example.org"} {
 		iss := issuers[subj]
 		if iss.Module != "acme" || iss.Challenges == nil || !mapsEqual(iss.Challenges.DNS.Provider, wantCF) ||
@@ -214,7 +223,7 @@ func TestDNSConfigNeverHoldsSecrets(t *testing.T) {
 			t.Fatalf("%s issuer = %+v", subj, iss)
 		}
 	}
-	wantGCP := map[string]string{"name": "googleclouddns", "gcp_project": "proj-1", "gcp_application_default": "/run/secrets/dockmesh/" + dnsSecretFile(gcp.ID, "gcp_application_default")}
+	wantGCP := map[string]string{"name": "googleclouddns", "gcp_project": "proj-1", "gcp_application_default": "/run/secrets/dockmesh/" + dnsSecretFile(gcp.ID, "gcp_application_default", gcp.SecretChangedAt)}
 	if iss := issuers["app.example.net"]; iss.Challenges == nil || !mapsEqual(iss.Challenges.DNS.Provider, wantGCP) {
 		t.Fatalf("gcp issuer = %+v", iss)
 	}
@@ -461,7 +470,7 @@ func TestLoadDNSTwiceChangesNothing(t *testing.T) {
 	if _, err := os.Stat(stray); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("file of a removed provider survived: %v", err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(s.secretsDir(), dnsSecretFile(p.ID, "api_token"))); string(b) != cfTok("tok-1") {
+	if b, _ := os.ReadFile(filepath.Join(s.secretsDir(), dnsSecretFile(p.ID, "api_token", p.SecretChangedAt))); string(b) != cfTok("tok-1") {
 		t.Fatalf("secret file = %q", b)
 	}
 }

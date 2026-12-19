@@ -499,10 +499,13 @@ func (s *Service) prepareOptions(ctx context.Context, id int64, host, tlsMode st
 			return "", optErr("https.dns_provider", "no DNS provider %d", o.HTTPS.DNSProvider)
 		}
 	}
+	site := Route{ID: id, Host: host, TLSMode: tlsMode, Options: *o}
 	if tlsMode == "own" {
-		if err := s.checkRouteCert(ctx, Route{Host: host, Options: *o}); err != nil {
+		if err := s.checkRouteCert(ctx, site); err != nil {
 			return "", err
 		}
+	} else if err := s.checkHostNotUploaded(ctx, site); err != nil {
+		return "", err
 	}
 	if err := s.checkWWWConflict(ctx, id, host, o.Routing.WWWRedirect); err != nil {
 		return "", err
