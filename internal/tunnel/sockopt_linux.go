@@ -2,10 +2,10 @@ package tunnel
 
 import (
 	"net"
-	"syscall"
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
