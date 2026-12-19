@@ -74,7 +74,7 @@ func (h *Handlers) UpdateProxyDNSProvider(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusServiceUnavailable, "proxy not configured")
 		return
 	}
-	id, ok := dnsProviderID(w, r)
+	id, ok := proxyIDParam(w, r)
 	if !ok {
 		return
 	}
@@ -106,7 +106,7 @@ func (h *Handlers) DeleteProxyDNSProvider(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusServiceUnavailable, "proxy not configured")
 		return
 	}
-	id, ok := dnsProviderID(w, r)
+	id, ok := proxyIDParam(w, r)
 	if !ok {
 		return
 	}
@@ -154,7 +154,7 @@ func dnsAuditDetails(p *proxy.DNSProvider, secrets []string) map[string]any {
 	}
 }
 
-func dnsProviderID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+func proxyIDParam(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil || id <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid id")

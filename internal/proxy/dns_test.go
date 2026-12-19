@@ -445,7 +445,7 @@ func TestLoadDNSTwiceChangesNothing(t *testing.T) {
 		next.SetSettings(st)
 		next.SetSecrets(s.secrets)
 		next.SetAdminSocketDir(filepath.Dir(s.adminSocketDir))
-		if err := next.LoadDNS(ctx); err != nil {
+		if err := next.LoadSecrets(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if next.currentImage() != DefaultDNSImage || !next.dnsOn.Load() {

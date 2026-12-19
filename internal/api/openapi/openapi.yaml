@@ -7200,6 +7200,118 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /proxy/certificates:
+    get:
+      operationId: proxy.list_certificates
+      tags: [proxy]
+      summary: List uploaded certificates
+      description: Private keys are never returned.
+      responses:
+        "200":
+          description: Certificates.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyCertificateList"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+    post:
+      operationId: proxy.create_certificate
+      tags: [proxy]
+      summary: Upload a certificate and its private key
+      description: |
+        For an internal CA or a bought certificate. Checked on upload: the
+        key belongs to the certificate, the certificate names DNS names and
+        is valid now, and its chain leads to a root this server trusts or to
+        a CA root certificate included in the upload. The key is stored
+        encrypted and reaches Caddy only as a read-only mounted file. The
+        first uploaded certificate makes the running proxy container mount
+        these files, which recreates it once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProxyCertificateInput"}
+      responses:
+        "201":
+          description: Stored.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyCertificate"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: Name taken.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The proxy refused the config or couldn't be recreated; nothing was stored.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The secrets store is not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /proxy/certificates/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+    put:
+      operationId: proxy.update_certificate
+      tags: [proxy]
+      summary: Rename or replace an uploaded certificate
+      description: |
+        With `certificate` the certificate is replaced, e.g. by its renewal;
+        it must cover every site using it. `private_key` left empty keeps
+        the stored key, which must then belong to the new certificate.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProxyCertificateInput"}
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyCertificate"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Name taken.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The proxy refused the config; the old certificate was restored.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The secrets store is not available.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+    delete:
+      operationId: proxy.delete_certificate
+      tags: [proxy]
+      summary: Remove an uploaded certificate
+      description: The last one takes the certificate files off the proxy container again, which recreates it once.
+      responses:
+        "204": {description: Removed.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Sites still use the certificate.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /settings/registries:
     get:
       operationId: registries.list
@@ -13969,6 +14081,51 @@ components:
             name: {type: string}
             host_id: {type: string}
         since: {type: string, format: date-time, description: When the condition started or was last observed; absent when unknown.}
+    ProxyCertificateInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 64}
+        certificate:
+          type: string
+          description: PEM certificate followed by its intermediate certificates (and, for a private CA, its root). Required on upload.
+        private_key:
+          type: string
+          format: password
+          writeOnly: true
+          description: Unencrypted PEM private key (PKCS#8, PKCS#1 or SEC 1). Required on upload; on a change empty keeps the stored key.
+    ProxyCertificate:
+      type: object
+      required: [id, name, domains, subject, issuer, chain, self_signed, not_before, not_after, fingerprint, key_changed_by, key_changed_at, used_by]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        domains:
+          type: array
+          items: {type: string}
+          description: DNS names of the certificate.
+        subject: {type: string}
+        issuer: {type: string}
+        chain: {type: integer, description: Number of certificates uploaded after the site's own.}
+        self_signed: {type: boolean}
+        not_before: {type: string, format: date-time}
+        not_after: {type: string, format: date-time}
+        fingerprint: {type: string, description: SHA-256 of the certificate, hex.: ''}
+        key_changed_by: {type: string, description: Username that set the private key last.}
+        key_changed_at: {type: string, format: date-time}
+        used_by:
+          type: array
+          items: {type: string}
+          description: Hosts of the sites served with it.
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ProxyCertificateList:
+      type: object
+      required: [certificates]
+      properties:
+        certificates:
+          type: array
+          items: {$ref: "#/components/schemas/ProxyCertificate"}
     ProxyDNSField:
       type: object
       required: [key, label, help, secret, required]
@@ -14171,8 +14328,8 @@ components:
           $ref: "#/components/schemas/ProxyTunnelStats"
         tls_mode:
           type: string
-          enum: [auto, internal, none, dns]
-          description: "`auto` gets a certificate via ACME, `internal` uses Caddy's own CA, `none` serves plain HTTP on port 80 only (no certificate, no redirect)."
+          enum: [auto, internal, none, dns, own]
+          description: "`auto` gets a certificate via ACME, `internal` uses Caddy's own CA, `dns` gets one via ACME with a DNS challenge, `own` serves an uploaded certificate (`options.https.certificate`), `none` serves plain HTTP on port 80 only (no certificate, no redirect)."
         enabled: {type: boolean}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
@@ -14228,7 +14385,7 @@ components:
             notice, and can't be re-enabled until edited.
         tls_mode:
           type: string
-          enum: [auto, internal, none, dns]
+          enum: [auto, internal, none, dns, own]
           description: Defaults to `auto` on create.
         enabled: {type: boolean}
         options:
@@ -14321,11 +14478,15 @@ components:
               description: Serve a TLS site on plain HTTP too instead of redirecting HTTP to HTTPS.
             hsts:
               type: boolean
-              description: "Send `Strict-Transport-Security: max-age=31536000`. Needs `tls_mode` auto, internal or dns."
+              description: "Send `Strict-Transport-Security: max-age=31536000`. Needs a `tls_mode` other than none."
             dns_provider:
               type: integer
               format: int64
               description: ID of the DNS provider the certificate is obtained with. Required with `tls_mode` dns, not allowed otherwise.
+            certificate:
+              type: integer
+              format: int64
+              description: ID of the uploaded certificate the site is served with (`/proxy/certificates`). Required with `tls_mode` own, not allowed otherwise; the certificate must cover the host and, with the www redirect, its www name.
         performance:
           type: object
           properties:
