@@ -16,7 +16,7 @@
   import {
     fmtBytes, fmtAgo, fmtUntil, fmtDuration, cronHuman, targetTypeLabel,
     jobSourceName, jobSourceKind, runTone, runLabel,
-    hostLabel, mayOnJob
+    jobPlace, loadClusterNames, mayOnJob
   } from '../../_format';
   import { Play, Pencil, Trash2, Lock, Box } from 'lucide-svelte';
   import { m } from '$lib/paraglide/messages.js';
@@ -57,7 +57,11 @@
   const okRuns = $derived(jobRuns.filter((r) => r.status === 'success' || r.status === 'success_with_warnings'));
   const avgSize = $derived(okRuns.length ? okRuns.reduce((s, r) => s + r.size_bytes, 0) / okRuns.length : 0);
   const target = $derived(job?.target_id ? targets.find((t) => t.id === job!.target_id) : undefined);
-  const hostName = $derived(hostLabel(job?.host_id));
+  let clusterNames = $state<Record<string, string>>({});
+  $effect(() => {
+    void loadClusterNames().then((n) => (clusterNames = n));
+  });
+  const hostName = $derived(job ? jobPlace(job, clusterNames) : '');
   const hookCount = $derived((job?.pre_hooks?.length ?? 0) + (job?.post_hooks?.length ?? 0));
 
   let startedRunId = $state<number | null>(null);
@@ -183,7 +187,7 @@
         <h2 class="dm-h2">{m.common_details()}</h2>
         <dl class="dm-kv">
           <dt>{m.backups_col_what()}</dt><dd>{jobSourceName(job)} <span class="dm-dim">({jobSourceKind(job)})</span></dd>
-          <dt>{m.backups_runs_on()}</dt><dd>{#if job.host_id && job.host_id !== 'local'}<a href="/hosts/{job.host_id}">{hostName}</a>{:else}{hostName}{/if}</dd>
+          <dt>{m.backups_runs_on()}</dt><dd>{#if job.cluster_id}<a href="/clusters/{job.cluster_id}">{hostName}</a>{:else if job.host_id && job.host_id !== 'local'}<a href="/hosts/{job.host_id}">{hostName}</a>{:else}{hostName}{/if}</dd>
           <dt>{m.common_target()}</dt>
           <dd>
             {#if target}<a href="/backups/targets/{target.id}">{target.name}</a> <span class="dm-dim">({targetTypeLabel(target.type)})</span>

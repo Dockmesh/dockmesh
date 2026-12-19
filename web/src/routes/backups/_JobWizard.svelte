@@ -9,6 +9,7 @@
   import { fmtBytes } from '$lib/format';
   import { HOOK_PRESETS, hookToRow, inlineTargetConfig, rowsToHooks, type HookRow } from '$lib/backupHooks';
   import WizardShell from './_WizardShell.svelte';
+  import ClusterPlan from './_ClusterPlan.svelte';
   import {
     LayoutDashboard, Layers, HardDrive, Lock, Clock,
     Check
@@ -33,9 +34,11 @@
   let name = $state('new-backup-job');
   let sourceKind = $state<'system' | 'stack' | 'volume'>('system');
   let sourceRef = $state('');
-  // Host of a volume job. Stack jobs run on the stack's deployment host,
-  // system jobs on the server.
+  // Host or cluster of a volume job. Stack jobs run on the stack's
+  // deployment host or cluster, system jobs on the server.
   let hostId = $state('local');
+  // Volumes of a cluster job backed up once despite a node-local driver.
+  let sharedVolumes = $state<string[]>([]);
 
   // Schedule
   type Freq = 'hourly' | 'every-6h' | 'daily' | 'weekly' | 'cron';
@@ -71,7 +74,7 @@
   let hookContainers = $state<string[]>([]);
   let hookContainersFor = $state('');
   $effect(() => {
-    if (!open || step !== 3 || sourceKind === 'system' || !jobHost) return;
+    if (!open || step !== 3 || sourceKind === 'system' || !jobHost || jobCluster) return;
     const key = `${jobHost}|${sourceKind}|${sourceRef}`;
     if (hookContainersFor === key) return;
     hookContainersFor = key;
@@ -139,15 +142,20 @@
   // the list even when it isn't offered (e.g. after an agent was removed).
   const hostChoices = $derived.by(() => {
     const list = backupHosts.filter((h) => (editing ? h.can_update : h.can_create));
-    const cur = editing?.host_id || 'local';
+    const cur = editing?.cluster_id || editing?.host_id || 'local';
     if (editing && !list.some((h) => h.id === cur)) {
-      list.unshift({ id: cur, name: cur, kind: cur === 'local' ? 'local' : 'agent', status: 'unknown', can_create: false, can_update: false });
+      const kind = editing.cluster_id ? 'cluster' : cur === 'local' ? 'local' : 'agent';
+      list.unshift({ id: cur, name: cur, kind, status: 'unknown', can_create: false, can_update: false });
     }
     return list;
   });
 
   function hostName(id: string): string {
     return backupHosts.find((h) => h.id === id)?.name ?? (id === 'local' ? m.common_local() : id);
+  }
+
+  function isCluster(id: string): boolean {
+    return backupHosts.find((h) => h.id === id)?.kind === 'cluster' || (!!editing?.cluster_id && editing.cluster_id === id);
   }
 
   function hostOffered(id: string): boolean {
@@ -166,10 +174,13 @@
     volumesLoading = true;
     volumesError = '';
     availableVolumes = [];
-    api.volumes.list(h)
-      .then((vols) => {
+    const load: Promise<string[]> = isCluster(h)
+      ? api.clusters.volumes(h).then((r) => [...new Set((r.volumes ?? []).map((v) => v.name))])
+      : api.volumes.list(h).then((vols) => (Array.isArray(vols) ? vols : []).map((v: any) => v.Name));
+    load
+      .then((names) => {
         if (volumesFor !== h) return;
-        availableVolumes = (Array.isArray(vols) ? vols : []).map((v: any) => v.Name).filter(Boolean).sort();
+        availableVolumes = names.filter(Boolean).sort();
       })
       .catch((err) => {
         if (volumesFor !== h) return;
@@ -184,19 +195,28 @@
     if (id === hostId) return;
     hostId = id;
     sourceRef = '';
+    sharedVolumes = [];
   }
 
   const pickedStack = $derived(sourceKind === 'stack' ? availableStacks.find((s) => s.name === sourceRef) : undefined);
-  const stackHost = $derived(pickedStack?.deployment?.host_id || undefined);
+  const stackHost = $derived(pickedStack?.deployment?.target_kind === 'cluster' ? undefined : pickedStack?.deployment?.host_id || undefined);
+  const stackCluster = $derived(pickedStack?.deployment?.target_kind === 'cluster' ? pickedStack.deployment.target_id : '');
 
   function stackUnavailable(s: StackListEntry): string {
+    if (s.deployment?.target_kind === 'cluster') {
+      const c = s.deployment.target_id;
+      if (!hostOffered(c) && !(editing && editing.sources[0]?.name === s.name)) return m.backups_jwiz_no_backup_access({ host: s.deployment.target_name || c });
+      return '';
+    }
     const h = s.deployment?.host_id;
     if (!h) return m.backups_jwiz_not_deployed();
     if (!hostOffered(h) && !(editing && editing.sources[0]?.name === s.name)) return m.backups_jwiz_no_backup_access({ host: hostName(h) });
     return '';
   }
 
-  const jobHost = $derived(sourceKind === 'system' ? 'local' : sourceKind === 'stack' ? (stackHost ?? '') : hostId);
+  const jobCluster = $derived(sourceKind === 'stack' ? stackCluster : sourceKind === 'volume' && isCluster(hostId) ? hostId : '');
+  const jobHost = $derived(jobCluster ? '' : sourceKind === 'system' ? 'local' : sourceKind === 'stack' ? (stackHost ?? '') : hostId);
+  const planSource = $derived<BackupSource | null>(jobCluster && sourceRef ? { type: sourceKind as 'stack' | 'volume', name: sourceRef } : null);
 
   // ─── Initialise from `editing` whenever the wizard is opened. We use
   // an explicit "did-init" guard so toggling the open prop while a draft
@@ -210,7 +230,8 @@
     volumesFor = '';
     if (editing) {
       name = editing.name;
-      hostId = editing.host_id || 'local';
+      hostId = editing.cluster_id || editing.host_id || 'local';
+      sharedVolumes = [...(editing.shared_volumes ?? [])];
       const src = editing.sources[0];
       if (!src) { sourceKind = 'system'; sourceRef = ''; }
       else if ((src.type as string) === 'system') { sourceKind = 'system'; sourceRef = ''; }
@@ -234,6 +255,7 @@
       sourceKind = 'system';
       sourceRef = '';
       hostId = '';
+      sharedVolumes = [];
       freq = 'daily';
       hour = 3;
       minute = 0;
@@ -280,7 +302,7 @@
   const step0Valid = $derived.by(() => {
     if (!name.trim()) return false;
     if (sourceKind === 'system') return true;
-    if (sourceKind === 'stack') return !!sourceRef && !!stackHost;
+    if (sourceKind === 'stack') return !!sourceRef && (!!stackHost || !!stackCluster);
     return !!hostId && sourceRef.trim().length > 0;
   });
   const step1Valid = $derived(cronExpr.trim().length > 0);
@@ -331,7 +353,9 @@
       }
       const payload: BackupJobInput = {
         name: name.trim(),
-        host_id: jobHost || undefined,
+        host_id: jobCluster ? undefined : jobHost || undefined,
+        cluster_id: jobCluster || undefined,
+        shared_volumes: jobCluster ? sharedVolumes : undefined,
         target_id: preTargetId !== -1 ? preTargetId : undefined,
         target_type: targetType,
         target_config: preTargetId !== -1 ? targetConfig : inlineTargetConfig(targetType, targetConfig),
@@ -340,8 +364,8 @@
         retention_count: keepN,
         retention_days: keepDays,
         encrypt,
-        pre_hooks: rowsToHooks(preHooks),
-        post_hooks: rowsToHooks(postHooks),
+        pre_hooks: jobCluster ? [] : rowsToHooks(preHooks),
+        post_hooks: jobCluster ? [] : rowsToHooks(postHooks),
         enabled: editing?.enabled ?? true
       };
       await onsave(payload, !!editing, editing?.id);
@@ -355,7 +379,7 @@
   // Derived helpers for the summary line on step 3.
   const sourceSummary = $derived.by(() => {
     if (sourceKind === 'system') return m.backups_jwiz_summary_system();
-    return m.backups_jwiz_summary_source({ kind: sourceKind === 'stack' ? m.backups_jwiz_kind_stack() : m.backups_jwiz_kind_volume(), ref: sourceRef || '—', host: jobHost ? hostName(jobHost) : '—' });
+    return m.backups_jwiz_summary_source({ kind: sourceKind === 'stack' ? m.backups_jwiz_kind_stack() : m.backups_jwiz_kind_volume(), ref: sourceRef || '—', host: jobCluster || jobHost ? hostName(jobCluster || jobHost) : '—' });
   });
   const scheduleSummary = $derived.by(() => {
     if (freq === 'cron') return cronExpr;
@@ -438,7 +462,14 @@
           </select>
         </div>
         {#if sourceRef}
-          {#if stackHost}
+          {#if stackCluster}
+            <div class="wiz-field">
+              <span class="wiz-field-label">{m.backups_cluster_label()}</span>
+              <span class="wiz-static font-mono" data-testid="stack-cluster">{pickedStack?.deployment?.target_name || hostName(stackCluster)}</span>
+              <span class="wiz-field-hint">{m.backups_cluster_stack_hint()}</span>
+            </div>
+            <ClusterPlan clusterId={stackCluster} source={planSource} shared={sharedVolumes} onshared={(n) => (sharedVolumes = n)} />
+          {:else if stackHost}
             <div class="wiz-field">
               <span class="wiz-field-label">{m.common_host()}</span>
               <span class="wiz-static font-mono" data-testid="stack-host">{hostName(stackHost)}</span>
@@ -458,7 +489,7 @@
           <select id="src-host" class="wiz-input wiz-input-mono" value={hostId} onchange={(e) => pickHost((e.currentTarget as HTMLSelectElement).value)}>
             <option value="" disabled>{m.backups_jwiz_pick_host()}</option>
             {#each hostChoices as h (h.id)}
-              <option value={h.id}>{h.name}{h.status !== 'online' ? ` (${h.status})` : ''}</option>
+              <option value={h.id}>{h.kind === 'cluster' ? m.backups_cluster_kind({ name: h.name }) : h.name}{h.kind !== 'cluster' && h.status !== 'online' ? ` (${h.status})` : ''}</option>
             {/each}
           </select>
           {#if resourcesLoaded && hostChoices.length === 0}
@@ -482,7 +513,11 @@
                 {/each}
               </select>
             {/if}
+            {#if jobCluster}<span class="wiz-field-hint">{m.backups_cluster_volume_hint()}</span>{/if}
           </div>
+          {#if jobCluster && sourceRef}
+            <ClusterPlan clusterId={jobCluster} source={planSource} shared={sharedVolumes} onshared={(n) => (sharedVolumes = n)} />
+          {/if}
         {/if}
       {/if}
     </div>
@@ -773,7 +808,13 @@
           {#each hookContainers as c (c)}<option value={c}></option>{/each}
         </datalist>
       {/if}
-      {#each HOOK_SECTIONS as sec (sec.kind)}
+      {#if jobCluster}
+        <div class="wiz-info-box">
+          <HardDrive size={12} strokeWidth={1.5} class="wiz-info-icon" />
+          <span>{m.backups_cluster_no_hooks()}</span>
+        </div>
+      {/if}
+      {#each jobCluster ? [] : HOOK_SECTIONS as sec (sec.kind)}
         {@const rows = sec.kind === 'pre' ? preHooks : postHooks}
         <div class="wiz-field">
           <span class="wiz-field-label">{sec.label}</span>
