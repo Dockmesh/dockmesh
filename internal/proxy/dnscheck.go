@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -231,7 +232,7 @@ func (t *dnsTester) cloudflare(ctx context.Context) (*DNSTestResult, error) {
 		names = append(names, z.Name)
 	}
 	total := max(zones.Info.Total, len(names))
-	if t.zone != "" && !contains(names, t.zone) {
+	if t.zone != "" && !slices.Contains(names, t.zone) {
 		return &DNSTestResult{Message: "The token can't see the zone " + t.zone + "."}, nil
 	}
 	if t.zone != "" && total > 1 {
@@ -507,7 +508,7 @@ func (t *dnsTester) ovh(ctx context.Context) (*DNSTestResult, error) {
 	res := &DNSTestResult{OK: true, Message: "The consumer key is valid."}
 	var wide []string
 	for _, r := range cred.Rules {
-		if t.zone == "" || (r.Path != "/domain/zone/"+t.zone && !strings.HasPrefix(r.Path, "/domain/zone/"+t.zone+"/")) {
+		if r.Path != "/domain/zone/"+t.zone && !strings.HasPrefix(r.Path, "/domain/zone/"+t.zone+"/") {
 			wide = append(wide, r.Method+" "+r.Path)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,7 +34,7 @@ type DNSField struct {
 }
 
 // DNSProviderKind is a DNS provider Dockmesh's Caddy image has a module
-// for. Module is the Caddy module name under dns.providers.
+// for. Key is the Caddy module name under dns.providers.
 type DNSProviderKind struct {
 	Key    string     `json:"key"`
 	Label  string     `json:"label"`
@@ -323,7 +324,7 @@ func (d dnsIssuer) caddyProvider() map[string]string {
 			if v := d.config[f.Key]; v != "" {
 				p[f.Key] = v
 			}
-		case !contains(d.secrets, f.Key):
+		case !slices.Contains(d.secrets, f.Key):
 		case f.path:
 			p[f.Key] = SecretsMountDir + "/" + dnsSecretFile(d.id, f.Key)
 		default:
@@ -337,15 +338,6 @@ func (d dnsIssuer) acmeIssuer(g Settings) caddyIssuer {
 	iss := g.acmeIssuer()
 	iss.Challenges = &caddyChallenges{DNS: &caddyDNSChallenge{Provider: d.caddyProvider(), Resolvers: d.resolvers}}
 	return iss
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 // DNSProviderList is the API answer of the provider list.
@@ -383,16 +375,9 @@ func scanDNS(sc interface{ Scan(...any) error }) (*dnsRow, error) {
 		t := exp.Time.UTC()
 		r.ExpiresAt = &t
 	}
-	r.Wildcards = orEmptyStrings(r.Wildcards)
-	r.Resolvers = orEmptyStrings(r.Resolvers)
+	r.Wildcards = orEmpty(r.Wildcards)
+	r.Resolvers = orEmpty(r.Resolvers)
 	return &r, nil
-}
-
-func orEmptyStrings(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
 }
 
 func (s *Service) dnsRows(ctx context.Context) ([]*dnsRow, error) {
@@ -471,7 +456,7 @@ func (r *dnsRow) public(secretKeys map[string]string, used []string) DNSProvider
 		}
 	}
 	sort.Strings(p.SecretsSet)
-	p.UsedBy = orEmptyStrings(used)
+	p.UsedBy = orEmpty(used)
 	return p
 }
 
@@ -487,17 +472,14 @@ func (s *Service) ListDNSProviders(ctx context.Context) (*DNSProviderList, error
 	}
 	out := &DNSProviderList{Providers: []DNSProvider{}, Kinds: DNSProviderKinds}
 	for _, r := range rows {
-		sec, err := s.openSecrets(r)
-		if err != nil {
-			// Listed without secret fields; Replace stores new ones.
-			sec = nil
-		}
+		// Unreadable secrets are listed as unset; Replace stores new ones.
+		sec, _ := s.openSecrets(r)
 		out.Providers = append(out.Providers, r.public(sec, users[r.ID]))
 	}
 	return out, nil
 }
 
-// DNSProviderExists reports whether id names a stored provider.
+// dnsProviderExists reports whether id names a stored provider.
 func (s *Service) dnsProviderExists(ctx context.Context, id int64) (bool, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM proxy_dns_providers WHERE id = ?`, id).Scan(&n)
@@ -763,7 +745,7 @@ func (s *Service) checkWildcardsFree(ctx context.Context, id int64, wildcards []
 			continue
 		}
 		for _, w := range r.Wildcards {
-			if contains(wildcards, w) {
+			if slices.Contains(wildcards, w) {
 				return dnsErr("wildcards", "%s is already managed by %q", w, r.Name)
 			}
 		}
@@ -791,7 +773,7 @@ func nonEmpty(m map[string]string) map[string]string {
 }
 
 func dnsJSON(in DNSProviderInput) (cfg, wild, res string) {
-	return dnsJSONString(nonEmpty(in.Config)), dnsJSONString(orEmptyStrings(in.Wildcards)), dnsJSONString(orEmptyStrings(in.Resolvers))
+	return dnsJSONString(nonEmpty(in.Config)), dnsJSONString(orEmpty(in.Wildcards)), dnsJSONString(orEmpty(in.Resolvers))
 }
 
 func dnsJSONString(v any) string {
