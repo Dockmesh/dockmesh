@@ -5,7 +5,6 @@ import (
 	"crypto"
 	"crypto/hmac"
 	"crypto/rsa"
-	"crypto/sha1" //nolint:gosec // OVH's request signature is defined with SHA-1
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -464,11 +463,11 @@ func (t *dnsTester) google(ctx context.Context) (*DNSTestResult, error) {
 	return &DNSTestResult{Message: "The project has no managed zone " + t.zone + "."}, nil
 }
 
-// ovh reads the consumer key's access rules, which say exactly what the
-// credential may do.
+// ovh only checks that the endpoint answers: OVH signs requests with SHA-1
+// over the application secret, which Dockmesh doesn't compute. Caddy signs
+// its own requests when it gets the certificate.
 func (t *dnsTester) ovh(ctx context.Context) (*DNSTestResult, error) {
-	base := ovhAPIs[t.cfg["endpoint"]]
-	req, err := newGet(ctx, base+"/auth/time")
+	req, err := newGet(ctx, ovhAPIs[t.cfg["endpoint"]]+"/auth/time")
 	if err != nil {
 		return nil, err
 	}
@@ -476,56 +475,5 @@ func (t *dnsTester) ovh(ctx context.Context) (*DNSTestResult, error) {
 	if _, err := t.call(req, &ts); err != nil {
 		return nil, err
 	}
-	signed := func(path string) (*http.Request, error) {
-		req, err := newGet(ctx, base+path)
-		if err != nil {
-			return nil, err
-		}
-		stamp := strconv.FormatInt(ts, 10)
-		raw := strings.Join([]string{t.sec["application_secret"], t.sec["consumer_key"], http.MethodGet, base + path, "", stamp}, "+")
-		sum := sha1.Sum([]byte(raw)) //nolint:gosec // OVH's signature scheme
-		req.Header.Set("X-Ovh-Application", t.cfg["application_key"])
-		req.Header.Set("X-Ovh-Consumer", t.sec["consumer_key"])
-		req.Header.Set("X-Ovh-Timestamp", stamp)
-		req.Header.Set("X-Ovh-Signature", "$1$"+hex.EncodeToString(sum[:]))
-		return req, nil
-	}
-	req, err = signed("/auth/currentCredential")
-	if err != nil {
-		return nil, err
-	}
-	var cred struct {
-		Status string `json:"status"`
-		Rules  []struct {
-			Method string `json:"method"`
-			Path   string `json:"path"`
-		} `json:"rules"`
-	}
-	if _, err := t.call(req, &cred); err != nil {
-		return nil, err
-	}
-	if cred.Status != "validated" {
-		return &DNSTestResult{Message: "OVH says the consumer key is " + cred.Status + "."}, nil
-	}
-	res := &DNSTestResult{OK: true, Message: "The consumer key is valid."}
-	var wide []string
-	for _, r := range cred.Rules {
-		if r.Path != "/domain/zone/"+t.zone && !strings.HasPrefix(r.Path, "/domain/zone/"+t.zone+"/") {
-			wide = append(wide, r.Method+" "+r.Path)
-		}
-	}
-	if t.zone != "" && len(wide) > 0 {
-		res.Warnings = append(res.Warnings, "The consumer key may also call "+strings.Join(wide, ", ")+". Limit its rules to /domain/zone/"+t.zone+"/*.")
-	}
-	if t.zone != "" {
-		req, err := signed("/domain/zone/" + url.PathEscape(t.zone))
-		if err != nil {
-			return nil, err
-		}
-		if _, err := t.call(req, nil); err != nil {
-			return nil, fmt.Errorf("the consumer key can't read the zone %s: %w", t.zone, err)
-		}
-		res.Message = "The consumer key is valid and can read " + t.zone + "."
-	}
-	return res, nil
+	return &DNSTestResult{Message: "The OVHcloud endpoint answers. The credentials themselves can't be tested from Dockmesh; Caddy reports a wrong key under Activity when it requests the certificate."}, nil
 }

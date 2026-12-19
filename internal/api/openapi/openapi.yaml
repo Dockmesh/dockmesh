@@ -7125,9 +7125,9 @@ paths:
       description: |
         Calls the provider's API with the given credentials and, with
         `zone`, checks the zone is reachable. With `id`, secret fields left
-        empty use the stored values. `warnings` lists rights beyond DNS on
-        the zone where the provider lets a credential read them (Cloudflare,
-        OVH). For DuckDNS the test clears the TXT record of the name.
+        empty use the stored values. `warnings` lists rights of a Cloudflare
+        token beyond DNS on the zone. For DuckDNS the test clears the TXT
+        record of the name. For OVH only the endpoint is checked (`ok` false).
       requestBody:
         required: true
         content:

@@ -308,7 +308,7 @@ Add a provider under **Reverse proxy › DNS providers**, then choose **DNS chal
 | **OVHcloud** | An application plus a consumer key whose access rules allow `GET`, `POST`, `PUT` and `DELETE` on `/domain/zone/<your zone>/*` only. |
 | **DuckDNS** | The account token from duckdns.org. DuckDNS has no narrower token: it can change every name of the account. |
 
-**Test connection** calls the provider's API with the credential and, when you enter the zone, checks that the zone is reachable. Where the provider lets a credential read its own rights (Cloudflare, OVH), the test warns in yellow when the credential can do more than DNS on that zone, for example a Cloudflare token that reaches other zones. For DuckDNS the test clears the TXT record of the name, which only the challenge uses.
+**Test connection** calls the provider's API with the credential and, when you enter the zone, checks that the zone is reachable. For Cloudflare the test warns in yellow when the token can do more than DNS on that zone, for example when it reaches other zones or can read API tokens. For DuckDNS the test clears the TXT record of the name, which only the challenge uses. For OVHcloud the test only checks that the endpoint answers; a wrong key shows up under **Activity** when Caddy requests the certificate.
 
 **How credentials are kept**
 

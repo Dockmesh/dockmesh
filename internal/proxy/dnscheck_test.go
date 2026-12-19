@@ -133,23 +133,19 @@ func TestDNSTestRedactsSecrets(t *testing.T) {
 	}
 }
 
-func TestDNSTestOVHRules(t *testing.T) {
+// Nothing secret leaves the server for OVH: only the endpoint is checked.
+func TestDNSTestOVHEndpointOnly(t *testing.T) {
 	ctx := context.Background()
+	var leaked bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/auth/time":
-			_, _ = w.Write([]byte("1700000000"))
-		case "/auth/currentCredential":
-			if r.Header.Get("X-Ovh-Consumer") != "ck" || !strings.HasPrefix(r.Header.Get("X-Ovh-Signature"), "$1$") {
-				http.Error(w, "unsigned", http.StatusForbidden)
-				return
-			}
-			_, _ = w.Write([]byte(`{"status":"validated","rules":[{"method":"GET","path":"/domain/zone/example.com/*"},{"method":"GET","path":"/me"}]}`))
-		case "/domain/zone/example.com":
-			_, _ = w.Write([]byte(`{}`))
-		default:
-			http.NotFound(w, r)
+		if r.Header.Get("X-Ovh-Consumer") != "" || r.Header.Get("X-Ovh-Signature") != "" || r.URL.RawQuery != "" {
+			leaked = true
 		}
+		if r.URL.Path != "/auth/time" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("1700000000"))
 	}))
 	defer srv.Close()
 	old := ovhAPIs["ovh-eu"]
@@ -158,12 +154,12 @@ func TestDNSTestOVHRules(t *testing.T) {
 	s, _ := dnsService(t)
 	res, err := s.TestDNSProvider(ctx, 0, DNSProviderInput{Provider: "ovh", Zone: "example.com",
 		Config:  map[string]string{"endpoint": "ovh-eu", "application_key": "ak"},
-		Secrets: map[string]string{"application_secret": "as", "consumer_key": "ck"}})
+		Secrets: map[string]string{"application_secret": "as-secret", "consumer_key": "ck-secret"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.OK || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "GET /me") {
-		t.Fatalf("result = %+v", res)
+	if res.OK || !strings.Contains(res.Message, "endpoint answers") || leaked {
+		t.Fatalf("result = %+v, leaked %v", res, leaked)
 	}
 }
 
