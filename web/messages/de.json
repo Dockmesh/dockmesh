@@ -7220,6 +7220,7 @@
   "proxy_dns_delete_failed": "DNS-Provider konnte nicht gelöscht werden",
   "proxy_dns_foot": "Geheime Werte werden verschlüsselt gespeichert und nie wieder angezeigt.",
   "proxy_dns_first_hint": "Mit dem ersten DNS-Provider wechselt der Proxy auf Dockmeshs Caddy-Image mit DNS-Modulen; der Proxy startet dabei einmal neu.",
+  "proxy_dns_method": "Anmeldeverfahren",
   "proxy_dns_token_hint": "Token mit minimalen Rechten:",
   "proxy_dns_replace": "Ersetzen",
   "proxy_dns_keep": "Gespeicherten Wert behalten",

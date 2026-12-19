@@ -538,7 +538,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "409":
-          description: Name taken, or the proxy can't switch its image now.
+          description: Name taken, the proxy can't switch its image now, or its image lacks the module the provider needs.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -561,8 +561,9 @@ paths:
         Calls the provider's API with the given credentials and, with
         `zone`, checks the zone is reachable. With `id`, secret fields left
         empty use the stored values. `warnings` lists rights of a Cloudflare
-        token beyond DNS on the zone. For DuckDNS the test clears the TXT
-        record of the name. For OVH only the endpoint is checked (`ok` false).
+        token or an OVHcloud service account beyond DNS on the zone. For
+        DuckDNS the test clears the TXT record of the name. For an OVHcloud
+        application key only the endpoint is checked (`ok` false).
       requestBody:
         required: true
         content:
@@ -610,7 +611,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
-          description: Name taken.
+          description: Name taken, or the proxy image lacks the module the provider needs.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -804,6 +805,14 @@ components:
         secret: {type: boolean, description: Write-only; stored encrypted and never returned.}
         required: {type: boolean}
         multiline: {type: boolean}
+        method: {type: string, description: "Sign-in method the field belongs to; absent means every method."}
+    ProxyDNSMethod:
+      type: object
+      required: [key, label, token_help]
+      properties:
+        key: {type: string, example: oauth2}
+        label: {type: string}
+        token_help: {type: string, description: Which least-privilege credential to create for this method.}
     ProxyDNSProviderKind:
       type: object
       required: [key, label, fields, token_help]
@@ -814,6 +823,13 @@ components:
         fields:
           type: array
           items: {$ref: "#/components/schemas/ProxyDNSField"}
+        methods:
+          type: array
+          items: {$ref: "#/components/schemas/ProxyDNSMethod"}
+          description: |
+            Sign-in methods of providers that have several (OVHcloud: `oauth2`,
+            the default, and `application_key`). A provider uses the method
+            whose non-secret field is set; fields of other methods are refused.
     ProxyDNSProviderInput:
       type: object
       required: [name, provider]
@@ -849,6 +865,7 @@ components:
         id: {type: integer, format: int64}
         name: {type: string}
         provider: {type: string}
+        method: {type: string, description: Sign-in method, for providers with several.}
         config:
           type: object
           additionalProperties: {type: string}

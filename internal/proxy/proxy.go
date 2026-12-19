@@ -180,6 +180,10 @@ type Service struct {
 	// runs.
 	certRefresh chan struct{}
 
+	// listModules replaces the module listing of the running proxy in
+	// tests.
+	listModules func(ctx context.Context) (map[string]string, error)
+
 	// containerState reports whether the managed container exists and runs;
 	// nil means ask Docker.
 	containerState func(ctx context.Context) (exists, running bool)

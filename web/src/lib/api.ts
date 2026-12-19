@@ -2335,17 +2335,25 @@ export interface ProxyDNSField {
   secret: boolean;
   required: boolean;
   multiline?: boolean;
+  method?: string;
+}
+export interface ProxyDNSMethod {
+  key: string;
+  label: string;
+  token_help: string;
 }
 export interface ProxyDNSProviderKind {
   key: string;
   label: string;
   token_help: string;
   fields: ProxyDNSField[];
+  methods?: ProxyDNSMethod[];
 }
 export interface ProxyDNSProvider {
   id: number;
   name: string;
   provider: string;
+  method?: string;
   config: Record<string, string>;
   secrets_set: string[];
   zone: string;

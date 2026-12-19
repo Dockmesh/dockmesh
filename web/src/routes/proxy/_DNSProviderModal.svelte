@@ -4,7 +4,7 @@
   import { fmtDate } from '$lib/i18n';
   import { Modal } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
-  import { markedOptional, toDNSForm, toDNSInput, type DNSForm } from './_dns';
+  import { formFields, formMethod, markedOptional, toDNSForm, toDNSInput, type DNSForm } from './_dns';
 
   let {
     open = $bindable(false),
@@ -31,7 +31,12 @@
   });
 
   const kind = $derived(kinds.find((k) => k.key === form.provider));
-  const stored = (key: string) => !!editing?.secrets_set.includes(key);
+  const fields = $derived(formFields(form, kind));
+  const method = $derived(kind?.methods?.find((x) => x.key === formMethod(form, kind)));
+  const tokenHelp = $derived(method?.token_help || kind?.token_help);
+  // A stored secret counts only while the provider keeps its sign-in method.
+  const stored = (key: string) =>
+    !!editing?.secrets_set.includes(key) && (!method || !editing?.method || editing.method === method.key);
   const changedBy = $derived(
     editing?.secret_changed_at
       ? m.proxy_dns_secret_set({ name: editing.secret_changed_by || '—', date: fmtDate(editing.secret_changed_at) })
@@ -40,7 +45,7 @@
 
   function validate(): string {
     if (!form.name.trim()) return m.proxy_dns_err_name();
-    for (const fd of kind?.fields ?? []) {
+    for (const fd of fields) {
       if (!fd.required) continue;
       const v = fd.secret ? form.secrets[fd.key] ?? '' : form.config[fd.key] ?? '';
       if (!v.trim() && !(fd.secret && stored(fd.key))) return m.proxy_dns_err_required({ field: fd.label });
@@ -97,11 +102,20 @@
       </div>
     </div>
 
-    {#if kind?.token_help}
-      <div class="tok" role="note"><b>{m.proxy_dns_token_hint()}</b> {kind.token_help}</div>
+    {#if kind?.methods?.length}
+      <div class="dm-field">
+        <label for="dns-method">{m.proxy_dns_method()}</label>
+        <select id="dns-method" class="dm-input" value={formMethod(form, kind)} onchange={(e) => { form.method = e.currentTarget.value; result = null; }}>
+          {#each kind.methods as x (x.key)}<option value={x.key}>{x.label}</option>{/each}
+        </select>
+      </div>
     {/if}
 
-    {#each kind?.fields ?? [] as fd (fd.key)}
+    {#if tokenHelp}
+      <div class="tok" role="note"><b>{m.proxy_dns_token_hint()}</b> {tokenHelp}</div>
+    {/if}
+
+    {#each fields as fd (fd.key)}
       {@const id = `dns-f-${fd.key}`}
       <div class="dm-field">
         <label for={id}>{fd.label}{#if !fd.required && !markedOptional(fd.label)} <span class="dm-dim">({m.common_optional()})</span>{/if}</label>

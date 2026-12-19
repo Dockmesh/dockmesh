@@ -163,6 +163,87 @@ func TestDNSTestOVHEndpointOnly(t *testing.T) {
 	}
 }
 
+func TestDNSTestOVHServiceAccount(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name     string
+		secret   string
+		zone     string
+		zones    string
+		canMe    bool
+		wantOK   bool
+		wantMsg  string
+		wantWarn []string
+	}{
+		{"scoped to the zone", "good-secret", "example.com", `["example.com"]`, false, true, "can see example.com", nil},
+		{"more zones and the account", "good-secret", "example.com", `["example.com","a.com","b.com"]`, true, true, "can see example.com",
+			[]string{"reaches 3 zones", "read your OVHcloud account"}},
+		{"zone not in the policy", "good-secret", "other.com", `[]`, false, false, "can't see the zone other.com", nil},
+		{"wrong secret", "bad-secret", "example.com", `[]`, false, false, "refused the client ID or secret", nil},
+		{"no zone", "good-secret", "", `[]`, false, true, "service account works", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var tokenReqs int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/oauth2/token" {
+					tokenReqs++
+					id, sec, _ := r.BasicAuth()
+					_ = r.ParseForm()
+					if id != "sa-id" || sec != "good-secret" || r.PostForm.Get("grant_type") != "client_credentials" || r.URL.RawQuery != "" {
+						http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
+						return
+					}
+					_, _ = w.Write([]byte(`{"access_token":"at","token_type":"Bearer","expires_in":3600}`))
+					return
+				}
+				if r.Header.Get("Authorization") != "Bearer at" {
+					http.Error(w, "{}", http.StatusUnauthorized)
+					return
+				}
+				switch {
+				case r.URL.Path == "/domain/zone":
+					_, _ = w.Write([]byte(tt.zones))
+				case r.URL.Path == "/domain/zone/example.com":
+					_, _ = w.Write([]byte(`{"name":"example.com"}`))
+				case r.URL.Path == "/me" && tt.canMe:
+					_, _ = w.Write([]byte(`{"nichandle":"xx1-ovh"}`))
+				default:
+					http.Error(w, `{"message":"forbidden"}`, http.StatusForbidden)
+				}
+			}))
+			defer srv.Close()
+			oldAPI, oldTok := ovhAPIs["ovh-eu"], ovhTokens["ovh-eu"]
+			ovhAPIs["ovh-eu"], ovhTokens["ovh-eu"] = srv.URL, srv.URL+"/oauth2/token"
+			defer func() { ovhAPIs["ovh-eu"], ovhTokens["ovh-eu"] = oldAPI, oldTok }()
+			s, _ := dnsService(t)
+			res, err := s.TestDNSProvider(ctx, 0, DNSProviderInput{Provider: "ovh", Zone: tt.zone,
+				Config:  map[string]string{"endpoint": "ovh-eu", "client_id": "sa-id"},
+				Secrets: map[string]string{"client_secret": tt.secret}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.OK != tt.wantOK || !strings.Contains(res.Message, tt.wantMsg) {
+				t.Fatalf("result = %+v", res)
+			}
+			if strings.Contains(res.Message, tt.secret) {
+				t.Fatalf("message shows the secret: %+v", res)
+			}
+			if len(res.Warnings) != len(tt.wantWarn) {
+				t.Fatalf("warnings = %q, want %q", res.Warnings, tt.wantWarn)
+			}
+			for i, w := range tt.wantWarn {
+				if !strings.Contains(res.Warnings[i], w) {
+					t.Fatalf("warning %d = %q, want %q", i, res.Warnings[i], w)
+				}
+			}
+			if tokenReqs != 1 {
+				t.Fatalf("%d token requests, want 1", tokenReqs)
+			}
+		})
+	}
+}
+
 func TestDNSTestDuckDNS(t *testing.T) {
 	ctx := context.Background()
 	var got string
