@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,7 +25,7 @@ func (h *Handlers) checkClusterJobPlacement(w http.ResponseWriter, r *http.Reque
 	if len(in.Sources) != 1 || in.Sources[0].Type != "volume" {
 		return true
 	}
-	plan, err := h.Backups.PreviewCluster(r.Context(), in)
+	plan, err := h.planCluster(r.Context(), in)
 	if err != nil {
 		slog.Info("backup job cluster volume check", "cluster", in.ClusterID, "err", err)
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("can't check volume %s on cluster %s: %s", in.Sources[0].Name, in.ClusterID, err))
@@ -122,10 +123,17 @@ func (h *Handlers) PreviewBackupJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, msg)
 		return
 	}
-	plan, err := h.Backups.PreviewCluster(r.Context(), in)
+	plan, err := h.planCluster(r.Context(), in)
 	if err != nil {
 		writeClusterReadError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, plan)
+}
+
+func (h *Handlers) planCluster(ctx context.Context, in backup.JobInput) (*backup.ClusterPlan, error) {
+	if h.clusterPlan != nil {
+		return h.clusterPlan(ctx, in)
+	}
+	return h.Backups.PreviewCluster(ctx, in)
 }
