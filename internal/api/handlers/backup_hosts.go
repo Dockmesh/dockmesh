@@ -12,9 +12,11 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/backup"
+	"github.com/dockmesh/dockmesh/internal/clusters"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 // BackupHost is a host the caller may create or edit backup jobs on.
@@ -54,7 +56,32 @@ func (h *Handlers) ListBackupHosts(w http.ResponseWriter, r *http.Request) {
 			out = append(out, bh)
 		}
 	}
+	if h.Clusters != nil {
+		list, err := h.Clusters.List(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for _, c := range list {
+			res := rbac.Resource{ClusterID: c.ID}
+			bh := BackupHost{
+				ID: c.ID, Name: c.Name, Kind: "cluster", Status: clusterStatus(c),
+				CanCreate: acc.AllowsOn(rbac.PermBackupsCreate, res),
+				CanUpdate: acc.AllowsOn(rbac.PermBackupsUpdate, res),
+			}
+			if bh.CanCreate || bh.CanUpdate {
+				out = append(out, bh)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func clusterStatus(c clusters.Cluster) string {
+	if c.Status == nil {
+		return ""
+	}
+	return c.Status.State
 }
 
 func jobHostID(id string) string {
@@ -71,7 +98,8 @@ func jobPlacementChanged(prev *backup.Job, in backup.JobInput) bool {
 	if prev == nil {
 		return true
 	}
-	return jobHostID(prev.HostID) != jobHostID(in.HostID) || !slices.Equal(prev.Sources, in.Sources)
+	return prev.ClusterID != in.ClusterID || jobHostID(prev.HostID) != jobHostID(in.HostID) ||
+		!slices.Equal(prev.Sources, in.Sources) || !slices.Equal(prev.SharedVolumes, in.SharedVolumes)
 }
 
 // deriveStackJobHost sets the host of a stack job written without one to
@@ -79,7 +107,7 @@ func jobPlacementChanged(prev *backup.Job, in backup.JobInput) bool {
 // backups of keeps the server host, so the answer looks the same as for a
 // stack that doesn't exist.
 func (h *Handlers) deriveStackJobHost(r *http.Request, prev *backup.Job, in *backup.JobInput) error {
-	if in.HostID != "" || len(in.Sources) != 1 || in.Sources[0].Type != "stack" || h.Deployments == nil {
+	if in.HostID != "" || in.ClusterID != "" || len(in.Sources) != 1 || in.Sources[0].Type != "stack" || h.Deployments == nil {
 		return nil
 	}
 	if !jobPlacementChanged(prev, *in) {
@@ -90,7 +118,13 @@ func (h *Handlers) deriveStackJobHost(r *http.Request, prev *backup.Job, in *bac
 	if err != nil {
 		return err
 	}
-	if dep != nil && dep.HostID != "" && h.allowedOn(r, h.stackScopeReq(dep.HostID, stack)) {
+	switch {
+	case dep == nil:
+	case dep.TargetKind == stacks.TargetCluster:
+		if h.allowedOn(r, rbac.Resource{ClusterID: dep.TargetID, StackName: stack}) {
+			in.ClusterID = dep.TargetID
+		}
+	case dep.HostID != "" && h.allowedOn(r, h.stackScopeReq(dep.HostID, stack)):
 		in.HostID = dep.HostID
 	}
 	return nil
@@ -104,6 +138,9 @@ func (h *Handlers) deriveStackJobHost(r *http.Request, prev *backup.Job, in *bac
 func (h *Handlers) checkBackupJobPlacement(w http.ResponseWriter, r *http.Request, prev *backup.Job, in backup.JobInput) bool {
 	if !jobPlacementChanged(prev, in) {
 		return true
+	}
+	if in.ClusterID != "" {
+		return h.checkClusterJobPlacement(w, r, in)
 	}
 	hostID := jobHostID(in.HostID)
 	if backup.HasSystemSource(in.Sources) {
@@ -160,6 +197,11 @@ func (h *Handlers) stackJobProblem(r *http.Request, stack, hostID string) string
 		return notHere
 	}
 	switch {
+	case dep != nil && dep.TargetKind == stacks.TargetCluster:
+		if h.allowedOn(r, rbac.Resource{ClusterID: dep.TargetID, StackName: stack}) {
+			return fmt.Sprintf("stack %s runs on cluster %s; create its backup job on the cluster", stack, dep.TargetID)
+		}
+		return notHere
 	case dep == nil || dep.HostID == "":
 		if h.allowedOn(r, h.stackScopeReq("", stack)) {
 			return notHere + "; deploy it before backing it up"

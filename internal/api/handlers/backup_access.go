@@ -36,10 +36,22 @@ func (h *Handlers) requireJobAccess(w http.ResponseWriter, r *http.Request, prev
 	}
 	var hosts []string
 	if prev != nil {
-		hosts = append(hosts, prev.HostID)
+		if prev.ClusterID != "" {
+			if !h.requireClusterJobScope(w, r, prev.ClusterID, prev.Sources) {
+				return false
+			}
+		} else {
+			hosts = append(hosts, prev.HostID)
+		}
 	}
 	if next != nil {
-		hosts = append(hosts, next.HostID)
+		if next.ClusterID != "" {
+			if !h.requireClusterJobScope(w, r, next.ClusterID, next.Sources) {
+				return false
+			}
+		} else {
+			hosts = append(hosts, next.HostID)
+		}
 	}
 	for _, hostID := range hosts {
 		if hostID == "" {
@@ -120,6 +132,9 @@ func (h *Handlers) requireRunAccess(w http.ResponseWriter, r *http.Request, run 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return false
 	}
+	if run.ClusterID != "" {
+		return h.requireClusterJobScope(w, r, run.ClusterID, run.Sources)
+	}
 	hostID := backup.RunHostOf(run, job)
 	if !h.requireHostAccess(w, r, hostID) {
 		return false
@@ -143,7 +158,7 @@ func (h *Handlers) backupRunVisible(r *http.Request, run *backup.Run, jobs map[i
 	if !ok {
 		return h.callerIsAdmin(r)
 	}
-	job.HostID = backup.RunHostOf(run, &job)
+	job.HostID, job.ClusterID = backup.RunHostOf(run, &job), run.ClusterID
 	job.Sources = run.Sources
 	return h.backupJobVisible(r, job)
 }
@@ -245,4 +260,26 @@ func (h *Handlers) jobForAccess(w http.ResponseWriter, r *http.Request) (*backup
 		return nil, false
 	}
 	return job, true
+}
+
+// clusterJobRes is the resource a cluster job is checked on: the cluster,
+// narrowed to the stack for a stack source. A host scope on one of the
+// cluster's nodes never covers it.
+func clusterJobRes(clusterID string, sources []backup.Source) rbac.Resource {
+	res := rbac.Resource{ClusterID: clusterID}
+	if len(sources) == 1 && sources[0].Type == "stack" {
+		res.StackName = sources[0].Name
+	}
+	return res
+}
+
+// requireClusterJobScope requires the route's permissions on a cluster
+// job's resource.
+func (h *Handlers) requireClusterJobScope(w http.ResponseWriter, r *http.Request, clusterID string, sources []backup.Source) bool {
+	res := clusterJobRes(clusterID, sources)
+	if h.allowedOn(r, res) {
+		return true
+	}
+	h.writeScopeDenied(w, r, h.missingOn(r, res), res, "cluster "+clusterID)
+	return false
 }

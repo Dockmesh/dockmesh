@@ -75,6 +75,8 @@ func (h *Handlers) operationVisible(r *http.Request, op *operations.Operation) b
 	switch {
 	case strings.HasPrefix(op.Kind, "image."):
 		return h.inReadScope(r, hostID, op.Stack)
+	case strings.HasPrefix(op.Kind, "backup.") && op.HostID == "" && op.Kind != opBackupRestore:
+		return h.clusterRunVisible(r, op.Ref)
 	case strings.HasPrefix(op.Kind, "backup."):
 		if !h.inReadScope(r, hostID, "") {
 			return false
@@ -101,6 +103,20 @@ func (h *Handlers) restoreOriginVisible(r *http.Request, ref string) bool {
 		return false
 	}
 	return h.inReadScope(r, origin, "")
+}
+
+// clusterRunVisible checks the run of a cluster job's backup operation on
+// its cluster; operations of cluster runs record no host.
+func (h *Handlers) clusterRunVisible(r *http.Request, ref string) bool {
+	id, err := strconv.ParseInt(strings.TrimPrefix(ref, operations.BackupRunPrefix), 10, 64)
+	if err != nil || h.Backups == nil {
+		return false
+	}
+	run, err := h.Backups.GetRun(r.Context(), id)
+	if err != nil || run.ClusterID == "" {
+		return false
+	}
+	return h.allowedOn(r, clusterJobRes(run.ClusterID, run.Sources))
 }
 
 // opActor names who started an operation: the user, the owner of the API
