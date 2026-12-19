@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	cerrdefs "github.com/containerd/errdefs"
+
 	"github.com/dockmesh/dockmesh/internal/agents"
 )
 
@@ -619,5 +621,23 @@ func TestClusterVolumeJobNeedsAServiceMount(t *testing.T) {
 	}
 	if got := archives(t, root); len(got) != 0 {
 		t.Fatalf("archives written: %v", got)
+	}
+}
+
+// A volume an agent reports missing is absent, not an unreachable agent.
+func TestVolumeAbsent(t *testing.T) {
+	tests := []struct {
+		err  error
+		want bool
+	}{
+		{nil, false},
+		{errors.New("Error response from daemon: get bk_data: no such volume"), true},
+		{cerrdefs.ErrNotFound, true},
+		{errors.New("agent offline"), false},
+	}
+	for _, tt := range tests {
+		if got := volumeAbsent(tt.err); got != tt.want {
+			t.Errorf("volumeAbsent(%v) = %v, want %v", tt.err, got, tt.want)
+		}
 	}
 }

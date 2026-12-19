@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	cerrdefs "github.com/containerd/errdefs"
 
@@ -82,11 +83,17 @@ func (f *registryFacts) Volume(ctx context.Context, hostID, name string) (volume
 		return volumeFact{}, err
 	}
 	v, err := h.InspectVolume(ctx, name)
-	if cerrdefs.IsNotFound(err) {
+	if volumeAbsent(err) {
 		return volumeFact{}, errVolumeAbsent
 	}
 	if err != nil {
 		return volumeFact{}, err
 	}
 	return volumeFact{Driver: v.Driver, Options: v.Options}, nil
+}
+
+// volumeAbsent tells a missing volume from a failed inspect. Agents relay
+// Docker's error only as text.
+func volumeAbsent(err error) bool {
+	return err != nil && (cerrdefs.IsNotFound(err) || strings.Contains(err.Error(), "no such volume"))
 }
