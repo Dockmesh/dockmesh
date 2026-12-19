@@ -344,6 +344,9 @@ func runOnce(ctx context.Context, dialURL string, tlsCfg *tls.Config, store *cer
 		cs = compose.NewService(wrapped, nil)
 	}
 	system.SetRolePathsFn(agentRolePaths(dockerCli))
+	if dockerCli != nil {
+		startTunnel(ctxConn, dialURL, tlsCfg, welcome, dockerCli)
+	}
 
 	for {
 		_, raw, err := conn.ReadMessage()

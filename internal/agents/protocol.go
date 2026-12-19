@@ -198,7 +198,7 @@ const (
 // ProtocolVersion is bumped whenever a frame or capability is added.
 // Agents that report an older version (or none) still work; the server
 // skips what they lack and recommends an update.
-const ProtocolVersion = 12
+const ProtocolVersion = 13
 
 // MaxFrameBytes bounds one inbound frame on either side; the largest
 // legitimate ones are 1 MiB file reads and exec output, base64-encoded.
@@ -287,6 +287,10 @@ const (
 	// CapSwarmContainerOptions, agent: its Swarm deploy frame takes the
 	// container options listed by SwarmContainerOptions.
 	CapSwarmContainerOptions = "swarm.container_options"
+	// CapTunnel, server: accepts tunnel connections on TunnelPath and
+	// sends the route key in the welcome; agent: keeps a tunnel pool and
+	// dials the containers signed routes name.
+	CapTunnel = "tunnel"
 )
 
 // Stream control ops beyond the exec "resize".
@@ -710,6 +714,9 @@ type WelcomePayload struct {
 	ServerVersion   string   `json:"server_version"`
 	ProtocolVersion int      `json:"protocol_version,omitempty"`
 	Capabilities    []string `json:"capabilities,omitempty"`
+	// TunnelKey is the base64 ed25519 key the agent verifies tunnel
+	// routes with; set with CapTunnel.
+	TunnelKey string `json:"tunnel_key,omitempty"`
 }
 
 // CertRenewReq carries a PEM CSR for a new client key generated on the
