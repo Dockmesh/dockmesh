@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// Tuning from the transport measurements: a pool of four keeps a large
-// download from starving small requests on a home uplink, a 4 MiB window
-// allows ~300 Mbit/s per stream at 100 ms RTT, and a 128 KiB not-sent
-// low-water mark keeps one stream from queueing megabytes ahead of others.
+// A pool of four keeps a large download from starving small requests on a
+// home uplink, a 4 MiB window allows ~300 Mbit/s per stream at 100 ms RTT,
+// and a 128 KiB not-sent low-water mark keeps one stream from queueing
+// megabytes ahead of the others.
 const (
 	PoolSize     = 4
 	Window       = 4 << 20
@@ -35,7 +35,7 @@ const IdleTimeout = time.Hour
 // runSlots keeps n connections up until ctx ends. Each slot reconnects on its
 // own with jittered exponential backoff, so a server restart does not bring
 // every agent back in the same instant.
-func runSlots(ctx context.Context, n int, once func(context.Context, int) error) {
+func runSlots(ctx context.Context, n int, once func(context.Context) error) {
 	n = max(n, 1)
 	done := make(chan struct{}, n)
 	for i := range n {
@@ -44,7 +44,7 @@ func runSlots(ctx context.Context, n int, once func(context.Context, int) error)
 			backoff := time.Second
 			for ctx.Err() == nil {
 				started := time.Now()
-				err := once(ctx, i)
+				err := once(ctx)
 				if ctx.Err() != nil {
 					return
 				}

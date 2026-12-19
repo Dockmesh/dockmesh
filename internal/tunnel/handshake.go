@@ -84,9 +84,8 @@ func readReply(r io.Reader) error {
 }
 
 // Splice copies both directions until one side ends or neither moved a byte
-// for idle, then closes both. It returns the bytes copied from a to b and
-// from b to a.
-func Splice(a, b net.Conn, idle time.Duration) (aToB, bToA int64) {
+// for idle, then closes both.
+func Splice(a, b net.Conn, idle time.Duration) {
 	var last atomic.Int64
 	last.Store(time.Now().UnixNano())
 	var once sync.Once
@@ -115,16 +114,15 @@ func Splice(a, b net.Conn, idle time.Duration) (aToB, bToA int64) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		aToB, _ = io.Copy(touchWriter{b, &last}, a)
+		_, _ = io.Copy(touchWriter{b, &last}, a)
 		once.Do(closeBoth)
 	}()
 	go func() {
 		defer wg.Done()
-		bToA, _ = io.Copy(touchWriter{a, &last}, b)
+		_, _ = io.Copy(touchWriter{a, &last}, b)
 		once.Do(closeBoth)
 	}()
 	wg.Wait()
-	return aToB, bToA
 }
 
 type touchWriter struct {

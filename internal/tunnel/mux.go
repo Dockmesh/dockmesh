@@ -8,8 +8,7 @@ import (
 	"github.com/hashicorp/yamux"
 )
 
-// Session is the part of a multiplexer session the tunnel uses, so the
-// multiplexer can be swapped without touching the pool or the dial path.
+// Session is the part of a multiplexer session the tunnel uses.
 type Session interface {
 	Open() (net.Conn, error)
 	Accept() (net.Conn, error)

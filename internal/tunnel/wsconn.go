@@ -20,8 +20,8 @@ type wsConn struct {
 	wmu sync.Mutex
 }
 
-// NewWSConn wraps ws. The caller must not read from or write to ws afterwards.
-func NewWSConn(ws *websocket.Conn) net.Conn { return &wsConn{ws: ws} }
+// newWSConn wraps ws. The caller must not read from or write to ws afterwards.
+func newWSConn(ws *websocket.Conn) net.Conn { return &wsConn{ws: ws} }
 
 func (c *wsConn) Read(p []byte) (int, error) {
 	c.rmu.Lock()

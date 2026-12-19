@@ -166,7 +166,7 @@ func TestReplayCacheFullFailsClosed(t *testing.T) {
 	}
 }
 
-// echoTarget accepts connections and echoes each line back.
+// echoTarget accepts connections and echoes them back.
 func echoTarget(t *testing.T) *net.TCPAddr {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -190,9 +190,8 @@ func echoTarget(t *testing.T) *net.TCPAddr {
 }
 
 type harness struct {
-	srv    *Server
-	done   chan struct{}
-	cancel context.CancelFunc
+	srv  *Server
+	done chan struct{}
 }
 
 func startHarness(t *testing.T, res ContainerResolver) *harness {
@@ -207,7 +206,6 @@ func startHarness(t *testing.T, res ContainerResolver) *harness {
 	}))
 	t.Cleanup(hs.Close)
 	ctx, cancel := context.WithCancel(context.Background())
-	h.cancel = cancel
 	ag := &Agent{
 		URL:  "ws" + strings.TrimPrefix(hs.URL, "http"),
 		Auth: &Authorizer{ServerKey: srv.PublicKey(), Self: "a1", Resolver: res, allowLoopback: true},

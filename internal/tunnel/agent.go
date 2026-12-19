@@ -31,7 +31,7 @@ type Agent struct {
 
 // Run blocks until ctx ends, reconnecting every pool slot on its own.
 func (a *Agent) Run(ctx context.Context) {
-	runSlots(ctx, PoolSize, func(ctx context.Context, _ int) error { return a.once(ctx) })
+	runSlots(ctx, PoolSize, a.once)
 }
 
 func (a *Agent) once(ctx context.Context) error {
@@ -60,7 +60,7 @@ func (a *Agent) once(ctx context.Context) error {
 		}
 		return err
 	}
-	sess, err := newSession(NewWSConn(ws), false)
+	sess, err := newSession(newWSConn(ws), false)
 	if err != nil {
 		_ = ws.Close()
 		return err
@@ -118,8 +118,8 @@ func (a *Agent) serve(ctx context.Context, st net.Conn) {
 	Splice(st, target, IdleTimeout)
 }
 
-// refusal turns an authorizer error into the reason the server shows; Docker
-// errors are cut to their first line.
+// refusal turns an authorizer error into the reason the server shows; any
+// other error (a failed Docker inspect) reads "container not found".
 func refusal(err error) string {
 	for _, known := range []error{ErrRouteSignature, ErrRouteExpired, ErrRouteAgent, ErrRouteReplayed, ErrReplayFull,
 		ErrBadContainerRef, ErrNotRunning, ErrPortNotExposed, ErrHostNetwork, ErrNoContainerIP, ErrNotOptedIn, ErrNoResolver} {

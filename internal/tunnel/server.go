@@ -25,7 +25,6 @@ var (
 // Server holds the tunnel pools of all agents and dials through them.
 type Server struct {
 	key ed25519.PrivateKey
-	now func() time.Time
 
 	mu    sync.Mutex
 	pools map[string]*pool
@@ -45,7 +44,7 @@ func NewServer() (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{key: key, now: time.Now, pools: map[string]*pool{}}, nil
+	return &Server{key: key, pools: map[string]*pool{}}, nil
 }
 
 // PublicKey is what agents verify routes with.
@@ -69,7 +68,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, agent string, don
 	if tc, ok := ws.NetConn().(interface{ NetConn() net.Conn }); ok {
 		tune(tc.NetConn())
 	}
-	sess, err := newSession(NewWSConn(ws), true)
+	sess, err := newSession(newWSConn(ws), true)
 	if err != nil {
 		_ = ws.Close()
 		s.release(agent, nil)
@@ -219,7 +218,7 @@ func (s *Server) Dial(ctx context.Context, agent, container string, port int) (n
 	if err != nil {
 		return nil, err
 	}
-	token, err := Route{Agent: agent, Container: container, Port: port}.Sign(s.key, s.now())
+	token, err := Route{Agent: agent, Container: container, Port: port}.Sign(s.key, time.Now())
 	if err != nil {
 		return nil, err
 	}
