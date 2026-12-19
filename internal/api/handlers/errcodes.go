@@ -80,6 +80,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"compose required", "compose_required"},
 	{"container not found", "container_not_found"},
 	{"container not found or not reachable", "container_not_found_or_not_reachable"},
+	{"container targets need agent hosts", "container_targets_need_agent_hosts"},
 	{"container_ids required", "container_ids_required"},
 	{"content must be base64-encoded", "content_must_be_base64_encoded"},
 	{"could not check for existing accounts", "could_not_check_for_existing_accounts"},

@@ -4,7 +4,7 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { api, ApiError, type Operation } from '$lib/api';
-  import { fmtAgo } from '$lib/format';
+  import { fmtAgo, fmtBytes } from '$lib/format';
   import { fmtDate, fmtDateTime, fmtNumber } from '$lib/i18n';
   import { Skeleton, StatBar, StatusChip, Switch, Menu, EmptyState, Tabs } from '$lib/components/ui';
   import type { Stat } from '$lib/components/ui/StatBar.svelte';
@@ -19,7 +19,7 @@
   import SiteModal from '../_SiteModal.svelte';
   import OptionsEditor from '../_OptionsEditor.svelte';
   import PathsTab from '../_PathsTab.svelte';
-  import { TLS_LABEL, certNeedsAttention, optionSummary, type Site, type ACMEEvent } from '../_site';
+  import { TLS_LABEL, certNeedsAttention, optionSummary, upstreamLabel, type Site, type ACMEEvent } from '../_site';
   import { toForm, toPayload, changedGroups, parseFieldError, type OptionsForm } from '../_options';
 
   const host = $derived(page.params.site ?? '');
@@ -235,7 +235,7 @@
     <div class="dm-ph">
       <h1 class="dm-trunc">{site.host}</h1>
       {#if !canUpdate}<StatusChip tone={site.enabled ? 'ok' : 'off'} label={site.enabled ? m.proxy_live() : m.common_off()} />{/if}
-      <span class="dm-sub dm-trunc">→ <span class="dm-mono">{site.upstream}</span> · {TLS_LABEL[site.tls_mode]}</span>
+      <span class="dm-sub dm-trunc">→ <span class="dm-mono">{upstreamLabel(site)}</span> · {TLS_LABEL[site.tls_mode]}</span>
       <span class="dm-sp"></span>
       <a class="dm-btn" href={url} target="_blank" rel="noopener">{m.proxy_open_site()} <ExternalLink size={13} /></a>
       {#if canUpdate}
@@ -264,7 +264,20 @@
       <section>
         <h2 class="dm-h2">{m.common_details()}</h2>
         <dl class="dm-kv">
-          <dt>{m.proxy_sm_goes_to()}</dt><dd class="dm-mono">{site.upstream}</dd>
+          <dt>{m.proxy_sm_goes_to()}</dt><dd class="dm-mono">{upstreamLabel(site)}</dd>
+          {#if site.target && site.tunnel}
+            <dt>{m.proxy_tunnel()}</dt>
+            <dd>
+              {m.proxy_tunnel_stats({ active: fmtNumber(site.tunnel.active), total: fmtNumber(site.tunnel.total), failed: fmtNumber(site.tunnel.failed) })}
+              <span class="dm-dim">· {m.proxy_tunnel_traffic({ in: fmtBytes(site.tunnel.bytes_in), out: fmtBytes(site.tunnel.bytes_out) })}</span>
+            </dd>
+            {#if site.tunnel.last_error}
+              <dt>{m.proxy_tunnel_last_error()}</dt>
+              <dd class="tun-err" title={site.tunnel.last_error_at ? fmtDateTime(site.tunnel.last_error_at) : undefined}>
+                {site.tunnel.last_error}{#if site.tunnel.last_error_at} <span class="dm-dim">· {fmtAgo(site.tunnel.last_error_at)}</span>{/if}
+              </dd>
+            {/if}
+          {/if}
           <dt>HTTPS</dt><dd>{TLS_LABEL[site.tls_mode]}</dd>
           {#if site.tls_mode !== 'none'}
             <dt>{m.proxy_sm_certificate()}</dt>
@@ -370,4 +383,5 @@
   .pv { max-height: 640px; overflow: auto; background: var(--field); padding: 10px 12px; border-radius: var(--r); font-size: 12px; margin: 0; }
   .err { color: var(--bad); font-size: var(--fs-sm); margin: 0 0 8px; }
   dd.bad { color: var(--bad); }
+  .tun-err { color: var(--bad); }
 </style>

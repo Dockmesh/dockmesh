@@ -970,6 +970,7 @@ func main() {
 	hostRegistry.SetOnInterrupted(reportInterrupted(noticesSvc, auditSvc))
 	noticesSvc.Register("api-tokens.legacy", apiTokensSvc.SyncLegacyNotice)
 	proxySvc.SetNotices(noticesSvc)
+	proxySvc.SetContainerDialer(agentsSvc.DialContainer)
 	proxySvc.SetSettings(settingsStore)
 
 	// Proxy: the boot-time config flag is just the *default* — the
@@ -984,6 +985,7 @@ func main() {
 	// the loop is dormant when the proxy is disabled and reconnects
 	// automatically once the container appears.
 	proxySvc.StartACMETailer(ctx)
+	agentsSvc.StartTunnelNotices(ctx, 5*time.Minute, proxySvc.TunnelHosts)
 	proxySvc.StartWatchdog(ctx, 30*time.Second, func() bool {
 		return settingsStore.GetBool("proxy_enabled", cfg.ProxyEnabled)
 	})

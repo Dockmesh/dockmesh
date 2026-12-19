@@ -7,7 +7,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"time"
 
+	"github.com/dockmesh/dockmesh/internal/i18n"
+	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/pki"
 	"github.com/dockmesh/dockmesh/internal/tunnel"
 )
@@ -89,4 +92,49 @@ func TunnelHandler(svc *Service) http.Handler {
 		}
 		svc.tunnel.Serve(w, r, agent.ID, ag.done)
 	})
+}
+
+const tunnelBBRNoticePrefix = "agents.tunnel-no-bbr."
+
+// TunnelNotices tells admins about every host in `used` whose tunnel runs
+// without BBR, and resolves the notice of every other connected host.
+func (s *Service) TunnelNotices(ctx context.Context, used map[string]bool) {
+	if s.notices == nil || s.tunnel == nil {
+		return
+	}
+	for _, id := range s.Connected() {
+		ag := s.GetConnected(id)
+		if ag == nil {
+			continue
+		}
+		st := s.tunnel.Status(id)
+		active := used[id] && st.Connections > 0 && st.Congestion != "bbr"
+		if err := s.notices.Set(ctx, active, notices.RaiseInput{
+			Key:      tunnelBBRNoticePrefix + id,
+			Audience: notices.Admins(),
+			Severity: notices.SevInfo,
+			Title:    i18n.Msg("notice.tunnel_no_bbr.title", ag.Name),
+			Body:     i18n.Msg("notice.tunnel_no_bbr.body", ag.Name, st.Congestion),
+			Link:     "/hosts/" + id,
+		}); err != nil {
+			slog.Warn("tunnel notice", "agent", ag.Name, "err", err)
+		}
+	}
+}
+
+// StartTunnelNotices re-checks the tunnel notices every interval until ctx
+// ends; used returns the hosts container sites point at.
+func (s *Service) StartTunnelNotices(ctx context.Context, interval time.Duration, used func() map[string]bool) {
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				s.TunnelNotices(ctx, used())
+			}
+		}
+	}()
 }

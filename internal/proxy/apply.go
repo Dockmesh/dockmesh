@@ -187,7 +187,7 @@ func markApplied(ctx context.Context, q querier, routes []Route) error {
 // configFor builds the Caddy config for routes, addressed to the managed
 // container, and returns the hosts left out as blocked.
 func (s *Service) configFor(routes []Route) (*caddyConfig, []string) {
-	cfg, blocked := buildConfig(routes, s.ProxySettings())
+	cfg, blocked := buildConfig(s.dialable(routes), s.ProxySettings())
 	if id := s.adminID.Load(); id != nil {
 		cfg.Admin.ID = *id
 	}
@@ -215,6 +215,7 @@ func (s *Service) load(ctx context.Context, routes []Route, keep int64, fallback
 	err := postLoad(ctx, cfg, timeout)
 	if err == nil {
 		s.lastLoaded, s.lastRejected = cfg, ""
+		s.retainTargets(routes)
 		return &loadResult{cfg: cfg, included: routes, blocked: blocked}, nil
 	}
 	if !isRejected(err) {
@@ -244,6 +245,7 @@ func (s *Service) load(ctx context.Context, routes []Route, keep int64, fallback
 		return nil, err
 	}
 	s.lastLoaded = cfg
+	s.retainTargets(included)
 	slog.Warn("proxy: sites left out because caddy rejected their config", "hosts", hostsOf(offline))
 	return &loadResult{cfg: cfg, included: included, offline: offline, blocked: blocked}, nil
 }

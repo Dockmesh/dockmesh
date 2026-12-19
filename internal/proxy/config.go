@@ -243,7 +243,7 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 		if !r.Enabled {
 			continue
 		}
-		if checkRouteHost(r.Host) != nil || checkUpstream(r.Upstream) != nil ||
+		if checkRouteHost(r.Host) != nil || !siteDialable(r) ||
 			r.optionsErr != nil || r.Options.validate(r.Host, r.TLSMode) != nil ||
 			r.pathsErr != nil || validatePaths(r.Paths) != nil {
 			blocked = append(blocked, r.Host)
@@ -458,7 +458,7 @@ type backend struct {
 func siteBackend(r Route) backend {
 	o := &r.Options
 	return backend{
-		upstreams: append([]string{r.Upstream}, o.Routing.ExtraUpstreams...),
+		upstreams: append([]string{mainDial(r)}, o.Routing.ExtraUpstreams...),
 		lbPolicy:  o.Routing.LBPolicy,
 		health:    o.Routing.HealthPath,
 		tls:       &o.Routing.UpstreamTLS,
@@ -572,4 +572,20 @@ func forwardAuthHandler(f *ForwardAuth) caddyReverseProxy {
 	}
 	p.HandleResponse = []caddyResponseHandle{{Match: map[string][]int{"status_code": {2}}, Routes: routes}}
 	return p
+}
+
+// siteDialable reports whether the site's main upstream can go into the
+// config: a valid address, or a container target with a forwarder.
+func siteDialable(r Route) bool {
+	if r.Target != nil {
+		return r.dial != ""
+	}
+	return checkUpstream(r.Upstream) == nil
+}
+
+func mainDial(r Route) string {
+	if r.Target != nil {
+		return r.dial
+	}
+	return r.Upstream
 }
