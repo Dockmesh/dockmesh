@@ -197,7 +197,7 @@ type Service struct {
 	dnsValues atomic.Pointer[[]string]
 	dnsOn     atomic.Bool
 	dnsMu     sync.Mutex
-	// certs are the IDs of the uploaded certificates and certsOn whether
+	// certs are the uploaded certificates by ID and certsOn whether
 	// there is any; the proxy container mounts the secret files then.
 	certs         atomic.Pointer[ownCertSet]
 	certsOn       atomic.Bool

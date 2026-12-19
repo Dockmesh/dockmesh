@@ -50,7 +50,7 @@ type Settings struct {
 	// dns are the stored DNS providers, for sites and wildcards that get
 	// their certificate by DNS challenge.
 	dns *dnsSet
-	// certs are the IDs of the uploaded certificates.
+	// certs are the uploaded certificates by ID, for sites served with one.
 	certs *ownCertSet
 }
 

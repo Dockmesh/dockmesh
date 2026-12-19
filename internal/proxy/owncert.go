@@ -69,7 +69,6 @@ const (
 	maxCertChain   = 10
 	minRSAKeyBits  = 2048
 	maxRSAKeyBits  = 8192
-	ownCertTagPref = "dockmesh-cert-"
 	// certExpiryWarn is how long before a certificate's expiry admins are
 	// told, as for DNS tokens.
 	certExpiryWarn = dnsExpiryWarn
@@ -315,7 +314,6 @@ func scanOwnCert(sc interface{ Scan(...any) error }) (*ownCertRow, error) {
 	r.SelfSigned = selfSigned(r.leaf)
 	r.NotBefore, r.NotAfter = r.leaf.NotBefore.UTC(), r.leaf.NotAfter.UTC()
 	r.Fingerprint = hex.EncodeToString(sum[:])
-	r.UsedBy = []string{}
 	return &r, nil
 }
 
@@ -485,6 +483,13 @@ func normalizeCertInput(in *OwnCertInput) {
 	in.PrivateKey = strings.TrimSpace(in.PrivateKey)
 }
 
+func checkCertName(name string) error {
+	if !dnsNameRe.MatchString(name) {
+		return certErr("name", "1-64 letters, digits, spaces and . _ - ( )")
+	}
+	return nil
+}
+
 func (s *Service) certRoots() *x509.CertPool {
 	if s.testCertRoots != nil {
 		return s.testCertRoots
@@ -499,8 +504,8 @@ func (s *Service) CreateOwnCert(ctx context.Context, in OwnCertInput, actor stri
 	s.dnsMu.Lock()
 	defer s.dnsMu.Unlock()
 	normalizeCertInput(&in)
-	if !dnsNameRe.MatchString(in.Name) {
-		return nil, certErr("name", "1-64 letters, digits, spaces and . _ - ( )")
+	if err := checkCertName(in.Name); err != nil {
+		return nil, err
 	}
 	if in.Certificate == "" {
 		return nil, certErr("certificate", "required")
@@ -556,8 +561,8 @@ func (s *Service) UpdateOwnCert(ctx context.Context, id int64, in OwnCertInput, 
 		return nil, err
 	}
 	normalizeCertInput(&in)
-	if !dnsNameRe.MatchString(in.Name) {
-		return nil, certErr("name", "1-64 letters, digits, spaces and . _ - ( )")
+	if err := checkCertName(in.Name); err != nil {
+		return nil, err
 	}
 	certPEM, sealed := cur.certPEM, cur.sealed
 	keyBy, keyAt := cur.KeyChangedBy, cur.KeyChangedAt
@@ -623,16 +628,18 @@ func (s *Service) UpdateOwnCert(ctx context.Context, id int64, in OwnCertInput, 
 func (s *Service) DeleteOwnCert(ctx context.Context, id int64) (*OwnCert, error) {
 	s.dnsMu.Lock()
 	defer s.dnsMu.Unlock()
-	c, err := s.getOwnCert(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if len(c.UsedBy) > 0 {
-		return c, fmt.Errorf("%w: %s", ErrOwnCertInUse, strings.Join(c.UsedBy, ", "))
-	}
 	cur, err := s.ownCertRow(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	users, err := s.routeCertUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := cur.OwnCert
+	c.UsedBy = hostsOf(users[id])
+	if len(c.UsedBy) > 0 {
+		return &c, fmt.Errorf("%w: %s", ErrOwnCertInUse, strings.Join(c.UsedBy, ", "))
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM proxy_certificates WHERE id = ?`, id); err != nil {
 		return nil, err
@@ -645,7 +652,7 @@ func (s *Service) DeleteOwnCert(ctx context.Context, id int64) (*OwnCert, error)
 		return nil, errors.Join(err, rbErr, s.applySecrets(bg))
 	}
 	s.setCertExpiryNotice(ctx, id, c.Name, nil)
-	return c, nil
+	return &c, nil
 }
 
 func (s *Service) sealKey(key []byte) ([]byte, error) {
@@ -679,7 +686,7 @@ func (s *Service) certSnapshot() *ownCertSet {
 	return s.certs.Load()
 }
 
-func certTag(id int64) string { return ownCertTagPref + strconv.FormatInt(id, 10) }
+func certTag(id int64) string { return "dockmesh-cert-" + strconv.FormatInt(id, 10) }
 
 func certExpiryKey(id int64) string { return "proxy.cert-expiry." + strconv.FormatInt(id, 10) }
 
