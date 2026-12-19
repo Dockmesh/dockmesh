@@ -159,8 +159,9 @@ func tarSystem(ctx context.Context, db *sql.DB, paths SystemPaths, files *stackh
 	dataAbs, _ := filepath.Abs(paths.DataDir)
 	// Earlier backups, a staged or replaced restore, image archives being
 	// scanned, spooled archives (this one, for a WebDAV target), the
-	// database snapshots and the proxy's admin socket must not end up
-	// inside a system backup.
+	// database snapshots, the proxy's admin socket and the plain DNS
+	// credential files, which the server writes again from the database,
+	// must not end up inside a system backup.
 	excluded := map[string]bool{
 		filepath.Join(dataAbs, "backups"):                true,
 		filepath.Join(dataAbs, restore.StagingDir):       true,
@@ -169,6 +170,7 @@ func tarSystem(ctx context.Context, db *sql.DB, paths SystemPaths, files *stackh
 		filepath.Join(dataAbs, scanner.DBDirName):        true,
 		filepath.Join(dataAbs, spool.DirName):            true,
 		filepath.Join(dataAbs, proxy.AdminSocketDirName): true,
+		filepath.Join(dataAbs, proxy.SecretsDirName):     true,
 	}
 	skip := func(abs string) bool {
 		switch abs {

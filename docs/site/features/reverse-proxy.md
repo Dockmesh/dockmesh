@@ -238,7 +238,7 @@ Change the mode on **Reverse proxy › Caddy** under **Image updates**, or in th
 
 ### Existing installs
 
-An upgrade to this version doesn't change the proxy by itself: it keeps the official `caddy` image it runs, and the Dockmesh-built image with DNS provider modules isn't used. From 10 minutes after the start the proxy follows the manifest's track of the official image (`2.11.x`) in automatic mode, so it updates to newer 2.11 patch releases as they are rolled out. Set the mode to **Notify only** or **Pinned** to decide yourself.
+An upgrade to this version doesn't change the proxy by itself: it keeps the official `caddy` image it runs, and the Dockmesh-built image with DNS provider modules is only used once you add a [DNS provider](#dns-challenge-dns-01). From 10 minutes after the start the proxy follows the manifest's track of the official image (`2.11.x`) in automatic mode, so it updates to newer 2.11 patch releases as they are rolled out. Set the mode to **Notify only** or **Pinned** to decide yourself.
 
 ### Where switches show up
 
@@ -289,8 +289,43 @@ Switching versions and changing settings need `proxy.update` and are recorded in
 | `auto` | **Let's Encrypt** | Caddy obtains a certificate over ACME from the configured certificate authority. The hostname must resolve to this server and port 80 must be reachable from the internet. |
 | `internal` | **Internal CA** | Caddy issues a certificate from its own local CA. Browsers warn until they trust Caddy's root. |
 | `none` | **HTTP only** | Served over plain HTTP on port 80, without a certificate or an HTTPS redirect. |
+| `dns` | **DNS challenge** | Caddy proves control of the name with a TXT record set through a [DNS provider](#dns-challenge-dns-01). The server needs no open port 80, the name doesn't have to resolve to it yet, and wildcard names (`*.example.com`) work. |
 
-DNS-01 challenges and wildcard certificates can't be configured, and you can't upload your own certificate.
+You can't upload your own certificate.
+
+## DNS challenge (DNS-01)
+
+With the DNS challenge Caddy creates a short-lived `_acme-challenge` TXT record through your DNS provider's API instead of answering on port 80. Use it for servers that aren't reachable from the internet, for names that point elsewhere (a load balancer, a split-horizon DNS) and for wildcard certificates.
+
+Add a provider under **Reverse proxy › DNS providers**, then choose **DNS challenge** and the provider as TLS mode of a site. Dockmesh has guided forms for:
+
+| Provider | Credential with the least rights it needs |
+|---|---|
+| **Cloudflare** | An API token (My Profile › API Tokens › Create token) with *Zone › DNS › Edit* and *Zone › Zone › Read*, limited to the one zone under *Zone Resources*. Not the Global API Key. |
+| **Google Cloud DNS** | A service account with a custom role on the project that holds only `dns.changes.create`, `dns.changes.get`, `dns.managedZones.list`, `dns.resourceRecordSets.create`, `dns.resourceRecordSets.delete`, `dns.resourceRecordSets.list` and `dns.resourceRecordSets.update`, instead of `roles/dns.admin`. Paste its JSON key. |
+| **Amazon Route 53** | An IAM user whose policy allows `route53:ChangeResourceRecordSets` and `route53:ListResourceRecordSets` on `arn:aws:route53:::hostedzone/<zone id>`, `route53:GetChange` on `arn:aws:route53:::change/*` and `route53:ListHostedZonesByName` on `*`. Set the hosted zone ID when the policy can't list zones. |
+| **Hetzner** | An API token with *Read & Write* of the Hetzner Console project that holds the zone. Hetzner tokens can manage everything in their project, so keep the DNS zone in a project of its own. |
+| **OVHcloud** | An application plus a consumer key whose access rules allow `GET`, `POST`, `PUT` and `DELETE` on `/domain/zone/<your zone>/*` only. |
+| **DuckDNS** | The account token from duckdns.org. DuckDNS has no narrower token: it can change every name of the account. |
+
+**Test connection** calls the provider's API with the credential and, when you enter the zone, checks that the zone is reachable. Where the provider lets a credential read its own rights (Cloudflare, OVH), the test warns in yellow when the credential can do more than DNS on that zone, for example a Cloudflare token that reaches other zones. For DuckDNS the test clears the TXT record of the name, which only the challenge uses.
+
+**How credentials are kept**
+
+- Stored encrypted with the server's secrets key (age), like registry passwords. After saving they are never shown again: the form shows *set · last changed by … on …*, and **Replace** stores a new value.
+- Caddy gets them as files: Dockmesh writes each value to `proxy-secrets/` next to the database (readable only by Dockmesh's user) and mounts that directory read-only into the proxy container at `/run/secrets/dockmesh`. The Caddy config only references them as `{file./run/secrets/dockmesh/…}`, so they are neither environment variables of the container nor part of the config Caddy's admin API returns.
+- Managing DNS providers needs the permission `proxy.dns.manage` (the extra **Manage DNS provider credentials of the proxy**). Admins have it; editing sites (`proxy.update`) doesn't include it, but site editors can pick an existing provider. Every change and every test is in the [audit log](./audit-log.md) as `proxy.dns_provider_create`, `proxy.dns_provider_update`, `proxy.dns_provider_delete` and `proxy.dns_provider_test`, with the names of the changed secret fields but never their values.
+- An optional **expiry date** per credential raises a notice 14 days before it. A provider that sites still use can't be deleted.
+
+**Wildcard certificates.** List wildcards such as `*.example.com` under **Wildcard certificates** of a provider. Caddy obtains one certificate per wildcard by DNS challenge, and every site directly under it (`app.example.com`, also with TLS mode Let's Encrypt) uses that certificate instead of getting its own. A site with the host `*.example.com` serves all names under it from one upstream; it needs TLS mode **DNS challenge**.
+
+**Split-horizon DNS.** Caddy waits until it sees the TXT record before it asks the certificate authority. If the server's own DNS answers with internal records for your zone, enter public resolvers (for example `1.1.1.1` and `8.8.8.8`) under **Resolvers**.
+
+**The proxy image.** The official Caddy image has no DNS provider modules. Adding the first DNS provider moves the proxy to Dockmesh's build `ghcr.io/dockmesh/caddy` (Caddy plus the six provider modules) through the same checked switch as an [image update](#automatic-image-updates): the container is replaced once, and the switch is rolled back if Caddy doesn't take the config or a site stops answering. From then on the proxy follows the update channel of that image. Version switches to the official image are refused while DNS providers exist. Installs that never add a DNS provider keep the official image. With `DOCKMESH_PROXY_IMAGE` set, Dockmesh doesn't change the image: your image must contain the modules of the providers you use, and the credential files are mounted into it.
+
+Keep the `dockmesh-caddy-data` volume: it holds the certificates and the ACME account, and losing it means new certificates for every site, which runs into the certificate authority's rate limits quickly.
+
+The API is `GET` and `POST /api/v1/proxy/dns-providers`, `PUT` and `DELETE /api/v1/proxy/dns-providers/{id}` and `POST /api/v1/proxy/dns-providers/test`. Secret fields go in `secrets`; on `PUT` an empty value keeps the stored one. A site uses a provider with `"tls_mode": "dns"` and `"options": {"https": {"dns_provider": <id>}}`.
 
 ## Certificates and activity
 

@@ -34,7 +34,8 @@ func TestTarSystemSkipsSnapshotsAndBackups(t *testing.T) {
 		}
 	}
 
-	for _, rel := range []string{"backups/jobs/dockmesh-system/20261028-030000-r1.tar.gz", "backups-old/keep.txt", "backup-spool/dm-restore-archive-1"} {
+	for _, rel := range []string{"backups/jobs/dockmesh-system/20261028-030000-r1.tar.gz", "backups-old/keep.txt", "backup-spool/dm-restore-archive-1",
+		"proxy-secrets/dns-1-api_token"} {
 		p := filepath.Join(dataDir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -78,6 +79,7 @@ func TestTarSystemSkipsSnapshotsAndBackups(t *testing.T) {
 		"data/backup-spool/dm-restore-archive-1": false,
 		"data/backups/jobs/dockmesh-system/20261028-030000-r1.tar.gz": false,
 		"data/backups-old/keep.txt":                                   true,
+		"data/proxy-secrets/dns-1-api_token":                          false,
 	} {
 		if got[name] != want {
 			t.Errorf("archive has %s = %v, want %v", name, got[name], want)
