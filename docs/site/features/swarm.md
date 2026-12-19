@@ -127,7 +127,7 @@ The cluster page's **Stacks** tab marks stacks deployed with `docker stack deplo
 Planned for 0.7.0:
 
 - Managing overlay networks on the cluster page, and proxy routes to Swarm services. A deploy creates the networks its stack needs, a manager's host can create and remove plain overlay networks ([Networks](./networks.md)), and a route can point at a published port of a node like any other upstream.
-- Hooks on backups of a Swarm stack. Cluster jobs back up a Swarm stack's volumes on every node that holds them and restore them per volume and node ([Swarm clusters](../operations/backups.md#swarm-clusters)).
+- Stopping a Swarm stack's services during its backup. Cluster jobs back up a Swarm stack's volumes on every node that holds them, run hooks in the service's tasks, and restore per volume and node ([Swarm clusters](../operations/backups.md#swarm-clusters)).
 - Swarm secrets and configs. A stack can use external ones that exist on the Swarm.
 - Node availability, and adding or removing nodes.
 

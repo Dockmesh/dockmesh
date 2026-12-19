@@ -188,6 +188,10 @@ func TestClusterBackupJobPlacement(t *testing.T) {
 	boss := e.login("boss").AccessToken
 	hooked := clusterJobBody("hooked", "volume", "app_data")
 	hooked["pre_hooks"] = []map[string]any{{"container": "db", "cmd": []string{"true"}}}
+	serviceHook := clusterJobBody("svc-hooked", "volume", "app_data")
+	serviceHook["pre_hooks"] = []map[string]any{{"service": "swarmapp_app", "cmd": []string{"sh", "-c", "true"}}}
+	hostServiceHook := backupJobBody("host-svc-hook", "local", "volume", "data")
+	hostServiceHook["pre_hooks"] = []map[string]any{{"service": "swarmapp_app", "cmd": []string{"true"}}}
 	unknown := clusterJobBody("elsewhere", "volume", "app_data")
 	unknown["cluster_id"] = "c9"
 	tests := []struct {
@@ -202,7 +206,9 @@ func TestClusterBackupJobPlacement(t *testing.T) {
 		{"host stack on the cluster", clusterJobBody("s3", "stack", "web"), http.StatusBadRequest, "", "deployed on host agent-1"},
 		{"volume on a node", clusterJobBody("v1", "volume", "app_data"), http.StatusCreated, "c1", ""},
 		{"volume on no node", clusterJobBody("v2", "volume", "ghost"), http.StatusBadRequest, "", "missing"},
-		{"hooks", hooked, http.StatusBadRequest, "", "hooks"},
+		{"container hook on a cluster", hooked, http.StatusBadRequest, "", "names a Swarm service, not a container"},
+		{"service hook on a cluster", serviceHook, http.StatusCreated, "c1", ""},
+		{"service hook on a host", hostServiceHook, http.StatusBadRequest, "", "only on cluster jobs"},
 		{"unknown cluster", unknown, http.StatusBadRequest, "", "unknown cluster"},
 	}
 	ids := map[string]int64{}

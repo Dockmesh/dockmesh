@@ -101,8 +101,11 @@ type SystemPaths struct {
 // Hook is a docker exec invocation against a running container, used to
 // quiesce databases (e.g. pg_dump) before the tar snapshot.
 type Hook struct {
-	Container string   `json:"container"`
-	Cmd       []string `json:"cmd"`
+	Container string `json:"container"`
+	// Service names the Swarm service a hook of a cluster job runs in,
+	// instead of a container.
+	Service string   `json:"service,omitempty"`
+	Cmd     []string `json:"cmd"`
 }
 
 // Run is one row of backup_runs.

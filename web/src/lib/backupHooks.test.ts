@@ -23,6 +23,13 @@ describe('backup hooks', () => {
     ]);
   });
 
+  it('names the service for hooks of a cluster job', () => {
+    expect(rowsToHooks([{ container: 'app_db', command: 'pg_dumpall' }], true)).toEqual([
+      { container: '', service: 'app_db', cmd: ['sh', '-c', 'pg_dumpall'] }
+    ]);
+    expect(hookToRow({ container: '', service: 'app_db', cmd: ['sh', '-c', 'x'] }).container).toBe('app_db');
+  });
+
   it('presets never dump to /tmp', () => {
     for (const p of HOOK_PRESETS) expect(p.command).not.toContain('/tmp');
   });
