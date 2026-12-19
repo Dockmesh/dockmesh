@@ -74,6 +74,9 @@ type HTTPSOptions struct {
 	// DNSProvider is the DNS account the certificate is obtained with,
 	// set exactly when tls_mode is dns.
 	DNSProvider int64 `json:"dns_provider,omitempty"`
+	// Certificate is the uploaded certificate the site is served with,
+	// set exactly when tls_mode is own.
+	Certificate int64 `json:"certificate,omitempty"`
 }
 
 type PerformanceOptions struct {
@@ -338,6 +341,12 @@ func (o *SiteOptions) validate(host, tlsMode string) error {
 	}
 	if tlsMode != "dns" && o.HTTPS.DNSProvider != 0 {
 		return optErr("https.dns_provider", "only for tls_mode dns")
+	}
+	if tlsMode == "own" && o.HTTPS.Certificate <= 0 {
+		return optErr("https.certificate", "tls_mode own needs an uploaded certificate")
+	}
+	if tlsMode != "own" && o.HTTPS.Certificate != 0 {
+		return optErr("https.certificate", "only for tls_mode own")
 	}
 	if err := o.Performance.validate(); err != nil {
 		return err

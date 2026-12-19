@@ -974,8 +974,8 @@ func main() {
 	proxySvc.SetContainerDialer(agentsSvc.DialContainer)
 	proxySvc.SetSettings(settingsStore)
 	proxySvc.SetSecrets(secretsSvc)
-	if err := proxySvc.LoadDNS(ctx); err != nil {
-		slog.Warn("proxy: loading DNS providers failed; sites using them are left out until it works", "err", err)
+	if err := proxySvc.LoadSecrets(ctx); err != nil {
+		slog.Warn("proxy: loading DNS providers and certificates failed; sites using them are left out until it works", "err", err)
 	}
 
 	// Proxy: the boot-time config flag is just the *default* — the
@@ -1004,7 +1004,7 @@ func main() {
 		proxySvc.SetDNSImage(proxyImages.DNSImage)
 		go proxyImages.Run(ctx)
 	}
-	proxySvc.StartDNSExpiryCheck(ctx)
+	proxySvc.StartExpiryChecks(ctx)
 	noticesSvc.Register("backups.job-name-collision", backupSvc.SyncNameCollisionNotice)
 	noticesSvc.Register(setup.ForceIgnoredNoticeKey, setup.ForceNoticeCheck(setupForceIgnored, setupEnvFile))
 	noticesSvc.Register(layout.ConfigNoticeKey, layout.ConfigNoticeCheck(setupEnvFile))

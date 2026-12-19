@@ -290,8 +290,7 @@ Switching versions and changing settings need `proxy.update` and are recorded in
 | `internal` | **Internal CA** | Caddy issues a certificate from its own local CA. Browsers warn until they trust Caddy's root. |
 | `none` | **HTTP only** | Served over plain HTTP on port 80, without a certificate or an HTTPS redirect. |
 | `dns` | **DNS challenge** | Caddy proves control of the name with a TXT record set through a [DNS provider](#dns-challenge-dns-01). The server needs no open port 80, the name doesn't have to resolve to it yet, and wildcard names (`*.example.com`) work. |
-
-You can't upload your own certificate.
+| `own` | **Own certificate** | The site is served with a [certificate you uploaded](#own-certificates), for example from your internal CA or a bought one. Caddy doesn't request or renew it. |
 
 ## DNS challenge (DNS-01)
 
@@ -317,7 +316,7 @@ Add a provider under **Reverse proxy › DNS providers**, then choose **DNS chal
 - Managing DNS providers needs the permission `proxy.dns.manage` (the extra **Manage DNS provider credentials of the proxy**). Admins have it; editing sites (`proxy.update`) doesn't include it, but site editors can pick an existing provider. Every change and every test is in the [audit log](./audit-log.md) as `proxy.dns_provider_create`, `proxy.dns_provider_update`, `proxy.dns_provider_delete` and `proxy.dns_provider_test`, with the names of the changed secret fields but never their values.
 - An optional **expiry date** per credential raises a notice 14 days before it. A provider that sites still use can't be deleted.
 
-**Wildcard certificates.** List wildcards such as `*.example.com` under **Wildcard certificates** of a provider. Caddy obtains one certificate per wildcard by DNS challenge, and every site directly under it (`app.example.com`, also with TLS mode Let's Encrypt) uses that certificate instead of getting its own. A site with the host `*.example.com` serves all names under it from one upstream; it needs TLS mode **DNS challenge**.
+**Wildcard certificates.** List wildcards such as `*.example.com` under **Wildcard certificates** of a provider. Caddy obtains one certificate per wildcard by DNS challenge, and every site directly under it (`app.example.com`, also with TLS mode Let's Encrypt) uses that certificate instead of getting its own. A site with the host `*.example.com` serves all names under it from one upstream; it needs TLS mode **DNS challenge** or an [uploaded](#own-certificates) wildcard certificate.
 
 **Split-horizon DNS.** Caddy waits until it sees the TXT record before it asks the certificate authority. If the server's own DNS answers with internal records for your zone, enter public resolvers (for example `1.1.1.1` and `8.8.8.8`) under **Resolvers**.
 
@@ -327,9 +326,41 @@ Keep the `dockmesh-caddy-data` volume: it holds the certificates and the ACME ac
 
 The API is `GET` and `POST /api/v1/proxy/dns-providers`, `PUT` and `DELETE /api/v1/proxy/dns-providers/{id}` and `POST /api/v1/proxy/dns-providers/test`. Secret fields go in `secrets`; on `PUT` an empty value keeps the stored one. A site uses a provider with `"tls_mode": "dns"` and `"options": {"https": {"dns_provider": <id>}}`.
 
+## Own certificates
+
+Upload a certificate when the site's certificate comes from somewhere else: an internal CA of your company or homelab (step-ca, Active Directory Certificate Services, an OpenSSL CA) or a certificate you bought. Upload it under **Reverse proxy › Certificates › Upload certificate**, then choose **Own certificate** and the certificate as TLS mode of a site. One certificate can serve several sites, for example a wildcard `*.example.com`.
+
+Paste or load two PEM files:
+
+- **Certificate:** your certificate first, then the intermediate certificates of the CA in order. For a private CA whose root this server doesn't trust, add the root certificate at the end.
+- **Private key:** the unencrypted key in PEM (`BEGIN PRIVATE KEY`, `BEGIN RSA PRIVATE KEY` or `BEGIN EC PRIVATE KEY`). Remove a passphrase first, e.g. `openssl pkey -in key.pem -out key-plain.pem`.
+
+Dockmesh checks the upload and refuses it with the reason when:
+
+- the key doesn't belong to the certificate, is protected by a passphrase or is an RSA key under 2048 bits;
+- the certificate has expired or isn't valid yet, names no DNS names (browsers ignore the common name alone) or isn't meant for servers;
+- the chain is incomplete: it must lead from your certificate to a root the server trusts (its system CA store) or to a root certificate included in the upload. A self-signed certificate is accepted as it is.
+
+When you pick it for a site, the certificate must cover the site's host and, with the www redirect on, its `www.` name.
+
+**How the key is kept**
+
+- Stored encrypted with the server's secrets key (age), like DNS credentials, and never shown again: the list shows *set · last changed by … on …*.
+- Caddy gets the certificate and the key as files in `proxy-secrets/` (readable only by Dockmesh's user), mounted read-only into the proxy container at `/run/secrets/dockmesh`. The Caddy config only names the file paths, so the key is neither in the config Caddy's admin API returns nor in an environment variable.
+- The first uploaded certificate adds that mount to the proxy container, so the container is replaced once (a few seconds without the proxy); removing the last one takes the mount away again. The image doesn't change: the official Caddy image can serve uploaded certificates.
+- Uploading, replacing and deleting needs the permission `proxy.certs.manage` (the extra **Upload certificates and private keys for the proxy**). Admins have it; site editors can pick an uploaded certificate for a site. Changes are in the [audit log](./audit-log.md) as `proxy.certificate_create`, `proxy.certificate_update` and `proxy.certificate_delete`, with the names, issuer, expiry and fingerprint of the certificate, never the key.
+
+**Renewal.** Caddy doesn't renew an uploaded certificate. Dockmesh raises a notice 14 days before it expires and a critical one once it has. Get the renewed certificate from your CA and use **Replace**: paste the new certificate and, if the CA issued it for a new key, the new key; without a new key the stored one is used and must match. The replacement must still cover every site using the certificate. A certificate that sites use can't be deleted.
+
+Sites with other TLS modes keep their own certificates when an uploaded wildcard covers their name: Caddy still requests theirs. Until it has one (a new site, or while requests fail), Caddy answers that name with the uploaded wildcard. A certificate that names a site's host exactly can only be used while that site is set to **Own certificate** too; Dockmesh refuses the combination either way round, because Caddy would choose freely between the two certificates.
+
+Anyone who may edit sites can serve an uploaded certificate on any name it covers, with an upstream of their choice. For a wildcard from your internal CA that is a certificate your clients trust for every name under it, so keep that in mind when you give out `proxy.update`.
+
+The API is `GET` and `POST /api/v1/proxy/certificates` and `PUT` and `DELETE /api/v1/proxy/certificates/{id}` with `name`, `certificate` and `private_key`; on `PUT` empty fields keep the stored values. A site uses a certificate with `"tls_mode": "own"` and `"options": {"https": {"certificate": <id>}}`.
+
 ## Certificates and activity
 
-The **Certificates** tab lists the HTTPS sites with issuer, days until expiry and a status: **valid**, **renew soon** (less than 14 days left, which means a renewal hasn't worked yet), **not served** (the name may not point to this server yet, or Caddy is still getting the certificate) or **site off**. Dockmesh reads the certificate by opening a TLS connection to each site on port 443, a few at a time in the background, and reuses the result for 15 minutes. The server looks the name up in its own DNS, so a site whose name only resolves on your clients (a hosts-file entry, a local DNS the server doesn't use) stays **not served** although Caddy serves it. Caddy renews certificates about 30 days before they expire.
+The **Certificates** tab lists the HTTPS sites with issuer, days until expiry and a status: **valid**, **renew soon** (less than 14 days left, which means a renewal hasn't worked yet), **not served** (the name may not point to this server yet, or Caddy is still getting the certificate) or **site off**. Dockmesh reads the certificate by opening a TLS connection to each site on port 443, a few at a time in the background, and reuses the result for 15 minutes. The server looks the name up in its own DNS, so a site whose name only resolves on your clients (a hosts-file entry, a local DNS the server doesn't use) stays **not served** although Caddy serves it. Caddy renews certificates about 30 days before they expire, except [uploaded ones](#own-certificates).
 
 Expiring certificates also show up elsewhere:
 

@@ -20,6 +20,7 @@
   import { goto } from '$app/navigation';
   import CaddyTab from './_CaddyTab.svelte';
   import DNSTab from './_DNSTab.svelte';
+  import OwnCertsSection from './_OwnCertsSection.svelte';
   import { TLS_LABEL, certExpiresSoon, certNeedsAttention, optionSummary, skipsVerify, upstreamLabel, type Site, type ProxyStatus, type ACMEEvent } from './_site';
 
   type MetricsSnapshot = {
@@ -408,6 +409,7 @@
       </div>
       <p class="dm-sub px-foot">{m.proxy_renew_note()} <InfoTip text={m.proxy_renew_tip()} /></p>
     {/if}
+    <OwnCertsSection onchanged={load} />
   {:else if tab === 'dns'}
     <DNSTab onchanged={load} />
   {:else if tab === 'activity'}

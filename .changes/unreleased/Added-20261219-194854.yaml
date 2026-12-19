@@ -1,0 +1,3 @@
+kind: Added
+body: 'Reverse proxy: upload your own certificate and key (internal CA, bought certificates) and serve sites with it; the upload is checked (key matches, chain complete, not expired), the key is stored encrypted, never shown again and handed to Caddy as a read-only file, and a notice warns 14 days before the certificate expires'
+time: 2026-12-19T19:48:54.614299888Z

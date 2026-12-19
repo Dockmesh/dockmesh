@@ -84,6 +84,7 @@ Other pages, API error messages and `dmctl whoami -o json` name single permissio
 | `backups.download` | extra **Download backup archives** |
 | `backups.key_export` | extra **Export the backup encryption key** |
 | `proxy.dns.manage` | extra **Manage DNS provider credentials of the proxy** ([DNS challenge](../features/reverse-proxy.md#dns-challenge-dns-01)) |
+| `proxy.certs.manage` | extra **Upload certificates and private keys for the proxy** ([own certificates](../features/reverse-proxy.md#own-certificates)) |
 | `tokens.view`, `tokens.create`, `tokens.delete`, `system.view` | every signed-in user and API tokens without a restriction (own tokens, server status); a token restricted to a role gets them only when that role is Admin on everything |
 
 ## Scopes

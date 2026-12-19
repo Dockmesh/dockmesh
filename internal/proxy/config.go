@@ -1,6 +1,9 @@
 package proxy
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // caddyConfig is the subset of Caddy's JSON config we generate. Full
 // schema: https://caddyserver.com/docs/json/
@@ -38,6 +41,31 @@ type caddyServer struct {
 	Logs            *caddyServerLogs `json:"logs,omitempty"`
 	TrustedProxies  *caddyIPSource   `json:"trusted_proxies,omitempty"`
 	ClientIPHeaders []string         `json:"client_ip_headers,omitempty"`
+	TLSPolicies     []caddyTLSPolicy `json:"tls_connection_policies,omitempty"`
+	AutoHTTPS       *caddyAutoHTTPS  `json:"automatic_https,omitempty"`
+}
+
+// caddyTLSPolicy picks the certificate for a handshake; a policy without
+// match applies to every other name.
+type caddyTLSPolicy struct {
+	Match                *caddyTLSMatch     `json:"match,omitempty"`
+	CertificateSelection *caddyCertSelector `json:"certificate_selection,omitempty"`
+}
+
+type caddyTLSMatch struct {
+	SNI []string `json:"sni"`
+}
+
+type caddyCertSelector struct {
+	AnyTag []string `json:"any_tag"`
+}
+
+// caddyAutoHTTPS keeps Caddy from obtaining certificates for sites served
+// with an uploaded one, and makes it obtain one for every other site even
+// when an uploaded wildcard covers its name.
+type caddyAutoHTTPS struct {
+	SkipCertificates         []string `json:"skip_certificates,omitempty"`
+	IgnoreLoadedCertificates bool     `json:"ignore_loaded_certificates,omitempty"`
 }
 
 type caddyIPSource struct {
@@ -185,7 +213,17 @@ type caddyTLS struct {
 // here wildcards; sites under a managed wildcard use it instead of a
 // certificate of their own.
 type caddyCertificates struct {
-	Automate []string `json:"automate"`
+	Automate  []string        `json:"automate,omitempty"`
+	LoadFiles []caddyCertFile `json:"load_files,omitempty"`
+}
+
+// caddyCertFile is an uploaded certificate Caddy reads from the mounted
+// secret files.
+type caddyCertFile struct {
+	Certificate string   `json:"certificate"`
+	Key         string   `json:"key"`
+	Format      string   `json:"format"`
+	Tags        []string `json:"tags"`
 }
 
 type caddyAutomation struct {
@@ -252,9 +290,20 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 
 	var policies []caddyAutomationPolicy
 	named := map[string]bool{}
+	// Sites served with an uploaded certificate: the certificates to load,
+	// their names and the handshake policies pinning each to its own.
+	var loaded []int64
+	var ownHosts []string
+	var tlsPolicies []caddyTLSPolicy
 	var plain, secure []caddyRoute
 	plainLogs, secureLogs := map[string][]string{}, map[string][]string{}
 	var blocked []string
+	used := map[int64]bool{}
+	for _, r := range routes {
+		if r.Enabled && r.TLSMode == "own" && g.hasCertFor(r) {
+			used[r.Options.HTTPS.Certificate] = true
+		}
+	}
 	for _, r := range routes {
 		// Disabled routes stay in the DB but are not pushed to Caddy —
 		// traffic stops flowing without losing the host/upstream
@@ -264,7 +313,7 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 		}
 		if checkRouteHost(r.Host) != nil || !siteDialable(r) ||
 			r.optionsErr != nil || r.Options.validate(r.Host, r.TLSMode) != nil ||
-			r.pathsErr != nil || validatePaths(r.Paths) != nil || !g.hasDNSFor(r) {
+			r.pathsErr != nil || validatePaths(r.Paths) != nil || !g.hasDNSFor(r) || !g.hasCertFor(r) || namedByUsedCert(r, g, used) {
 			blocked = append(blocked, r.Host)
 			continue
 		}
@@ -286,6 +335,15 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 		if wwwHost != "" {
 			subjects = append(subjects, wwwHost)
 		}
+		if r.TLSMode == "own" {
+			id := o.HTTPS.Certificate
+			if !slices.Contains(loaded, id) {
+				loaded = append(loaded, id)
+			}
+			ownHosts = append(ownHosts, subjects...)
+			tlsPolicies = append(tlsPolicies, caddyTLSPolicy{Match: &caddyTLSMatch{SNI: subjects},
+				CertificateSelection: &caddyCertSelector{AnyTag: []string{certTag(id)}}})
+		}
 		issuer := g.acmeIssuer()
 		switch r.TLSMode {
 		case "internal":
@@ -296,10 +354,12 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 		for _, subj := range subjects {
 			named[subj] = true
 		}
-		policies = append(policies, caddyAutomationPolicy{
-			Subjects: subjects,
-			Issuers:  []caddyIssuer{issuer},
-		})
+		if r.TLSMode != "own" {
+			policies = append(policies, caddyAutomationPolicy{
+				Subjects: subjects,
+				Issuers:  []caddyIssuer{issuer},
+			})
+		}
 		secure = append(secure, site...)
 		if o.Logs.AccessLog {
 			secureLogs[r.Host] = []string{""}
@@ -316,7 +376,13 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 	}
 	cfg.Apps.HTTP.Servers[serverHTTP] = caddyServer{Listen: []string{":80"}, Routes: plain, Logs: serverLogs(plainLogs), TrustedProxies: g.trustedProxies(), ClientIPHeaders: g.clientIPHeaders()}
 	if len(secure) > 0 {
-		cfg.Apps.HTTP.Servers[serverHTTPS] = caddyServer{Listen: []string{":443"}, Routes: secure, Logs: serverLogs(secureLogs), TrustedProxies: g.trustedProxies(), ClientIPHeaders: g.clientIPHeaders()}
+		srv := caddyServer{Listen: []string{":443"}, Routes: secure, Logs: serverLogs(secureLogs), TrustedProxies: g.trustedProxies(), ClientIPHeaders: g.clientIPHeaders()}
+		if len(ownHosts) > 0 {
+			tlsPolicies = append(tlsPolicies, caddyTLSPolicy{})
+			srv.TLSPolicies = tlsPolicies
+			srv.AutoHTTPS = &caddyAutoHTTPS{SkipCertificates: ownHosts, IgnoreLoadedCertificates: true}
+		}
+		cfg.Apps.HTTP.Servers[serverHTTPS] = srv
 	}
 	var automate []string
 	if g.dns != nil {
@@ -335,13 +401,50 @@ func buildConfigWith(routes []Route, g Settings, redact bool) (*caddyConfig, []s
 			policies = append(policies, caddyAutomationPolicy{Subjects: subjects, Issuers: []caddyIssuer{d.acmeIssuer(g)}})
 		}
 	}
-	if len(policies) > 0 {
-		cfg.Apps.TLS = &caddyTLS{Automation: caddyAutomation{Policies: policies}}
-		if len(automate) > 0 {
+	if len(policies) > 0 || len(loaded) > 0 {
+		cfg.Apps.TLS = &caddyTLS{Automation: caddyAutomation{Policies: orEmpty(policies)}}
+		if len(automate) > 0 || len(loaded) > 0 {
 			cfg.Apps.TLS.Certificates = &caddyCertificates{Automate: automate}
+		}
+		for _, id := range loaded {
+			certFile, keyFile := ownCertFiles(id, (*g.certs)[id].certPEM)
+			cfg.Apps.TLS.Certificates.LoadFiles = append(cfg.Apps.TLS.Certificates.LoadFiles, caddyCertFile{
+				Certificate: SecretsMountDir + "/" + certFile, Key: SecretsMountDir + "/" + keyFile, Format: "pem", Tags: []string{certTag(id)}})
 		}
 	}
 	return cfg, blocked
+}
+
+// hasCertFor reports whether a route served with an uploaded certificate
+// has it and is covered by it; other routes need none.
+func (g Settings) hasCertFor(r Route) bool {
+	if r.TLSMode != "own" {
+		return true
+	}
+	if g.certs == nil || (*g.certs)[r.Options.HTTPS.Certificate] == nil {
+		return false
+	}
+	return (&parsedCert{leaf: (*g.certs)[r.Options.HTTPS.Certificate].leaf}).covers(certHosts(r)...) == nil
+}
+
+// namedByUsedCert reports whether a site in another TLS mode has a name an
+// uploaded certificate of an own site names exactly; Caddy could serve it
+// that certificate. Saving refuses this, the check here covers concurrent
+// saves.
+func namedByUsedCert(r Route, g Settings, used map[int64]bool) bool {
+	if r.TLSMode == "own" || r.TLSMode == "none" || g.certs == nil {
+		return false
+	}
+	for id := range used {
+		if c := (*g.certs)[id]; c != nil {
+			for _, h := range certHosts(r) {
+				if namesExactly(c.leaf, h) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // hasDNSFor reports whether a route that gets its certificate by DNS

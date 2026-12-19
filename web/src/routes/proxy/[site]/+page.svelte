@@ -20,7 +20,7 @@
   import OptionsEditor from '../_OptionsEditor.svelte';
   import PathsTab from '../_PathsTab.svelte';
   import { TLS_LABEL, certNeedsAttention, optionSummary, upstreamLabel, type Site, type ACMEEvent } from '../_site';
-  import { toForm, toPayload, changedGroups, parseFieldError, withDNSProvider, type OptionsForm } from '../_options';
+  import { toForm, toPayload, changedGroups, parseFieldError, withTLSRefs, type OptionsForm } from '../_options';
 
   const host = $derived(page.params.site ?? '');
 
@@ -116,7 +116,7 @@
     fieldErrors = {};
     saveErr = '';
     try {
-      const updated = (await api.proxy.updateRoute(site.id, site.upstream, site.tls_mode, undefined, withDNSProvider(toPayload(form), site.tls_mode, site.options?.https?.dns_provider))) as Site;
+      const updated = (await api.proxy.updateRoute(site.id, site.upstream, site.tls_mode, undefined, withTLSRefs(toPayload(form), site.tls_mode, site.options?.https))) as Site;
       site = { ...site, ...updated };
       base = toForm(updated.options);
       form = toForm(updated.options);

@@ -21,7 +21,7 @@ export type Perm =
   | 'tokens.view' | 'tokens.create' | 'tokens.delete' | 'tokens.manage_others'
   | 'backups.view' | 'backups.run' | 'backups.restore' | 'backups.create' | 'backups.update'
   | 'backups.delete' | 'backups.download' | 'backups.key_export'
-  | 'proxy.view' | 'proxy.create' | 'proxy.update' | 'proxy.delete' | 'proxy.dns.manage'
+  | 'proxy.view' | 'proxy.create' | 'proxy.update' | 'proxy.delete' | 'proxy.dns.manage' | 'proxy.certs.manage'
   | 'alerts.view' | 'alerts.history' | 'alerts.create' | 'alerts.update' | 'alerts.delete'
   | 'templates.view' | 'templates.create' | 'templates.update' | 'templates.delete'
   | 'audit.view' | 'audit.export' | 'audit.write'

@@ -31,7 +31,7 @@ Dockmesh keeps stack definitions as files and runtime state in one SQLite databa
 │   ├── backups/                 default directory of local backup targets
 │   ├── backup-spool/            temporary copies during restores, stack and system backups and WebDAV uploads (0700)
 │   ├── caddy-admin/             socket of the proxy's admin API (0700)
-│   ├── proxy-secrets/           DNS provider credentials as files, mounted read-only into the proxy (0700; only with DNS providers)
+│   ├── proxy-secrets/           DNS provider credentials and uploaded certificates with their keys as files, mounted read-only into the proxy (0700; only with either)
 │   ├── grype-db/                vulnerability database of the scanner
 │   ├── scan-tmp/                image archives while they are scanned
 │   ├── .restore-staged/         a system restore waiting for the next start

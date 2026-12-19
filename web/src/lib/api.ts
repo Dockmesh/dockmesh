@@ -2373,6 +2373,30 @@ export interface ProxyDNSTestResult {
   message: string;
   warnings: string[];
 }
+export interface ProxyCertificate {
+  id: number;
+  name: string;
+  domains: string[];
+  subject: string;
+  issuer: string;
+  chain: number;
+  self_signed: boolean;
+  not_before: string;
+  not_after: string;
+  fingerprint: string;
+  key_changed_by: string;
+  key_changed_at: string;
+  used_by: string[];
+  created_at?: string;
+  updated_at?: string;
+}
+// On update an empty certificate and key rename only; a certificate alone
+// is a renewal with the stored key.
+export interface ProxyCertificateInput {
+  name: string;
+  certificate?: string;
+  private_key?: string;
+}
 export interface ProxyImportSite {
   host: string;
   upstream: string;
@@ -3725,7 +3749,7 @@ export const api = {
     // local ProxyRoute interface can assign the response directly without
     // casting. The backend validates the mode on write anyway.
     listRoutes: () =>
-      request<Array<{ id: number; host: string; upstream: string; tls_mode: 'auto' | 'internal' | 'none' | 'dns'; enabled: boolean; created_at: string; updated_at: string }>>('/proxy/routes'),
+      request<Array<{ id: number; host: string; upstream: string; tls_mode: 'auto' | 'internal' | 'none' | 'dns' | 'own'; enabled: boolean; created_at: string; updated_at: string }>>('/proxy/routes'),
     // options left out keep the stored ones on update and mean Caddy's
     // defaults on create.
     createRoute: (host: string, upstream: string, tls_mode: string, options?: object) =>
@@ -3809,7 +3833,13 @@ export const api = {
     deleteDNSProvider: (id: number) => request<void>(`/proxy/dns-providers/${id}`, { method: 'DELETE' }),
     // With id, secret fields left empty are tested with the stored values.
     testDNSProvider: (input: ProxyDNSProviderInput, id?: number) =>
-      request<ProxyDNSTestResult>('/proxy/dns-providers/test', { method: 'POST', body: JSON.stringify(id ? { ...input, id } : input) })
+      request<ProxyDNSTestResult>('/proxy/dns-providers/test', { method: 'POST', body: JSON.stringify(id ? { ...input, id } : input) }),
+    certificates: () => request<{ certificates: ProxyCertificate[] }>('/proxy/certificates'),
+    createCertificate: (input: ProxyCertificateInput) =>
+      request<ProxyCertificate>('/proxy/certificates', { method: 'POST', body: JSON.stringify(input) }),
+    updateCertificate: (id: number, input: ProxyCertificateInput) =>
+      request<ProxyCertificate>(`/proxy/certificates/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+    deleteCertificate: (id: number) => request<void>(`/proxy/certificates/${id}`, { method: 'DELETE' })
   },
 
   attention: {

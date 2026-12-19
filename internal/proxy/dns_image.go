@@ -35,7 +35,8 @@ func IsDNSImage(img string) bool {
 }
 
 // SecretsDirName is the directory below the data directory holding the
-// files the proxy container reads DNS credentials from.
+// files the proxy container reads DNS credentials and uploaded
+// certificates from.
 const SecretsDirName = "proxy-secrets"
 
 func (s *Service) secretsDir() string {
@@ -46,11 +47,15 @@ func (s *Service) secretsDir() string {
 }
 
 // mountsSecrets reports whether a container running img gets the secret
-// files: the DNS image always, a custom image while DNS-01 is on. Other
-// containers keep the spec they had before DNS-01 existed.
+// files: every image while certificates are uploaded, else the DNS image
+// always and a custom image while DNS-01 is on. Other containers keep the
+// spec they had before either existed.
 func (s *Service) mountsSecrets(img string) bool {
 	if s.secretsDir() == "" {
 		return false
+	}
+	if s.certsOn.Load() {
+		return true
 	}
 	if s.imageOverride {
 		return s.dnsOn.Load()
@@ -139,13 +144,14 @@ func (s *Service) writeSecretFiles(files map[string][]byte) error {
 	return nil
 }
 
-// LoadDNS reads the stored DNS providers and writes their secret files;
-// call after SetSecrets and before the proxy is enabled.
-func (s *Service) LoadDNS(ctx context.Context) error {
+// LoadSecrets reads the stored DNS providers and certificates and writes
+// their secret files; call after SetSecrets and before the proxy is
+// enabled.
+func (s *Service) LoadSecrets(ctx context.Context) error {
 	if s.secrets == nil {
 		return nil
 	}
-	return s.refreshDNS(ctx)
+	return s.refreshSecrets(ctx)
 }
 
 // wantDNSImage is the image DNS-01 moves the proxy to.
@@ -226,18 +232,21 @@ func (s *Service) setDNSExpiryNotice(ctx context.Context, id int64, name string,
 	}
 }
 
-// StartDNSExpiryCheck checks the token expiry dates once a day.
-func (s *Service) StartDNSExpiryCheck(ctx context.Context) {
+// StartExpiryChecks checks the expiry dates of DNS tokens and uploaded
+// certificates once a day.
+func (s *Service) StartExpiryChecks(ctx context.Context) {
 	go func() {
 		t := time.NewTicker(24 * time.Hour)
 		defer t.Stop()
 		s.checkDNSExpiry(ctx)
+		s.checkCertExpiry(ctx)
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
 				s.checkDNSExpiry(ctx)
+				s.checkCertExpiry(ctx)
 			}
 		}
 	}()

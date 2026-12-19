@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"regexp"
@@ -300,12 +301,15 @@ func validResolver(r string) bool {
 
 // dnsIssuer is what the Caddy config needs of a provider.
 type dnsIssuer struct {
-	id        int64
-	provider  string
-	config    map[string]string
-	secrets   []string
-	wildcards []string
-	resolvers []string
+	id int64
+	// secretsSet is when the secret values were set, part of the file
+	// names.
+	secretsSet time.Time
+	provider   string
+	config     map[string]string
+	secrets    []string
+	wildcards  []string
+	resolvers  []string
 }
 
 // dnsSet are the stored providers by ID, as the config builder sees them.
@@ -334,8 +338,11 @@ func (d *dnsSet) only(id int64) *dnsSet {
 // SecretsMountDir is where the proxy container sees the secret files.
 const SecretsMountDir = "/run/secrets/dockmesh"
 
-func dnsSecretFile(id int64, key string) string {
-	return "dns-" + strconv.FormatInt(id, 10) + "-" + key
+// dnsSecretFile names a secret file after the time its values were set
+// too: a new token then changes the config, and Caddy only reads the
+// files again when the config changes.
+func dnsSecretFile(id int64, key string, set time.Time) string {
+	return "dns-" + strconv.FormatInt(id, 10) + "-" + strconv.FormatInt(set.UnixNano(), 36) + "-" + key
 }
 
 // caddyProvider is the provider object of an ACME DNS challenge. Secret
@@ -352,9 +359,9 @@ func (d dnsIssuer) caddyProvider() map[string]string {
 			}
 		case !slices.Contains(d.secrets, f.Key):
 		case f.path:
-			p[f.Key] = SecretsMountDir + "/" + dnsSecretFile(d.id, f.Key)
+			p[f.Key] = SecretsMountDir + "/" + dnsSecretFile(d.id, f.Key, d.secretsSet)
 		default:
-			p[f.Key] = "{file." + SecretsMountDir + "/" + dnsSecretFile(d.id, f.Key) + "}"
+			p[f.Key] = "{file." + SecretsMountDir + "/" + dnsSecretFile(d.id, f.Key, d.secretsSet) + "}"
 		}
 	}
 	return p
@@ -523,7 +530,7 @@ func (s *Service) loadDNSSet(ctx context.Context) (*dnsSet, error) {
 		if err != nil {
 			return nil, err
 		}
-		d := dnsIssuer{id: r.ID, provider: r.Provider, config: r.Config, wildcards: r.Wildcards, resolvers: r.Resolvers}
+		d := dnsIssuer{id: r.ID, secretsSet: r.SecretChangedAt, provider: r.Provider, config: r.Config, wildcards: r.Wildcards, resolvers: r.Resolvers}
 		for k, v := range sec {
 			if v != "" {
 				d.secrets = append(d.secrets, k)
@@ -536,10 +543,14 @@ func (s *Service) loadDNSSet(ctx context.Context) (*dnsSet, error) {
 	return set, nil
 }
 
-// refreshDNS reloads the providers the config is built from and writes
-// their secret files.
-func (s *Service) refreshDNS(ctx context.Context) error {
+// refreshSecrets reloads the DNS providers and certificates the config is
+// built from and writes their secret files.
+func (s *Service) refreshSecrets(ctx context.Context) error {
 	rows, err := s.dnsRows(ctx)
+	if err != nil {
+		return err
+	}
+	certRows, err := s.ownCertRows(ctx)
 	if err != nil {
 		return err
 	}
@@ -552,12 +563,26 @@ func (s *Service) refreshDNS(ctx context.Context) error {
 		}
 		for k, v := range sec {
 			if v != "" {
-				files[dnsSecretFile(r.ID, k)] = []byte(v)
+				files[dnsSecretFile(r.ID, k, r.SecretChangedAt)] = []byte(v)
 				values = append(values, v)
 			}
 		}
 	}
-	if len(rows) > 0 || s.secretsDirExists() {
+	certs := ownCertSet{}
+	for _, r := range certRows {
+		if r.leaf == nil {
+			continue
+		}
+		key, err := s.openKey(r.sealed)
+		if err != nil {
+			slog.Warn("proxy: key of an uploaded certificate can't be opened; sites using it are left out", "certificate", r.Name, "err", err)
+			continue
+		}
+		certFile, keyFile := ownCertFiles(r.ID, []byte(r.certPEM))
+		files[certFile], files[keyFile] = []byte(r.certPEM), key
+		certs[r.ID] = &loadedCert{leaf: r.leaf, certPEM: []byte(r.certPEM)}
+	}
+	if len(files) > 0 || s.secretsDirExists() {
 		if err := s.writeSecretFiles(files); err != nil {
 			return err
 		}
@@ -569,6 +594,8 @@ func (s *Service) refreshDNS(ctx context.Context) error {
 	s.dns.Store(set)
 	s.dnsValues.Store(&values)
 	s.dnsOn.Store(len(rows) > 0)
+	s.certs.Store(&certs)
+	s.certsOn.Store(len(certs) > 0)
 	return nil
 }
 
@@ -622,11 +649,11 @@ func (s *Service) CreateDNSProvider(ctx context.Context, in DNSProviderInput, ac
 	if err != nil {
 		return nil, err
 	}
-	if err := s.applyDNS(ctx); err != nil {
+	if err := s.applySecrets(ctx); err != nil {
 		if _, dErr := s.db.ExecContext(context.WithoutCancel(ctx), `DELETE FROM proxy_dns_providers WHERE id = ?`, id); dErr != nil {
 			return nil, errors.Join(err, dErr)
 		}
-		return nil, errors.Join(err, s.applyDNS(context.WithoutCancel(ctx)))
+		return nil, errors.Join(err, s.applySecrets(context.WithoutCancel(ctx)))
 	}
 	s.checkDNSExpiry(ctx)
 	p, err := s.getDNSProvider(ctx, id)
@@ -702,13 +729,13 @@ func (s *Service) UpdateDNSProvider(ctx context.Context, id int64, in DNSProvide
 		}
 		return nil, err
 	}
-	if err := s.applyDNS(ctx); err != nil {
+	if err := s.applySecrets(ctx); err != nil {
 		bg := context.WithoutCancel(ctx)
 		_, rbErr := s.db.ExecContext(bg, `UPDATE proxy_dns_providers SET name = ?, config = ?, secret = ?, zone = ?, wildcards = ?,
 			resolvers = ?, expires_at = ?, secret_changed_by = ?, secret_changed_at = ?, updated_at = ? WHERE id = ?`,
 			cur.Name, dnsJSONString(cur.Config), cur.sealed, cur.Zone, dnsJSONString(cur.Wildcards), dnsJSONString(cur.Resolvers),
 			nullTime(cur.ExpiresAt), cur.SecretChangedBy, cur.SecretChangedAt, cur.UpdatedAt, id)
-		return nil, errors.Join(err, rbErr, s.applyDNS(bg))
+		return nil, errors.Join(err, rbErr, s.applySecrets(bg))
 	}
 	s.checkDNSExpiry(ctx)
 	return s.getDNSProvider(ctx, id)
@@ -732,13 +759,13 @@ func (s *Service) DeleteDNSProvider(ctx context.Context, id int64) (*DNSProvider
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM proxy_dns_providers WHERE id = ?`, id); err != nil {
 		return nil, err
 	}
-	if err := s.applyDNS(ctx); err != nil {
+	if err := s.applySecrets(ctx); err != nil {
 		bg := context.WithoutCancel(ctx)
 		_, rbErr := s.db.ExecContext(bg, `INSERT INTO proxy_dns_providers (id, name, provider, config, secret, zone, wildcards, resolvers,
 			expires_at, secret_changed_by, secret_changed_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			cur.ID, cur.Name, cur.Provider, dnsJSONString(cur.Config), cur.sealed, cur.Zone, dnsJSONString(cur.Wildcards), dnsJSONString(cur.Resolvers),
 			nullTime(cur.ExpiresAt), cur.SecretChangedBy, cur.SecretChangedAt, cur.CreatedAt, cur.UpdatedAt)
-		return nil, errors.Join(err, rbErr, s.applyDNS(bg))
+		return nil, errors.Join(err, rbErr, s.applySecrets(bg))
 	}
 	s.setDNSExpiryNotice(ctx, id, p.Name, nil)
 	return p, nil
@@ -758,15 +785,16 @@ func (s *Service) getDNSProvider(ctx context.Context, id int64) (*DNSProvider, e
 	return &p, nil
 }
 
-// applyDNS writes the secret files and pushes the config built with the
-// stored providers.
-func (s *Service) applyDNS(ctx context.Context) error {
-	if err := s.refreshDNS(ctx); err != nil {
+// applySecrets writes the secret files and pushes the config built with
+// the stored DNS providers and certificates. The proxy container is
+// created again when its mount of the secret files changes: a custom image
+// mounts them while DNS-01 is on, every image while certificates exist.
+func (s *Service) applySecrets(ctx context.Context) error {
+	certsWereOn := s.certsOn.Load()
+	if err := s.refreshSecrets(ctx); err != nil {
 		return err
 	}
-	if s.imageOverride && s.Enabled() {
-		// A custom image mounts the secrets only while DNS-01 is on, so
-		// the container may have to be created again.
+	if s.Enabled() && (s.imageOverride || certsWereOn != s.certsOn.Load()) {
 		if err := s.EnableProxy(ctx); err != nil {
 			return err
 		}

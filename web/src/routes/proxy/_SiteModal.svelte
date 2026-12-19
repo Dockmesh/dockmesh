@@ -5,10 +5,11 @@
   import { toast } from '$lib/stores/toast.svelte';
   import { operations, opRef } from '$lib/stores/operations.svelte';
   import { TLS_LABEL, TUNNEL_LABEL, TUNNEL_LABEL_KEY, containerUpstream, upstreamLabel, type Site, type TLSMode } from './_site';
-  import type { HostInfo, ProxyDNSProvider } from '$lib/api';
+  import type { HostInfo, ProxyCertificate, ProxyDNSProvider } from '$lib/api';
   import OptionsEditor from './_OptionsEditor.svelte';
-  import { toForm, toPayload, changedGroups, parseFieldError, withDNSProvider, type OptionsForm } from './_options';
+  import { toForm, toPayload, changedGroups, parseFieldError, withTLSRefs, type OptionsForm } from './_options';
   import { isWildcardHost } from './_dns';
+  import { sortForHost } from './_certs';
 
   // New site as three short questions (name, where it goes, certificate)
   // and an optional fourth with the advanced options; editing an existing
@@ -44,6 +45,8 @@
   let agentLoading = $state(false);
   let dnsProviders = $state<ProxyDNSProvider[]>([]);
   let dnsProvider = $state(0);
+  let certs = $state<ProxyCertificate[]>([]);
+  let certId = $state(0);
 
   const STEPS = [m.common_name(), m.proxy_sm_step_destination(), m.proxy_sm_certificate(), m.proxy_sm_advanced()];
   const ADVANCED = 3;
@@ -58,6 +61,7 @@
       host = editing.host;
       tls = editing.tls_mode;
       dnsProvider = editing.options?.https?.dns_provider ?? 0;
+      certId = editing.options?.https?.certificate ?? 0;
       if (editing.target) {
         kind = 'agent';
         agentHost = editing.target.host_id;
@@ -77,11 +81,13 @@
       kind = 'container';
       tls = 'auto';
       dnsProvider = 0;
+      certId = 0;
       agentHost = '';
     }
     void loadTargets();
     void loadAgentHosts();
     void loadDNSProviders();
+    void loadCerts();
   });
 
   async function loadDNSProviders() {
@@ -92,6 +98,36 @@
     }
     if (!dnsProvider && dnsProviders.length === 1) dnsProvider = dnsProviders[0].id;
   }
+
+  async function loadCerts() {
+    try {
+      certs = (await api.proxy.certificates()).certificates;
+    } catch {
+      certs = [];
+    }
+  }
+
+  // The www redirect needs the www name on the same certificate; editing
+  // keeps the stored options, creating uses the advanced form.
+  const www = $derived(editing ? !!editing.options?.routing?.www_redirect : options.routing.wwwRedirect);
+  const certChoices = $derived(sortForHost(certs, host, www));
+  $effect(() => {
+    if (open && tls === 'own' && !certId) {
+      const fit = certChoices.filter((c) => c.covers);
+      if (fit.length === 1) certId = fit[0].cert.id;
+    }
+  });
+  const tlsShown = $derived.by(() => {
+    if (tls === 'own') {
+      const c = certs.find((x) => x.id === certId);
+      if (c) return `${TLS_LABEL.own} (${c.name})`;
+    }
+    if (tls === 'dns') {
+      const p = dnsProviders.find((x) => x.id === dnsProvider);
+      if (p) return `${TLS_LABEL.dns} (${p.name})`;
+    }
+    return TLS_LABEL[tls];
+  });
 
   async function loadAgentHosts() {
     try {
@@ -192,6 +228,10 @@
       error = m.proxy_sm_err_dns_provider();
       return;
     }
+    if (step === 2 && tls === 'own' && !certChoices.some((c) => c.covers && c.cert.id === certId)) {
+      error = m.proxy_sm_err_own_cert({ host });
+      return;
+    }
     step++;
   }
 
@@ -206,18 +246,24 @@
       error = m.proxy_sm_err_dns_provider();
       return;
     }
+    if (tls === 'own' && !certChoices.some((c) => c.covers && c.cert.id === certId)) {
+      error = m.proxy_sm_err_own_cert({ host });
+      return;
+    }
     saving = true;
     try {
       if (editing) {
         // Options left out keep the stored ones, which still carry the old
-        // provider choice; send them whenever dns is or was the mode.
-        const opts = tls === 'dns' || editing.tls_mode === 'dns' ? withDNSProvider(toPayload(toForm(editing.options)), tls, dnsProvider) : undefined;
+        // provider or certificate; send them whenever dns or own is or was
+        // the mode.
+        const refs = (t: TLSMode) => t === 'dns' || t === 'own';
+        const opts = refs(tls) || refs(editing.tls_mode) ? withTLSRefs(toPayload(toForm(editing.options)), tls, { dns_provider: dnsProvider, certificate: certId }) : undefined;
         await api.proxy.updateRoute(editing.id, upstream, tls, undefined, opts);
         toast.success(m.proxy_site_updated(), editing.host);
       } else {
         const since = Date.now();
         const custom = changedGroups(options, toForm(null)).length > 0;
-        await api.proxy.createRoute(host, upstream, tls, withDNSProvider(custom ? toPayload(options) : undefined, tls, dnsProvider));
+        await api.proxy.createRoute(host, upstream, tls, withTLSRefs(custom ? toPayload(options) : undefined, tls, { dns_provider: dnsProvider, certificate: certId }));
         const op = await operations.find(opRef.proxySite(host), 'proxy.site', since);
         if (op) await operations.open(op.id);
         else toast.success(m.proxy_site_created(), host);
@@ -226,8 +272,11 @@
       onsaved?.();
     } catch (e) {
       error = e instanceof ApiError ? e.message : m.proxy_saving_failed();
-      const fe = editing ? null : parseFieldError(error);
-      if (fe) {
+      const fe = parseFieldError(error);
+      if (fe && (fe.field === 'https.certificate' || fe.field === 'https.dns_provider')) {
+        error = fe.message;
+        if (!editing) step = 2;
+      } else if (fe && !editing) {
         fieldErrors = { [fe.field]: fe.message };
         error = m.proxy_sm_err_check_advanced();
         step = ADVANCED;
@@ -241,6 +290,7 @@
     { id: 'auto', hint: m.proxy_sm_tls_auto_hint() },
     { id: 'internal', hint: m.proxy_sm_tls_internal_hint() },
     { id: 'dns', hint: m.proxy_sm_tls_dns_hint() },
+    { id: 'own', hint: m.proxy_sm_tls_own_hint() },
     { id: 'none', hint: m.proxy_sm_tls_none_hint() }
   ];
 </script>
@@ -356,11 +406,25 @@
         {:else}
           <p class="warn" role="note">{m.proxy_sm_dns_none()} <a href="/proxy?tab=dns" onclick={() => (open = false)}>{m.proxy_sm_dns_none_link()}</a></p>
         {/if}
+      {:else if tls === 'own'}
+        {#if certs.length}
+          <div class="dm-field">
+            <label for="ns-cert">{m.proxy_sm_own_cert()}</label>
+            <select id="ns-cert" class="dm-input" bind:value={certId} required>
+              <option value={0} disabled>{m.proxy_sm_own_pick()}</option>
+              {#each certChoices as c (c.cert.id)}
+                <option value={c.cert.id} disabled={!c.covers}>{c.cert.name} · {c.cert.domains.join(', ')}{c.covers ? '' : ` ${m.proxy_sm_own_not_covering({ host: www ? `${host}, www.${host}` : host })}`}</option>
+              {/each}
+            </select>
+          </div>
+        {:else}
+          <p class="warn" role="note">{m.proxy_sm_own_none()} <a href="/proxy?tab=certificates" onclick={() => (open = false)}>{m.proxy_sm_own_none_link()}</a></p>
+        {/if}
       {:else if isWildcardHost(host)}
         <p class="warn" role="note">{m.proxy_sm_wildcard_hint()}</p>
       {/if}
       {#if !editing}
-        <p class="result"><b class="dm-mono">{host}</b> → <span class="dm-mono">{shown}</span> {m.proxy_sm_result({ tls: TLS_LABEL[tls] })}</p>
+        <p class="result"><b class="dm-mono">{host}</b> → <span class="dm-mono">{shown}</span> {m.proxy_sm_result({ tls: tlsShown })}</p>
       {/if}
     {/if}
 

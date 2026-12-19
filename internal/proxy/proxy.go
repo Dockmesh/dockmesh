@@ -11,6 +11,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -32,7 +33,7 @@ type Route struct {
 	ID       int64  `json:"id"`
 	Host     string `json:"host"`
 	Upstream string `json:"upstream"`
-	TLSMode  string `json:"tls_mode"` // auto | internal | none | dns
+	TLSMode  string `json:"tls_mode"` // auto | internal | none | dns | own
 	// Enabled gates whether this route is in the generated config;
 	// disabled routes stay in the table.
 	Enabled bool `json:"enabled"`
@@ -196,6 +197,11 @@ type Service struct {
 	dnsValues atomic.Pointer[[]string]
 	dnsOn     atomic.Bool
 	dnsMu     sync.Mutex
+	// certs are the uploaded certificates by ID and certsOn whether
+	// there is any; the proxy container mounts the secret files then.
+	certs         atomic.Pointer[ownCertSet]
+	certsOn       atomic.Bool
+	testCertRoots *x509.CertPool
 	// dnsImage returns the Caddy image with the DNS modules to move to
 	// when DNS-01 is switched on.
 	dnsImage func() string
@@ -493,6 +499,14 @@ func (s *Service) prepareOptions(ctx context.Context, id int64, host, tlsMode st
 			return "", optErr("https.dns_provider", "no DNS provider %d", o.HTTPS.DNSProvider)
 		}
 	}
+	site := Route{ID: id, Host: host, TLSMode: tlsMode, Options: *o}
+	if tlsMode == "own" {
+		if err := s.checkRouteCert(ctx, site); err != nil {
+			return "", err
+		}
+	} else if err := s.checkHostNotUploaded(ctx, site); err != nil {
+		return "", err
+	}
 	if err := s.checkWWWConflict(ctx, id, host, o.Routing.WWWRedirect); err != nil {
 		return "", err
 	}
@@ -582,6 +596,7 @@ func (s *Service) SiteConfig(ctx context.Context, id int64, mask bool) (*SitePre
 	}
 	g := s.ProxySettings()
 	g.dns = s.dnsSnapshot().only(one.Options.HTTPS.DNSProvider)
+	g.certs = s.certSnapshot().only(one.Options.HTTPS.Certificate)
 	one.Options = one.Options.withoutSecrets()
 	one.Paths = pathsWithoutSecrets(one.Paths)
 	if mask {
@@ -704,7 +719,7 @@ func boolToInt(b bool) int {
 
 func validateTLSMode(m string) error {
 	switch m {
-	case "auto", "internal", "none", "dns":
+	case "auto", "internal", "none", "dns", "own":
 		return nil
 	}
 	return ErrInvalidTLSMode

@@ -189,6 +189,7 @@ func markApplied(ctx context.Context, q querier, routes []Route) error {
 func (s *Service) configFor(routes []Route) (*caddyConfig, []string) {
 	g := s.ProxySettings()
 	g.dns = s.dnsSnapshot()
+	g.certs = s.certSnapshot()
 	cfg, blocked := buildConfig(s.dialable(routes), g)
 	if id := s.adminID.Load(); id != nil {
 		cfg.Admin.ID = *id
