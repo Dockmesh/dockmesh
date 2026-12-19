@@ -28,10 +28,29 @@ A stack run fails when the compose file can't be parsed or one of its volumes ca
 Every job runs on one host. The wizard picks it from the source:
 
 - A **volume** job runs on the host you pick; the wizard then lists that host's volumes. Changing the host of an existing job asks for the volume again.
-- A **stack** job runs on the host the stack is deployed on. The wizard shows that host and doesn't let you change it. A stack that isn't deployed can't be backed up. Through the API, a stack job sent without `host_id` gets its deployment host.
+- A **stack** job runs on the host the stack is deployed on. The wizard shows that host and doesn't let you change it. A stack that isn't deployed can't be backed up. Through the API, a stack job sent without `host_id` gets its deployment host. A stack deployed to a Swarm cluster gets a cluster job instead ([Swarm clusters](#swarm-clusters)).
 - A **system** job always runs on the server host.
 
 The wizard only offers hosts on which you may create (or, when editing, change) backup jobs. When a job is saved with a new host or source, the server checks that the host exists, that the volume exists on it, and that the stack is deployed there, and rejects the job otherwise.
+
+### Swarm clusters
+
+A stack deployed to a Swarm cluster, or a volume of such a stack, is backed up by a **cluster job**. The wizard picks the cluster for a stack on its own and offers clusters next to hosts for a volume job. A volume job on a cluster takes only volumes a service on that cluster mounts. A job stays on the host or cluster it was created for; to move it, create a new job.
+
+Swarm creates a stack's volume on every node a task of the stack lands on, so one volume can have several copies. Before each run, and in the wizard under **Where the data is**, Dockmesh reads the cluster's services and tasks through a manager and asks the agent of every node for the volume:
+
+- **Shared storage** is backed up once, through a node that runs a task of the service if one has an agent. A volume counts as shared when its driver is not `local`, or when it is `local` with `driver_opts.type` `nfs`, `nfs4`, `cifs` or `smb3`. If the nodes disagree on the driver options, every node's copy is backed up instead, with a warning. For other setups, such as a `local` bind to a share every node mounts, tick **Treat as shared** for that volume.
+- **A node-local volume** is backed up on every node that has it, each copy separately. The archive names them `volumes/<volume>@<node id>.tar.gz`, and the run page lists them by node name. A service with tasks on several nodes gets a warning: each node has its own data. Use shared storage or a placement constraint.
+
+Each copy is read through the agent of its node, one after the other, into the same archive; the target credentials stay on the server. A run fails before anything is written when:
+
+- a task of a service that mounts the volume had a container on a node without a Dockmesh agent. The run names the volume and the node, and a notice asks to install the agent there (**Hosts → Add host**, opened with the node's name filled in). The notice closes at the next run of a job on that cluster once the node has an agent.
+- the agent of a node that ran such a task can't be reached;
+- the volume exists on no node yet: start the services that use it first.
+
+After the archive is written and read back, Dockmesh checks where the tasks run now. A task that moved to a node whose copy is not in the archive (a node failure, drain or update during the run) leaves the run **successful with warnings**, naming the service and both nodes: the archive holds the copy from the old node, and the new node's copy is not in this backup.
+
+Cluster jobs have no hooks yet, and their runs can be downloaded and verified but not restored from Dockmesh: to restore a copy by hand, take its `volumes/<volume>@<node id>.tar.gz` entry from the downloaded archive. A volume job on a node's own host still backs up only that node's copy and restores as any host job.
 
 Volume backups use a short-lived helper container: `alpine:3.24` on the server's host, `busybox:1.38` on agent hosts, both pinned by digest. Dockmesh pulls the image if it is missing and stops with the registry's error if that fails. On a host without internet access, see [outbound connections](./hardening.md). Archives of agent hosts stream through the server to the target.
 
@@ -225,6 +244,7 @@ Further rules:
 
 - The host of a run is the one it was taken on, even if its job was moved later; viewing and restoring a run, and where a restore goes by default, follow that host. Restoring onto another host needs that host in scope too.
 - Restoring a stack run writes the stack's compose file and environment, so it also needs **Deploy** on that stack (**Manage** to create a new one), on the restore host and on the host the stack is deployed on.
+- A cluster job and its runs need the Backups level on the cluster (a `cluster` assignment, or one on everything), narrowed to the stack for a stack job. A role on a host that is a node of the cluster does not reach them, also not for that node's copy. **Where the data is** needs View there and lists only the volumes of the job's source.
 - Testing, editing or deleting a saved target needs access to every job that uses it.
 - System backup jobs, their runs and their targets are admin-only (Settings & audit: Manage on everything), as is the target the audit log is archived to. Jobs and runs that back up Dockmesh's own volumes are admin-only too, since those volumes hold the proxy's TLS keys.
 

@@ -805,3 +805,13 @@ func (s *Service) Run(ctx context.Context, interval time.Duration) {
 		}
 	}
 }
+
+// HostOfNode maps the Swarm node ids of c's members to their host ids.
+// Nodes without an agent have no entry.
+func HostOfNode(c Cluster) map[string]string {
+	out := make(map[string]string, len(c.Members))
+	for _, m := range c.Members {
+		out[m.NodeID] = m.HostID
+	}
+	return out
+}

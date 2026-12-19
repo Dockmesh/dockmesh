@@ -10,12 +10,18 @@ import (
 
 // Job is one row of backup_jobs.
 type Job struct {
-	ID           int64  `json:"id"`
-	Name         string `json:"name"`
-	HostID       string `json:"host_id,omitempty"`
-	TargetID     int64  `json:"target_id,omitempty"`
-	TargetType   string `json:"target_type"`
-	TargetConfig any    `json:"target_config"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	HostID string `json:"host_id,omitempty"`
+	// ClusterID is set on jobs that back up a Swarm stack or volume across
+	// the nodes of a cluster; HostID is then empty.
+	ClusterID string `json:"cluster_id"`
+	// SharedVolumes are volumes of a cluster job backed up once although
+	// their driver looks node-local, e.g. a local bind to a mounted share.
+	SharedVolumes []string `json:"shared_volumes"`
+	TargetID      int64    `json:"target_id,omitempty"`
+	TargetType    string   `json:"target_type"`
+	TargetConfig  any      `json:"target_config"`
 	// CredentialsError is set when the inline target's stored credentials
 	// can't be decrypted.
 	CredentialsError string `json:"credentials_error,omitempty"`
@@ -51,6 +57,9 @@ type Job struct {
 type JobInput struct {
 	Name   string `json:"name"`
 	HostID string `json:"host_id,omitempty"` // empty or "local" → central daemon
+	// ClusterID makes it a cluster job; HostID must then be empty.
+	ClusterID     string   `json:"cluster_id,omitempty"`
+	SharedVolumes []string `json:"shared_volumes,omitempty"`
 	// TargetID picks a saved target. Without it, TargetType/TargetConfig
 	// describe a new target that is saved under the job's name.
 	TargetID       int64    `json:"target_id,omitempty"`
@@ -101,8 +110,11 @@ type Run struct {
 	ID      int64  `json:"id"`
 	JobID   int64  `json:"job_id"`
 	JobName string `json:"job_name"`
-	// HostID is the host the run was taken on ("local" for the server).
-	HostID     string     `json:"host_id"`
+	// HostID is the host the run was taken on ("local" for the server),
+	// empty for runs of cluster jobs.
+	HostID string `json:"host_id"`
+	// ClusterID is the cluster a run of a cluster job read its copies from.
+	ClusterID  string     `json:"cluster_id"`
 	Status     string     `json:"status"` // running | success | success_with_warnings | failed
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
@@ -126,6 +138,21 @@ type Run struct {
 	// recorded. Kept off the API: it names servers and paths of targets a
 	// caller may not see.
 	Location *RunLocation `json:"-"`
+	// Copies are the volume copies a run of a cluster job archived; only
+	// the single-run answer carries them.
+	Copies []RunCopy `json:"copies,omitempty"`
+}
+
+// RunCopy is one volume copy in the archive of a cluster job's run.
+type RunCopy struct {
+	Volume    string `json:"volume"`
+	Class     string `json:"class"`
+	NodeID    string `json:"node_id,omitempty"`
+	NodeName  string `json:"node_name,omitempty"`
+	HostID    string `json:"host_id,omitempty"`
+	Entry     string `json:"entry"`
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256,omitempty"`
 }
 
 // Run statuses. A post-hook failure leaves an intact archive, so it is

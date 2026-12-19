@@ -1735,6 +1735,9 @@ export interface BackupJob {
   id: number;
   name: string;
   host_id?: string;
+  /** Set on jobs that back up a Swarm stack or volume across a cluster. */
+  cluster_id: string;
+  shared_volumes: string[];
   target_id?: number;
   target_type: string;
   target_config: any;
@@ -1761,7 +1764,7 @@ export interface BackupJob {
 export interface BackupHost {
   id: string;
   name: string;
-  kind: 'local' | 'agent';
+  kind: 'local' | 'agent' | 'cluster';
   status: string;
   can_create: boolean;
   can_update: boolean;
@@ -1770,6 +1773,8 @@ export interface BackupHost {
 export interface BackupJobInput {
   name: string;
   host_id?: string;
+  cluster_id?: string;
+  shared_volumes?: string[];
   // A saved target; without it target_type/target_config are saved as a
   // new target named after the job.
   target_id?: number;
@@ -1805,6 +1810,35 @@ export interface BackupRun {
   archive_missing_at?: string;
   archive_missing_reason?: string;
   target_id?: number;
+  /** Cluster a run of a cluster job read its copies from. */
+  cluster_id?: string;
+  /** Every volume copy in the archive; only in getRun of a cluster run. */
+  copies?: BackupRunCopy[];
+}
+
+export interface BackupRunCopy {
+  volume: string;
+  class: 'shared' | 'local';
+  node_id?: string;
+  node_name?: string;
+  host_id?: string;
+  entry: string;
+  size_bytes: number;
+  sha256?: string;
+}
+
+/** Where the volumes of a cluster job live, as a run would read them. */
+export interface BackupClusterPlan {
+  cluster_id: string;
+  stack?: string;
+  volumes: {
+    name: string;
+    class: 'shared' | 'local';
+    services: string[];
+    copies: { node_id: string; node_name: string; host_id: string; entry: string }[];
+  }[];
+  warnings: string[];
+  blockers: { code: 'node_without_agent' | 'agent_offline' | 'volume_missing'; volume: string; node_id?: string; node_name?: string; message: string }[];
 }
 
 export interface StagedRestore {
@@ -2869,6 +2903,8 @@ export const api = {
       request<{ read_host: string; tasks: SwarmTask[]; truncated?: boolean }>(`/clusters/${encodeURIComponent(id)}/tasks`),
     networks: (id: string) =>
       request<{ read_host: string; networks: SwarmNetwork[]; truncated?: boolean }>(`/clusters/${encodeURIComponent(id)}/networks`),
+    volumes: (id: string) =>
+      request<{ volumes: { stack: string; name: string; nodes: { host_id: string; host_name: string; driver: string }[] }[] }>(`/clusters/${encodeURIComponent(id)}/volumes`),
     adoptPreview: (id: string, stack: string) =>
       request<SwarmAdoptPreview>(`/clusters/${encodeURIComponent(id)}/stacks/${encodeURIComponent(stack)}/adopt`),
     adopt: (id: string, stack: string, planHash: string) =>
@@ -3172,6 +3208,8 @@ export const api = {
       request<BackupTarget>(`/backups/targets/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }),
     localPath: () => request<{ path: string }>('/backups/local-path').then((r) => r.path).catch(() => ''),
     hosts: () => request<BackupHost[]>('/backups/hosts'),
+    preview: (input: Pick<BackupJobInput, 'cluster_id' | 'sources' | 'shared_volumes'>) =>
+      request<BackupClusterPlan>('/backups/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }),
     deleteTarget: (id: number) => request<void>(`/backups/targets/${id}`, { method: 'DELETE' }),
     testTarget: (id: number) => request<{ status: string; total_bytes: number; used_bytes: number; free_bytes: number; error?: string; read_only?: boolean; warning?: string }>(`/backups/targets/${id}/test`, { method: 'POST' }),
     testTargetConfig: (type: string, config: any, targetId?: number) =>

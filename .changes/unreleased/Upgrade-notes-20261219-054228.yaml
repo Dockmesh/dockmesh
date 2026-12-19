@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: Backup jobs and runs gain a cluster_id field, empty on existing ones; existing jobs keep running and restoring on their host as before.
+time: 2026-12-19T05:42:28.513498227Z
+custom:
+    Audience: all
+    Gate: none - new-build-fields takes the cluster_id and shared_volumes fields old jobs and runs gain; nothing else in the snapshot changes
+    Id: backup-cluster-jobs

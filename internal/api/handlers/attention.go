@@ -340,6 +340,9 @@ func (h *Handlers) backupJobVisible(r *http.Request, j backup.Job) bool {
 	if backup.HasSystemSource(j.Sources) {
 		return h.callerIsAdmin(r)
 	}
+	if j.ClusterID != "" {
+		return h.allowedOn(r, clusterJobRes(j.ClusterID, j.Sources))
+	}
 	hostID := j.HostID
 	if hostID == "" {
 		hostID = "local"

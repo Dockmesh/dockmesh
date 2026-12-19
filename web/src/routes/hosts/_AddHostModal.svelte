@@ -16,8 +16,13 @@
     onclose: () => void;
     onconnected: (agent: { id: string; name: string }) => void;
     knownTags?: string[];
+    /** Pre-fills the name, e.g. the Swarm node a backup needs an agent on. */
+    initialName?: string;
   }
-  let { onclose, onconnected, knownTags = [] }: Props = $props();
+  let { onclose, onconnected, knownTags = [], initialName = '' }: Props = $props();
+  onMount(() => {
+    if (initialName && !name) name = initialName;
+  });
 
   const SUGGESTIONS = ['edge', 'production', 'staging', 'gpu', 'storage', 'arm', 'backup'];
   const suggestionPool = $derived([...new Set([...SUGGESTIONS, ...knownTags])]);

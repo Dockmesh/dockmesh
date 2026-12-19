@@ -237,7 +237,15 @@
   }
 
   let refreshTimer: ReturnType<typeof setInterval> | null = null;
+  // /hosts?add=1&name=<node> opens the add-host dialog, e.g. from a backup
+  // that needs an agent on a Swarm node.
+  let addName = $state('');
   onMount(() => {
+    const q = new URL(location.href).searchParams;
+    if (q.get('add') === '1' && allowed('hosts.create')) {
+      addName = q.get('name') ?? '';
+      showAdd = true;
+    }
     loadAll();
     refreshTimer = setInterval(() => {
       if (document.visibilityState === 'visible') loadAll();
@@ -704,6 +712,7 @@
     <mod.default
       onclose={() => (showAdd = false)}
       onconnected={() => loadAll()}
+      initialName={addName}
       knownTags={[...new Set([...tagSuggestions, ...Object.values(hostTags).flat()])]}
     />
   {/await}

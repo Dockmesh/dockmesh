@@ -13,6 +13,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
+	"github.com/dockmesh/dockmesh/internal/clusters"
 	"github.com/dockmesh/dockmesh/internal/metrics"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 )
@@ -240,10 +241,7 @@ func (h *Handlers) ClusterDistribution(w http.ResponseWriter, r *http.Request) {
 		writeClusterReadError(w, err)
 		return
 	}
-	in := distInput{hostOf: map[string]string{}}
-	for _, m := range c.Members {
-		in.hostOf[m.NodeID] = m.HostID
-	}
+	in := distInput{hostOf: clusters.HostOfNode(c)}
 	readHost, err := h.Clusters.ReadHost(r.Context(), id)
 	if err == nil {
 		in.nodes, err = h.Hosts.SwarmNodes(r.Context(), readHost)
