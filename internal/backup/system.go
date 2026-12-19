@@ -171,6 +171,7 @@ func tarSystem(ctx context.Context, db *sql.DB, paths SystemPaths, files *stackh
 		filepath.Join(dataAbs, spool.DirName):            true,
 		filepath.Join(dataAbs, proxy.AdminSocketDirName): true,
 		filepath.Join(dataAbs, proxy.SecretsDirName):     true,
+		filepath.Join(liveDir, proxy.SecretsDirName):     true,
 	}
 	skip := func(abs string) bool {
 		switch abs {

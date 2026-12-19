@@ -63,11 +63,11 @@ func TestDNSTestCloudflare(t *testing.T) {
 				zones = `{"result":[{"name":"example.com"},{"name":"a.com"},{"name":"b.com"}],"result_info":{"total_count":3}}`
 			}
 			routes := map[string]http.HandlerFunc{
-				"/user/tokens/verify": bearer("good", `{"result":{"id":"abc123","status":"active"}}`),
-				"/zones":              bearer("good", zones),
+				"/user/tokens/verify": bearer(cfTok("good"), `{"result":{"id":"abc123","status":"active"}}`),
+				"/zones":              bearer(cfTok("good"), zones),
 			}
 			if tt.canTokens {
-				routes["/user/tokens/abc123"] = bearer("good", `{"result":{}}`)
+				routes["/user/tokens/abc123"] = bearer(cfTok("good"), `{"result":{}}`)
 			}
 			fakeAPI(t, &cloudflareAPI, routes)
 			s, _ := dnsService(t)
@@ -207,6 +207,7 @@ func TestDNSTestGoogle(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyFile, _ := json.Marshal(map[string]string{
+		"type":         "service_account",
 		"client_email": "dns@proj.iam.gserviceaccount.com",
 		"private_key":  string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
 		"token_uri":    "https://attacker.example.com/token",

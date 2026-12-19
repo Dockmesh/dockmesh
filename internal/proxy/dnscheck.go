@@ -93,7 +93,9 @@ func (s *Service) TestDNSProvider(ctx context.Context, id int64, in DNSProviderI
 	}
 	client := s.testHTTP
 	if client == nil {
-		client = &http.Client{Timeout: dnsTestTimeout}
+		// A redirect would carry tokens in custom headers or the query
+		// to wherever it points.
+		client = &http.Client{Timeout: dnsTestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	ctx, cancel := context.WithTimeout(ctx, dnsTestTimeout)
 	defer cancel()
@@ -322,7 +324,7 @@ func (t *dnsTester) route53(ctx context.Context) (*DNSTestResult, error) {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return &DNSTestResult{Message: "Route 53 answered " + strconv.Itoa(resp.StatusCode) + ": " + awsError(body)}, nil
+		return &DNSTestResult{Message: "Route 53 answered " + strconv.Itoa(resp.StatusCode) + ": " + t.redact(awsError(body))}, nil
 	}
 	if t.zone != "" && t.cfg["hosted_zone_id"] == "" && !strings.Contains(string(body), "<Name>"+t.zone+".</Name>") {
 		return &DNSTestResult{Message: "The key works, but there is no hosted zone " + t.zone + "."}, nil

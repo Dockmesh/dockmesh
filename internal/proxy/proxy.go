@@ -192,8 +192,10 @@ type Service struct {
 	// serialises provider changes.
 	secrets secretSealer
 	dns     atomic.Pointer[dnsSet]
-	dnsOn   atomic.Bool
-	dnsMu   sync.Mutex
+	// dnsValues are the stored secret values, for redacting logs.
+	dnsValues atomic.Pointer[[]string]
+	dnsOn     atomic.Bool
+	dnsMu     sync.Mutex
 	// dnsImage returns the Caddy image with the DNS modules to move to
 	// when DNS-01 is switched on.
 	dnsImage func() string

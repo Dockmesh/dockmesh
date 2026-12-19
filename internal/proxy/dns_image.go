@@ -162,20 +162,21 @@ func (s *Service) wantDNSImage() string {
 // unless it runs one, through the same checked switch as an image update.
 // A custom image (DOCKMESH_PROXY_IMAGE) is left alone; it must bring the
 // modules itself.
-func (s *Service) ensureDNSImage(ctx context.Context) error {
+func (s *Service) ensureDNSImage(ctx context.Context) (*VersionChange, error) {
 	if s.imageOverride {
-		return nil
+		return nil, nil
 	}
 	cur := s.currentImage()
 	if IsDNSImage(cur) {
-		return nil
+		return nil, nil
 	}
 	img := s.wantDNSImage()
 	slog.Info("proxy: DNS-01 switched on, moving to the Caddy image with the DNS modules", "from", cur, "to", img)
-	if _, err := s.SwitchChannelImage(ctx, cur, img); err != nil {
-		return fmt.Errorf("moving the proxy to the Caddy image with the DNS modules: %w", err)
+	ch, err := s.SwitchChannelImage(ctx, cur, img)
+	if err != nil {
+		return nil, fmt.Errorf("moving the proxy to the Caddy image with the DNS modules: %w", err)
 	}
-	return nil
+	return &ch, nil
 }
 
 // checkKeepsDNS refuses a version switch to an image without the DNS

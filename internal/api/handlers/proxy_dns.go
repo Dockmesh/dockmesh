@@ -2,12 +2,15 @@ package handlers
 
 import (
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
+	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/proxy"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 )
@@ -54,6 +57,9 @@ func (h *Handlers) CreateProxyDNSProvider(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		writeDNSProviderError(w, err)
 		return
+	}
+	if ch := p.ImageChange; ch != nil {
+		h.auditDetached(r, audit.ActionProxyImageUpdate, ch.To, map[string]any{"from": ch.From, "to": ch.To, "reason": "dns-01"})
 	}
 	h.auditDetached(r, "proxy.dns_provider_create", p.Name, dnsAuditDetails(p, p.SecretsSet))
 	writeJSON(w, http.StatusCreated, p)
@@ -139,10 +145,11 @@ func (h *Handlers) TestProxyDNSProvider(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, res)
 }
 
-// dnsAuditDetails names the secret fields that were set, never their values.
+// dnsAuditDetails names the settings and secret fields that were set,
+// never their values.
 func dnsAuditDetails(p *proxy.DNSProvider, secrets []string) map[string]any {
 	return map[string]any{
-		"id": p.ID, "provider": p.Provider, "zone": p.Zone, "config": p.Config, "wildcards": p.Wildcards,
+		"id": p.ID, "provider": p.Provider, "zone": p.Zone, "config_set": slices.Sorted(maps.Keys(p.Config)), "wildcards": p.Wildcards,
 		"resolvers": p.Resolvers, "expires_at": p.ExpiresAt, "secrets_set": secrets,
 	}
 }

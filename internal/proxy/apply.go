@@ -223,7 +223,7 @@ func (s *Service) load(ctx context.Context, routes []Route, keep int64, fallback
 	if !isRejected(err) {
 		return nil, err
 	}
-	logRejected("proxy: caddy rejected the config", err)
+	s.logRejected("proxy: caddy rejected the config", err)
 	s.lastRejected = configKey(cfg)
 	var included, offline []Route
 	for _, r := range routes {
@@ -239,7 +239,7 @@ func (s *Service) load(ctx context.Context, routes []Route, keep int64, fallback
 	cfg, blocked = s.configFor(included)
 	if err := postLoad(ctx, cfg, timeout); err != nil {
 		if isRejected(err) {
-			logRejected("proxy: caddy rejected the config without the sites it hasn't loaded yet", err)
+			s.logRejected("proxy: caddy rejected the config without the sites it hasn't loaded yet", err)
 		} else {
 			// Caddy may have taken it; let the watchdog compare again.
 			s.lastRejected = ""
@@ -254,10 +254,12 @@ func (s *Service) load(ctx context.Context, routes []Route, keep int64, fallback
 
 func always() bool { return true }
 
-func logRejected(msg string, err error) {
+// logRejected logs Caddy's answer without DNS credentials, which a
+// provider module may quote when it refuses one.
+func (s *Service) logRejected(msg string, err error) {
 	var r *loadRejectedError
 	if errors.As(err, &r) {
-		slog.Warn(msg, "status", r.status, "caddy", r.body)
+		slog.Warn(msg, "status", r.status, "caddy", s.redactDNS(r.body))
 	}
 }
 

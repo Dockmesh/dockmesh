@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -116,6 +117,9 @@ type DNSProvider struct {
 	UsedBy    []string  `json:"used_by"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// ImageChange is set when creating the provider moved the proxy to
+	// the image with the DNS modules.
+	ImageChange *VersionChange `json:"-"`
 }
 
 // DNSProviderInput creates or changes a DNS account. On a change an
@@ -154,6 +158,15 @@ func dnsErr(field, format string, args ...any) error {
 }
 
 var (
+	// dnsSecretRe keeps quotes, braces and spaces out of tokens: a module
+	// that refuses a token quotes it in its error, so the token must not
+	// fail its format check there.
+	dnsSecretRe = regexp.MustCompile(`^[A-Za-z0-9._~+/=:@-]+$`)
+	// dnsTokenFormats are the formats caddy-dns/cloudflare accepts.
+	dnsTokenFormats = map[string]*regexp.Regexp{
+		"cloudflare.api_token":  regexp.MustCompile(`^(cf(ut|at)_[A-Za-z0-9_-]{32,256}|[A-Za-z0-9_-]{35,50})$`),
+		"cloudflare.zone_token": regexp.MustCompile(`^(cf(ut|at)_[A-Za-z0-9_-]{32,256}|[A-Za-z0-9_-]{35,50})$`),
+	}
 	dnsNameRe  = regexp.MustCompile(`^[\pL\pN][\pL\pN _.()-]{0,63}$`)
 	dnsValueRe = regexp.MustCompile(`^[A-Za-z0-9._:/@+=-]*$`)
 )
@@ -170,6 +183,9 @@ func (in *DNSProviderInput) normalize() {
 	in.Zone = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(in.Zone), "."))
 	for k, v := range in.Config {
 		in.Config[k] = strings.TrimSpace(v)
+	}
+	for k, v := range in.Secrets {
+		in.Secrets[k] = strings.TrimSpace(v)
 	}
 	for i, w := range in.Wildcards {
 		in.Wildcards[i] = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(w), "."))
@@ -216,11 +232,18 @@ func (in *DNSProviderInput) validate(stored map[string]bool) error {
 		if len(v) > maxDNSSecret {
 			return dnsErr("secrets."+k, "too long")
 		}
-		if !f.Multiline && strings.ContainsAny(v, "\r\n") {
-			return dnsErr("secrets."+k, "must be one line")
+		if !f.Multiline && v != "" && !dnsSecretRe.MatchString(v) {
+			return dnsErr("secrets."+k, "must be one word without spaces or quotes")
 		}
-		if f.Multiline && v != "" && !json.Valid([]byte(v)) {
-			return dnsErr("secrets."+k, "must be the JSON key file")
+		if re := dnsTokenFormats[kind.Key+"."+k]; re != nil && v != "" && !re.MatchString(v) {
+			return dnsErr("secrets."+k, "doesn't look like a %s token", kind.Label)
+		}
+		if f.Multiline && v != "" {
+			key, err := serviceAccountKey(v)
+			if err != nil {
+				return dnsErr("secrets."+k, "%v", err)
+			}
+			in.Secrets[k] = key
 		}
 	}
 	if ep := in.Config["endpoint"]; kind.Key == "ovh" && ep != "" && ovhAPIs[ep] == "" {
@@ -300,6 +323,9 @@ func (d *dnsSet) only(id int64) *dnsSet {
 	}
 	if p, ok := d.byID[id]; ok {
 		p.wildcards = nil
+		// Settings of the provider are for those who manage DNS
+		// credentials; the preview only names it.
+		p.config = map[string]string{}
 		out.byID[id], out.ids = p, []int64{id}
 	}
 	return out
@@ -518,6 +544,7 @@ func (s *Service) refreshDNS(ctx context.Context) error {
 		return err
 	}
 	files := map[string][]byte{}
+	var values []string
 	for _, r := range rows {
 		sec, err := s.openSecrets(r)
 		if err != nil {
@@ -526,6 +553,7 @@ func (s *Service) refreshDNS(ctx context.Context) error {
 		for k, v := range sec {
 			if v != "" {
 				files[dnsSecretFile(r.ID, k)] = []byte(v)
+				values = append(values, v)
 			}
 		}
 	}
@@ -539,6 +567,7 @@ func (s *Service) refreshDNS(ctx context.Context) error {
 		return err
 	}
 	s.dns.Store(set)
+	s.dnsValues.Store(&values)
 	s.dnsOn.Store(len(rows) > 0)
 	return nil
 }
@@ -551,6 +580,8 @@ func (s *Service) dnsSnapshot() *dnsSet {
 // DNS-01 on: the proxy moves to the Caddy image with the DNS modules and
 // gets the secret files mounted.
 func (s *Service) CreateDNSProvider(ctx context.Context, in DNSProviderInput, actor string) (*DNSProvider, error) {
+	s.dnsMu.Lock()
+	defer s.dnsMu.Unlock()
 	in.normalize()
 	if err := in.validate(nil); err != nil {
 		return nil, err
@@ -558,16 +589,24 @@ func (s *Service) CreateDNSProvider(ctx context.Context, in DNSProviderInput, ac
 	if err := s.checkWildcardsFree(ctx, 0, in.Wildcards); err != nil {
 		return nil, err
 	}
-	if err := s.ensureDNSImage(ctx); err != nil {
+	var taken int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM proxy_dns_providers WHERE name = ?`, in.Name).Scan(&taken); err != nil {
 		return nil, err
+	}
+	if taken > 0 {
+		return nil, ErrDNSProviderName
 	}
 	sealed, err := s.sealSecrets(nonEmpty(in.Secrets))
 	if err != nil {
 		return nil, err
 	}
+	// Last, so nothing that can still be refused leaves the proxy on
+	// another image.
+	switched, err := s.ensureDNSImage(ctx)
+	if err != nil {
+		return nil, err
+	}
 	cfg, wild, res := dnsJSON(in)
-	s.dnsMu.Lock()
-	defer s.dnsMu.Unlock()
 	now := time.Now().UTC()
 	resRow, err := s.db.ExecContext(ctx, `INSERT INTO proxy_dns_providers
 		(name, provider, config, secret, zone, wildcards, resolvers, expires_at, secret_changed_by, secret_changed_at, created_at, updated_at)
@@ -590,7 +629,11 @@ func (s *Service) CreateDNSProvider(ctx context.Context, in DNSProviderInput, ac
 		return nil, errors.Join(err, s.applyDNS(context.WithoutCancel(ctx)))
 	}
 	s.checkDNSExpiry(ctx)
-	return s.getDNSProvider(ctx, id)
+	p, err := s.getDNSProvider(ctx, id)
+	if p != nil {
+		p.ImageChange = switched
+	}
+	return p, err
 }
 
 // UpdateDNSProvider changes a DNS account. Secret fields left empty keep
@@ -793,4 +836,45 @@ func nullTime(t *time.Time) any {
 
 func isUniqueErr(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+// serviceAccountKey returns a Google service account key file rewritten to
+// the fields a service account key has, with Google's token endpoint. The
+// Google client reads every credential type from such a file, and others
+// (external accounts) make Caddy fetch URLs or read files of its choosing.
+func serviceAccountKey(raw string) (string, error) {
+	var k struct {
+		Type         string `json:"type"`
+		ProjectID    string `json:"project_id"`
+		PrivateKeyID string `json:"private_key_id"`
+		PrivateKey   string `json:"private_key"`
+		ClientEmail  string `json:"client_email"`
+		ClientID     string `json:"client_id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &k); err != nil {
+		return "", errors.New("must be the JSON key file of a service account")
+	}
+	if k.Type != "service_account" || k.ClientEmail == "" || k.PrivateKey == "" {
+		return "", errors.New("must be a service account key (type service_account with client_email and private_key)")
+	}
+	if b, _ := pem.Decode([]byte(k.PrivateKey)); b == nil {
+		return "", errors.New("the key file's private_key is not a PEM key")
+	}
+	out, err := json.Marshal(map[string]string{ //nolint:gosec // G101: field names of the key file, values come from it
+		"type": k.Type, "project_id": k.ProjectID, "private_key_id": k.PrivateKeyID, "private_key": k.PrivateKey,
+		"client_email": k.ClientEmail, "client_id": k.ClientID, "token_uri": "https://oauth2.googleapis.com/token",
+	})
+	return string(out), err
+}
+
+// redactDNS removes every stored DNS credential from text.
+func (s *Service) redactDNS(text string) string {
+	if v := s.dnsValues.Load(); v != nil {
+		for _, secret := range *v {
+			if len(secret) >= 4 {
+				text = strings.ReplaceAll(text, secret, "REDACTED")
+			}
+		}
+	}
+	return text
 }
