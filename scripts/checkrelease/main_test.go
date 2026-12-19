@@ -89,6 +89,8 @@ func TestCheck(t *testing.T) {
 		{name: "unknown command", path: "github.com/dockmesh/dockmesh/cmd/other", want: []string{`unknown command "github.com/dockmesh/dockmesh/cmd/other"`}},
 		{name: "truncated key", path: dmctl, data: lab[:minisignKeyLen-1]},
 		{name: "key with invalid base64", path: dmctl, data: lab[:20] + "-" + lab[21:]},
+		{name: "packed country codes", path: dmctl, data: "RWSNSGGSSHSJSBSLSVSMRSSRSKSISESZSXSCTCTDTGTHTJTKTMTLTOTT"},
+		{name: "lab key after country codes", path: dmctl, data: "RWSNSGGSSHSJ" + lab, want: []string{"trusts unknown minisign key", "trusts unknown minisign key"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
