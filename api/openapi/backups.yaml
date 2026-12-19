@@ -27,7 +27,7 @@ paths:
         or its cluster when the stack runs on a Swarm cluster.
         A cluster job (`cluster_id`) needs the permission on the cluster, narrowed to the stack for a stack source;
         a host scope on one of its nodes does not cover it (403). Its stack must be deployed on that cluster and a
-        volume must be mounted by a service on the cluster and exist on one of its nodes (400). Hooks and system sources are refused on cluster jobs (400).
+        volume must be mounted by a service on the cluster and exist on one of its nodes (400). System sources are refused on cluster jobs (400). Hooks of a cluster job name a `service` (its Swarm name or, for a stack job, its compose name) instead of a `container` (400 otherwise, and 400 for a `service` on a host job); they need `containers.exec` on the cluster, narrowed to the stack for a stack job (403). A run places each hook in the service's running task on every node whose node-local copy it backs up, otherwise in its task with the lowest slot, and fails before any hook runs when a hook has no such task or the task's node has no agent.
       requestBody:
         required: true
         content:
@@ -1061,7 +1061,8 @@ components:
       description: docker-exec invocation used to quiesce a container before the snapshot (e.g. pg_dump).
       required: [container, cmd]
       properties:
-        container: {type: string}
+        container: {type: string, description: Container the hook runs in (host jobs); empty on cluster jobs.}
+        service: {type: string, description: Swarm service whose tasks run the hook (cluster jobs only).}
         cmd:
           type: array
           items: {type: string}

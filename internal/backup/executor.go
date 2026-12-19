@@ -240,9 +240,10 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	op.StepStart(StepPrepare, "")
 	var hostTarget hostBackupTarget
 	var plan *ClusterPlan
+	hookJob := job
 	if job.ClusterID != "" {
 		var err error
-		if plan, err = e.prepareCluster(ctx, job, runID); err != nil {
+		if plan, hookJob, hostTarget, err = e.prepareCluster(ctx, job, runID); err != nil {
 			return fail("plan", err), nil, nil
 		}
 	} else {
@@ -274,19 +275,19 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	// Pre-hooks typically stop or lock a service, so once one of them has
 	// run, the post-hooks run too, whatever happens afterwards.
 	step = StepPreHooks
-	if len(job.PreHooks) == 0 {
+	if len(hookJob.PreHooks) == 0 {
 		op.StepSkip(StepPreHooks, "none configured")
 	} else {
 		op.StepStart(StepPreHooks, "")
 	}
-	preRan, preErr := e.runHooks(ctx, runID, "pre", hostTarget, job.PreHooks)
+	preRan, preErr := e.runHooks(ctx, runID, "pre", hostTarget, hookJob.PreHooks)
 	if preErr == nil || preRan > 0 {
-		defer func() { out = e.runPostHooks(ctx, runID, hostTarget, job, out) }()
+		defer func() { out = e.runPostHooks(ctx, runID, hostTarget, hookJob, out) }()
 	}
 	if preErr != nil {
 		return fail("pre-hooks", preErr), nil, nil
 	}
-	if len(job.PreHooks) > 0 {
+	if len(hookJob.PreHooks) > 0 {
 		op.StepDone(StepPreHooks, fmt.Sprintf("%d ran", preRan))
 	}
 	step = StepArchive
@@ -612,8 +613,13 @@ func (e *Executor) runHooks(ctx context.Context, runID int64, phase string, host
 		if cause := stopCause(ctx); cause != nil {
 			return ran, cause
 		}
-		e.logf(ctx, runID, "info", "%s-hook: container=%s cmd=%s",
-			phase, h.Container, strings.Join(h.Cmd, " "))
+		if h.Service != "" {
+			e.logf(ctx, runID, "info", "%s-hook: service=%s container=%.12s cmd=%s",
+				phase, h.Service, h.Container, strings.Join(h.Cmd, " "))
+		} else {
+			e.logf(ctx, runID, "info", "%s-hook: container=%s cmd=%s",
+				phase, h.Container, strings.Join(h.Cmd, " "))
+		}
 		hookCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		out, exitCode, err := hostTarget.ContainerExec(hookCtx, h.Container, h.Cmd)
 		cancel()

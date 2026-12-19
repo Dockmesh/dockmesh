@@ -15,10 +15,6 @@ import (
 	"github.com/dockmesh/dockmesh/internal/rbac"
 )
 
-// ErrClusterHooks refuses hooks on a cluster job: they name a container on
-// one host, while a cluster job's tasks move between nodes.
-var ErrClusterHooks = errors.New("hooks are not supported on cluster backup jobs yet")
-
 // errClustersUnavailable is returned for cluster jobs on a server without
 // Swarm support.
 var errClustersUnavailable = errors.New("clusters are not available")
@@ -71,23 +67,39 @@ func (e *Executor) planJob(ctx context.Context, job *Job) (*ClusterPlan, cluster
 	return planCluster(ctx, facts, job.ClusterID, stack, specs, job.SharedVolumes, stack == "")
 }
 
-// prepareCluster plans a cluster run and records its copies before the
-// first byte is read. A blocker fails the run here, before anything is
-// written.
-func (e *Executor) prepareCluster(ctx context.Context, job *Job, runID int64) (*ClusterPlan, error) {
-	if len(job.PreHooks) > 0 || len(job.PostHooks) > 0 {
-		return nil, ErrClusterHooks
-	}
+// prepareCluster plans a cluster run, places its hooks in the tasks they
+// run in and records its copies before the first byte is read. A blocker
+// or a hook without a task fails the run here, before anything runs or is
+// written. The returned job carries the placed hooks, the host runs them.
+func (e *Executor) prepareCluster(ctx context.Context, job *Job, runID int64) (*ClusterPlan, *Job, hostBackupTarget, error) {
 	plan, snap, err := e.planJob(ctx, job)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	e.syncAgentNotices(ctx, job, plan, snap)
 	for _, w := range plan.Warnings {
 		e.logf(ctx, runID, "warn", "%s", w)
 	}
 	if len(plan.Blockers) > 0 {
-		return nil, blockerError(plan)
+		return nil, nil, nil, blockerError(plan)
+	}
+	hookJob := *job
+	host := clusterHookHost{hosts: map[string]hostBackupTarget{}}
+	for _, list := range []*[]Hook{&hookJob.PreHooks, &hookJob.PostHooks} {
+		placed, err := clusterHooks(*list, plan, snap)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		*list = nil
+		for _, t := range placed {
+			h, err := e.resolveHost(t.HostID)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("%w: node %s: %w", ErrHookTask, t.Node, err)
+			}
+			host.hosts[t.Hook.Container] = stoppableHost{h}
+			e.logf(ctx, runID, "info", "hook of service %s runs in its task on node %s", t.Hook.Service, t.Node)
+			*list = append(*list, t.Hook)
+		}
 	}
 	for _, pv := range plan.Volumes {
 		for _, c := range pv.Copies {
@@ -95,9 +107,9 @@ func (e *Executor) prepareCluster(ctx context.Context, job *Job, runID int64) (*
 		}
 	}
 	if err := e.store.setRunCopies(ctx, runID, planCopies(plan)); err != nil {
-		return nil, fmt.Errorf("record the run's copies: %w", err)
+		return nil, nil, nil, fmt.Errorf("record the run's copies: %w", err)
 	}
-	return plan, nil
+	return plan, &hookJob, host, nil
 }
 
 // streamCluster writes the format-2 archive of a planned cluster run.

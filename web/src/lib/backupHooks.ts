@@ -28,27 +28,29 @@ export const HOOK_PRESETS: HookPreset[] = [
   { id: 'mongo', label: m.lib_hook_mongo(), command: 'mongodump --archive=/data/db/dockmesh-dump.archive' }
 ];
 
+// The row's container field holds the Swarm service for hooks of a
+// cluster job.
 export function hookToRow(h: BackupHook): HookRow {
+  const target = h.service || h.container;
   const cmd = h.cmd ?? [];
   if (cmd.length === 3 && (cmd[0] === 'sh' || cmd[0] === '/bin/sh') && cmd[1] === '-c') {
-    return { container: h.container, command: cmd[2], orig: cmd };
+    return { container: target, command: cmd[2], orig: cmd };
   }
-  return { container: h.container, command: cmd.join(' '), orig: cmd };
+  return { container: target, command: cmd.join(' '), orig: cmd };
 }
 
-// rowToHook returns null for a row without a container or command.
-export function rowToHook(r: HookRow): BackupHook | null {
-  const container = r.container.trim();
+// rowToHook returns null for a row without a container (service) or
+// command.
+export function rowToHook(r: HookRow, cluster = false): BackupHook | null {
+  const target = r.container.trim();
   const command = r.command.trim();
-  if (!container || !command) return null;
-  if (r.orig && command === hookToRow({ container, cmd: r.orig }).command) {
-    return { container, cmd: r.orig };
-  }
-  return { container, cmd: ['sh', '-c', command] };
+  if (!target || !command) return null;
+  const cmd = r.orig && command === hookToRow({ container: target, cmd: r.orig }).command ? r.orig : ['sh', '-c', command];
+  return cluster ? { container: '', service: target, cmd } : { container: target, cmd };
 }
 
-export function rowsToHooks(rows: HookRow[]): BackupHook[] {
-  return rows.map(rowToHook).filter((h): h is BackupHook => h !== null);
+export function rowsToHooks(rows: HookRow[], cluster = false): BackupHook[] {
+  return rows.map((r) => rowToHook(r, cluster)).filter((h): h is BackupHook => h !== null);
 }
 
 // inlineTargetConfig converts form values to the types the server expects.

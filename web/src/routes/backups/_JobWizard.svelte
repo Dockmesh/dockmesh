@@ -73,6 +73,21 @@
   // the picked stack or the containers that mount the picked volume.
   let hookContainers = $state<string[]>([]);
   let hookContainersFor = $state('');
+  // Cluster jobs: the services that mount the source's volumes.
+  $effect(() => {
+    if (!open || step !== 3 || !jobCluster || !planSource) return;
+    const key = `${jobCluster}|${planSource.type}|${planSource.name}`;
+    if (hookContainersFor === key) return;
+    hookContainersFor = key;
+    api.backups
+      .preview({ cluster_id: jobCluster, sources: [planSource] })
+      .then((p) => {
+        if (hookContainersFor === key) hookContainers = [...new Set(p.volumes.flatMap((v) => v.services))].sort();
+      })
+      .catch(() => {
+        if (hookContainersFor === key) hookContainers = [];
+      });
+  });
   $effect(() => {
     if (!open || step !== 3 || sourceKind === 'system' || !jobHost || jobCluster) return;
     const key = `${jobHost}|${sourceKind}|${sourceRef}`;
@@ -364,8 +379,8 @@
         retention_count: keepN,
         retention_days: keepDays,
         encrypt,
-        pre_hooks: jobCluster ? [] : rowsToHooks(preHooks),
-        post_hooks: jobCluster ? [] : rowsToHooks(postHooks),
+        pre_hooks: rowsToHooks(preHooks, !!jobCluster),
+        post_hooks: rowsToHooks(postHooks, !!jobCluster),
         enabled: editing?.enabled ?? true
       };
       await onsave(payload, !!editing, editing?.id);
@@ -811,10 +826,10 @@
       {#if jobCluster}
         <div class="wiz-info-box">
           <HardDrive size={12} strokeWidth={1.5} class="wiz-info-icon" />
-          <span>{m.backups_cluster_no_hooks()}</span>
+          <span>{m.backups_cluster_hooks_info()}</span>
         </div>
       {/if}
-      {#each jobCluster ? [] : HOOK_SECTIONS as sec (sec.kind)}
+      {#each HOOK_SECTIONS as sec (sec.kind)}
         {@const rows = sec.kind === 'pre' ? preHooks : postHooks}
         <div class="wiz-field">
           <span class="wiz-field-label">{sec.label}</span>
@@ -823,8 +838,8 @@
             <div class="wiz-hook-row" data-testid="hook-row-{sec.kind}">
               <input
                 class="wiz-input wiz-input-mono wiz-hook-container"
-                placeholder={m.backups_jwiz_hook_container_ph()}
-                aria-label={m.common_container()}
+                placeholder={jobCluster ? m.backups_jwiz_hook_service_ph() : m.backups_jwiz_hook_container_ph()}
+                aria-label={jobCluster ? m.backups_jwiz_hook_service() : m.common_container()}
                 list="hook-containers"
                 value={row.container}
                 oninput={(e) => setHooks(sec.kind, rows.map((r, j) => (j === i ? { ...r, container: (e.currentTarget as HTMLInputElement).value } : r)))}

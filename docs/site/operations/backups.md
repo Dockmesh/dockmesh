@@ -50,7 +50,7 @@ Each copy is read through the agent of its node, one after the other, into the s
 
 After the archive is written and read back, Dockmesh checks where the tasks run now. A task that moved to a node whose copy is not in the archive (a node failure, drain or update during the run) leaves the run **successful with warnings**, naming the service and both nodes: the archive holds the copy from the old node, and the new node's copy is not in this backup.
 
-Cluster jobs have no hooks yet. Their runs restore per volume and node ([Restore a Swarm backup](#restore-a-swarm-backup)). A volume job on a node's own host still backs up only that node's copy and restores as any host job.
+A [hook](#hooks) of a cluster job names a service instead of a container. It runs in the service's task on every node whose copy of a node-local volume the run backs up, so each copy gets its own fresh dump; for a service with only shared storage it runs in its first task. A hook that has no running task to run in, or whose task runs on a node without a Dockmesh agent, fails the run before any hook runs. Saving such hooks needs `containers.exec` on the cluster. Cluster runs restore per volume and node ([Restore a Swarm backup](#restore-a-swarm-backup)). A volume job on a node's own host still backs up only that node's copy and restores as any host job.
 
 Volume backups use a short-lived helper container: `alpine:3.24` on the server's host, `busybox:1.38` on agent hosts, both pinned by digest. Dockmesh pulls the image if it is missing and stops with the registry's error if that fails. On a host without internet access, see [outbound connections](./hardening.md). Archives of agent hosts stream through the server to the target.
 
@@ -136,7 +136,7 @@ Keep a copy of the key outside the server: without it nobody can decrypt the arc
 
 ## Hooks
 
-A hook is a command that Dockmesh runs with `docker exec` in a named container on the job's host. Pre-backup hooks run before the archive is written, post-backup hooks after it.
+A hook is a command that Dockmesh runs with `docker exec` in a named container on the job's host. Pre-backup hooks run before the archive is written, post-backup hooks after it. On a cluster job a hook names a service and runs in its tasks ([Swarm clusters](#swarm-clusters)).
 
 | Rule | Behaviour |
 |---|---|

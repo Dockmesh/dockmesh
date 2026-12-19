@@ -682,11 +682,10 @@ func (h *Handlers) syncBackupNameNotice(r *http.Request) {
 // and the caller needs containers.exec on every hook container.
 func (h *Handlers) checkBackupJobScope(w http.ResponseWriter, r *http.Request, in backup.JobInput) bool {
 	if in.ClusterID != "" {
-		if len(in.PreHooks) > 0 || len(in.PostHooks) > 0 {
-			writeError(w, http.StatusBadRequest, backup.ErrClusterHooks.Error())
+		if !h.requireSourcesNotOwn(w, r, in.Sources) {
 			return false
 		}
-		return h.requireSourcesNotOwn(w, r, in.Sources)
+		return h.requireClusterHookExec(w, r, in)
 	}
 	hostID := in.HostID
 	if hostID == "" {
@@ -707,6 +706,10 @@ func (h *Handlers) checkBackupJobScope(w http.ResponseWriter, r *http.Request, i
 		return false
 	}
 	for _, hk := range hooks {
+		if hk.Service != "" {
+			writeError(w, http.StatusBadRequest, backup.ErrHookServiceOnHost.Error())
+			return false
+		}
 		if hk.Container == "" {
 			writeError(w, http.StatusBadRequest, "hook container required")
 			return false
@@ -725,6 +728,32 @@ func (h *Handlers) checkBackupJobScope(w http.ResponseWriter, r *http.Request, i
 		if !h.requireNotOwnContainer(w, r, rbac.PermContainersExec, hostID, hk.Container) {
 			return false
 		}
+	}
+	return true
+}
+
+// requireClusterHookExec guards hooks of a cluster job: they run in tasks
+// on any node the service lands on, so containers.exec is needed on the
+// cluster (narrowed to the stack for a stack job), not on a node's host.
+func (h *Handlers) requireClusterHookExec(w http.ResponseWriter, r *http.Request, in backup.JobInput) bool {
+	hooks := append(append([]backup.Hook{}, in.PreHooks...), in.PostHooks...)
+	if len(hooks) == 0 {
+		return true
+	}
+	for _, hk := range hooks {
+		if hk.Service == "" || hk.Container != "" {
+			writeError(w, http.StatusBadRequest, backup.ErrClusterHookService.Error())
+			return false
+		}
+	}
+	if !middleware.Allowed(r.Context(), rbac.PermContainersExec) {
+		h.denyPerm(w, r, rbac.PermContainersExec, "backup hooks run commands in containers and need the containers.exec permission")
+		return false
+	}
+	res := clusterJobRes(in.ClusterID, in.Sources)
+	if !h.allowedOn(r, res, rbac.PermContainersExec) {
+		h.writeScopeDenied(w, r, rbac.PermContainersExec, res, "cluster "+in.ClusterID)
+		return false
 	}
 	return true
 }

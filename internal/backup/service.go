@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
 	"github.com/dockmesh/dockmesh/internal/cronsched"
 	"github.com/dockmesh/dockmesh/internal/deploy"
@@ -552,12 +554,25 @@ func validateJob(in JobInput) error {
 // to another cluster: its runs were taken where it ran before.
 var ErrJobKindChanged = errors.New("a backup job can't move between a host and a cluster or to another cluster; create a new job instead")
 
+// Hook targets: a host job's hook names a container, a cluster job's hook
+// a Swarm service.
+var (
+	ErrHookServiceOnHost  = errors.New("a hook names a service only on cluster jobs; on a host it names a container")
+	ErrClusterHookService = errors.New("a hook of a cluster job names a Swarm service, not a container")
+)
+
 // validateClusterJob applies the rules of cluster jobs: no host, no system
-// source, no hooks, and shared volumes only there.
+// source, hooks that name a service, and shared volumes only there.
 func validateClusterJob(in JobInput) error {
+	hooks := append(slices.Clone(in.PreHooks), in.PostHooks...)
 	if in.ClusterID == "" {
 		if len(in.SharedVolumes) > 0 {
 			return errors.New("shared_volumes only applies to cluster jobs")
+		}
+		for _, h := range hooks {
+			if h.Service != "" {
+				return ErrHookServiceOnHost
+			}
 		}
 		return nil
 	}
@@ -567,8 +582,13 @@ func validateClusterJob(in JobInput) error {
 	if HasSystemSource(in.Sources) {
 		return errors.New("system backups run on the server host only")
 	}
-	if len(in.PreHooks) > 0 || len(in.PostHooks) > 0 {
-		return ErrClusterHooks
+	for _, h := range hooks {
+		if h.Container != "" || !agents.ValidObjectName(h.Service) {
+			return ErrClusterHookService
+		}
+		if len(h.Cmd) == 0 {
+			return errors.New("hook command required")
+		}
 	}
 	for _, v := range in.SharedVolumes {
 		if err := docker.CheckVolumeName(v); err != nil {

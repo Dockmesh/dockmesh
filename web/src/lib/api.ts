@@ -1728,6 +1728,8 @@ export interface BackupSource {
 
 export interface BackupHook {
   container: string;
+  // Cluster jobs: the Swarm service whose tasks run the hook.
+  service?: string;
   cmd: string[];
 }
 
