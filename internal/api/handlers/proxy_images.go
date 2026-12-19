@@ -85,13 +85,13 @@ func (h *Handlers) ApplyProxyImageUpdate(w http.ResponseWriter, r *http.Request)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, st)
-	case errors.Is(err, proxy.ErrVersionSwitchFailed):
+	case errors.Is(err, proxy.ErrVersionSwitchFailed), errors.Is(err, proxy.ErrImagePull), errors.Is(err, proxy.ErrHealthCheckTimedOut):
 		writeError(w, http.StatusBadGateway, err.Error())
 	case errors.Is(err, proxyimage.ErrCustomImage), errors.Is(err, proxyimage.ErrPinned),
 		errors.Is(err, proxyimage.ErrNoManifest), errors.Is(err, proxyimage.ErrNotOffered),
 		errors.Is(err, proxyimage.ErrSignature), errors.Is(err, proxyimage.ErrInvalidManifest),
 		errors.Is(err, proxy.ErrVersionReadOnly), errors.Is(err, proxy.ErrProxyNotRunning),
-		errors.Is(err, proxy.ErrAdminSwitchPending):
+		errors.Is(err, proxy.ErrAdminSwitchPending), errors.Is(err, proxy.ErrImageMoved):
 		writeError(w, http.StatusConflict, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, err.Error())

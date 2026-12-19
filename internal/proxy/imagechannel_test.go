@@ -2,17 +2,12 @@ package proxy
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"errors"
-	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 const (
@@ -169,40 +164,40 @@ func TestStoredChannelImageMustBeDigestRef(t *testing.T) {
 	}
 }
 
-func TestCheckLeaf(t *testing.T) {
-	now := time.Now()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert := func(names []string, from, to time.Time) *tls.ConnectionState {
-		tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "x"}, DNSNames: names, NotBefore: from, NotAfter: to}
-		der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
-		if err != nil {
-			t.Fatal(err)
+func TestProbeRoute(t *testing.T) {
+	ok := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "example.com" {
+			w.WriteHeader(http.StatusBadGateway)
 		}
-		c, err := x509.ParseCertificate(der)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return &tls.ConnectionState{PeerCertificates: []*x509.Certificate{c}}
-	}
-	day := 24 * time.Hour
+	}))
+	defer ok.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(ok.Certificate())
+	oldHTTPS := probeHTTPSAddr
+	probeHTTPSAddr = ok.Listener.Addr().String()
+	defer func() { probeHTTPSAddr = oldHTTPS }()
+	ctx := context.Background()
 	for _, tc := range []struct {
-		name string
-		cs   *tls.ConnectionState
-		ok   bool
+		name  string
+		host  string
+		roots *x509.CertPool
+		ok    bool
 	}{
-		{"valid", cert([]string{"app.example.com"}, now.Add(-day), now.Add(day)), true},
-		{"wildcard", cert([]string{"*.example.com"}, now.Add(-day), now.Add(day)), true},
-		{"other host", cert([]string{"other.example.com"}, now.Add(-day), now.Add(day)), false},
-		{"expired", cert([]string{"app.example.com"}, now.Add(-2*day), now.Add(-day)), false},
-		{"not yet valid", cert([]string{"app.example.com"}, now.Add(day), now.Add(2*day)), false},
-		{"no certificate", &tls.ConnectionState{}, false},
+		{"valid certificate", "example.com", roots, true},
+		{"unknown issuer", "example.com", x509.NewCertPool(), false},
+		{"certificate for another host", "other.test", roots, false},
 	} {
-		if err := checkLeaf(tc.cs, "app.example.com", now); (err == nil) != tc.ok {
-			t.Errorf("%s: err = %v", tc.name, err)
+		if h := probeRoute(ctx, tc.host, true, tc.roots); h.ok != tc.ok {
+			t.Errorf("%s: %+v", tc.name, h)
 		}
+	}
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer bad.Close()
+	oldHTTP := probeHTTPAddr
+	probeHTTPAddr = bad.Listener.Addr().String()
+	defer func() { probeHTTPAddr = oldHTTP }()
+	if h := probeRoute(ctx, "plain.example.com", false, nil); h.ok || h.detail != "answered 502" {
+		t.Errorf("server error: %+v", h)
 	}
 }
 
@@ -254,5 +249,17 @@ func TestSwitchChannelImageRefusedAfterManualSwitch(t *testing.T) {
 	}
 	if s.currentImage() != TestedVersions[0].Image || st[KeyCaddyImage] != "" || len(*started) != 1 {
 		t.Fatalf("image %s, settings %v, started %v", s.currentImage(), st, *started)
+	}
+}
+
+// A stopped proxy stores the selection; the image is pulled when it starts.
+func TestSwitchChannelImageWhileOffDoesntPull(t *testing.T) {
+	s, st, started := versionService(t, "")
+	s.pullImage = func(context.Context, string) error { t.Error("pulled while the proxy is off"); return nil }
+	if _, err := s.SwitchChannelImage(context.Background(), s.currentImage(), channelNew); err != nil {
+		t.Fatal(err)
+	}
+	if st[KeyCaddyImage] != channelNew || len(*started) != 0 {
+		t.Fatalf("settings %v, started %v", st, *started)
 	}
 }

@@ -578,6 +578,8 @@
   "apierr_image_required": "image required",
   "apierr_install_runner_not_wired": "install runner not wired",
   "apierr_invalid_body": "invalid body",
+  "apierr_invalid_image_update_mode": "mode must be automatic, notify or pinned",
+  "apierr_invalid_digest": "digest must be sha256:<64 hex>",
   "apierr_invalid_code": "invalid code",
   "apierr_invalid_config": "invalid config",
   "apierr_invalid_credentials": "invalid credentials",

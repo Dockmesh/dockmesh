@@ -578,6 +578,8 @@
   "apierr_image_required": "Image erforderlich",
   "apierr_install_runner_not_wired": "Installationsdienst nicht eingerichtet",
   "apierr_invalid_body": "Ungültiger Anfrageinhalt",
+  "apierr_invalid_image_update_mode": "Der Modus muss automatisch, nur benachrichtigen oder festgehalten sein",
+  "apierr_invalid_digest": "Der Digest muss sha256:<64 Hex-Zeichen> sein",
   "apierr_invalid_code": "Ungültiger Code",
   "apierr_invalid_config": "Ungültige Konfiguration",
   "apierr_invalid_credentials": "Ungültige Anmeldedaten",

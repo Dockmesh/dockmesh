@@ -3,5 +3,5 @@ body: The proxy keeps the official Caddy image it runs, and from 10 minutes afte
 time: 2026-12-19T02:17:41.682962975Z
 custom:
     Audience: admins
-    Gate: proxy-image-channel-version
+    Gate: proxy-image-channel-version proxy-image-updated-notice
     Id: proxy-image-updates

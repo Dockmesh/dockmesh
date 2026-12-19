@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -29,6 +31,9 @@ var (
 	// ErrImageMoved means the proxy no longer runs the image a switch was
 	// planned from, because someone switched it meanwhile.
 	ErrImageMoved = errors.New("the proxy image changed while the update was prepared")
+	// ErrHealthCheckTimedOut means the route check ran out of time; the old
+	// image runs again and a later attempt may succeed.
+	ErrHealthCheckTimedOut = errors.New("the route check after the switch ran out of time")
 	// ErrImagePull means the new image could not be pulled; nothing was
 	// switched and a later attempt may succeed.
 	ErrImagePull = errors.New("pulling the new proxy image failed")
@@ -58,15 +63,21 @@ func (s *Service) SwitchChannelImage(ctx context.Context, from, img string) (Ver
 	if s.settings == nil {
 		return VersionChange{}, errSettingsUnavailable
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*switchTimeout)
-	defer cancel()
-	if from != img && (s.docker != nil || s.pullImage != nil) {
-		if err := s.ensureImage(ctx, img); err != nil {
+	parent := context.WithoutCancel(ctx)
+	// A stopped proxy only stores the selection; the image is pulled when
+	// the proxy starts.
+	if from != img && s.Enabled() && (s.docker != nil || s.pullImage != nil) {
+		pullCtx, pullCancel := context.WithTimeout(parent, switchTimeout)
+		err := s.ensureImage(pullCtx, img)
+		pullCancel()
+		if err != nil {
 			return VersionChange{}, fmt.Errorf("%w: %w", ErrImagePull, err)
 		}
 	}
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
+	ctx, cancel := context.WithTimeout(parent, 2*switchTimeout)
+	defer cancel()
 	oldImage := s.currentImage()
 	if oldImage != from {
 		return VersionChange{}, ErrImageMoved
@@ -88,16 +99,23 @@ func (s *Service) SwitchChannelImage(ctx context.Context, from, img string) (Ver
 	if len(broken) == 0 {
 		return ch, nil
 	}
+	// Out of time, the probes failed for this server's sake, not the
+	// image's: go back, but don't hold it against the image.
+	timedOut := ctx.Err() != nil
 	healthErr := fmt.Errorf("%w: %s", ErrRoutesUnhealthy, strings.Join(broken, "; "))
 	s.setImage(oldImage)
 	s.restoreVersion(ctx, old)
-	rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(ctx), switchTimeout)
+	rbCtx, rbCancel := context.WithTimeout(parent, switchTimeout)
 	defer rbCancel()
-	if rbErr := s.startAndVerify(rbCtx); rbErr != nil {
+	rbErr := s.startAndVerify(rbCtx)
+	if rbErr != nil {
 		s.enabled.Store(false)
 		return ch, fmt.Errorf("%w: %w, and %w: %w", ErrVersionSwitchFailed, healthErr, ErrVersionRollbackFailed, rbErr)
 	}
 	ch.Info = s.VersionInfo()
+	if timedOut {
+		return ch, fmt.Errorf("%w; rolled back", ErrHealthCheckTimedOut)
+	}
 	return ch, fmt.Errorf("%w: %w; rolled back", ErrVersionSwitchFailed, healthErr)
 }
 
@@ -142,7 +160,8 @@ func (s *Service) probeRoutes(ctx context.Context) map[string]routeHealth {
 	}
 	probe := s.probeRoute
 	if probe == nil {
-		probe = probeRoute
+		roots := probeRoots(ctx)
+		probe = func(ctx context.Context, host string, useTLS bool) routeHealth { return probeRoute(ctx, host, useTLS, roots) }
 	}
 	out := make(map[string]routeHealth, len(hosts))
 	var mu sync.Mutex
@@ -191,18 +210,43 @@ func (s *Service) waitRoutes(ctx context.Context, before map[string]routeHealth)
 	}
 }
 
+// Where the probe reaches the proxy's listeners.
+var probeHTTPAddr, probeHTTPSAddr = "127.0.0.1:80", "127.0.0.1:443"
+
+// probeRoots are the CAs a visitor's browser may trust: the system pool
+// and the root of Caddy's internal CA, which signs tls_mode internal
+// sites. The internal root lives in the data volume, so it is the same
+// before and after a switch.
+func probeRoots(ctx context.Context) *x509.CertPool {
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	resp, err := adminDo(ctx, http.MethodGet, "/pki/ca/local", nil, 5*time.Second)
+	if err != nil {
+		return pool
+	}
+	defer resp.Body.Close()
+	var ca struct {
+		Root string `json:"root_certificate"`
+	}
+	if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&ca) == nil {
+		pool.AppendCertsFromPEM([]byte(ca.Root))
+	}
+	return pool
+}
+
 // probeRoute asks the local proxy for host, as a visitor would: Caddy runs
-// on the host network, so 127.0.0.1 reaches it.
-func probeRoute(ctx context.Context, host string, useTLS bool) routeHealth {
+// on the host network, so 127.0.0.1 reaches it. A TLS site must present a
+// certificate valid for host that chains to roots.
+func probeRoute(ctx context.Context, host string, useTLS bool, roots *x509.CertPool) routeHealth {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	addr, scheme := "127.0.0.1:80", "http"
+	addr, scheme := probeHTTPAddr, "http"
 	tr := &http.Transport{Proxy: nil, DisableKeepAlives: true}
 	if useTLS {
-		addr, scheme = "127.0.0.1:443", "https"
-		// The certificate is checked below against the host name and the
-		// current time; its issuer may be Caddy's internal CA.
-		tr.TLSClientConfig = &tls.Config{ServerName: host, InsecureSkipVerify: true} //nolint:gosec // checked in checkLeaf
+		addr, scheme = probeHTTPSAddr, "https"
+		tr.TLSClientConfig = &tls.Config{ServerName: host, RootCAs: roots, MinVersion: tls.VersionTLS12}
 	}
 	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		var d net.Dialer
@@ -218,31 +262,8 @@ func probeRoute(ctx context.Context, host string, useTLS bool) routeHealth {
 		return routeHealth{detail: err.Error()}
 	}
 	defer resp.Body.Close()
-	if useTLS {
-		if err := checkLeaf(resp.TLS, host, time.Now()); err != nil {
-			return routeHealth{detail: err.Error()}
-		}
-	}
 	if resp.StatusCode >= 500 {
 		return routeHealth{detail: fmt.Sprintf("answered %d", resp.StatusCode)}
 	}
 	return routeHealth{ok: true}
-}
-
-func checkLeaf(cs *tls.ConnectionState, host string, now time.Time) error {
-	if cs == nil || len(cs.PeerCertificates) == 0 {
-		return errors.New("no certificate")
-	}
-	leaf := cs.PeerCertificates[0]
-	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
-		return errors.New("certificate is not valid now")
-	}
-	if err := leaf.VerifyHostname(host); err != nil {
-		var he x509.HostnameError
-		if errors.As(err, &he) {
-			return fmt.Errorf("certificate is not for %s", host)
-		}
-		return err
-	}
-	return nil
 }

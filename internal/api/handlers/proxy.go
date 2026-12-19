@@ -507,15 +507,25 @@ func (h *Handlers) SetProxyVersion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	ch, err := h.Proxy.SwitchVersion(r.Context(), req.Version)
-	// A version chosen by hand would be replaced by the next image update.
-	if err == nil && h.ProxyImages != nil {
-		if before := h.ProxyImages.Mode(); before != proxyimage.ModePinned {
-			if perr := h.ProxyImages.SetMode(context.WithoutCancel(r.Context()), proxyimage.ModePinned); perr != nil {
-				slog.Warn("proxy: pinning image updates after a version switch failed", "err", perr)
-			} else {
-				h.auditDetached(r, "proxy.settings_update", "", map[string]any{"before": map[string]string{"image_updates": string(before)}, "after": map[string]string{"image_updates": string(proxyimage.ModePinned)}})
+	// A version chosen by hand would be replaced by the next image update,
+	// so updates are pinned first and unpinned again if the switch fails.
+	var before proxyimage.Mode
+	if h.ProxyImages != nil {
+		if before = h.ProxyImages.Mode(); before != proxyimage.ModePinned {
+			if err := h.ProxyImages.SetMode(r.Context(), proxyimage.ModePinned); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
 			}
+		}
+	}
+	ch, err := h.Proxy.SwitchVersion(r.Context(), req.Version)
+	if h.ProxyImages != nil && before != proxyimage.ModePinned {
+		if err != nil || ch.From == ch.To {
+			if rerr := h.ProxyImages.SetMode(context.WithoutCancel(r.Context()), before); rerr != nil {
+				slog.Warn("proxy: restoring the image update mode failed", "err", rerr)
+			}
+		} else {
+			h.auditDetached(r, "proxy.settings_update", "", map[string]any{"before": map[string]string{"image_updates": string(before)}, "after": map[string]string{"image_updates": string(proxyimage.ModePinned)}})
 		}
 	}
 	h.writeVersionSwitch(w, r, "proxy.version_update", ch, err)
