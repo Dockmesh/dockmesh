@@ -1,6 +1,6 @@
 import { m } from '$lib/paraglide/messages.js';
 import { fmtAgo } from '$lib/format';
-import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal, SwarmNetwork, JoinRefusal, JoinPreview } from '$lib/api';
+import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal, SwarmNetwork, JoinRefusal, JoinPreview, NodeRemoveRefusal } from '$lib/api';
 import type { Tone } from '$lib/components/ui/StatusChip.svelte';
 
 export function clusterTone(state: ClusterState | undefined): Tone {
@@ -295,6 +295,19 @@ export function nodeRefusedText(refused: unknown, name: string): string | null {
       return m.cl_node_refused_unreachable();
   }
   return null;
+}
+
+export function nodeRemoveRefusedText(refused: NodeRemoveRefusal, name: string): string {
+  switch (refused) {
+    case 'manager':
+      return m.cl_remove_refused_manager({ name });
+    case 'node_running':
+      return m.cl_remove_refused_running({ name });
+    case 'agent_too_old':
+      return m.cl_remove_refused_agent_old({ name });
+    case 'last_active':
+      return m.cl_node_refused_last_active({ name });
+  }
 }
 
 export function networkRefusalText(r: NetworkDeleteRefusal): string {

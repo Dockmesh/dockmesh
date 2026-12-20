@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform, parseLabels, networkRefusalText, networkOptions, labelText, netErrorText, joinRefusalText, joinCheckText, joinErrorText } from './cluster';
+import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform, parseLabels, networkRefusalText, networkOptions, labelText, netErrorText, joinRefusalText, joinCheckText, joinErrorText, nodeRemoveRefusedText } from './cluster';
 import type { ClusterDistribution, SwarmTask, NodeAvailabilityImpact } from './api';
 
 const now = Date.parse('2026-11-20T12:00:00Z');
@@ -100,6 +100,10 @@ describe('drain preview texts', () => {
     expect(nodeRefusedText('last_active', 'w1')).toContain('w1');
     expect(nodeRefusedText('no_quorum', 'w1')).toBeTruthy();
     expect(nodeRefusedText(undefined, 'w1')).toBeNull();
+    expect(nodeRemoveRefusedText('manager', 'm1')).toContain('docker node demote');
+    expect(nodeRemoveRefusedText('node_running', 'w2')).toContain('docker swarm leave');
+    expect(nodeRemoveRefusedText('agent_too_old', 'w2')).toContain('too old');
+    expect(nodeRemoveRefusedText('last_active', 'w2')).toContain('last active');
   });
 
   it('shows the platform', () => {

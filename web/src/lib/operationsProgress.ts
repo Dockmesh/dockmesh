@@ -9,7 +9,8 @@ export const KIND_LABEL: Record<string, string> = {
   'image.update': m.lib_op_image_update(),
   'backup.run': m.lib_op_backup(),
   'backup.restore': m.lib_op_restore(),
-  'proxy.site': m.lib_op_new_site()
+  'proxy.site': m.lib_op_new_site(),
+  'cluster.node_remove': m.lib_op_cluster_node_remove()
 };
 
 export function kindLabel(kind: string): string {
@@ -35,7 +36,8 @@ const CANCEL_PERM: Record<string, Perm> = {
   'image.update': 'containers.upgrade',
   'backup.run': 'backups.run',
   'backup.restore': 'backups.restore',
-  'proxy.site': 'proxy.create'
+  'proxy.site': 'proxy.create',
+  'cluster.node_remove': 'clusters.nodes'
 };
 
 export function cancelPerm(kind: string): Perm | undefined {
@@ -60,6 +62,8 @@ export function cancelConsequence(op: Operation): string {
       return m.lib_cancel_image_update();
     case 'proxy.site':
       return m.lib_cancel_proxy_site();
+    case 'cluster.node_remove':
+      return m.lib_cancel_cluster_node_remove();
   }
   return m.lib_cancel_default();
 }

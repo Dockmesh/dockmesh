@@ -338,6 +338,24 @@ export interface NodeAvailabilityPreview {
   outside?: { host_id: string; containers: number };
 }
 
+export type NodeRemoveRefusal = 'manager' | 'node_running' | 'agent_too_old' | 'last_active';
+
+export interface NodeRemovePreview {
+  cluster_id: string;
+  manager: string;
+  node_id: string;
+  hostname?: string;
+  role: 'manager' | 'worker';
+  state?: string;
+  availability?: NodeAvailability;
+  host_id?: string;
+  mode?: 'leave' | 'down';
+  refused?: NodeRemoveRefusal;
+  reason?: string;
+  drain?: NodeAvailabilityPreview;
+  hash: string;
+}
+
 export interface SwarmService {
   id: string;
   name: string;
@@ -3190,6 +3208,15 @@ export const api = {
         `/clusters/${encodeURIComponent(id)}/nodes/${encodeURIComponent(node)}/availability`,
         { method: 'POST', body: JSON.stringify({ availability, confirm }) }
       ),
+    nodeRemovePreview: (id: string, node: string) =>
+      request<NodeRemovePreview>(`/clusters/${encodeURIComponent(id)}/nodes/${encodeURIComponent(node)}/remove/preview`, { method: 'POST' }),
+    removeNode: (id: string, node: string, confirm: string) =>
+      request<{ cluster_id: string; node_id: string; hostname?: string; mode: 'leave' | 'down'; operation_id?: string }>(
+        `/clusters/${encodeURIComponent(id)}/nodes/${encodeURIComponent(node)}/remove`,
+        { method: 'POST', body: JSON.stringify({ confirm }) }
+      ),
+    rotateJoinTokens: (id: string) =>
+      request<{ cluster_id: string; manager: string }>(`/clusters/${encodeURIComponent(id)}/nodes/join/tokens/rotate`, { method: 'POST' }),
     joinCandidates: (id: string) => request<JoinCandidate[]>(`/clusters/${encodeURIComponent(id)}/nodes/join/candidates`),
     joinPreview: (id: string, body: JoinRequest) =>
       request<JoinPreview>(`/clusters/${encodeURIComponent(id)}/nodes/join/preview`, { method: 'POST', body: JSON.stringify(body) }),

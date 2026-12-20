@@ -32,6 +32,8 @@
   import ImageUpdateDialog from './_ImageUpdateDialog.svelte';
   import CreateNetworkDialog from './_CreateNetworkDialog.svelte';
   import JoinNodeDialog from './_JoinNodeDialog.svelte';
+  import RemoveNodeDialog from './_RemoveNodeDialog.svelte';
+  import { confirm } from '$lib/stores/confirm.svelte';
   import NetworkDialog from './_NetworkDialog.svelte';
   import { changesText } from '$lib/swarmChanges';
   import type { SwarmChanges } from '$lib/api';
@@ -244,7 +246,33 @@
     if (n.host_id && hostNames[n.host_id] && n.host_id !== 'local') {
       items.push({ separator: true }, { label: m.cl_node_move_stacks(), href: `/hosts/${n.host_id}?drain=1` });
     }
+    if (canJoin && n.role === 'worker') {
+      items.push({ separator: true }, { label: m.cl_node_remove(), hint: m.cl_node_remove_hint(), danger: true,
+        onclick: () => { removeOf = { id: n.id, name: nodeLabel(n) }; removeOpen = true; } });
+    }
     return items;
+  }
+  let removeOf = $state<{ id: string; name: string } | null>(null);
+  let removeOpen = $state(false);
+  let rotating = $state(false);
+  async function rotateTokens() {
+    const ok = await confirm.ask({
+      title: m.cl_rotate_title(),
+      message: m.cl_rotate_body(),
+      confirmLabel: m.cl_rotate_confirm(),
+      cancelLabel: m.common_cancel(),
+      danger: true
+    });
+    if (!ok) return;
+    rotating = true;
+    try {
+      await api.clusters.rotateJoinTokens(id);
+      toast.success(m.cl_rotate_done({ name: cluster?.name ?? id }));
+    } catch (e) {
+      toast.error(m.cl_rotate_failed(), e instanceof ApiError && e.body?.code === 'agent_too_old' ? m.cl_rotate_agent_too_old() : (e as Error).message);
+    } finally {
+      rotating = false;
+    }
   }
   const canSetNodes = $derived(allowed('hosts.update'));
   const canNetCreate = $derived(allowed('networks.create'));
@@ -581,7 +609,10 @@
         {#if canJoin}
           <div class="sechead">
             <span></span>
-            <Button variant="primary" size="sm" disabled={readOnly} onclick={() => (joinOpen = true)} data-testid="node-join">{m.cl_join_new()}</Button>
+            <span class="btns">
+              <Button size="sm" disabled={readOnly || rotating} onclick={rotateTokens} data-testid="node-rotate-tokens">{m.cl_rotate_tokens()}</Button>
+              <Button variant="primary" size="sm" disabled={readOnly} onclick={() => (joinOpen = true)} data-testid="node-join">{m.cl_join_new()}</Button>
+            </span>
           </div>
         {/if}
         {@render nodeTable()}
@@ -616,6 +647,10 @@
 
 {#if joinOpen}
   <JoinNodeDialog bind:open={joinOpen} cluster={id} ondone={loadAll} />
+{/if}
+
+{#if removeOpen && removeOf}
+  <RemoveNodeDialog bind:open={removeOpen} cluster={id} node={removeOf.id} name={removeOf.name} ondone={loadAll} />
 {/if}
 
 {#if netCreateOpen}
@@ -1010,6 +1045,7 @@
   .sec:first-child { margin-top: 0; }
   .sechead { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
   .sechead p { margin: 0; }
+  .btns { display: flex; gap: 8px; margin-left: auto; }
   .foot { margin: 8px 0 0; font-size: var(--fs-xs); }
   .empty { padding: 18px 0; }
   .probline { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--bad); font-size: var(--fs-sm); }
