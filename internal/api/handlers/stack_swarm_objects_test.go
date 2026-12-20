@@ -50,12 +50,12 @@ func newObjectStack(t *testing.T, e *swarmDeployEnv) {
 	writeStackFiles(t, e, "sec", map[string]string{"app.conf": "listen 8080\n"})
 }
 
-// confirmedDeploy deploys stack as root and confirms the files the
+// confirmedDeploy deploys stack sec as root and confirms the files the
 // preview lists as changed outside Dockmesh.
-func (e *swarmDeployEnv) confirmedDeploy(t *testing.T, stack string) (int, string) {
+func (e *swarmDeployEnv) confirmedDeploy(t *testing.T) (int, string) {
 	t.Helper()
-	p := e.preview(t, stack)
-	rr := e.do(http.MethodPost, "/api/v1/stacks/"+stack+"/swarm-deploy?cluster=c1&confirm_external="+p.ConfirmToken,
+	p := e.preview(t, "sec")
+	rr := e.do(http.MethodPost, "/api/v1/stacks/sec/swarm-deploy?cluster=c1&confirm_external="+p.ConfirmToken,
 		e.login("root").AccessToken, swarmDeployRequest{PlanHash: p.PlanHash})
 	return rr.Code, rr.Body.String()
 }
@@ -91,7 +91,7 @@ func TestSwarmDeployStackObjects(t *testing.T) {
 		t.Errorf("config plan %+v", c)
 	}
 
-	code, body := e.confirmedDeploy(t, "sec")
+	code, body := e.confirmedDeploy(t)
 	if code != http.StatusOK || strings.Contains(body, "hunter2") {
 		t.Fatalf("deploy %d: %s", code, body)
 	}
@@ -155,7 +155,7 @@ func TestSwarmDeployStackObjects(t *testing.T) {
 			t.Errorf("%s status %s", o.Key, o.Status)
 		}
 	}
-	if code, body := e.confirmedDeploy(t, "sec"); code != http.StatusOK {
+	if code, body := e.confirmedDeploy(t); code != http.StatusOK {
 		t.Fatalf("deploy of the new value %d: %s", code, body)
 	}
 	if strings.Contains(logs.String(), "hunter2") || strings.Contains(logs.String(), "hunter3") || strings.Contains(logs.String(), "listen 8080") {
@@ -232,7 +232,7 @@ func TestSwarmStackConfigFileTracked(t *testing.T) {
 	if p := e.preview(t, "sec"); !slices.Contains(p.ModifiedOutside, "app.conf") {
 		t.Fatalf("a config file never confirmed: modified outside %v", p.ModifiedOutside)
 	}
-	if code, body := e.confirmedDeploy(t, "sec"); code != http.StatusOK {
+	if code, body := e.confirmedDeploy(t); code != http.StatusOK {
 		t.Fatalf("deploy %d: %s", code, body)
 	}
 	if p := e.preview(t, "sec"); len(p.ModifiedOutside) != 0 {
@@ -245,7 +245,7 @@ func TestSwarmStackConfigFileTracked(t *testing.T) {
 	if code, _, body := e.deploy("root", "sec", e.planHash(t, "sec")); code != http.StatusConflict || !strings.Contains(body, "modified_outside") {
 		t.Fatalf("deploy with the changed file unconfirmed: %d %s", code, body)
 	}
-	if code, body := e.confirmedDeploy(t, "sec"); code != http.StatusOK {
+	if code, body := e.confirmedDeploy(t); code != http.StatusOK {
 		t.Fatalf("confirmed deploy %d: %s", code, body)
 	}
 	last := e.fake.deploys[len(e.fake.deploys)-1]
@@ -287,7 +287,7 @@ func TestSwarmStackObjectsOldManager(t *testing.T) {
 func TestSwarmStackDeleteRemovesObjects(t *testing.T) {
 	e := newClusterStackEnv(t)
 	newObjectStack(t, e)
-	if code, body := e.confirmedDeploy(t, "sec"); code != http.StatusOK {
+	if code, body := e.confirmedDeploy(t); code != http.StatusOK {
 		t.Fatalf("deploy %d: %s", code, body)
 	}
 	e.fake.objects.Secrets = append(e.fake.objects.Secrets,
@@ -313,7 +313,7 @@ func TestSwarmStackDeleteRemovesObjects(t *testing.T) {
 func TestSwarmStackDeleteKeepsObjectsInUse(t *testing.T) {
 	e := newClusterStackEnv(t)
 	newObjectStack(t, e)
-	if code, body := e.confirmedDeploy(t, "sec"); code != http.StatusOK {
+	if code, body := e.confirmedDeploy(t); code != http.StatusOK {
 		t.Fatalf("deploy %d: %s", code, body)
 	}
 	e.fake.mu.Lock()
