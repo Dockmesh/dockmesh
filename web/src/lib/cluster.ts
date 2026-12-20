@@ -310,6 +310,12 @@ export function nodeRemoveRefusedText(refused: NodeRemoveRefusal, name: string):
   }
 }
 
+// unreadableStackList joins the visible stack names and the count of hidden ones.
+export function unreadableStackList(use: Pick<ClusterNetworkUse, 'unreadable_stacks' | 'hidden_unreadable_stacks'>): string {
+  const hidden = use.hidden_unreadable_stacks ?? 0;
+  return [...use.unreadable_stacks, ...(hidden ? [m.cl_net_hidden_n({ n: hidden })] : [])].join(', ');
+}
+
 export function networkRefusalText(r: NetworkDeleteRefusal, use?: Pick<ClusterNetworkUse, 'unreadable_stacks' | 'hidden_unreadable_stacks'>): string {
   switch (r) {
     case 'ingress':
@@ -323,7 +329,7 @@ export function networkRefusalText(r: NetworkDeleteRefusal, use?: Pick<ClusterNe
     case 'unreadable': {
       const stacks = use?.unreadable_stacks ?? [];
       const hidden = use?.hidden_unreadable_stacks ?? 0;
-      if (stacks.length) return m.cl_net_refused_unreadable_named({ stacks: [...stacks, ...(hidden ? [m.cl_net_hidden_n({ n: hidden })] : [])].join(', ') });
+      if (stacks.length) return m.cl_net_refused_unreadable_named({ stacks: unreadableStackList(use!) });
       if (hidden) return m.cl_net_refused_unreadable_hidden({ n: hidden });
       return m.cl_net_refused_unreadable();
     }

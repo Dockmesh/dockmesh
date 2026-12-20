@@ -345,10 +345,10 @@ func TestUnreadableRefusedText(t *testing.T) {
 		want    []string
 		notWant []string
 	}{
-		{"visible", []string{"broken"}, 0, []string{"stack broken", "may need shared", "fix its compose file", "delete the stack"}, []string{"can't see"}},
-		{"several", []string{"a", "b"}, 0, []string{"stack a, b"}, []string{"can't see"}},
-		{"mixed", []string{"a"}, 2, []string{"stack a", "2 stack(s) you can't see", "fix its compose file"}, nil},
-		{"hidden only", nil, 3, []string{"3 stack(s)", "can't see", "someone who can see them"}, []string{"stack ,"}},
+		{"visible", []string{"broken"}, 0, []string{"stack broken", "may need shared", "fix its compose file", "delete the stack"}, []string{"can't view"}},
+		{"several", []string{"a", "b"}, 0, []string{"stack a, b"}, []string{"can't view"}},
+		{"mixed", []string{"a"}, 2, []string{"stack a", "2 stack(s) you can't view", "fix its compose file"}, nil},
+		{"hidden only", nil, 3, []string{"3 stack(s)", "can't view", "someone who can view them"}, []string{"stack ,"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := unreadableRefusedText("shared", tc.stacks, tc.hidden)

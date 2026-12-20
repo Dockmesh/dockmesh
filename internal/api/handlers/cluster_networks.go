@@ -737,9 +737,9 @@ func unreadableRefusedText(network string, stacks []string, hidden int) string {
 	fix := "open the stack, fix its compose file until its Swarm deploy preview shows no error (or delete the stack), then remove the network again"
 	switch {
 	case len(stacks) == 0:
-		return fmt.Sprintf("%d stack(s) on this cluster that you can't see have a compose file that can't be read, so they may need %s; someone who can see them has to fix them first", hidden, network)
+		return fmt.Sprintf("%d stack(s) on this cluster that you can't view have a compose file that can't be read, so they may need %s; someone who can view them has to fix them first", hidden, network)
 	case hidden > 0:
-		return fmt.Sprintf("the compose file of stack %s (and of %d stack(s) you can't see) can't be read, so it may need %s; %s", strings.Join(stacks, ", "), hidden, network, fix)
+		return fmt.Sprintf("the compose file of stack %s (and of %d stack(s) you can't view) can't be read, so it may need %s; %s", strings.Join(stacks, ", "), hidden, network, fix)
 	default:
 		return fmt.Sprintf("the compose file of stack %s can't be read, so it may need %s; %s", strings.Join(stacks, ", "), network, fix)
 	}
