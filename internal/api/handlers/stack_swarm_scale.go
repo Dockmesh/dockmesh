@@ -86,7 +86,7 @@ func (h *Handlers) scaleOnCluster(w http.ResponseWriter, r *http.Request) bool {
 	if !ok {
 		return true
 	}
-	b, err := h.buildSwarm(r.Context(), name, snap, "")
+	b, err := h.buildSwarm(r.Context(), name, snap, "", clusterID)
 	if err != nil {
 		writeSwarmBuildError(w, err)
 		return true

@@ -93,7 +93,7 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		writeStackError(w, err)
 		return
 	}
-	b, err := h.buildSwarm(r.Context(), name, snap, r.URL.Query().Get("environment"))
+	b, err := h.buildSwarm(r.Context(), name, snap, r.URL.Query().Get("environment"), id)
 	if err != nil {
 		writeSwarmBuildError(w, err)
 		return

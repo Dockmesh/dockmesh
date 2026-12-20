@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -15,8 +17,10 @@ import (
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
+	"github.com/dockmesh/dockmesh/internal/clusters"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/swarmobjects"
 )
 
 // swarmObjectOps reads a Swarm's secrets and configs through a manager.
@@ -58,12 +62,23 @@ type clusterObject struct {
 	// cluster get only HiddenUsers, the count.
 	UsedBy      []agents.SwarmObjectUse `json:"used_by"`
 	HiddenUsers int                     `json:"hidden_users,omitempty"`
+	// Stored: Dockmesh keeps the value (created on the cluster page), so
+	// it can push the object again. Missing: such an object's active
+	// version is not in the Swarm; ID is empty then.
+	Stored  bool `json:"stored,omitempty"`
+	Missing bool `json:"missing,omitempty"`
 }
 
 type clusterObjectsResponse struct {
 	ReadHost  string          `json:"read_host"`
 	Objects   []clusterObject `json:"objects"`
 	Truncated bool            `json:"truncated,omitempty"`
+	// SecretsEncrypted: secrets can be created on the cluster page, which
+	// needs secrets encryption.
+	SecretsEncrypted bool `json:"secrets_encrypted"`
+	// ReadError: no manager answered; Objects are only the ones Dockmesh
+	// stores, without their state in the Swarm.
+	ReadError string `json:"read_error,omitempty"`
 }
 
 // clusterObjectVersion is another Swarm object of the same stack or UI
@@ -81,6 +96,10 @@ type clusterObjectDetail struct {
 	ReadHost  string                 `json:"read_host"`
 	Object    clusterObject          `json:"object"`
 	Versions  []clusterObjectVersion `json:"versions"`
+	// ReferencedBy names the Dockmesh stacks on the cluster whose files
+	// use an object of the cluster page, deployed or not.
+	ReferencedBy     []string `json:"referenced_by,omitempty"`
+	HiddenReferences int      `json:"hidden_references,omitempty"`
 }
 
 type configContentResponse struct {
@@ -149,9 +168,71 @@ func writeObjectNotFound(w http.ResponseWriter, kind string) {
 	writeError(w, http.StatusNotFound, "secret not found")
 }
 
+// storedObjects lists the objects of the cluster page; nil without a
+// store or when it can't be read.
+func (h *Handlers) storedObjects(ctx context.Context, clusterID, kind string) []swarmobjects.Object {
+	if h.SwarmObjects == nil {
+		return nil
+	}
+	list, err := h.SwarmObjects.List(ctx, clusterID, kind)
+	if err != nil {
+		slog.Warn("swarm objects: list stored", "cluster", clusterID, "err", err)
+		return nil
+	}
+	return list
+}
+
+// withStored marks the Swarm objects Dockmesh stores and adds the stored
+// ones the Swarm lacks. inSwarm is false when the Swarm couldn't be read,
+// so nothing is called missing.
+func withStored(out []clusterObject, stored []swarmobjects.Object, inSwarm bool) []clusterObject {
+	added := false
+	for _, s := range stored {
+		v, ok := s.Active()
+		if !ok {
+			continue
+		}
+		i := slices.IndexFunc(out, func(o clusterObject) bool {
+			return o.Name == v.SwarmName && o.Kind == agents.ObjectKindUI && o.Key == s.Name
+		})
+		if i >= 0 {
+			out[i].Stored = true
+			continue
+		}
+		out = append(out, clusterObject{
+			Name: v.SwarmName, Kind: agents.ObjectKindUI, Managed: true, Key: s.Name, Version: v.Version,
+			CreatedAt: v.CreatedAt, UpdatedAt: v.CreatedAt, UsedBy: []agents.SwarmObjectUse{}, Stored: true, Missing: inSwarm,
+		})
+		added = true
+	}
+	if added {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	}
+	return out
+}
+
 func (h *Handlers) listClusterObjects(w http.ResponseWriter, r *http.Request, kind string) {
-	reader, res, ok := h.readClusterObjects(w, r)
-	if !ok {
+	clusterID := chi.URLParam(r, "id")
+	if h.Clusters == nil || h.Hosts == nil {
+		writeError(w, http.StatusServiceUnavailable, "clusters are not available")
+		return
+	}
+	stored := h.storedObjects(r.Context(), clusterID, kind)
+	resp := clusterObjectsResponse{SecretsEncrypted: h.SwarmObjects != nil && h.SwarmObjects.SealsSecrets()}
+	reader, err := h.Clusters.ReadHost(r.Context(), clusterID)
+	var res agents.SwarmObjectsResp
+	if err == nil {
+		res, err = h.swarmObjectReads().SwarmObjects(r.Context(), reader)
+	}
+	if err != nil {
+		if len(stored) == 0 || errors.Is(err, clusters.ErrNotFound) {
+			writeClusterObjectError(w, err)
+			return
+		}
+		slog.Info("swarm objects: read", "cluster", clusterID, "err", err)
+		resp.ReadError = "no manager of the cluster answered; this lists only what Dockmesh stores"
+		resp.Objects = withStored([]clusterObject{}, stored, false)
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 	list := res.Secrets
@@ -159,12 +240,12 @@ func (h *Handlers) listClusterObjects(w http.ResponseWriter, r *http.Request, ki
 		list = res.Configs
 	}
 	acc := middleware.AccessOf(r.Context())
-	clusterID := chi.URLParam(r, "id")
 	out := make([]clusterObject, 0, len(list))
 	for _, o := range list {
 		out = append(out, showObject(acc, clusterID, kind, o))
 	}
-	writeJSON(w, http.StatusOK, clusterObjectsResponse{ReadHost: reader, Objects: out, Truncated: res.Truncated})
+	resp.ReadHost, resp.Objects, resp.Truncated = reader, withStored(out, stored, true), res.Truncated
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // findObject matches ref against the names, then the ids, of list.
@@ -221,17 +302,52 @@ func (h *Handlers) clusterObject(w http.ResponseWriter, r *http.Request, kind st
 	if kind == objectConfig {
 		list = res.Configs
 	}
+	clusterID := chi.URLParam(r, "id")
+	acc := middleware.AccessOf(r.Context())
 	o, found := findObject(list, ref)
-	if !found {
+	var stored *swarmobjects.Object
+	if h.SwarmObjects != nil {
+		key := ref
+		if found {
+			key = o.Labels[agents.LabelDockmeshKey]
+		}
+		if s, err := h.SwarmObjects.Get(r.Context(), clusterID, kind, key); err == nil && (!found || o.Kind() == agents.ObjectKindUI) {
+			stored = &s
+		}
+	}
+	var out clusterObjectDetail
+	switch {
+	case found:
+		out = clusterObjectDetail{Object: showObject(acc, clusterID, kind, o), Versions: versionsOf(list, o)}
+		if stored != nil {
+			out.Object.Stored = true
+		}
+	case stored != nil:
+		v, ok := stored.Active()
+		if active, inSwarm := findExact(list, v.SwarmName); ok && inSwarm && agents.OwnedUIObject(active.Labels, stored.Name) {
+			out = clusterObjectDetail{Object: showObject(acc, clusterID, kind, active), Versions: versionsOf(list, active)}
+			out.Object.Stored = true
+			break
+		}
+		out.Object = withStored([]clusterObject{}, []swarmobjects.Object{*stored}, true)[0]
+		out.Versions = []clusterObjectVersion{}
+		if xs := uiVersions(list, stored.Name); len(xs) > 0 {
+			out.Versions = versionsOf(list, xs[0])
+		}
+	default:
 		writeObjectNotFound(w, kind)
 		return
 	}
-	clusterID := chi.URLParam(r, "id")
-	writeJSON(w, http.StatusOK, clusterObjectDetail{
-		ClusterID: clusterID, ReadHost: reader,
-		Object:   showObject(middleware.AccessOf(r.Context()), clusterID, kind, o),
-		Versions: versionsOf(list, o),
-	})
+	out.ClusterID, out.ReadHost = clusterID, reader
+	if out.Object.Kind == agents.ObjectKindUI && out.Object.Key != "" {
+		names := map[string]bool{out.Object.Key: true, out.Object.Name: true}
+		for _, v := range out.Versions {
+			names[v.Name] = true
+		}
+		refs := h.objectStackRefs(r.Context(), clusterID, kind, names)
+		out.ReferencedBy, out.HiddenReferences = visibleNames(acc, clusterID, refs)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // ClusterSecrets lists the Swarm's secrets: names, who created them and

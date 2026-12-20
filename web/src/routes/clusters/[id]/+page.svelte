@@ -12,7 +12,7 @@
   } from '$lib/api';
   import {
     clusterTone, clusterStateLabel, heaviest, taskProblems, servicesByStack,
-    nodeStateLabel, availabilityLabel, nodeLabel, labelText, networkOptions, nodePlatform, nodeRefusedText, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, objectOrigin, objectUsers, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
+    nodeStateLabel, availabilityLabel, nodeLabel, labelText, networkOptions, nodePlatform, nodeRefusedText, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, objectOrigin, objectUsers, objectErrorText, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
   } from '$lib/cluster';
   import { fmtAgo, fmtMem } from '$lib/format';
   import { allowed } from '$lib/rbac.svelte';
@@ -36,6 +36,8 @@
   import RemoveNodeDialog from './_RemoveNodeDialog.svelte';
   import NetworkDialog from './_NetworkDialog.svelte';
   import SwarmObjectDialog from './_SwarmObjectDialog.svelte';
+  import CreateObjectDialog from './_CreateObjectDialog.svelte';
+  import CopyObjectDialog from './_CopyObjectDialog.svelte';
   import { changesText } from '$lib/swarmChanges';
   import type { SwarmChanges, SwarmObject, SwarmObjectKind } from '$lib/api';
   import { AlertTriangle, Info, CircleSlash, CircleDashed, Network, Waypoints, ShieldCheck, ShieldAlert } from 'lucide-svelte';
@@ -64,6 +66,10 @@
   let cfgDenied = $state(false);
   // Why a secret or config list couldn't be read, e.g. an old agent.
   let objError = $state<string | null>(null);
+  // Whether secrets can be created here (needs secrets encryption), and
+  // per kind why only the stored objects are listed.
+  let secretsEncrypted = $state(true);
+  let objReadError = $state<Record<SwarmObjectKind, string | null>>({ secret: null, config: null });
   // Set when a list is refused for want of a permission on the cluster.
   let svcDenied = $state(false);
   let netDenied = $state(false);
@@ -144,8 +150,15 @@
       if (tk.status === 'fulfilled') tasks = tk.value.tasks;
       if (nw.status === 'fulfilled') networks = nw.value.networks;
       netDenied = nw.status === 'rejected' && denied(nw.reason);
-      if (se.status === 'fulfilled') secrets = se.value.objects;
+      if (se.status === 'fulfilled') {
+        secrets = se.value.objects;
+        secretsEncrypted = se.value.secrets_encrypted;
+      }
       if (cf.status === 'fulfilled') configs = cf.value.objects;
+      objReadError = {
+        secret: se.status === 'fulfilled' ? (se.value.read_error ?? null) : null,
+        config: cf.status === 'fulfilled' ? (cf.value.read_error ?? null) : null
+      };
       secDenied = se.status === 'rejected' && denied(se.reason);
       cfgDenied = cf.status === 'rejected' && denied(cf.reason);
       const objFail = [se, cf].find((x) => x.status === 'rejected' && !denied(x.reason)) as PromiseRejectedResult | undefined;
@@ -308,6 +321,66 @@
     objOf = name;
     objOpen = true;
   }
+  // A stored object is addressed by the name given on the cluster page,
+  // any other by its Swarm name.
+  const objRef = (o: SwarmObject) => (o.stored && o.key ? o.key : o.name);
+  const canObjManage = (kind: SwarmObjectKind) => allowed(kind === 'secret' ? 'secrets.manage' : 'configs.manage');
+  let newObjOpen = $state(false);
+  let newObjKind = $state<SwarmObjectKind>('secret');
+  let copyObjOpen = $state(false);
+  let copyObjOf = $state<{ kind: SwarmObjectKind; name: string } | null>(null);
+  let objBusy = $state(false);
+  function newObject(kind: SwarmObjectKind) {
+    newObjKind = kind;
+    newObjOpen = true;
+  }
+  async function pushObjects(kind: SwarmObjectKind, names: string[]) {
+    objBusy = true;
+    try {
+      for (const name of names) {
+        try {
+          await api.clusters.pushObject(id, kind, name);
+          toast.success(m.cl_obj_pushed({ name }));
+        } catch (e) {
+          toast.error(m.cl_obj_push_failed({ name }), objectErrorText(e));
+        }
+      }
+    } finally {
+      objBusy = false;
+      loadAll();
+    }
+  }
+  async function deleteObject(kind: SwarmObjectKind, name: string) {
+    const ok = await confirm.ask({
+      title: kind === 'secret' ? m.cl_obj_delete_secret() : m.cl_obj_delete_config(),
+      message: m.cl_obj_delete_confirm({ name }),
+      confirmLabel: m.common_delete(),
+      cancelLabel: m.common_cancel(),
+      danger: true
+    });
+    if (!ok) return;
+    objBusy = true;
+    try {
+      await api.clusters.deleteObject(id, kind, name);
+      toast.success(m.cl_obj_deleted({ name }));
+    } catch (e) {
+      toast.error(m.cl_obj_delete_failed({ name }), objectErrorText(e));
+    } finally {
+      objBusy = false;
+      loadAll();
+    }
+  }
+  function objectMenu(kind: SwarmObjectKind, o: SwarmObject): MenuItem[] {
+    const ref = objRef(o);
+    const items: MenuItem[] = [];
+    if (o.stored) {
+      if (o.missing) items.push({ label: m.cl_obj_push(), hint: m.cl_obj_push_hint(), disabled: readOnly || objBusy, onclick: () => pushObjects(kind, [ref]) });
+      items.push({ label: m.cl_obj_copy_action(), hint: m.cl_obj_copy_hint(), onclick: () => { copyObjOf = { kind, name: ref }; copyObjOpen = true; } });
+      items.push({ separator: true });
+    }
+    items.push({ label: m.common_delete(), danger: true, disabled: readOnly || objBusy, onclick: () => deleteObject(kind, ref) });
+    return items;
+  }
   function openAdopt(stack: string) {
     adoptStack = stack;
     adoptOpen = true;
@@ -461,7 +534,7 @@
   const SVC_COLS = '20px minmax(170px, 1.4fr) 92px 74px minmax(120px, 1fr) 64px 84px minmax(140px, 1.2fr) minmax(120px, 1fr) 80px';
   const TASK_COLS = '20px minmax(170px, 1.3fr) minmax(110px, 0.8fr) 90px 80px 92px minmax(180px, 2fr) 90px';
   const STACK_COLS = '20px minmax(160px, 1.4fr) minmax(200px, 1.6fr) 80px 90px';
-  const OBJ_COLS = 'minmax(200px, 1.4fr) minmax(150px, 1fr) minmax(200px, 2fr) 90px';
+  const OBJ_COLS = 'minmax(200px, 1.4fr) minmax(150px, 1fr) minmax(200px, 2fr) 90px 36px';
   const NET_COLS = 'minmax(160px, 1.3fr) 80px minmax(120px, 1fr) minmax(110px, 1fr) 100px minmax(160px, 1.6fr)';
 </script>
 
@@ -696,6 +769,14 @@
 
 {#if objOpen}
   <SwarmObjectDialog bind:open={objOpen} cluster={id} kind={objKind} name={objOf} canRead={canConfigRead} />
+{/if}
+
+{#if newObjOpen}
+  <CreateObjectDialog bind:open={newObjOpen} cluster={id} kind={newObjKind} oncreated={loadAll} />
+{/if}
+
+{#if copyObjOpen && copyObjOf}
+  <CopyObjectDialog bind:open={copyObjOpen} cluster={id} kind={copyObjOf.kind} name={copyObjOf.name} />
 {/if}
 
 {#if adoptOpen}
@@ -1056,7 +1137,27 @@
 {/snippet}
 
 {#snippet objectTable(kind: SwarmObjectKind, list: SwarmObject[] | null)}
-  <p class="dm-sub sechead">{kind === 'secret' ? m.cl_obj_secrets_intro() : m.cl_obj_configs_intro()}</p>
+  {@const manage = canObjManage(kind)}
+  {@const missing = (list ?? []).filter((o) => o.stored && o.missing)}
+  {@const noSecrets = kind === 'secret' && !secretsEncrypted}
+  <div class="sechead">
+    <p class="dm-sub">{kind === 'secret' ? m.cl_obj_secrets_intro() : m.cl_obj_configs_intro()}</p>
+    {#if manage}
+      <span class="btns">
+        {#if missing.length > 0}
+          <Button size="sm" disabled={readOnly || objBusy} onclick={() => pushObjects(kind, missing.map(objRef))} data-testid="object-push-missing">{m.cl_obj_push_missing({ n: missing.length })}</Button>
+        {/if}
+        <Button variant="primary" size="sm" disabled={readOnly || noSecrets} title={noSecrets ? m.cl_obj_encryption_off() : undefined}
+          onclick={() => newObject(kind)} data-testid="object-new-{kind}">{kind === 'secret' ? m.cl_obj_new_secret() : m.cl_obj_new_config()}</Button>
+      </span>
+    {/if}
+  </div>
+  {#if manage && noSecrets}
+    <p class="note grey stale" data-testid="secrets-encryption-off"><Info size={14} strokeWidth={1.8} /> <span>{m.cl_obj_encryption_off()}</span></p>
+  {/if}
+  {#if objReadError[kind]}
+    <p class="note warn stale" data-testid="objects-read-error"><AlertTriangle size={14} strokeWidth={1.8} /> <span>{objReadError[kind]}</span></p>
+  {/if}
   {#if objError && !list}
     <p class="dm-sub">{objError}</p>
   {:else if !list}
@@ -1070,14 +1171,21 @@
         <span role="columnheader">{m.cl_obj_col_origin()}</span>
         <span role="columnheader">{m.cl_obj_col_used_by()}</span>
         <span role="columnheader">{m.cl_obj_col_age()}</span>
+        <span role="columnheader"><span class="sr-only">{m.cl_obj_actions()}</span></span>
       </div>
-      {#each list as o (o.id)}
+      {#each list as o (o.id || o.name)}
         {@const users = objectUsers(o)}
         <div class="dm-tr" role="row" style="grid-template-columns: {OBJ_COLS}">
-          <span role="cell" class="dm-nm"><button type="button" class="nmbtn nm" title={o.id} onclick={() => openObject(kind, o.name)} data-testid="swarm-object-open">{o.name}</button></span>
+          <span role="cell" class="dm-nm nmline">
+            <button type="button" class="nmbtn nm" title={o.id || o.name} onclick={() => openObject(kind, objRef(o))} data-testid="swarm-object-open">{o.name}</button>
+            {#if o.missing}<StatusChip tone="bad" label={m.cl_obj_missing()} />{/if}
+          </span>
           <span role="cell" class="dm-dim">{objectOrigin(o)}{#if !o.managed}<span class="ext small">· {m.cl_obj_read_only()}</span>{/if}</span>
           <span role="cell" class="dm-trunc" title={users}>{users || m.cl_obj_unused()}</span>
           <span role="cell" class="dm-dim">{fmtAgo(o.created_at)}</span>
+          <span role="cell">
+            {#if manage && o.kind === 'ui'}<Menu label={m.cl_obj_actions_for({ name: o.name })} items={objectMenu(kind, o)} width={240} />{/if}
+          </span>
         </div>
       {/each}
     </div>

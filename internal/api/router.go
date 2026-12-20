@@ -556,6 +556,21 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.With(middleware.RequirePerm(rbac.PermNetworksDelete)).Delete("/clusters/{id}/networks/{network}", h.DeleteClusterNetwork)
 			})
 
+			// Secrets and configs created on the cluster page. A host role on
+			// a node never grants them; copying also needs Manage on the
+			// target cluster, checked in the handler.
+			r.Group(func(r chi.Router) {
+				r.Use(h.ClusterScope)
+				r.With(middleware.RequirePerm(rbac.PermSecretsManage)).Post("/clusters/{id}/secrets", h.CreateClusterSecret)
+				r.With(middleware.RequirePerm(rbac.PermSecretsManage)).Delete("/clusters/{id}/secrets/{name}", h.DeleteClusterSecret)
+				r.With(middleware.RequirePerm(rbac.PermSecretsManage)).Post("/clusters/{id}/secrets/{name}/push", h.PushClusterSecret)
+				r.With(middleware.RequirePerm(rbac.PermSecretsManage)).Post("/clusters/{id}/secrets/{name}/copy", h.CopyClusterSecret)
+				r.With(middleware.RequirePerm(rbac.PermConfigsManage)).Post("/clusters/{id}/configs", h.CreateClusterConfig)
+				r.With(middleware.RequirePerm(rbac.PermConfigsManage)).Delete("/clusters/{id}/configs/{name}", h.DeleteClusterConfig)
+				r.With(middleware.RequirePerm(rbac.PermConfigsManage)).Post("/clusters/{id}/configs/{name}/push", h.PushClusterConfig)
+				r.With(middleware.RequirePerm(rbac.PermConfigsManage)).Post("/clusters/{id}/configs/{name}/copy", h.CopyClusterConfig)
+			})
+
 			// -------------------------- CONTAINER CONTROL --------------------
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermContainersUpdate))

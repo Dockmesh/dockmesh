@@ -491,6 +491,18 @@ export interface SwarmObject {
   updated_at: string;
   used_by: SwarmObjectUse[];
   hidden_users?: number;
+  // Created on the cluster page: Dockmesh keeps the value. Missing: its
+  // active version isn't in the Swarm (id is empty then).
+  stored?: boolean;
+  missing?: boolean;
+}
+
+export interface SwarmObjectList {
+  read_host: string;
+  objects: SwarmObject[];
+  truncated?: boolean;
+  secrets_encrypted: boolean;
+  read_error?: string;
 }
 
 export interface SwarmObjectDetail {
@@ -498,6 +510,26 @@ export interface SwarmObjectDetail {
   read_host: string;
   object: SwarmObject;
   versions: { id: string; name: string; version?: number; created_at: string; in_use: boolean }[];
+  referenced_by?: string[];
+  hidden_references?: number;
+}
+
+export interface SwarmObjectCreate {
+  name: string;
+  value: string;
+  encoding?: 'utf-8' | 'base64';
+}
+
+export interface SwarmObjectWritten {
+  cluster_id: string;
+  kind: SwarmObjectKind;
+  name: string;
+  version: number;
+  swarm_name: string;
+  id?: string;
+  manager?: string;
+  in_swarm: boolean;
+  error?: string;
 }
 
 export interface SwarmConfigContent {
@@ -3255,8 +3287,18 @@ export const api = {
       }),
     deleteNetwork: (id: string, network: string) =>
       request<void>(`/clusters/${encodeURIComponent(id)}/networks/${encodeURIComponent(network)}`, { method: 'DELETE' }),
-    objects: (id: string, kind: SwarmObjectKind) =>
-      request<{ read_host: string; objects: SwarmObject[]; truncated?: boolean }>(`/clusters/${encodeURIComponent(id)}/${kind}s`),
+    objects: (id: string, kind: SwarmObjectKind) => request<SwarmObjectList>(`/clusters/${encodeURIComponent(id)}/${kind}s`),
+    createObject: (id: string, kind: SwarmObjectKind, body: SwarmObjectCreate) =>
+      request<SwarmObjectWritten>(`/clusters/${encodeURIComponent(id)}/${kind}s`, { method: 'POST', body: JSON.stringify(body) }),
+    deleteObject: (id: string, kind: SwarmObjectKind, name: string) =>
+      request<void>(`/clusters/${encodeURIComponent(id)}/${kind}s/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+    pushObject: (id: string, kind: SwarmObjectKind, name: string) =>
+      request<SwarmObjectWritten>(`/clusters/${encodeURIComponent(id)}/${kind}s/${encodeURIComponent(name)}/push`, { method: 'POST' }),
+    copyObject: (id: string, kind: SwarmObjectKind, name: string, target: string) =>
+      request<SwarmObjectWritten>(`/clusters/${encodeURIComponent(id)}/${kind}s/${encodeURIComponent(name)}/copy`, {
+        method: 'POST',
+        body: JSON.stringify({ cluster: target })
+      }),
     object: (id: string, kind: SwarmObjectKind, name: string) =>
       request<SwarmObjectDetail>(`/clusters/${encodeURIComponent(id)}/${kind}s/${encodeURIComponent(name)}`),
     configContent: (id: string, name: string) =>

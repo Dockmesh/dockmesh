@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform, parseLabels, networkRefusalText, networkOptions, labelText, netErrorText, joinRefusalText, joinCheckText, joinErrorText, nodeRemoveRefusedText, objectOrigin, objectUsers } from './cluster';
+import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform, parseLabels, networkRefusalText, networkOptions, labelText, netErrorText, joinRefusalText, joinCheckText, joinErrorText, nodeRemoveRefusedText, objectOrigin, objectUsers, objectErrorText } from './cluster';
 import type { ClusterDistribution, SwarmTask, NodeAvailabilityImpact, SwarmObject } from './api';
 
 const now = Date.parse('2026-11-20T12:00:00Z');
@@ -195,5 +195,13 @@ describe('Swarm objects', () => {
     expect(objectUsers(o)).toBe('sec_api, sec_web (previous version only)');
     expect(objectUsers(obj({ hidden_users: 3 }))).toBe('3 services');
     expect(objectUsers(obj({}))).toBe('');
+  });
+});
+
+describe('objectErrorText', () => {
+  it('explains the codes a write can fail with', () => {
+    expect(objectErrorText({ body: { code: 'encryption_off' }, message: 'x' })).toContain('DOCKMESH_SECRETS_ENCRYPT_ENV');
+    expect(objectErrorText({ body: { code: 'agent_too_old' }, message: 'x' })).toContain('too old');
+    expect(objectErrorText({ body: { code: 'swarm_object_in_use' }, message: 'tok is in use by sec_api' })).toBe('tok is in use by sec_api');
   });
 });

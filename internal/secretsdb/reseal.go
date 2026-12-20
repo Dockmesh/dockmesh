@@ -45,6 +45,7 @@ var kinds = []kind{
 	{"proxy DNS provider credentials", "proxy_dns_providers", []string{"secret"}, "", resealValue},
 	{"proxy certificate keys", "proxy_certificates", []string{"private_key"}, "", resealValue},
 	{"Swarm secret naming key", "settings", []string{"value"}, "key = 'swarm_secret_naming_key'", resealValue},
+	{"Swarm secrets and configs", "swarm_object_versions", []string{"value_sealed"}, "", resealValue},
 }
 
 // Result is what a rotation did.

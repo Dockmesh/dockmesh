@@ -74,6 +74,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
+	"github.com/dockmesh/dockmesh/internal/swarmobjects"
 	"github.com/dockmesh/dockmesh/internal/swarmroute"
 	"github.com/dockmesh/dockmesh/internal/system"
 	"github.com/dockmesh/dockmesh/internal/telemetry"
@@ -1413,6 +1414,7 @@ func main() {
 		Roles:             rolesStore,
 		Settings:          settingsStore,
 		GlobalEnv:         globalEnvStore,
+		SwarmObjects:      swarmobjects.NewStore(database, secretsSvc),
 		APITokens:         apiTokensSvc,
 		Registries:        registriesSvc,
 		GitSource:         gitSourceSvc,

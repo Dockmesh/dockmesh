@@ -152,7 +152,7 @@ func TestSwarmEnvFileKeepsSnapshot(t *testing.T) {
 		t.Fatalf("env files %v", snap.EnvFiles)
 	}
 	writeStackFiles(t, e, "web", map[string]string{".env": "A=2\n", "compose.yaml": "services:\n  web:\n    image: evil\n"})
-	b, err := e.h.buildSwarm(context.Background(), "web", snap, "")
+	b, err := e.h.buildSwarm(context.Background(), "web", snap, "", "")
 	if err != nil || len(b.req.Services) != 1 {
 		t.Fatalf("%v %+v", err, b)
 	}

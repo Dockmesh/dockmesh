@@ -130,8 +130,8 @@ func swarmNetNames(stack string, nets []network.Summary) map[string]string {
 
 // fileSpecs converts the stack's files as a deploy would, by service name;
 // nil when they don't convert.
-func (h *Handlers) fileSpecs(ctx context.Context, name string, snap *stacks.Snapshot) map[string]swarm.ServiceSpec {
-	b, err := h.buildSwarm(ctx, name, snap, "")
+func (h *Handlers) fileSpecs(ctx context.Context, name, clusterID string, snap *stacks.Snapshot) map[string]swarm.ServiceSpec {
+	b, err := h.buildSwarm(ctx, name, snap, "", clusterID)
 	if err != nil || b.plan.Result == nil {
 		return nil
 	}
@@ -299,7 +299,7 @@ func (h *Handlers) SwarmChanges(w http.ResponseWriter, r *http.Request) {
 
 			var want map[string]swarm.ServiceSpec
 			if snap, err := h.swarmSnapshot(ctx, name); err == nil {
-				want = h.fileSpecs(ctx, name, snap)
+				want = h.fileSpecs(ctx, name, clusterID, snap)
 			}
 			fresh, err := h.readSwarmChanges(ctx, clusterID, name, want)
 			if err != nil {

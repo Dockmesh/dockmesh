@@ -52,6 +52,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/setup"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
+	"github.com/dockmesh/dockmesh/internal/swarmobjects"
 	"github.com/dockmesh/dockmesh/internal/templates"
 	"github.com/dockmesh/dockmesh/internal/updater"
 	"github.com/dockmesh/dockmesh/internal/userprefs"
@@ -89,6 +90,9 @@ type Handlers struct {
 	// swarmHolds maps a stack's cluster lock key to the cancel func of the
 	// goroutine that holds it while Swarm rolls out (holdWhileRollingOut).
 	swarmHolds sync.Map
+	// objectLocks serialises the writes to the secrets and configs of the
+	// cluster page, striped by a hash of cluster, kind and name.
+	objectLocks [64]sync.Mutex
 	// swarmChangesCache holds recent reads of GET swarm-changes by
 	// "<cluster>/<stack>".
 	swarmChangesCache  sync.Map
@@ -128,6 +132,7 @@ type Handlers struct {
 	Roles           *rbac.Store
 	Settings        *settings.Store
 	GlobalEnv       *globalenv.Store
+	SwarmObjects    *swarmobjects.Store
 	APITokens       *apitokens.Service
 	Registries      *registries.Service
 	GitSource       *gitsource.Service
@@ -224,6 +229,7 @@ type Deps struct {
 	Roles          *rbac.Store
 	Settings       *settings.Store
 	GlobalEnv      *globalenv.Store
+	SwarmObjects   *swarmobjects.Store
 	APITokens      *apitokens.Service
 	Registries     *registries.Service
 	GitSource      *gitsource.Service
@@ -291,6 +297,7 @@ func New(d Deps) *Handlers {
 		Roles:             d.Roles,
 		Settings:          d.Settings,
 		GlobalEnv:         d.GlobalEnv,
+		SwarmObjects:      d.SwarmObjects,
 		APITokens:         d.APITokens,
 		Registries:        d.Registries,
 		GitSource:         d.GitSource,
