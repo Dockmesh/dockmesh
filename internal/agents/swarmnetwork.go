@@ -151,11 +151,14 @@ func networkLabels(in map[string]string) map[string]string {
 }
 
 func lastAddr(p netip.Prefix) netip.Addr {
+	masks := [9]byte{0, 1, 3, 7, 15, 31, 63, 127, 255}
 	b := p.Addr().As4()
-	host := uint32(1)<<(32-p.Bits()) - 1
-	v := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
-	v |= host
-	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+	for i, host := 3, 32-p.Bits(); i >= 0 && host > 0; i-- {
+		take := min(8, host)
+		b[i] |= masks[take]
+		host -= take
+	}
+	return netip.AddrFrom4(b)
 }
 
 // Validate checks a network remove: a full network id and a name.

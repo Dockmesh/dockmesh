@@ -159,7 +159,7 @@ func networkWriteNotSent(err error) bool {
 // its Swarm network list, until fn returns done; a manager that can't be
 // asked is skipped. Reads and the write of one attempt go to the same
 // manager, so the checks see the Swarm the write changes.
-func (h *Handlers) forEachWriteManager(ctx context.Context, clusterID string, fn func(manager string, nets agents.SwarmNetworksResp) (done bool, err error)) error {
+func (h *Handlers) forEachWriteManager(ctx context.Context, clusterID string, fn func(ctx context.Context, manager string, nets agents.SwarmNetworksResp) (done bool, err error)) error {
 	managers, err := h.Clusters.WriteHosts(ctx, clusterID)
 	if err != nil {
 		return err
@@ -174,7 +174,7 @@ func (h *Handlers) forEachWriteManager(ctx context.Context, clusterID string, fn
 			last = err
 			continue
 		}
-		done, err := fn(m, nets)
+		done, err := fn(ctx, m, nets)
 		if done {
 			return nil
 		}
@@ -236,14 +236,14 @@ func (h *Handlers) CreateClusterNetwork(w http.ResponseWriter, r *http.Request) 
 		"attachable": req.Attachable, "internal": req.Internal, "encrypted": req.Encrypted,
 		"subnet": req.Subnet, "gateway": req.Gateway, "cluster": clusterID, "labels": body.Labels,
 	}
-	err = h.forEachWriteManager(r.Context(), clusterID, func(manager string, nets agents.SwarmNetworksResp) (bool, error) {
-		if msg, code := h.createConflict(r.Context(), c, manager, nets.Networks, req); msg != "" {
+	err = h.forEachWriteManager(r.Context(), clusterID, func(ctx context.Context, manager string, nets agents.SwarmNetworksResp) (bool, error) {
+		if msg, code := h.createConflict(ctx, c, manager, nets.Networks, req); msg != "" {
 			details["manager"], details["refused"] = manager, code
 			h.auditDetached(r, audit.ActionSwarmNetworkCreate, req.Name, details)
 			writeJSON(w, http.StatusConflict, map[string]string{"error": msg, "code": code})
 			return true, nil
 		}
-		res, err := h.swarmNetworkWrites().SwarmNetworkCreate(context.WithoutCancel(r.Context()), manager, req)
+		res, err := h.swarmNetworkWrites().SwarmNetworkCreate(context.WithoutCancel(ctx), manager, req)
 		if networkWriteNotSent(err) {
 			return false, err
 		}
@@ -670,7 +670,7 @@ func (h *Handlers) DeleteClusterNetwork(w http.ResponseWriter, r *http.Request) 
 	if !clusterWritable(w, c) {
 		return
 	}
-	err = h.forEachWriteManager(r.Context(), clusterID, func(manager string, nets agents.SwarmNetworksResp) (bool, error) {
+	err = h.forEachWriteManager(r.Context(), clusterID, func(ctx context.Context, manager string, nets agents.SwarmNetworksResp) (bool, error) {
 		n, err := findNetwork(nets.Networks, ref)
 		if err != nil {
 			writeNetworkLookupError(w, err)
@@ -687,7 +687,7 @@ func (h *Handlers) DeleteClusterNetwork(w http.ResponseWriter, r *http.Request) 
 			})
 			return true, nil
 		}
-		_, err = h.swarmNetworkWrites().SwarmNetworkRemove(context.WithoutCancel(r.Context()), manager, agents.SwarmNetworkRemoveReq{ID: n.ID, Name: n.Name})
+		_, err = h.swarmNetworkWrites().SwarmNetworkRemove(context.WithoutCancel(ctx), manager, agents.SwarmNetworkRemoveReq{ID: n.ID, Name: n.Name})
 		if networkWriteNotSent(err) {
 			return false, err
 		}
