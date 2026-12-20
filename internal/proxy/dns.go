@@ -544,7 +544,7 @@ func (s *Service) loadDNSSet(ctx context.Context) (*dnsSet, error) {
 }
 
 // refreshSecrets reloads the DNS providers and certificates the config is
-// built from and writes their secret files.
+// built from, writes their secret files and removes stale ones.
 func (s *Service) refreshSecrets(ctx context.Context) error {
 	rows, err := s.dnsRows(ctx)
 	if err != nil {

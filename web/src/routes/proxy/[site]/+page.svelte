@@ -31,8 +31,6 @@
   let acme = $state<ACMEEvent[]>([]);
   let ops = $state<Operation[]>([]);
   let preview = $state<string | null>(null);
-  // tlsSource names the DNS provider or uploaded certificate the site
-  // gets its certificate from.
   let tlsSource = $state<{ label: string; name: string; tab: string } | null>(null);
   let previewErr = $state('');
   let showEdit = $state(false);
