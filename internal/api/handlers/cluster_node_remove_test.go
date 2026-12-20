@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -37,6 +38,7 @@ type removeHosts struct {
 	leaves    []agents.SwarmLeaveReq
 	removes   []agents.SwarmNodeRemoveReq
 	rotations int
+	rotateErr error
 }
 
 func (f *removeHosts) node(id string) *agents.SwarmNode {
@@ -116,6 +118,9 @@ func (f *removeHosts) SwarmJoinRotate(context.Context, string) (agents.SwarmJoin
 	f.rmu.Lock()
 	defer f.rmu.Unlock()
 	f.rotations++
+	if f.rotateErr != nil {
+		return agents.SwarmJoinRotateResp{}, f.rotateErr
+	}
 	return agents.SwarmJoinRotateResp{Rotated: true}, nil
 }
 
@@ -467,5 +472,23 @@ func TestRotateJoinTokens(t *testing.T) {
 	rr = e.do(http.MethodPost, "/api/v1/clusters/c1/nodes/join/tokens/rotate", e.login("root2").AccessToken, nil)
 	if rr.Code != http.StatusConflict || f.rotations != 1 {
 		t.Fatalf("rotation during a join: %d %s", rr.Code, rr.Body)
+	}
+}
+
+// An agent error that quotes a join token never reaches the answer or
+// the audit log.
+func TestRotateJoinTokensScrubsTheError(t *testing.T) {
+	e, f := newRemoveEnv(t)
+	f.rotateErr = errors.New("rpc error: invalid token " + joinTestToken)
+	rr := e.do(http.MethodPost, "/api/v1/clusters/c1/nodes/join/tokens/rotate", e.login("root2").AccessToken, nil)
+	if rr.Code != http.StatusBadGateway || strings.Contains(rr.Body.String(), "SWMTKN") {
+		t.Fatalf("%d: %s", rr.Code, rr.Body)
+	}
+	var details string
+	if err := e.db.QueryRow(`SELECT details FROM audit_log WHERE action = 'cluster.join_tokens_rotate'`).Scan(&details); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(details, "SWMTKN") || !strings.Contains(details, "[join token]") {
+		t.Fatalf("audit %s", details)
 	}
 }

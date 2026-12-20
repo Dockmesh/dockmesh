@@ -47,7 +47,7 @@ func Leave(ctx context.Context, cli LeaveAPI, req agents.SwarmLeaveReq) (agents.
 	}
 	sw := info.Info.Swarm
 	if sw.LocalNodeState == swarm.LocalNodeStateInactive {
-		return agents.SwarmLeaveResp{NodeState: string(sw.LocalNodeState), AlreadyLeft: true}, nil
+		return agents.SwarmLeaveResp{}, fmt.Errorf("%w: this host is in no Swarm, so its link to node %s is stale; remove the node once it is down", agents.ErrSwarmWriteRefused, req.NodeID)
 	}
 	if sw.ControlAvailable {
 		return agents.SwarmLeaveResp{}, fmt.Errorf("%w: this host is a manager; managers never leave through Dockmesh", agents.ErrSwarmWriteRefused)

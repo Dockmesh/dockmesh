@@ -179,13 +179,7 @@ func (h *Handlers) previewNodeRemove(w http.ResponseWriter, r *http.Request, clu
 		writeClusterReadError(w, err)
 		return p, false
 	}
-	if c.Status != nil && (c.Status.State == clusters.StateNoQuorum || c.Status.State == clusters.StateUnreachable) {
-		refused := refuseNoQuorum
-		msg := "the cluster has no quorum; no node can be removed until a majority of managers is back"
-		if c.Status.State == clusters.StateUnreachable {
-			refused, msg = refuseUnreachable, "no manager of the cluster can be reached; no node can be removed now"
-		}
-		writeJSON(w, http.StatusConflict, map[string]string{"error": msg, "code": "swarm_node_refused", "refused": refused})
+	if writeQuorumRefusal(w, c, "no node can be removed") {
 		return p, false
 	}
 	manager, place, err := h.removeManagerFor(ctx, clusterID)
@@ -237,6 +231,25 @@ func (h *Handlers) previewNodeRemove(w http.ResponseWriter, r *http.Request, clu
 	}
 	p.Hash = p.hash()
 	return p, true
+}
+
+// writeQuorumRefusal answers 409 when cluster c has no quorum or no
+// manager can be reached; what names the refused action.
+func writeQuorumRefusal(w http.ResponseWriter, c clusters.Cluster, what string) bool {
+	if c.Status == nil {
+		return false
+	}
+	var refused, msg string
+	switch c.Status.State {
+	case clusters.StateNoQuorum:
+		refused, msg = refuseNoQuorum, "the cluster has no quorum; "+what+" until a majority of managers is back"
+	case clusters.StateUnreachable:
+		refused, msg = refuseUnreachable, "no manager of the cluster can be reached; "+what+" now"
+	default:
+		return false
+	}
+	writeJSON(w, http.StatusConflict, map[string]string{"error": msg, "code": "swarm_node_refused", "refused": refused})
+	return true
 }
 
 func nodeRemoveInput(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -303,21 +316,22 @@ func (h *Handlers) RemoveClusterNode(w http.ResponseWriter, r *http.Request) {
 		writeStackBusy(w, err)
 		return
 	}
-	p, ok := h.previewNodeRemove(w, r, clusterID, node)
-	if !ok {
+	abort := func() {
 		nodesRelease()
 		releaseAll()
+	}
+	p, ok := h.previewNodeRemove(w, r, clusterID, node)
+	if !ok {
+		abort()
 		return
 	}
 	if p.Refused != "" {
-		nodesRelease()
-		releaseAll()
+		abort()
 		writeJSON(w, http.StatusConflict, map[string]any{"error": p.Reason, "code": "swarm_node_refused", "refused": p.Refused, "preview": p})
 		return
 	}
 	if req.Confirm != p.Hash {
-		nodesRelease()
-		releaseAll()
+		abort()
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error":   "the node changed since the remove was previewed; check it again",
 			"code":    "swarm_node_preview_changed",
@@ -328,8 +342,7 @@ func (h *Handlers) RemoveClusterNode(w http.ResponseWriter, r *http.Request) {
 	if p.Mode == removeModeLeave {
 		hostRelease, err := h.StackLocks.TryLock(stacklock.JoinKey(p.HostID), stacklock.OpNodeRemove)
 		if err != nil {
-			nodesRelease()
-			releaseAll()
+			abort()
 			writeStackBusy(w, err)
 			return
 		}
@@ -431,17 +444,13 @@ func (h *Handlers) runNodeRemove(r *http.Request, op *operations.Op, p nodeRemov
 		done = append(done, stepRemoveTasks)
 
 		op.StepStart(stepRemoveLeave, "")
-		left, e := ops.SwarmLeave(ctx, p.HostID, agents.SwarmLeaveReq{NodeID: p.NodeID})
+		_, e := ops.SwarmLeave(ctx, p.HostID, agents.SwarmLeaveReq{NodeID: p.NodeID})
 		if e != nil {
 			fail(stepRemoveLeave, fmt.Errorf("the node could not leave the Swarm; it stays drained: %s", agents.AgentText(e.Error())))
 			return
 		}
 		done = append(done, stepRemoveLeave)
-		if left.AlreadyLeft {
-			op.StepDone(stepRemoveLeave, "the host had left the Swarm already")
-		} else {
-			op.StepDone(stepRemoveLeave, "")
-		}
+		op.StepDone(stepRemoveLeave, "")
 
 		absent, e := h.waitNodeDown(ctx, op, p)
 		if e != nil {
@@ -612,10 +621,7 @@ func (h *Handlers) RotateClusterJoinTokens(w http.ResponseWriter, r *http.Reques
 		writeClusterReadError(w, err)
 		return
 	}
-	if c.Status != nil && (c.Status.State == clusters.StateNoQuorum || c.Status.State == clusters.StateUnreachable) {
-		writeJSON(w, http.StatusConflict, map[string]string{
-			"error": "the join tokens can only be rotated while the cluster has a quorum", "code": "swarm_node_refused", "refused": refuseNoQuorum,
-		})
+	if writeQuorumRefusal(w, c, "the join tokens can't be rotated") {
 		return
 	}
 	managers, err := h.Clusters.WriteHosts(ctx, clusterID)
@@ -628,7 +634,11 @@ func (h *Handlers) RotateClusterJoinTokens(w http.ResponseWriter, r *http.Reques
 	err = clusters.ErrNoWriter
 	manager := ""
 	for _, m := range managers {
-		_, err = ops.SwarmJoinRotate(ctx, m)
+		var res agents.SwarmJoinRotateResp
+		res, err = ops.SwarmJoinRotate(ctx, m)
+		if err == nil && !res.Rotated {
+			err = errors.New("the manager did not confirm the rotation")
+		}
 		if err == nil {
 			manager = m
 			break
@@ -640,15 +650,26 @@ func (h *Handlers) RotateClusterJoinTokens(w http.ResponseWriter, r *http.Reques
 	}
 	details := map[string]any{"manager": manager}
 	if err != nil {
-		details["error"] = agents.AgentText(err.Error())
+		clean := &agentError{msg: agents.AgentText(err.Error()), err: err}
+		details["error"] = clean.msg
 		h.auditDetached(r, audit.ActionClusterJoinTokensRotate, clusterID, details)
 		if errors.Is(err, host.ErrAgentNoJoinRotate) {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error(), "code": "agent_too_old"})
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": clean.msg, "code": "agent_too_old"})
 			return
 		}
-		writeSwarmNodeError(w, err)
+		writeSwarmNodeError(w, clean)
 		return
 	}
 	h.auditDetached(r, audit.ActionClusterJoinTokensRotate, clusterID, details)
 	writeJSON(w, http.StatusOK, joinTokensRotated{ClusterID: clusterID, Manager: manager})
 }
+
+// agentError shows an agent's error as agents.AgentText of it and keeps
+// the sentinels it wraps.
+type agentError struct {
+	msg string
+	err error
+}
+
+func (e *agentError) Error() string { return e.msg }
+func (e *agentError) Unwrap() error { return e.err }

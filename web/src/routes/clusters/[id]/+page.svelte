@@ -17,6 +17,7 @@
   import { fmtAgo, fmtMem } from '$lib/format';
   import { allowed } from '$lib/rbac.svelte';
   import { toast } from '$lib/stores/toast.svelte';
+  import { confirm } from '$lib/stores/confirm.svelte';
   import { swarmServiceAction } from '$lib/swarmServiceAction';
   import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import { fmtNumber } from '$lib/i18n';
@@ -33,7 +34,6 @@
   import CreateNetworkDialog from './_CreateNetworkDialog.svelte';
   import JoinNodeDialog from './_JoinNodeDialog.svelte';
   import RemoveNodeDialog from './_RemoveNodeDialog.svelte';
-  import { confirm } from '$lib/stores/confirm.svelte';
   import NetworkDialog from './_NetworkDialog.svelte';
   import { changesText } from '$lib/swarmChanges';
   import type { SwarmChanges } from '$lib/api';

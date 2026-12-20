@@ -10,8 +10,6 @@ type SwarmLeaveReq struct {
 // SwarmLeaveResp is the host's local node state after the leave.
 type SwarmLeaveResp struct {
 	NodeState string `json:"node_state"`
-	// AlreadyLeft is set when the host was outside any Swarm before.
-	AlreadyLeft bool `json:"already_left,omitempty"`
 }
 
 // SwarmNodeRemoveReq removes a worker that is down from the node list.

@@ -45,12 +45,11 @@ func TestLeave(t *testing.T) {
 		node       string
 		wantErr    string
 		wantLeaves int
-		already    bool
 	}{
 		{name: "worker leaves", cli: &leaveCli{state: swarm.LocalNodeStateActive, nodeID: "n2"}, node: "n2", wantLeaves: 1},
 		{name: "manager is refused", cli: &leaveCli{state: swarm.LocalNodeStateActive, manager: true, nodeID: "n2"}, node: "n2", wantErr: "is a manager"},
 		{name: "other node is refused", cli: &leaveCli{state: swarm.LocalNodeStateActive, nodeID: "n9"}, node: "n2", wantErr: "is node n9, not n2"},
-		{name: "host outside a swarm left already", cli: &leaveCli{state: swarm.LocalNodeStateInactive}, node: "n2", already: true},
+		{name: "host outside a swarm is a stale link", cli: &leaveCli{state: swarm.LocalNodeStateInactive}, node: "n2", wantErr: "link to node n2 is stale"},
 		{name: "invalid node id never reaches the daemon", cli: &leaveCli{state: swarm.LocalNodeStateActive, nodeID: "n2"}, node: "N2;", wantErr: "invalid node id"},
 		{name: "daemon error", cli: &leaveCli{state: swarm.LocalNodeStateActive, nodeID: "n2", err: errors.New("context deadline exceeded")}, node: "n2", wantErr: "leave swarm", wantLeaves: 1},
 	}
@@ -71,9 +70,6 @@ func TestLeave(t *testing.T) {
 				if l.Force {
 					t.Error("leave with force")
 				}
-			}
-			if res.AlreadyLeft != tc.already {
-				t.Errorf("already left %v", res.AlreadyLeft)
 			}
 			if err == nil && res.NodeState != string(swarm.LocalNodeStateInactive) {
 				t.Errorf("state %q after the leave", res.NodeState)
