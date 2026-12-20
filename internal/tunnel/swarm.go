@@ -93,7 +93,9 @@ func (a *Authorizer) swarmNode(ctx context.Context, now time.Time) (SwarmNode, e
 	if !a.swarm.at.IsZero() && now.Sub(a.swarm.at) < ttl && !now.Before(a.swarm.at) {
 		return a.swarm.node, a.swarm.err
 	}
-	ctx, cancel := context.WithTimeout(ctx, swarmNodeTimeout)
+	// The answer is shared by every dial, so one caller giving up must not
+	// become the cached error.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), swarmNodeTimeout)
 	defer cancel()
 	n, err := a.Swarm.Node(ctx)
 	if err != nil {
@@ -109,8 +111,9 @@ func (a *Authorizer) swarmNode(ctx context.Context, now time.Time) (SwarmNode, e
 // container list comes from the manager through the server, so a
 // standalone container that copies the service label is never a target.
 // Tasks are tried round-robin, at most maxTaskTries; the first that passes
-// is dialled. A refusal that comes from the service's spec holds for every
-// task, so it ends the search.
+// is dialled. A container of another service or on the host network means
+// the grant itself is wrong, so it ends the search; other refusals may
+// differ between old and new tasks during a rolling update.
 func (a *Authorizer) authorizeSwarm(ctx context.Context, r Route, now time.Time) (Target, error) {
 	if r.Container != "" || !swarmID.MatchString(r.Cluster) || !swarmID.MatchString(r.Node) ||
 		!containerRef.MatchString(r.Service) || len(r.Tasks) == 0 || len(r.Tasks) > MaxGrantTasks {
@@ -151,7 +154,7 @@ func (a *Authorizer) authorizeSwarm(ctx context.Context, r Route, now time.Time)
 		if first == nil {
 			first = err
 		}
-		if errors.Is(err, ErrNotService) || errors.Is(err, ErrNotOptedIn) || errors.Is(err, ErrPortNotExposed) || errors.Is(err, ErrHostNetwork) {
+		if errors.Is(err, ErrNotService) || errors.Is(err, ErrHostNetwork) {
 			return Target{}, err
 		}
 	}
@@ -239,11 +242,12 @@ func (l *taskLookup) Inspect(ctx context.Context, id string) (ContainerInfo, err
 // Containers map is keyed by the full container ID.
 func (l *taskLookup) gatewayEndpoint(ctx context.Context, id string) (Endpoint, bool) {
 	if !l.gwLoaded {
+		l.gwLoaded = true
 		n, err := l.d.Client.NetworkInspect(ctx, GatewayBridge, client.NetworkInspectOptions{})
 		if err != nil {
 			return Endpoint{}, false
 		}
-		l.gw, l.gwLoaded = n.Network, true
+		l.gw = n.Network
 	}
 	if l.gw.Name != GatewayBridge {
 		return Endpoint{}, false

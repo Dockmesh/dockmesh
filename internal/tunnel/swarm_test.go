@@ -177,6 +177,7 @@ func TestAuthorizeSwarmBoundsWork(t *testing.T) {
 	}
 	stopped := ContainerInfo{Service: "web", OptIn: true, ExposedTCP: map[int]bool{80: true}}
 	unlabelled := ContainerInfo{Service: "web", Running: true, ExposedTCP: map[int]bool{80: true}}
+	other := ContainerInfo{Service: "db", OptIn: true, Running: true, ExposedTCP: map[int]bool{80: true}}
 	tests := []struct {
 		name      string
 		info      ContainerInfo
@@ -184,7 +185,8 @@ func TestAuthorizeSwarmBoundsWork(t *testing.T) {
 		wantTries int
 	}{
 		{name: "stopped tasks: at most maxTaskTries", info: stopped, wantErr: ErrNotRunning, wantTries: maxTaskTries},
-		{name: "refusal from the spec ends the search", info: unlabelled, wantErr: ErrNotOptedIn, wantTries: 1},
+		{name: "tasks without opt-in: at most maxTaskTries", info: unlabelled, wantErr: ErrNotOptedIn, wantTries: maxTaskTries},
+		{name: "container of another service ends the search", info: other, wantErr: ErrNotService, wantTries: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -450,5 +452,32 @@ func TestParsePorts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type cancelAwareSwarm struct{ fakeSwarm }
+
+func (f *cancelAwareSwarm) Node(ctx context.Context) (SwarmNode, error) {
+	f.calls.Add(1)
+	if err := ctx.Err(); err != nil {
+		return SwarmNode{}, err
+	}
+	return f.node, nil
+}
+
+func TestSwarmNodeIgnoresCallerCancel(t *testing.T) {
+	key, _ := NewRouteKey()
+	now := time.Unix(1_800_000_000, 0)
+	sw := &cancelAwareSwarm{fakeSwarm{node: SwarmNode{Active: true, NodeID: "n1"}, tasks: map[string]ContainerInfo{
+		taskID('a'): {Service: "web", OptIn: true, Running: true, ExposedTCP: map[int]bool{80: true},
+			Endpoints: []Endpoint{{IP: netip.MustParseAddr("172.18.0.3"), Bridge: GatewayBridge}}}}}}
+	a := &Authorizer{ServerKey: key.Public().(ed25519.PublicKey), Self: "a1", Swarm: sw, Now: func() time.Time { return now },
+		localAddrs: func() (map[netip.Addr]bool, error) { return map[netip.Addr]bool{}, nil }}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := Route{Agent: "a1", Kind: RouteSwarmTask, Cluster: "c1", Node: "n1", Service: "web", Tasks: []string{taskID('a')}, Port: 80}
+	_, _ = a.Authorize(ctx, signAt(t, key, r, now))
+	if _, err := a.Authorize(context.Background(), signAt(t, key, r, now)); err != nil {
+		t.Fatalf("dial after a cancelled one: %v", err)
 	}
 }
