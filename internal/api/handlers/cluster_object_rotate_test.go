@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/moby/moby/api/types/swarm"
@@ -415,11 +416,16 @@ func TestClusterSecretRotateRoles(t *testing.T) {
 	if code != http.StatusOK || len(hp.Consumers) != 0 || hp.HiddenConsumers != 2 || hp.Hash != p.Hash {
 		t.Fatalf("hidden preview %d: %s", code, body)
 	}
+	release, err := e.h.StackLocks.TryLock(stacklock.ClusterKey("c1", "sec"), stacklock.OpDeploy)
+	if err != nil {
+		t.Fatal(err)
+	}
 	code, out, body := e.rotate(t, "manager1", rotateRequest{Value: "x", Confirm: hp.Hash})
-	if code != http.StatusOK || strings.Contains(body, "sec_api") || strings.Contains(body, "tools") {
+	release()
+	if code != http.StatusOK || strings.Contains(body, "sec_api") || strings.Contains(body, `"stack"`) || strings.Contains(body, "stack sec") || strings.Contains(body, "tools") {
 		t.Fatalf("hidden rotate %d: %s", code, body)
 	}
-	if len(out.Results) != 2 || out.Results[0].Result != agents.SwarmActionUpdated || out.Results[1].Result != rotateSkipped {
+	if len(out.Results) != 2 || out.Results[0].Result != agents.SwarmActionBusy || out.Results[1].Result != rotateSkipped {
 		t.Fatalf("results %+v", out.Results)
 	}
 }
@@ -492,4 +498,75 @@ func TestClusterObjectMissingNotice(t *testing.T) {
 	if open() {
 		t.Fatal("notice open for a deleted secret")
 	}
+}
+
+// Every service of a stack that uses the secret switches in one rotation,
+// although the stack stays locked while the first one rolls out.
+func TestClusterSecretRotateSwitchesWholeStack(t *testing.T) {
+	e, f := newRotEnv(t)
+	e.h.swarmNoGrace = false
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusCreated {
+		t.Fatalf("create %d: %s", code, body)
+	}
+	v1 := f.secretByName("tok_v1")
+	const two = "services:\n  api:\n    image: registry.example/api:1\n    secrets: [tok]\n  worker:\n    image: registry.example/api:1\n    secrets: [tok]\nsecrets:\n  tok:\n    external: true\n"
+	if _, err := e.mgr.Create("sec", two, ""); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, body := e.deploy("root", "sec", e.planHash(t, "sec")); code != http.StatusOK {
+		t.Fatalf("deploy %d: %s", code, body)
+	}
+	fill := func(spec *swarm.ServiceSpec) {
+		cs := *spec.TaskTemplate.ContainerSpec
+		cs.Secrets = slices.Clone(cs.Secrets)
+		for i, r := range cs.Secrets {
+			x := *r
+			if x.SecretName == "tok_v1" {
+				x.SecretID = v1.ID
+			}
+			cs.Secrets[i] = &x
+		}
+		spec.TaskTemplate.ContainerSpec = &cs
+	}
+	e.fake.mu.Lock()
+	e.fake.outside["sec_api"], e.fake.outside["sec_worker"] = fill, fill
+	e.fake.mu.Unlock()
+	f.setUsers("tok_v1",
+		agents.SwarmObjectUse{ServiceID: "s-sec_api", Service: "sec_api", Stack: "sec", Current: true},
+		agents.SwarmObjectUse{ServiceID: "s-sec_worker", Service: "sec_worker", Stack: "sec", Current: true})
+	waitUnlocked := func() {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			release, err := e.h.StackLocks.TryLock(stacklock.ClusterKey("c1", "sec"), stacklock.OpDeploy)
+			if err == nil {
+				release()
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the stack stayed locked after the rollout")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	// The deploy holds the stack for its own rollout first.
+	waitUnlocked()
+	_, p, body := e.rotatePreview(t, "root", false)
+	if len(p.Consumers) != 2 || !p.Consumers[0].Dockmesh || !p.Consumers[1].Dockmesh {
+		t.Fatalf("preview %s", body)
+	}
+	code, out, body := e.rotate(t, "root", rotateRequest{Value: "new-value", Confirm: p.Hash})
+	if code != http.StatusOK || out.Rolling || len(out.Results) != 2 {
+		t.Fatalf("rotate %d: %s", code, body)
+	}
+	for _, r := range out.Results {
+		if r.Result != agents.SwarmActionUpdated {
+			t.Fatalf("results %+v", out.Results)
+		}
+	}
+	// The stack's lock is held through the rollout, then freed.
+	if _, err := e.h.StackLocks.TryLock(stacklock.ClusterKey("c1", "sec"), stacklock.OpDeploy); err == nil {
+		t.Fatal("the stack was not held during the rollout")
+	}
+	waitUnlocked()
 }

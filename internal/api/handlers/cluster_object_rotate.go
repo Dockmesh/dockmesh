@@ -24,6 +24,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/dockmesh/dockmesh/internal/swarmconvert"
 	"github.com/dockmesh/dockmesh/internal/swarmobjects"
 	"github.com/dockmesh/dockmesh/internal/swarmwrite"
@@ -173,9 +174,10 @@ func (h *Handlers) rotationPlan(ctx context.Context, acc *rbac.Access, manager, 
 		if err != nil {
 			return rotatePreview{}, err
 		}
+		deployed := h.dockmeshClusterStacks(ctx, stored.ClusterID)
 		for _, s := range svcs.Services {
 			if c := byID[s.ID]; c != nil {
-				c.Dockmesh = s.SpecHash != "" && s.Stack != "" && strings.HasPrefix(s.Name, s.Stack+"_")
+				c.Dockmesh = s.SpecHash != "" && s.Stack != "" && strings.HasPrefix(s.Name, s.Stack+"_") && slices.Contains(deployed, s.Stack)
 				if c.Dockmesh {
 					c.Stack = s.Stack
 				}
@@ -298,14 +300,6 @@ type rotation struct {
 	toVersion                int
 	results                  []rotateResult
 	hidden                   bool
-	// exports caches each stack's live services for the spec hash.
-	exports map[string]stackLive
-}
-
-type stackLive struct {
-	exp      agents.SwarmExportResp
-	netNames map[string]string
-	err      error
 }
 
 func (h *Handlers) rotateObject(w http.ResponseWriter, r *http.Request, kind, action string) {
@@ -383,16 +377,16 @@ func (h *Handlers) rotateObject(w http.ResponseWriter, r *http.Request, kind, ac
 			}
 			ticked[id] = true
 		}
-		rot := &rotation{clusterID: clusterID, kind: kind, manager: manager, stored: stored, exports: map[string]stackLive{},
+		rot := &rotation{clusterID: clusterID, kind: kind, manager: manager, stored: stored,
 			hidden: !acc.AllowsOn(rbac.PermStacksView, rbac.Resource{ClusterID: clusterID})}
 		active, _ := stored.Active()
 		details := map[string]any{"cluster": clusterID, "manager": manager, "from_version": active.Version, "retry": body.Retry}
 		out := rotateResponse{ClusterID: clusterID, Kind: kind, Name: stored.Name, Manager: manager, Results: []rotateResult{}}
 		if body.Retry {
 			x, found := findExact(objectsOf(objs, kind), active.SwarmName)
-			if !found || !agents.OwnedUIObject(x.Labels, stored.Name) {
+			if !found || !agents.OwnedUIObject(x.Labels, stored.Name) || active.SwarmID != "" && x.ID != active.SwarmID {
 				writeJSON(w, http.StatusConflict, map[string]string{
-					"error": fmt.Sprintf("%s is not in the Swarm; push it first", active.SwarmName), "code": "swarm_object_missing",
+					"error": fmt.Sprintf("%s is not in the Swarm, or was replaced outside Dockmesh; push it first", active.SwarmName), "code": "swarm_object_missing",
 				})
 				return true, nil
 			}
@@ -406,15 +400,27 @@ func (h *Handlers) rotateObject(w http.ResponseWriter, r *http.Request, kind, ac
 		}
 		details["to_version"], details["swarm_name"] = rot.toVersion, rot.toName
 		out.Version, out.SwarmName = rot.toVersion, rot.toName
-		for _, cons := range p.all {
+		results := make([]agents.SwarmWriteResult, len(p.all))
+		byStack := map[string][]int{}
+		var stacks []string
+		for i, cons := range p.all {
 			switch {
 			case cons.Dockmesh:
-				rot.add(cons, h.switchStackService(ctx, rot, cons))
+				if _, seen := byStack[cons.Stack]; !seen {
+					stacks = append(stacks, cons.Stack)
+				}
+				byStack[cons.Stack] = append(byStack[cons.Stack], i)
 			case ticked[cons.ServiceID]:
-				rot.add(cons, h.switchService(ctx, rot, cons, "", 0, ""))
+				results[i] = h.switchService(ctx, rot, cons, "", 0, "")
 			default:
-				rot.add(cons, agents.SwarmWriteResult{Action: rotateSkipped})
+				results[i] = agents.SwarmWriteResult{Action: rotateSkipped}
 			}
+		}
+		for _, stack := range stacks {
+			h.switchStackServices(ctx, rot, stack, p.all, byStack[stack], results)
+		}
+		for i, cons := range p.all {
+			rot.add(cons, results[i])
 		}
 		out.Results = rot.results
 		var switched, skipped, failed []string
@@ -445,8 +451,17 @@ func (h *Handlers) rotateObject(w http.ResponseWriter, r *http.Request, kind, ac
 
 func (rot *rotation) add(c rotateConsumer, res agents.SwarmWriteResult) {
 	out := rotateResult{Service: c.Service, Stack: c.Stack, Result: res.Action, Error: res.Error}
+	// The error texts name services and stacks.
 	if rot.hidden {
 		out.Service, out.Stack = "", ""
+		switch res.Action {
+		case agents.SwarmActionBusy:
+			out.Error = "busy; retry later"
+		case agents.SwarmActionFailed:
+			out.Error = "the switch failed; retry"
+		case agents.SwarmActionUnknown:
+			out.Error = "the manager did not answer"
+		}
 	}
 	rot.results = append(rot.results, out)
 }
@@ -492,56 +507,64 @@ func (h *Handlers) createRotatedVersion(ctx context.Context, w http.ResponseWrit
 	return true, nil
 }
 
-// switchStackService switches a service of a Dockmesh stack under the
-// stack's cluster lock, which it holds while Swarm rolls the service out.
-// The spec-hash label follows the switch when the service ran what
-// Dockmesh deployed, as the stack's next deploy resolves the name to the
-// same version and must not see a change made outside.
-func (h *Handlers) switchStackService(ctx context.Context, rot *rotation, c rotateConsumer) agents.SwarmWriteResult {
-	release, err := h.StackLocks.TryLock(stacklock.ClusterKey(rot.clusterID, c.Stack), stacklock.OpObjectRotation)
+// switchStackServices switches the services of one Dockmesh stack under
+// the stack's cluster lock, which it holds while Swarm rolls them out. The
+// spec-hash label follows the switch when a service ran what Dockmesh
+// deployed, as the stack's next deploy resolves the name to the same
+// version and must not see a change made outside.
+func (h *Handlers) switchStackServices(ctx context.Context, rot *rotation, stack string, all []rotateConsumer, idx []int, results []agents.SwarmWriteResult) {
+	release, err := h.StackLocks.TryLock(stacklock.ClusterKey(rot.clusterID, stack), stacklock.OpObjectRotation)
 	if err != nil {
-		return agents.SwarmWriteResult{Action: agents.SwarmActionBusy, Error: "stack " + c.Stack + " is busy; retry once it is done"}
+		for _, i := range idx {
+			results[i] = agents.SwarmWriteResult{Action: agents.SwarmActionBusy, Error: "stack " + stack + " is busy; retry once it is done"}
+		}
+		return
 	}
-	live, ok := rot.exports[c.Stack]
-	if !ok {
-		exp, _, err := h.exportSwarmStack(ctx, rot.clusterID, c.Stack)
-		live = stackLive{exp: exp, netNames: swarmNetNames(c.Stack, exp.Networks), err: err}
-		rot.exports[c.Stack] = live
+	exp, _, err := h.exportSwarmStack(ctx, rot.clusterID, stack)
+	netNames := swarmNetNames(stack, exp.Networks)
+	var states map[string]stacks.SwarmServiceState
+	if err == nil {
+		states, _ = h.Deployments.SwarmServiceStates(ctx, stack, rot.clusterID)
 	}
-	i := slices.IndexFunc(live.exp.Services, func(s swarm.Service) bool { return s.ID == c.ServiceID })
-	if live.err != nil || i < 0 {
-		release()
-		return agents.SwarmWriteResult{Action: agents.SwarmActionBusy, Error: "the stack's services could not be read; retry"}
-	}
-	s := live.exp.Services[i]
-	from := map[string]bool{}
-	for _, id := range c.fromIDs {
-		from[id] = true
-	}
-	switched, changed := swarmwrite.SwitchedSpec(s.Spec, rot.kind, from, rot.toID, rot.toName)
-	if !changed {
-		release()
-		return agents.SwarmWriteResult{Action: agents.SwarmActionUnchanged}
-	}
-	liveHash, newHash := swarmconvert.SpecHash(s.Spec, live.netNames), swarmconvert.SpecHash(switched, live.netNames)
-	label := ""
-	if s.Spec.Labels[agents.LabelSpecHash] == liveHash {
-		label = newHash
-	}
-	res := h.switchService(ctx, rot, c, c.Stack, s.Version.Index, label)
-	if res.Action != agents.SwarmActionUpdated {
-		release()
-		return res
-	}
-	if states, err := h.Deployments.SwarmServiceStates(ctx, c.Stack, rot.clusterID); err == nil {
+	updated := false
+	for _, i := range idx {
+		c := all[i]
+		j := slices.IndexFunc(exp.Services, func(s swarm.Service) bool { return s.ID == c.ServiceID })
+		if err != nil || j < 0 {
+			results[i] = agents.SwarmWriteResult{Action: agents.SwarmActionBusy, Error: "the stack's services could not be read; retry"}
+			continue
+		}
+		s := exp.Services[j]
+		from := map[string]bool{}
+		for _, id := range c.fromIDs {
+			from[id] = true
+		}
+		switched, changed := swarmwrite.SwitchedSpec(s.Spec, rot.kind, from, rot.toID, rot.toName)
+		if !changed {
+			results[i] = agents.SwarmWriteResult{Action: agents.SwarmActionUnchanged}
+			continue
+		}
+		liveHash, newHash := swarmconvert.SpecHash(s.Spec, netNames), swarmconvert.SpecHash(switched, netNames)
+		label := ""
+		if s.Spec.Labels[agents.LabelSpecHash] == liveHash {
+			label = newHash
+		}
+		results[i] = h.switchService(ctx, rot, c, stack, s.Version.Index, label)
+		if results[i].Action != agents.SwarmActionUpdated {
+			continue
+		}
+		updated = true
 		if st, ok := states[s.Spec.Name]; ok && st.KeptHash != "" && st.KeptHash == liveHash {
-			if err := h.Deployments.KeepSwarmLive(ctx, c.Stack, rot.clusterID, s.Spec.Name, newHash, st.Replicas); err != nil {
-				slog.Warn("swarm rotation: record the kept spec", "stack", c.Stack, "service", s.Spec.Name, "err", err)
+			if err := h.Deployments.KeepSwarmLive(ctx, stack, rot.clusterID, s.Spec.Name, newHash, st.Replicas); err != nil {
+				slog.Warn("swarm rotation: record the kept spec", "stack", stack, "service", s.Spec.Name, "err", err)
 			}
 		}
 	}
-	h.holdWhileRollingOutThen(ctx, rot.clusterID, c.Stack, release, nil)
-	return res
+	if !updated {
+		release()
+		return
+	}
+	h.holdWhileRollingOutThen(ctx, rot.clusterID, stack, release, nil)
 }
 
 func (h *Handlers) switchService(ctx context.Context, rot *rotation, c rotateConsumer, stack string, version uint64, label string) agents.SwarmWriteResult {
@@ -684,7 +707,7 @@ func (h *Handlers) refreshObjectNotices(ctx context.Context, clusterID string, o
 			if !ok {
 				continue
 			}
-			if x, found := findExact(objectsOf(objs, kind), v.SwarmName); found && agents.OwnedUIObject(x.Labels, s.Name) {
+			if x, found := findExact(objectsOf(objs, kind), v.SwarmName); found && agents.OwnedUIObject(x.Labels, s.Name) && (v.SwarmID == "" || x.ID == v.SwarmID) {
 				continue
 			}
 			key := objectMissingKey(clusterID, kind, s.Name)
