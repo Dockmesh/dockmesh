@@ -1,0 +1,3 @@
+kind: Added
+body: 'Sites that point at a container on an agent host can use ports the image doesn''t expose: list them in the container label `dockmesh.tunnel.ports` (for example `8080,9000`)'
+time: 2026-12-20T13:29:06.80124452Z

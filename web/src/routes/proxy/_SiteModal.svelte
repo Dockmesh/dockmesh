@@ -4,7 +4,7 @@
   import { Modal, Stepper } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
   import { operations, opRef } from '$lib/stores/operations.svelte';
-  import { TLS_LABEL, TUNNEL_LABEL, TUNNEL_LABEL_KEY, containerUpstream, upstreamLabel, type Site, type TLSMode } from './_site';
+  import { TLS_LABEL, TUNNEL_LABEL, TUNNEL_LABEL_KEY, TUNNEL_PORTS_LABEL_KEY, containerUpstream, labelPorts, upstreamLabel, type Site, type TLSMode } from './_site';
   import type { HostInfo, ProxyCertificate, ProxyDNSProvider } from '$lib/api';
   import OptionsEditor from './_OptionsEditor.svelte';
   import { toForm, toPayload, changedGroups, parseFieldError, withTLSRefs, type OptionsForm } from './_options';
@@ -139,7 +139,8 @@
   }
 
   // The agent only connects to containers that carry the tunnel label
-  // themselves, on a TCP port they expose; others are counted, not listed.
+  // themselves, on a TCP port they expose or list in the ports label;
+  // others are counted, not listed.
   async function loadAgentTargets(hostId: string) {
     agentLoading = true;
     try {
@@ -154,7 +155,8 @@
           unlabelled++;
           continue;
         }
-        const ports = [...new Set((c.Ports ?? []).filter((p: any) => p?.Type === 'tcp').map((p: any) => Number(p?.PrivatePort)).filter((n: number) => n > 0))] as number[];
+        const exposed = (c.Ports ?? []).filter((p: any) => p?.Type === 'tcp').map((p: any) => Number(p?.PrivatePort));
+        const ports = [...new Set([...exposed, ...labelPorts(c.Labels?.[TUNNEL_PORTS_LABEL_KEY])].filter((n: number) => n > 0))] as number[];
         out.push({ container: name, stack: c.Labels?.['com.docker.compose.project'] ?? '', ports: ports.sort((a, b) => a - b) });
       }
       agentTargets = out.sort((a, b) => (a.stack || '~').localeCompare(b.stack || '~') || a.container.localeCompare(b.container));

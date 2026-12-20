@@ -11,7 +11,8 @@ import (
 )
 
 const (
-	maxTokenLen = 2048
+	// maxTokenLen fits a grant that names MaxGrantTasks task IDs.
+	maxTokenLen = 8192
 	maxReplyLen = 256
 )
 

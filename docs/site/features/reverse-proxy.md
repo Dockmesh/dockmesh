@@ -75,8 +75,10 @@ The agent decides on its own which containers it connects to. It only connects t
 
 - carries the label `dockmesh.tunnel=true` set on the container itself (in the compose file under `labels:`, or `--label`); the same label inherited from the image doesn't count,
 - is running and doesn't use the host network,
-- exposes the port as TCP (`EXPOSE`, `expose:` or a published port),
+- exposes the port as TCP (`EXPOSE`, `expose:` or a published port), or lists it in the label `dockmesh.tunnel.ports` (see below),
 - has an address on a Docker bridge network (the default network of a stack is one). Overlay, macvlan and ipvlan addresses are never used, and the connection is bound to the bridge, so it can't reach the host's LAN or the host itself.
+
+For an image that doesn't expose the port your site needs, set the label `dockmesh.tunnel.ports` on the container with a comma-separated list, for example `8080,9000`. As with `dockmesh.tunnel`, a value inherited from the image doesn't count. A list with a malformed entry counts as empty.
 
 The agent looks up the container's address for every new connection, so a recreated container with a new address keeps working. The dialog lists only containers with the label on the chosen host; until a container has it, every request answers 502 and the site page shows the agent's reason under **Last error**.
 

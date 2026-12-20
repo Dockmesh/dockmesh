@@ -52,6 +52,7 @@ func TestAuthorize(t *testing.T) {
 		"linklocal": {OptIn: true, Running: true, ExposedTCP: map[int]bool{80: true}, Endpoints: []Endpoint{{IP: netip.MustParseAddr("169.254.1.2"), Bridge: "br-test"}}},
 		"host-addr": {OptIn: true, Running: true, ExposedTCP: map[int]bool{80: true}, Endpoints: []Endpoint{{IP: netip.MustParseAddr("192.168.1.20"), Bridge: "br-wide"}}},
 		"no-bridge": {OptIn: true, Running: true, ExposedTCP: map[int]bool{80: true}, Endpoints: []Endpoint{{IP: ip}}},
+		"labelled":  {OptIn: true, Running: true, ExposedTCP: map[int]bool{}, LabelTCP: map[int]bool{8080: true}, Endpoints: []Endpoint{{IP: ip, Bridge: "br-test"}}},
 	}
 	web := Route{Agent: "a1", Container: "web", Port: 80}
 	tests := []struct {
@@ -81,6 +82,16 @@ func TestAuthorize(t *testing.T) {
 		{name: "port not exposed", token: func() string {
 			r := web
 			r.Port = 22
+			return signAt(t, key, r, now)
+		}, at: now, wantErr: ErrPortNotExposed},
+		{name: "port from the ports label", token: func() string {
+			r := web
+			r.Container, r.Port = "labelled", 8080
+			return signAt(t, key, r, now)
+		}, at: now, want: "172.17.0.5:8080"},
+		{name: "port outside the ports label", token: func() string {
+			r := web
+			r.Container = "labelled"
 			return signAt(t, key, r, now)
 		}, at: now, wantErr: ErrPortNotExposed},
 		{name: "not running", token: func() string {
@@ -215,6 +226,13 @@ type harness struct {
 
 func startHarness(t *testing.T, res ContainerResolver) *harness {
 	t.Helper()
+	return startAuthHarness(t, &Authorizer{Resolver: res, allowLoopback: true})
+}
+
+// startAuthHarness runs a server and an agent whose authorizer is auth with
+// the server's key.
+func startAuthHarness(t *testing.T, auth *Authorizer) *harness {
+	t.Helper()
 	srv, err := NewServer()
 	if err != nil {
 		t.Fatal(err)
@@ -225,10 +243,8 @@ func startHarness(t *testing.T, res ContainerResolver) *harness {
 	}))
 	t.Cleanup(hs.Close)
 	ctx, cancel := context.WithCancel(context.Background())
-	ag := &Agent{
-		URL:  "ws" + strings.TrimPrefix(hs.URL, "http"),
-		Auth: &Authorizer{ServerKey: srv.PublicKey(), Self: "a1", Resolver: res, allowLoopback: true},
-	}
+	auth.ServerKey, auth.Self = srv.PublicKey(), "a1"
+	ag := &Agent{URL: "ws" + strings.TrimPrefix(hs.URL, "http"), Auth: auth}
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {

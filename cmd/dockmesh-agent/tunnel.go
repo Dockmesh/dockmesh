@@ -38,6 +38,7 @@ func startTunnel(ctx context.Context, dialURL string, tlsCfg *tls.Config, welcom
 			ServerKey: ed25519.PublicKey(key),
 			Self:      welcome.AgentID,
 			Resolver:  tunnel.DockerResolver{Client: cli},
+			Swarm:     tunnel.DockerResolver{Client: cli},
 		},
 	}
 	slog.Info("tunnel on", "congestion", tunnel.Congestion())
