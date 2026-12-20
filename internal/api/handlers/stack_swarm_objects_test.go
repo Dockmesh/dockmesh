@@ -194,6 +194,28 @@ func TestSwarmStackObjectRefusals(t *testing.T) {
 			}
 		})
 	}
+	var big strings.Builder
+	files := map[string]string{}
+	big.WriteString("services:\n  a:\n    image: nginx\n    configs: [")
+	for i := 0; i < 17; i++ {
+		if i > 0 {
+			big.WriteString(", ")
+		}
+		big.WriteString("c" + string(rune('a'+i)))
+		files["c"+string(rune('a'+i))+".conf"] = strings.Repeat("x", agents.MaxStackObjectBytes)
+	}
+	big.WriteString("]\nconfigs:\n")
+	for i := 0; i < 17; i++ {
+		n := "c" + string(rune('a'+i))
+		big.WriteString("  " + n + ":\n    file: " + n + ".conf\n")
+	}
+	if _, err := e.mgr.Create("big", big.String(), ""); err != nil {
+		t.Fatal(err)
+	}
+	writeStackFiles(t, e, "big", files)
+	if p := e.preview(t, "big"); p.Deployable || !slices.ContainsFunc(p.Refusals, func(f swarmconvert.Finding) bool { return f.Code == "swarm_objects_too_large" }) {
+		t.Fatalf("8 MiB of objects: %+v", p.Refusals)
+	}
 	if _, err := e.mgr.Create("lbl", "services:\n  a:\n    image: nginx\n    secrets: [pw]\nsecrets:\n  pw:\n    environment: PW\n    labels:\n      dockmesh.object: ui\n", "PW=x\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -281,6 +303,34 @@ func TestSwarmStackDeleteRemovesObjects(t *testing.T) {
 	if len(rm.Secrets) != 1 || !objectName.MatchString(rm.Secrets[0]) || len(rm.Configs) != 2 {
 		t.Fatalf("remove %+v: want the stack's own secret and two configs only", rm)
 	}
+	if last := e.fake.collects[len(e.fake.collects)-1]; last.Stack != "sec" {
+		t.Fatalf("no collect after the delete: %+v", e.fake.collects)
+	}
+}
+
+// An own object that another stack's service uses stays: Docker would
+// refuse to remove it and the delete would never finish.
+func TestSwarmStackDeleteKeepsObjectsInUse(t *testing.T) {
+	e := newClusterStackEnv(t)
+	newObjectStack(t, e)
+	if code, body := e.confirmedDeploy(t, "sec"); code != http.StatusOK {
+		t.Fatalf("deploy %d: %s", code, body)
+	}
+	e.fake.mu.Lock()
+	shared := e.fake.objects.Secrets[0].Name
+	e.fake.objects.Secrets[0].UsedBy = []agents.SwarmObjectUse{{ServiceID: "x", Service: "other_app", Stack: "other", Current: true}}
+	e.fake.mu.Unlock()
+	rr := e.do(http.MethodDelete, "/api/v1/stacks/sec", e.login("root").AccessToken, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("delete %d: %s", rr.Code, rr.Body)
+	}
+	rm := e.fake.removes[len(e.fake.removes)-1]
+	if slices.Contains(rm.Secrets, shared) || !strings.Contains(rr.Body.String(), shared) {
+		t.Fatalf("remove %+v, answer %s: want %s kept and listed", rm, rr.Body, shared)
+	}
+	if last := e.fake.collects[len(e.fake.collects)-1]; !slices.Contains(last.Keep, shared) {
+		t.Fatalf("collect after the delete %+v doesn't keep %s", last, shared)
+	}
 }
 
 func TestSwarmNamingKey(t *testing.T) {
@@ -306,6 +356,20 @@ func TestSwarmNamingKey(t *testing.T) {
 	k2, err := e.h.swarmNamingKey(context.Background())
 	if err != nil || !bytes.Equal(k1, k2) {
 		t.Fatalf("second read %x, want %x (%v)", k2, k1, err)
+	}
+	// Without its key the secrets service can't open the stored key; that
+	// fails the deploy instead of replacing the key.
+	off, err := secrets.New(filepath.Join(t.TempDir(), "key"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.h.Secrets = off
+	if _, err := e.h.swarmNamingKey(context.Background()); err == nil {
+		t.Fatal("a sealed key without the secrets key: no error")
+	}
+	var after string
+	if err := e.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, settings.KeySwarmSecretNaming).Scan(&after); err != nil || after != stored {
+		t.Fatalf("stored key changed: %v", err)
 	}
 	for _, entry := range publicSettings(e.h.Settings.All()) {
 		if entry.Key == settings.KeySwarmSecretNaming {

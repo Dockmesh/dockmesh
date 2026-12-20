@@ -415,7 +415,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	defer func(ctx context.Context) {
 		if wrote {
 			h.holdWhileRollingOutThen(ctx, id, name, release, func(ctx context.Context) {
-				h.collectStackObjects(ctx, r, id, name, "", nil)
+				h.collectStackObjects(ctx, r, id, name, "", "unused version", nil)
 			})
 		} else {
 			release()
@@ -531,7 +531,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 			for _, o := range req.Objects {
 				keep = append(keep, o.Name)
 			}
-			h.collectStackObjects(wctx, r, id, name, m, keep)
+			h.collectStackObjects(wctx, r, id, name, m, "unused version", keep)
 			collected = true
 		}
 		manager = m

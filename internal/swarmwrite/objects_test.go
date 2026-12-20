@@ -170,6 +170,14 @@ func TestValidateStackObjects(t *testing.T) {
 		})
 	}
 	req := objectReq()
+	big := make([]byte, agents.MaxStackObjectBytes)
+	for i := 0; agents.MaxStackObjectBytes*(i+1) <= agents.MaxStackObjectsBytes+agents.MaxStackObjectBytes; i++ {
+		req.Objects = append(req.Objects, agents.SwarmObjectWrite{Kind: agents.SwarmObjectConfig, Name: "web_big" + string(rune('a'+i)) + "_00000000", Labels: stackLabels("web", "big"), Data: big})
+	}
+	if err := req.Validate(); err == nil || !strings.Contains(err.Error(), "at most 8 MiB") {
+		t.Fatalf("too much data in one deploy: %v", err)
+	}
+	req = objectReq()
 	req.Objects = append(req.Objects, req.Objects[0])
 	if err := req.Validate(); err == nil || !strings.Contains(err.Error(), "listed twice") {
 		t.Fatalf("duplicate: %v", err)

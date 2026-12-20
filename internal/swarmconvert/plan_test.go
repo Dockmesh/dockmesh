@@ -81,6 +81,8 @@ var ruleCases = map[string]struct {
 	"networks.*":              {"services:\n  a:\n    image: alpine\nnetworks:\n  spare: {}\n", "", "networks.spare"},
 	"networks other name":     {"services:\n  a:\n    image: alpine\n    networks: [n]\nnetworks:\n  n:\n    name: shared\n", "", "networks.n"},
 	"volumes.*":               {"services:\n  a:\n    image: alpine\nvolumes:\n  spare: {}\n", "", "volumes.spare"},
+	"secrets other name":      {"services:\n  a:\n    image: alpine\n    secrets: [s]\nsecrets:\n  s:\n    environment: X\n    name: shared_pw\n", "", "secrets.s"},
+	"configs other name":      {"services:\n  a:\n    image: alpine\n    configs: [c]\nconfigs:\n  c:\n    content: x\n    name: other_conf\n", "", "configs.c"},
 	"volumes other name":      {"services:\n  a:\n    image: alpine\n    volumes: [vol:/v]\nvolumes:\n  vol:\n    name: other_data\n", "", "volumes.vol"},
 }
 

@@ -61,6 +61,7 @@ func stackConfigFiles(p *composetypes.Project) map[string]stackConfigFile {
 func stackObjectData(snap *stacks.Snapshot, project, unresolved *composetypes.Project, objs []swarmconvert.StackObject) (map[string][]byte, []swarmconvert.Finding) {
 	files := stackConfigFiles(unresolved)
 	data := map[string][]byte{}
+	total := 0
 	var refusals []swarmconvert.Finding
 	refuse := func(k, code, msg string) {
 		refusals = append(refusals, swarmconvert.Finding{Key: k, Code: code, Message: msg})
@@ -108,6 +109,11 @@ func stackObjectData(snap *stacks.Snapshot, project, unresolved *composetypes.Pr
 			continue
 		}
 		data[o.DataKey()] = v
+		total += len(v)
+	}
+	if total > agents.MaxStackObjectsBytes {
+		refuse("secrets and configs", "swarm_objects_too_large", fmt.Sprintf("The stack's secrets and configs are %d KB together, more than the %d MiB one deploy carries.",
+			total/1024, agents.MaxStackObjectsBytes>>20))
 	}
 	return data, refusals
 }
@@ -149,9 +155,9 @@ var processNamingKey = func() []byte {
 // swarmNamingKey is the per-install key the names of stack secrets are
 // hashed with, created on first use and stored sealed in the settings
 // table. It is read from the table, not the settings cache, so a key
-// rotation that seals it again is seen at once. A key that can't be opened
-// any more is replaced: every stack secret then gets a new name on its
-// next deploy and rolls out once.
+// rotation that seals it again is seen at once. A malformed key is
+// replaced: every stack secret then gets a new name on its next deploy and
+// rolls out once.
 func (h *Handlers) swarmNamingKey(ctx context.Context) ([]byte, error) {
 	if h.DB == nil {
 		return processNamingKey, nil
@@ -164,13 +170,16 @@ func (h *Handlers) swarmNamingKey(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	if stored != "" {
+		// A key the secrets service can't open is an error, not a reason to
+		// replace it: the service may only be missing its key for now.
 		plain, err := h.Secrets.OpenString(stored)
-		if err == nil {
-			if k, err := hex.DecodeString(plain); err == nil && len(k) == 32 {
-				return k, nil
-			}
+		if err != nil {
+			return nil, err
 		}
-		slog.Warn("swarm secret naming key can't be read; making a new one, stack secrets roll out once on their next deploy", "err", err)
+		if k, err := hex.DecodeString(plain); err == nil && len(k) == 32 {
+			return k, nil
+		}
+		slog.Warn("swarm secret naming key is malformed; making a new one, stack secrets roll out once on their next deploy")
 	}
 	k := make([]byte, 32)
 	if _, err := rand.Read(k); err != nil {
@@ -284,7 +293,7 @@ func (h *Handlers) stackObjectManager(ctx context.Context, clusterID string) (st
 // uses any more, keeping the names in keep. The caller holds the stack's
 // cluster lock, so no deploy creates one in between. A failure is logged
 // and tried again next time; it never reaches the user.
-func (h *Handlers) collectStackObjects(ctx context.Context, r *http.Request, clusterID, stack, manager string, keep []string) {
+func (h *Handlers) collectStackObjects(ctx context.Context, r *http.Request, clusterID, stack, manager, reason string, keep []string) {
 	if manager == "" {
 		var ok bool
 		if manager, ok = h.stackObjectManager(ctx, clusterID); !ok {
@@ -296,7 +305,7 @@ func (h *Handlers) collectStackObjects(ctx context.Context, r *http.Request, clu
 		slog.Info("swarm: collect unused stack secrets and configs", "stack", stack, "cluster", clusterID, "err", err)
 		return
 	}
-	h.auditObjectRemoves(r, stack, clusterID, manager, "unused version", res.Secrets, res.Configs)
+	h.auditObjectRemoves(r, stack, clusterID, manager, reason, res.Secrets, res.Configs)
 }
 
 // auditObjectRemoves writes one entry per secret or config Dockmesh tried
@@ -320,31 +329,35 @@ func (h *Handlers) auditObjectRemoves(r *http.Request, stack, clusterID, manager
 }
 
 // stackObjectNames is the names of the secrets and configs Dockmesh created
-// for stack, read through manager. An agent too old for them has none to
-// report: it can't have created any.
-func (h *Handlers) stackObjectNames(ctx context.Context, manager, stack string) (secrets, configs []string, err error) {
-	secrets, configs = []string{}, []string{}
+// for stack, read through manager, and those of them a service of another
+// stack still uses, which a delete leaves in place. An agent too old for
+// them has none to report: it can't have created any. A list cut short
+// names what it has; the collect after the delete finds the rest by label.
+func (h *Handlers) stackObjectNames(ctx context.Context, manager, stack string) (secrets, configs, used []string, err error) {
+	secrets, configs, used = []string{}, []string{}, []string{}
 	if !h.swarm().SwarmTakesStackObjects(manager) {
-		return secrets, configs, nil
+		return secrets, configs, used, nil
 	}
 	list, err := h.swarmObjectReads().SwarmObjects(ctx, manager)
 	if err != nil {
-		return secrets, configs, fmt.Errorf("%w: %w", errPruneUnknown, err)
+		return secrets, configs, used, fmt.Errorf("%w: %w", errPruneUnknown, err)
 	}
-	if list.Truncated {
-		return secrets, configs, errPruneUnknown
-	}
-	for _, o := range list.Secrets {
-		if agents.OwnedStackObject(o.Labels, stack) {
-			secrets = append(secrets, o.Name)
+	pick := func(objs []agents.SwarmObject, out *[]string) {
+		for _, o := range objs {
+			if !agents.OwnedStackObject(o.Labels, stack) {
+				continue
+			}
+			if slices.ContainsFunc(o.UsedBy, func(u agents.SwarmObjectUse) bool { return u.Stack != stack }) {
+				used = append(used, o.Name)
+				continue
+			}
+			*out = append(*out, o.Name)
 		}
 	}
-	for _, o := range list.Configs {
-		if agents.OwnedStackObject(o.Labels, stack) {
-			configs = append(configs, o.Name)
-		}
-	}
+	pick(list.Secrets, &secrets)
+	pick(list.Configs, &configs)
 	slices.Sort(secrets)
 	slices.Sort(configs)
-	return secrets, configs, nil
+	slices.Sort(used)
+	return secrets, configs, used, nil
 }

@@ -17,6 +17,10 @@ const (
 	// MaxStackObjectBytes bounds the data of one stack secret or config;
 	// Docker's own limit for secrets is 500 KB.
 	MaxStackObjectBytes = 500 * 1024
+	// MaxStackObjectsBytes bounds the data of all objects of one deploy, so
+	// the request stays well inside one agent frame (MaxFrameBytes) even
+	// base64-encoded.
+	MaxStackObjectsBytes = 8 << 20
 	// MaxSwarmObjectName is the longest name Docker takes for a secret or
 	// config.
 	MaxSwarmObjectName = 64
@@ -81,9 +85,13 @@ func validStackObjects(stack string, objs []SwarmObjectWrite) error {
 		return refuse("a stack deploy carries at most %d secrets and configs", MaxSwarmWriteObjects)
 	}
 	seen := map[string]bool{}
+	total := 0
 	for _, o := range objs {
 		if err := validStackObject(stack, o); err != nil {
 			return err
+		}
+		if total += len(o.Data); total > MaxStackObjectsBytes {
+			return refuse("the secrets and configs of one deploy carry at most %d MiB", MaxStackObjectsBytes>>20)
 		}
 		k := o.Kind + "/" + o.Name
 		if seen[k] {

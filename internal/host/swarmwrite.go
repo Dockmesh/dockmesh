@@ -189,6 +189,12 @@ func (h *RemoteHost) swarmDeploy(ctx context.Context, req agents.SwarmDeployReq)
 	if err := h.stackObjectsGuard(len(req.Objects) > 0); err != nil {
 		return agents.SwarmDeployResp{}, err
 	}
+	if b, err := json.Marshal(req); err != nil {
+		return agents.SwarmDeployResp{}, err
+	} else if len(b) > agents.MaxFrameBytes-64<<10 {
+		return agents.SwarmDeployResp{}, fmt.Errorf("%w: the deploy is about %d MiB, more than one request carries to an agent (%d MiB)",
+			agents.ErrSwarmWriteRefused, len(b)>>20, agents.MaxFrameBytes>>20)
+	}
 	if opts := req.ContainerOptions(); len(opts) > 0 {
 		if ag, err := h.live(); err != nil {
 			return agents.SwarmDeployResp{}, err

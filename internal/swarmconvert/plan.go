@@ -101,6 +101,8 @@ var Rules = []Rule{
 	{Key: "networks other name", Message: "The network's name: is outside this stack's names, so the stack may share or take over a network another stack or a person created."},
 	{Key: "volumes other name", Message: "The volume's name: is outside this stack's names, so tasks may mount data another stack or a person created."},
 	{Key: "volumes.*", Message: "No service mounts this volume, so it is not created."},
+	{Key: "secrets other name", Message: "The secret's name: is outside this stack's names, so it may block a secret name another stack's deploy needs."},
+	{Key: "configs other name", Message: "The config's name: is outside this stack's names, so it may block a config name another stack's deploy needs."},
 	{Key: "secrets.*", Message: "No service uses this secret, so it is not created."},
 	{Key: "configs.*", Message: "No service uses this config, so it is not created."},
 }
@@ -224,6 +226,18 @@ func foreignNames(project *types.Project, stack string, add func(Finding, bool))
 			add(finding("", "volumes."+key, "volumes other name"))
 		}
 	}
+	for _, o := range stackObjectsOf(project) {
+		if !strings.HasPrefix(o.Name, stack+"_") {
+			add(finding("", o.Kind+"s."+o.Key, o.Kind+"s other name"))
+		}
+	}
+}
+
+// stackObjectsOf is stackObjects without the name clash check, which
+// Convert already reports.
+func stackObjectsOf(project *types.Project) []StackObject {
+	objs, _ := stackObjects(project)
+	return objs
 }
 
 // bindDevice returns the device of a local volume whose driver options

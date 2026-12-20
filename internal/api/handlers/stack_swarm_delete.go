@@ -72,7 +72,9 @@ func (h *Handlers) previewClusterDelete(w http.ResponseWriter, r *http.Request, 
 		if out.swarmPrune, out.Kept, err = h.clusterStackObjects(r.Context(), m, name); err != nil {
 			continue
 		}
-		if out.Secrets, out.Configs, err = h.stackObjectNames(r.Context(), m, name); err == nil {
+		var used []string
+		if out.Secrets, out.Configs, used, err = h.stackObjectNames(r.Context(), m, name); err == nil {
+			out.Kept = append(out.Kept, used...)
 			writeJSON(w, http.StatusOK, out)
 			return
 		}
@@ -125,10 +127,12 @@ func (h *Handlers) deleteFromCluster(w http.ResponseWriter, r *http.Request, nam
 			hostRelease()
 			continue
 		}
-		if out.Secrets, out.Configs, err = h.stackObjectNames(wctx, m, name); err != nil {
+		var used []string
+		if out.Secrets, out.Configs, used, err = h.stackObjectNames(wctx, m, name); err != nil {
 			hostRelease()
 			continue
 		}
+		out.Kept = append(out.Kept, used...)
 		if out.empty() && len(out.Secrets) == 0 && len(out.Configs) == 0 {
 			hostRelease()
 			break
@@ -137,6 +141,9 @@ func (h *Handlers) deleteFromCluster(w http.ResponseWriter, r *http.Request, nam
 		res, err = h.swarm().SwarmRemove(wctx, m, agents.SwarmRemoveReq{
 			Stack: name, Services: out.Services, Networks: out.Networks, Secrets: out.Secrets, Configs: out.Configs,
 		})
+		if err == nil && h.swarm().SwarmTakesStackObjects(m) {
+			h.collectStackObjects(wctx, r, clusterID, name, m, "stack delete", used)
+		}
 		hostRelease()
 		if writeNotSent(err) {
 			continue
