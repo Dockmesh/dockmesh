@@ -77,8 +77,7 @@ func TestSwarmTargetRefusesBalancing(t *testing.T) {
 	if _, err := s.UpdateRoute(ctx, r.ID, "10.0.0.5:80", "none", nil, &lb, nil); err != nil {
 		t.Fatalf("lb_policy with a plain upstream: %v", err)
 	}
-	// A row that holds both, written before this check existed or by hand,
-	// can't be switched back on.
+	// A stored row that holds both can't be switched back on.
 	if _, err := s.db.ExecContext(ctx, `UPDATE proxy_routes SET upstream = ?, enabled = 0 WHERE id = ?`, up, r.ID); err != nil {
 		t.Fatal(err)
 	}

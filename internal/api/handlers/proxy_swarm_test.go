@@ -74,7 +74,6 @@ func TestProxySwarmTargetScope(t *testing.T) {
 		"boss":      "app_web:80 other_db: solo:8080",
 		"appop":     "app_web:80",
 		"clusterop": "solo:8080",
-		"proxyonly": "",
 	} {
 		if got := strings.Join(list(user), " "); got != want {
 			t.Errorf("%s sees %q, want %q", user, got, want)
@@ -82,6 +81,13 @@ func TestProxySwarmTargetScope(t *testing.T) {
 	}
 	if rr := e.do(http.MethodGet, "/proxy/clusters/nope/services", tok["boss"], nil); rr.Code != http.StatusNotFound {
 		t.Errorf("unknown cluster: %d", rr.Code)
+	}
+	// Without any access to the cluster the answer never depends on what
+	// the cluster holds.
+	for _, path := range []string{"/proxy/clusters/c1/services", "/proxy/clusters/nope/services"} {
+		if rr := e.do(http.MethodGet, path, tok["proxyonly"], nil); rr.Code != http.StatusForbidden {
+			t.Errorf("%s without cluster access: %d", path, rr.Code)
+		}
 	}
 
 	create := func(user, host, upstream string, opts any) (int, int64, string) {
@@ -103,8 +109,11 @@ func TestProxySwarmTargetScope(t *testing.T) {
 		{"service without a stack and no cluster access", "appop", "b.example.com", "swarm:c1/solo:8080", nil, http.StatusForbidden},
 		{"service of another stack", "appop", "c.example.com", "swarm:c1/other_db:5432", nil, http.StatusForbidden},
 		{"no access at all", "proxyonly", "d.example.com", "swarm:c1/app_web:80", nil, http.StatusForbidden},
+		{"unknown service, no access", "proxyonly", "d2.example.com", "swarm:c1/app_gone:80", nil, http.StatusForbidden},
+		{"unknown service, stack access only", "appop", "d3.example.com", "swarm:c1/app_gone:80", nil, http.StatusForbidden},
 		{"unknown service", "boss", "e.example.com", "swarm:c1/app_gone:80", nil, http.StatusBadRequest},
 		{"unknown cluster", "boss", "f.example.com", "swarm:nope/app_web:80", nil, http.StatusBadRequest},
+		{"unknown cluster, no access", "clusterop", "f2.example.com", "swarm:nope/app_web:80", nil, http.StatusForbidden},
 		{"malformed", "boss", "g.example.com", "swarm:c1/app_web", nil, http.StatusBadRequest},
 		{"lb policy", "boss", "h.example.com", "swarm:c1/app_web:80", map[string]any{"routing": map[string]any{"lb_policy": "client_ip_hash"}}, http.StatusBadRequest},
 		{"extra upstreams", "boss", "i.example.com", "swarm:c1/app_web:80", map[string]any{"routing": map[string]any{"extra_upstreams": []string{"10.0.0.9:80"}}}, http.StatusBadRequest},

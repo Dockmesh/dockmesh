@@ -74,10 +74,10 @@ import (
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
+	"github.com/dockmesh/dockmesh/internal/swarmroute"
 	"github.com/dockmesh/dockmesh/internal/system"
 	"github.com/dockmesh/dockmesh/internal/telemetry"
 	"github.com/dockmesh/dockmesh/internal/templates"
-	"github.com/dockmesh/dockmesh/internal/swarmroute"
 	"github.com/dockmesh/dockmesh/internal/tunnel"
 	"github.com/dockmesh/dockmesh/internal/updategate"
 	"github.com/dockmesh/dockmesh/internal/updater"
@@ -977,8 +977,6 @@ func main() {
 	clustersSvc.SetServerID(agentsSvc.CAFingerprint())
 	clustersSvc.SetNotices(noticesSvc)
 	proxySvc.SetContainerDialer(agentsSvc.DialContainer)
-	// The server's own node, when it is a Swarm node, is dialled by the
-	// server process itself.
 	swarmRoutes := swarmroute.New(clustersSvc, hostRegistry, agentsSvc,
 		tunnel.NewLocalSwarm(tunnel.DockerResolver{Client: dockerCli.Raw()}))
 	proxySvc.SetSwarmDialer(swarmRoutes)

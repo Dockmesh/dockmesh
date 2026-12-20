@@ -19,13 +19,16 @@ import (
 type fakeClusters struct {
 	members []clusters.Member
 	readErr error
+	// readerUnproven makes the read host a manager without a proof.
+	readerUnproven bool
 }
 
 func (f *fakeClusters) Get(_ context.Context, id string) (clusters.Cluster, error) {
 	if id != "c1" {
 		return clusters.Cluster{}, clusters.ErrNotFound
 	}
-	return clusters.Cluster{ID: id, Members: f.members}, nil
+	reader := clusters.Member{HostID: "h1", NodeID: "nm", Role: clusters.RoleManager, Verified: !f.readerUnproven}
+	return clusters.Cluster{ID: id, Members: append([]clusters.Member{reader}, f.members...)}, nil
 }
 
 func (f *fakeClusters) ReadHost(context.Context, string) (string, error) {
@@ -365,4 +368,56 @@ func waitFor(t *testing.T, cond func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// Grants name containers only from a task list a proven manager gave.
+func TestUnprovenReadHostNotRouted(t *testing.T) {
+	r, _, ag, cl := newRouter([]clusters.Member{member("n1", "a1")}, []agents.SwarmTask{task("n1", 'a')})
+	cl.readerUnproven = true
+	_, err := r.DialSwarm(context.Background(), target)
+	var te proxy.TargetError
+	if !errors.As(err, &te) || !strings.Contains(te.Reason, "no verified manager") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(ag.dials) != 0 {
+		t.Fatalf("dialled %+v", ag.dials)
+	}
+}
+
+// While the first read keeps failing, connections don't each read the
+// cluster again; they get the cached reason until refreshAfterFailure.
+func TestFailedFirstReadThrottled(t *testing.T) {
+	r, sw, _, cl := newRouter([]clusters.Member{member("n1", "a1")}, []agents.SwarmTask{task("n1", 'a')})
+	now := time.Unix(1_800_000_000, 0)
+	r.now = func() time.Time { return now }
+	cl.readErr = clusters.ErrUnreadable
+	reads := 0
+	cl2 := &countingClusters{fakeClusters: cl, reads: &reads}
+	r.clusters = cl2
+	for range 50 {
+		if _, err := r.DialSwarm(context.Background(), target); err == nil {
+			t.Fatal("dial succeeded without a task list")
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("%d cluster reads for 50 connections, want 1", reads)
+	}
+	now = now.Add(refreshAfterFailure)
+	cl.readErr = nil
+	if _, err := r.DialSwarm(context.Background(), target); err != nil {
+		t.Fatalf("dial after the pause: %v", err)
+	}
+	if reads != 2 || sw.reads != 1 {
+		t.Fatalf("reads %d, task reads %d", reads, sw.reads)
+	}
+}
+
+type countingClusters struct {
+	*fakeClusters
+	reads *int
+}
+
+func (c *countingClusters) ReadHost(ctx context.Context, id string) (string, error) {
+	*c.reads++
+	return c.fakeClusters.ReadHost(ctx, id)
 }

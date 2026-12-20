@@ -29,5 +29,37 @@ func (l *LocalSwarm) Dial(ctx context.Context, t SwarmTarget, port int) (net.Con
 		return nil, DialRefused{Reason: refusal(err)}
 	}
 	var d net.Dialer
-	return d.DialContext(ctx, "tcp", target.Addr)
+	c, err := d.DialContext(ctx, "tcp", target.Addr)
+	if err != nil || l.auth.allowLoopback {
+		return c, err
+	}
+	// Without the device bind the routing table picks the way out. A
+	// connection whose source is not the bridge's own address did not
+	// leave through the bridge (it was removed between check and dial).
+	if !onInterface(target.Bridge, c.LocalAddr()) {
+		_ = c.Close()
+		return nil, DialRefused{Reason: ErrNoContainerIP.Error()}
+	}
+	return c, nil
+}
+
+func onInterface(name string, local net.Addr) bool {
+	ta, ok := local.(*net.TCPAddr)
+	if !ok {
+		return false
+	}
+	ifc, err := net.InterfaceByName(name)
+	if err != nil {
+		return false
+	}
+	addrs, err := ifc.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ta.IP) {
+			return true
+		}
+	}
+	return false
 }

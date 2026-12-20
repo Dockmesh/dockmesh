@@ -711,16 +711,37 @@ func swarmServiceRes(cluster string, svc agents.SwarmService) (rbac.Resource, rb
 	return rbac.Resource{ClusterID: cluster}, rbac.PermContainersView
 }
 
+// seesSwarmOf reports whether the caller may see some service of cluster:
+// containers.view on the cluster, or stacks.view on it or on one of its
+// stacks. Callers who can't are answered before the cluster is read, so
+// they learn nothing about its services or managers.
+func (h *Handlers) seesSwarmOf(r *http.Request, cluster string) bool {
+	res := rbac.Resource{ClusterID: cluster}
+	return h.allowedOn(r, res, rbac.PermContainersView) || h.allowedOn(r, res, rbac.PermStacksView) ||
+		middleware.AccessOf(r.Context()).AllowsNear(rbac.PermStacksView, cluster, nil)
+}
+
 // requireSwarmTarget checks that the caller sees t's service. A new target
 // must name a service that exists. For a stored one whose service can't be
 // read (removed, or the cluster unreachable) the stack is unknown, so the
-// caller needs containers.view on the whole cluster.
+// caller needs containers.view on the whole cluster. Only that permission
+// learns why a lookup failed; others get the same 403 as for a service
+// they can't see.
 func (h *Handlers) requireSwarmTarget(w http.ResponseWriter, r *http.Request, t proxy.SwarmTarget, mustExist bool) bool {
 	if h.Clusters == nil || h.Hosts == nil && h.SwarmOps == nil {
 		writeError(w, http.StatusBadRequest, "Swarm targets need clusters")
 		return false
 	}
+	clusterRes := rbac.Resource{ClusterID: t.Cluster}
+	if !h.seesSwarmOf(r, t.Cluster) {
+		h.writeScopeDenied(w, r, rbac.PermContainersView, clusterRes, "service "+t.Service)
+		return false
+	}
 	svc, err := h.swarmTargetService(r.Context(), t)
+	if err != nil && mustExist && !h.allowedOn(r, clusterRes, rbac.PermContainersView) {
+		h.writeScopeDenied(w, r, rbac.PermContainersView, clusterRes, "service "+t.Service)
+		return false
+	}
 	if err != nil && mustExist {
 		switch {
 		case errors.Is(err, clusters.ErrNotFound):
@@ -783,6 +804,10 @@ type proxySwarmService struct {
 //	GET /api/v1/proxy/clusters/{id}/services
 func (h *Handlers) ListProxySwarmServices(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	if !h.seesSwarmOf(r, id) {
+		h.writeScopeDenied(w, r, rbac.PermContainersView, rbac.Resource{ClusterID: id}, "cluster "+id)
+		return
+	}
 	if _, err := h.Clusters.Get(r.Context(), id); err != nil {
 		writeClusterReadError(w, err)
 		return

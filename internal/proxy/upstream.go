@@ -144,12 +144,13 @@ const swarmPrefix = "swarm:"
 
 var (
 	ErrInvalidSwarmTarget = errors.New("swarm target must be swarm:<cluster id>/<service name>:<port>")
-	// ErrSwarmTargetOptions: a Swarm target is one upstream; the server
-	// picks the node per connection, so Caddy's balancing can't apply.
+	// ErrSwarmTargetOptions refuses balancing options next to a Swarm
+	// target: the server picks the node per connection.
 	ErrSwarmTargetOptions = errors.New("a Swarm service target can't have extra upstreams or a load-balancing policy; connections are spread across the service's nodes")
 	clusterIDRe           = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
 )
 
+// Upstream is the target's form in the upstream column.
 func (t SwarmTarget) Upstream() string {
 	return swarmPrefix + t.Cluster + "/" + t.Service + ":" + strconv.Itoa(t.Port)
 }

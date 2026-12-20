@@ -88,3 +88,23 @@ func TestLocalSwarmRefusesHostAddress(t *testing.T) {
 		t.Fatalf("err = %v, want refusal %q", err, ErrNoContainerIP)
 	}
 }
+
+func TestOnInterface(t *testing.T) {
+	lo := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 1}
+	if !onInterface("lo", lo) {
+		t.Skip("no loopback interface named lo")
+	}
+	for _, tt := range []struct {
+		name  string
+		ifc   string
+		local net.Addr
+	}{
+		{"other address", "lo", &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 1}},
+		{"missing interface", "docker_gwbridge_none", lo},
+		{"not TCP", "lo", &net.UnixAddr{Name: "x", Net: "unix"}},
+	} {
+		if onInterface(tt.ifc, tt.local) {
+			t.Errorf("%s: accepted", tt.name)
+		}
+	}
+}

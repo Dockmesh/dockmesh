@@ -62,8 +62,8 @@ type SwarmSkippedNode struct {
 	Reason   string `json:"reason"`
 }
 
-// TunnelStats describes the traffic of one container target since the
-// server started.
+// TunnelStats describes the traffic of one container or Swarm target
+// since the server started.
 type TunnelStats struct {
 	Active      int64      `json:"active"`
 	Total       int64      `json:"total"`
@@ -224,11 +224,11 @@ type fwdTarget struct {
 	dial func(ctx context.Context) (net.Conn, error)
 }
 
-// forwarder gives every container and Swarm target a unix socket in the admin
-// socket directory, which is mounted into the Caddy container and private
-// to Dockmesh's user, and carries each connection Caddy makes through the
-// agent tunnel. Only Caddy and root can connect, and no route can name the
-// socket, since upstreams are host:port.
+// forwarder gives every container and Swarm target a unix socket in the
+// admin socket directory, which is mounted into the Caddy container and
+// private to Dockmesh's user, and carries each connection Caddy makes
+// through the agent tunnel. Only Caddy and root can connect, and no route
+// can name the socket, since upstreams are host:port.
 type forwarder struct {
 	dir  string
 	dial ContainerDialer

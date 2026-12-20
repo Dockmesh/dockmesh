@@ -43,11 +43,12 @@ type Route struct {
 	// values are returned empty (see publicPaths).
 	Paths []PathRoute `json:"paths"`
 	// Target is the parsed upstream when it is a container on an agent
-	// host; Tunnel is the traffic of a container or Swarm target since the
-	// server started.
+	// host.
 	Target *ContainerTarget `json:"target,omitempty"`
 	// Swarm is the parsed upstream when it is a Swarm service.
-	Swarm     *SwarmTarget `json:"swarm_target,omitempty"`
+	Swarm *SwarmTarget `json:"swarm_target,omitempty"`
+	// Tunnel is the traffic of a container or Swarm target since the
+	// server started.
 	Tunnel    *TunnelStats `json:"tunnel,omitempty"`
 	CreatedAt time.Time    `json:"created_at"`
 	UpdatedAt time.Time    `json:"updated_at"`

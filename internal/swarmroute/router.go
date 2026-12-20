@@ -95,6 +95,8 @@ type entry struct {
 	// nodeErr is the last dial failure per node ID.
 	nodeErr      map[string]string
 	refreshAfter time.Time
+	// triedAt is the last read, failed or not.
+	triedAt time.Time
 }
 
 // Router implements proxy.SwarmDialer.
@@ -199,6 +201,7 @@ func (r *Router) read(ctx context.Context, k key, e *entry) {
 	now := r.now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	e.triedAt = now
 	if err != nil {
 		e.snap.err = err
 		slog.Debug("swarm route: read tasks", "cluster", k.cluster, "service", k.service, "err", err)
@@ -222,11 +225,18 @@ func (r *Router) build(ctx context.Context, k key) ([]node, []proxy.SwarmSkipped
 		if errors.Is(err, clusters.ErrNotFound) {
 			return nil, nil, errors.New("the cluster no longer exists")
 		}
-		return nil, nil, err
+		slog.Warn("swarm route: read cluster", "cluster", k.cluster, "err", err)
+		return nil, nil, errors.New("the cluster can't be read")
 	}
 	readHost, err := r.clusters.ReadHost(ctx, k.cluster)
 	if err != nil {
 		return nil, nil, errors.New("cluster unreachable: no manager answers")
+	}
+	// The task list decides which containers a grant names, so it must come
+	// from a manager that proved its node identity; read-only views may
+	// fall back to an unproven origin, routing may not.
+	if !verifiedManager(c, readHost) {
+		return nil, nil, errors.New("cluster unreachable: no verified manager answers")
 	}
 	svc, err := r.swarm.SwarmService(ctx, readHost, k.service)
 	if errors.Is(err, agents.ErrSwarmServiceNotFound) || err == nil && svc.Name != k.service {
@@ -252,8 +262,8 @@ func (r *Router) build(ctx context.Context, k key) ([]node, []proxy.SwarmSkipped
 		members[m.NodeID] = m
 	}
 	hostnames := map[string]string{}
-	if list, _, ok := r.clusters.LastNodes(k.cluster); ok {
-		for _, n := range list {
+	if known, _, ok := r.clusters.LastNodes(k.cluster); ok {
+		for _, n := range known {
 			hostnames[n.ID] = n.Hostname
 		}
 	}
@@ -273,6 +283,15 @@ func (r *Router) build(ctx context.Context, k key) ([]node, []proxy.SwarmSkipped
 			tasks: tasks[:min(len(tasks), tunnel.MaxGrantTasks)]})
 	}
 	return nodes, skipped, nil
+}
+
+func verifiedManager(c clusters.Cluster, hostID string) bool {
+	for _, m := range c.Members {
+		if m.HostID == hostID {
+			return m.Role == clusters.RoleManager && m.Verified
+		}
+	}
+	return false
 }
 
 // unusable says why the node of member m can't carry connections, or "".
@@ -301,18 +320,14 @@ func (r *Router) unusable(m clusters.Member, linked bool) string {
 }
 
 // current returns k's usable nodes, reading the task list first when there
-// is none yet.
+// is none yet. A failed first read is not repeated inline before
+// refreshAfterFailure: connections from outside must not turn into a
+// stream of manager reads.
 func (r *Router) current(ctx context.Context, k key) ([]node, error) {
 	e := r.entry(k, true)
-	r.mu.Lock()
-	read := !e.snap.readAt.IsZero()
-	r.mu.Unlock()
-	if !read {
+	if r.needsRead(e) {
 		e.reading.Lock()
-		r.mu.Lock()
-		read = !e.snap.readAt.IsZero()
-		r.mu.Unlock()
-		if !read {
+		if r.needsRead(e) {
 			r.read(ctx, k, e)
 		}
 		e.reading.Unlock()
@@ -338,6 +353,12 @@ func (r *Router) current(ctx context.Context, k key) ([]node, error) {
 	out = append(out[start:], out[:start]...)
 	slices.SortStableFunc(out, func(a, b node) int { return cmp.Compare(r.active[a.host], r.active[b.host]) })
 	return out, nil
+}
+
+func (r *Router) needsRead(e *entry) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return e.snap.readAt.IsZero() && (e.triedAt.IsZero() || r.now().Sub(e.triedAt) >= refreshAfterFailure)
 }
 
 // DialSwarm opens a connection to one of t's running tasks. A node whose
@@ -465,6 +486,14 @@ type trackedConn struct {
 	net.Conn
 	once sync.Once
 	done func()
+}
+
+// CloseWrite keeps half-close working through the wrapper.
+func (c *trackedConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
 }
 
 func (c *trackedConn) Close() error {
