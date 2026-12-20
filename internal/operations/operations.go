@@ -29,6 +29,8 @@ const (
 	KindBackupRun     = "backup.run"
 	KindBackupRestore = "backup.restore"
 	KindProxySite     = "proxy.site"
+	// KindClusterNodeRemove takes a worker out of a Swarm cluster.
+	KindClusterNodeRemove = "cluster.node_remove"
 )
 
 // BackupRunPrefix starts the ref of operations on a backup run (the run

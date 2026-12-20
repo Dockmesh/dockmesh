@@ -60,6 +60,7 @@
     if (op.kind === 'image.update') return `/containers/${refId(op, 'container:')}`;
     if (op.kind === 'backup.run' || op.kind === 'backup.restore') return `/backups/runs/${refId(op, 'backup-run:')}`;
     if (op.kind === 'proxy.site') return `/proxy/${encodeURIComponent(refId(op, 'proxy-site:'))}`;
+    if (op.kind === 'cluster.node_remove') return `/clusters/${encodeURIComponent(refId(op, 'cluster:').split('/')[0])}?tab=nodes`;
     return '';
   });
 

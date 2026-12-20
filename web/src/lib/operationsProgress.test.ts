@@ -99,6 +99,7 @@ describe('cancel', () => {
     expect(cancelPerm('backup.restore')).toBe('backups.restore');
     expect(cancelPerm('image.update')).toBe('containers.upgrade');
     expect(cancelPerm('proxy.site')).toBe('proxy.create');
+    expect(cancelPerm('cluster.node_remove')).toBe('clusters.nodes');
     expect(cancelPerm('other')).toBeUndefined();
   });
   it('names the consequence per kind', () => {
@@ -107,6 +108,7 @@ describe('cancel', () => {
     expect(cancelConsequence({ ...o, kind: 'backup.restore' })).toContain('before anything is written');
     expect(cancelConsequence({ ...o, kind: 'image.update' })).toContain('current image');
     expect(cancelConsequence({ ...o, kind: 'proxy.site' })).toContain('The site stays');
+    expect(cancelConsequence({ ...o, kind: 'cluster.node_remove' })).toContain('stays drained');
     expect(cancelConsequence({ ...o, status: 'queued' })).toContain('does not start');
   });
   it('reports the step a cancelled operation stopped in', () => {

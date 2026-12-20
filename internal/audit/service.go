@@ -67,9 +67,15 @@ const (
 	// ActionClusterNodeJoin: a host joined a Swarm as a worker through
 	// Dockmesh. The details never hold the join token.
 	ActionClusterNodeJoin = "cluster.node_join"
-	ActionStackDeploy     = "stack.deploy"
-	ActionStackStop       = "stack.stop"
-	ActionStackAdopt      = "stack.adopt"
+	// ActionClusterNodeRemove: a worker was taken out of a Swarm through
+	// Dockmesh (drained, left, removed from the node list).
+	ActionClusterNodeRemove = "cluster.node_remove"
+	// ActionClusterJoinTokensRotate: someone replaced a Swarm's join
+	// tokens. The details never hold a token.
+	ActionClusterJoinTokensRotate = "cluster.join_tokens_rotate" //nolint:gosec // G101: an audit action name
+	ActionStackDeploy             = "stack.deploy"
+	ActionStackStop               = "stack.stop"
+	ActionStackAdopt              = "stack.adopt"
 	// ActionStackAdoptPreview: someone read a running project's files from
 	// its folder on the server's host.
 	ActionStackAdoptPreview = "stack.adopt_preview"
