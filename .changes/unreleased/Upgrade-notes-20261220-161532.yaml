@@ -3,5 +3,5 @@ body: 'New role area Swarm secrets & configs: the built-in roles get it (Admin a
 time: 2026-12-20T16:15:32.40447107Z
 custom:
     Audience: admins
-    Gate: swarm-objects-catalog swarm-objects-extra-host-admin swarm-objects-host-admin-permission swarm-objects-scoped-manage-permission swarm-objects-view-permission swarm-objects-access-global swarm-objects-access-host-a swarm-objects-access-tag swarm-objects-access-refused swarm-objects-admin-permission swarm-objects-admin-extra proxy-dns-admin-permission proxy-dns-admin-extra
+    Gate: swarm-objects-catalog swarm-objects-extra-host-admin swarm-objects-host-admin-permission swarm-objects-scoped-manage-permission swarm-objects-view-permission swarm-objects-access-admin swarm-objects-access-host-admin swarm-objects-access-host-a swarm-objects-access-tag swarm-objects-access-refused swarm-objects-admin-permission swarm-objects-admin-extra proxy-dns-admin-permission proxy-dns-admin-extra
     Id: swarm-secrets-view
