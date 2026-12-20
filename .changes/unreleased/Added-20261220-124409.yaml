@@ -1,0 +1,3 @@
+kind: Added
+body: '**Swarm (Preview):** Add worker… on the cluster''s Nodes tab joins a host with a Dockmesh agent to the Swarm as a worker. It first checks TCP 2377 and 7946 from that host to every manager; the join token goes from a manager''s agent to the host''s agent and is never shown or stored'
+time: 2026-12-20T12:44:09.837378528Z
