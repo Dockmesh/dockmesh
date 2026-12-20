@@ -21,10 +21,11 @@ import (
 )
 
 const (
-	opImageUpdate   = operations.KindImageUpdate
-	opBackupRun     = operations.KindBackupRun
-	opBackupRestore = operations.KindBackupRestore
-	opProxySite     = operations.KindProxySite
+	opImageUpdate       = operations.KindImageUpdate
+	opBackupRun         = operations.KindBackupRun
+	opBackupRestore     = operations.KindBackupRestore
+	opProxySite         = operations.KindProxySite
+	opClusterNodeRemove = operations.KindClusterNodeRemove
 )
 
 // opViewPerm is the permission that shows an operation of kind; the
@@ -37,6 +38,8 @@ func opViewPerm(kind string) rbac.Perm {
 		return rbac.PermBackupsView
 	case strings.HasPrefix(kind, "proxy."):
 		return rbac.PermProxyView
+	case strings.HasPrefix(kind, "cluster."):
+		return rbac.PermClustersNodes
 	}
 	return ""
 }
@@ -53,6 +56,8 @@ func opActionPerm(kind string) rbac.Perm {
 		return rbac.PermBackupsRestore
 	case opProxySite:
 		return rbac.PermProxyCreate
+	case opClusterNodeRemove:
+		return rbac.PermClustersNodes
 	}
 	return ""
 }
@@ -87,6 +92,10 @@ func (h *Handlers) operationVisible(r *http.Request, op *operations.Operation) b
 		}
 		return true
 	case strings.HasPrefix(op.Kind, "proxy."):
+		return true
+	case strings.HasPrefix(op.Kind, "cluster."):
+		// clusters.nodes is global-only: whoever holds it sees every
+		// cluster.
 		return true
 	}
 	return false

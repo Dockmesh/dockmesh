@@ -97,6 +97,12 @@ const (
 	FrameReqSwarmJoin      = "req.swarm.join"       // SwarmJoinReq → SwarmJoinResp
 	// Only sent to agents advertising CapNetProbe.
 	FrameReqNetProbe = "req.net.probe" // NetProbeReq → NetProbeResp
+	// Only sent to agents advertising CapSwarmNodeRemove: leave to the
+	// worker that leaves, node remove to a manager.
+	FrameReqSwarmLeave      = "req.swarm.leave"       // SwarmLeaveReq → SwarmLeaveResp
+	FrameReqSwarmNodeRemove = "req.swarm.node.remove" // SwarmNodeRemoveReq → SwarmNodeRemoveResp
+	// Only sent to agents advertising CapSwarmJoinRotate, on a manager.
+	FrameReqSwarmJoinRotate = "req.swarm.join.rotate" // SwarmJoinRotateResp
 	// The network frames are answered only by a manager and only sent to
 	// agents advertising CapSwarmNetworksWrite.
 	FrameReqSwarmNetworkCreate = "req.swarm.network.create" // SwarmNetworkCreateReq → SwarmNetworkCreateResp
@@ -309,6 +315,12 @@ const (
 	CapSwarmJoin = "swarm.join"
 	// CapNetProbe, agent: answers req.net.probe.
 	CapNetProbe = "net.probe"
+	// CapSwarmNodeRemove, agent: answers req.swarm.leave on a worker and
+	// req.swarm.node.remove on a manager.
+	CapSwarmNodeRemove = "swarm.node.remove"
+	// CapSwarmJoinRotate, agent: answers req.swarm.join.rotate on a
+	// manager.
+	CapSwarmJoinRotate = "swarm.join.rotate"
 	// CapSwarmNetworksWrite, agent: answers req.swarm.network.create and
 	// req.swarm.network.remove on a manager.
 	CapSwarmNetworksWrite = "swarm.networks.write"

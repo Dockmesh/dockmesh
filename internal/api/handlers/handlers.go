@@ -97,6 +97,9 @@ type Handlers struct {
 	swarmChangesUncached bool
 	// swarmNoGrace drops the wait for an update Swarm hasn't reported yet.
 	swarmNoGrace bool
+	// nodeRemovePoll, when set, replaces a node remove's poll interval
+	// and shortens its waits to 50 and 30 polls.
+	nodeRemovePoll time.Duration
 	// joinPoll, when set, replaces the join wait's poll interval and
 	// shortens the wait to 30 polls.
 	joinPoll      time.Duration

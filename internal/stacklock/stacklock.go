@@ -50,8 +50,8 @@ func HostKey(id, stack string) Key { return Key{Target: Host(id), Stack: stack} 
 // free and deploy it to two different places.
 func TargetKey(stack string) Key { return Key{Target: Target{Kind: "stack"}, Stack: stack} }
 
-// JoinKey holds host id while it joins a Swarm, whichever cluster it
-// joins, so two joins of one host never run at once.
+// JoinKey holds host id while it joins or leaves a Swarm, whichever
+// cluster that is, so two of these never run on one host at once.
 func JoinKey(id string) Key { return Key{Target: Target{Kind: "swarm-join", ID: id}} }
 
 // ClusterKey is the key of stack on Swarm cluster id.
@@ -78,6 +78,13 @@ const (
 	// OpNodeJoin holds ClusterKey(cluster, "nodes") and JoinKey(host)
 	// while a host joins the Swarm as a worker.
 	OpNodeJoin = "node join"
+	// OpNodeRemove holds ClusterKey(cluster, "node:"+node id) and the
+	// node host's JoinKey while a worker leaves the Swarm, and
+	// ClusterKey(cluster, "nodes") while it is drained.
+	OpNodeRemove = "node remove"
+	// OpJoinTokensRotate holds ClusterKey(cluster, "nodes") while the
+	// join tokens are rotated, so no join runs with the old one.
+	OpJoinTokensRotate = "join token rotation"
 	// OpServerUpdate holds every stack while the server installs a new version.
 	OpServerUpdate = "server update"
 	// OpAgentUpdate holds a host's stacks while its agent restarts into

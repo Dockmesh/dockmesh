@@ -3301,6 +3301,188 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/nodes/join/tokens/rotate:
+    post:
+      operationId: clusters.rotateJoinTokens
+      tags: [clusters]
+      summary: Rotate the cluster's join tokens
+      description: |
+        Needs `clusters.nodes` (only granted on everything). Replaces the
+        worker and the manager join token on a manager, so a token copied
+        earlier no longer joins; nodes already in the Swarm are not
+        affected. Dockmesh never rotates them on its own, since that would
+        break joins a user runs with the CLI. The tokens are never returned,
+        logged or audited. Refused with 409 `swarm_node_refused` while the
+        cluster has no quorum. Recorded as `cluster.join_tokens_rotate`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: Both tokens were replaced.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cluster_id, manager]
+                properties:
+                  cluster_id: {type: string}
+                  manager: {type: string, description: Host id of the manager that rotated them.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: Unknown cluster.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: The cluster has no quorum (`code` `swarm_node_refused`), or another node change of the cluster runs (`code` `stack_busy`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No verified manager agent is online, or every one is too old (`code` `agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/nodes/{node}/remove/preview:
+    post:
+      operationId: clusters.nodeRemovePreview
+      tags: [clusters]
+      summary: Preview taking a worker out of the cluster
+      description: |
+        Needs `hosts.view` on the cluster (global or `cluster` scope). Tells
+        how the node would leave (`mode`) or why it can't (`refused`):
+        `leave` for a worker whose Dockmesh agent is online (drain, wait
+        until it runs no task, `docker swarm leave` on the node, remove it
+        from the node list once it is down), with the drain's preview in
+        `drain` unless it is drained already; `down` for a worker that is
+        down, which is only removed from the node list. Refused: managers
+        (`manager`), a running worker without a reachable agent
+        (`node_running`), an agent too old for the leave frame
+        (`agent_too_old`), and the last active node (`last_active`). Never
+        forces a remove. `hash` is what the remove must confirm.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: node
+          in: path
+          required: true
+          schema: {type: string}
+          description: Swarm node id.
+      responses:
+        "200":
+          description: How the node would be removed, or why not.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NodeRemovePreview"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: Unknown cluster, or the node is not in the Swarm.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: The cluster has no quorum or no manager can be reached (`code` `swarm_node_refused`, `refused` `no_quorum` or `unreachable`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NodeAvailabilityRefused"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No verified manager agent is online, or every one is too old to remove nodes (`code` `agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/nodes/{node}/remove:
+    post:
+      operationId: clusters.removeNode
+      tags: [clusters]
+      summary: Take a worker out of the cluster
+      description: |
+        Needs `clusters.nodes` (only granted on everything). Checks the node
+        again as the preview does and needs `confirm` set to the preview's
+        `hash`; a changed node answers 409 `swarm_node_preview_changed` with
+        the new preview. The work runs as an operation of kind
+        `cluster.node_remove` with the steps drain, tasks (up to 5 minutes;
+        can be cancelled), leave, down (up to 60 s) and remove; the answer
+        names it in `operation_id`. Every step after the drain that fails,
+        and a cancel, leaves the node drained. Never uses force, never sends
+        a leave to a manager. The node's host stays in Dockmesh as a
+        standalone host. Recorded as `cluster.node_remove`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: node
+          in: path
+          required: true
+          schema: {type: string}
+          description: Swarm node id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: {type: string, description: The `hash` of the confirmed preview.}
+      responses:
+        "202":
+          description: The remove started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cluster_id, node_id, mode]
+                properties:
+                  cluster_id: {type: string}
+                  node_id: {type: string}
+                  hostname: {type: string}
+                  mode: {type: string, enum: [leave, down]}
+                  operation_id: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: Unknown cluster, or the node is not in the Swarm.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: |
+            Refused (`code` `swarm_node_refused` with `refused` and the
+            `preview`), the preview changed (`swarm_node_preview_changed`), or
+            another change of the node or its host runs (`stack_busy`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No verified manager agent is online, or every one is too old to remove nodes (`code` `agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /clusters/{id}/distribution:
     get:
       operationId: clusters.distribution
@@ -13293,6 +13475,23 @@ components:
         ready: {type: boolean}
         linked: {type: boolean, description: The host is linked to the cluster as a node.}
         verified: {type: boolean, description: The node's identity proof holds.}
+    NodeRemovePreview:
+      type: object
+      required: [cluster_id, manager, node_id, role, hash]
+      properties:
+        cluster_id: {type: string}
+        manager: {type: string, description: Host id of the manager the remove goes through.}
+        node_id: {type: string}
+        hostname: {type: string}
+        role: {type: string, enum: [manager, worker]}
+        state: {type: string}
+        availability: {type: string}
+        host_id: {type: string, description: The Dockmesh host linked to the node, when there is one.: ''}
+        mode: {type: string, enum: [leave, down]}
+        refused: {type: string, enum: [manager, node_running, agent_too_old, last_active]}
+        reason: {type: string}
+        drain: {$ref: "#/components/schemas/NodeAvailabilityPreview"}
+        hash: {type: string}
     NodeAvailabilityRefused:
       type: object
       required: [error, code, refused]
