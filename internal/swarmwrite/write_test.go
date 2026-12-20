@@ -26,6 +26,9 @@ type fakeDaemon struct {
 	failCreate string
 	cutOff     bool
 	secrets    []swarm.Secret
+	configs    []swarm.Config
+	objBusy    int
+	failObject string
 	netBusy    int
 	writes     []string
 	updates    []client.ServiceUpdateOptions
@@ -59,12 +62,71 @@ func (f *fakeDaemon) ServiceList(_ context.Context, o client.ServiceListOptions)
 	return client.ServiceListResult{Items: out}, nil
 }
 
-func (f *fakeDaemon) SecretList(context.Context, client.SecretListOptions) (client.SecretListResult, error) {
-	return client.SecretListResult{Items: f.secrets}, nil
+// labelled reports whether labels carry every key=value label filter of f.
+func labelled(f client.Filters, labels map[string]string) bool {
+	for kv := range f.Clone()["label"] {
+		k, v, _ := strings.Cut(kv, "=")
+		if labels[k] != v {
+			return false
+		}
+	}
+	return true
 }
 
-func (f *fakeDaemon) ConfigList(context.Context, client.ConfigListOptions) (client.ConfigListResult, error) {
-	return client.ConfigListResult{}, nil
+func (f *fakeDaemon) SecretList(_ context.Context, o client.SecretListOptions) (client.SecretListResult, error) {
+	var out []swarm.Secret
+	for _, s := range f.secrets {
+		if prefixed(o.Filters, s.Spec.Name) && labelled(o.Filters, s.Spec.Labels) {
+			out = append(out, s)
+		}
+	}
+	return client.SecretListResult{Items: out}, nil
+}
+
+func (f *fakeDaemon) ConfigList(_ context.Context, o client.ConfigListOptions) (client.ConfigListResult, error) {
+	var out []swarm.Config
+	for _, c := range f.configs {
+		if prefixed(o.Filters, c.Spec.Name) && labelled(o.Filters, c.Spec.Labels) {
+			out = append(out, c)
+		}
+	}
+	return client.ConfigListResult{Items: out}, nil
+}
+
+func (f *fakeDaemon) SecretCreate(_ context.Context, o client.SecretCreateOptions) (client.SecretCreateResult, error) {
+	if o.Spec.Name == f.failObject {
+		return client.SecretCreateResult{}, errors.New("rpc error: name conflicts")
+	}
+	f.writes = append(f.writes, "secretcreate "+o.Spec.Name)
+	f.secrets = append(f.secrets, swarm.Secret{ID: "sec-" + o.Spec.Name, Spec: o.Spec})
+	return client.SecretCreateResult{ID: "sec-" + o.Spec.Name}, nil
+}
+
+func (f *fakeDaemon) ConfigCreate(_ context.Context, o client.ConfigCreateOptions) (client.ConfigCreateResult, error) {
+	if o.Spec.Name == f.failObject {
+		return client.ConfigCreateResult{}, errors.New("rpc error: name conflicts")
+	}
+	f.writes = append(f.writes, "configcreate "+o.Spec.Name)
+	f.configs = append(f.configs, swarm.Config{ID: "cfg-" + o.Spec.Name, Spec: o.Spec})
+	return client.ConfigCreateResult{ID: "cfg-" + o.Spec.Name}, nil
+}
+
+func (f *fakeDaemon) SecretRemove(_ context.Context, id string, _ client.SecretRemoveOptions) (client.SecretRemoveResult, error) {
+	if f.objBusy > 0 {
+		f.objBusy--
+		return client.SecretRemoveResult{}, errors.New("secret is in use by the following service")
+	}
+	f.writes = append(f.writes, "secretrm "+id)
+	return client.SecretRemoveResult{}, nil
+}
+
+func (f *fakeDaemon) ConfigRemove(_ context.Context, id string, _ client.ConfigRemoveOptions) (client.ConfigRemoveResult, error) {
+	if f.objBusy > 0 {
+		f.objBusy--
+		return client.ConfigRemoveResult{}, errors.New("config is in use by the following service")
+	}
+	f.writes = append(f.writes, "configrm "+id)
+	return client.ConfigRemoveResult{}, nil
 }
 
 func (f *fakeDaemon) ServiceCreate(ctx context.Context, o client.ServiceCreateOptions) (client.ServiceCreateResult, error) {

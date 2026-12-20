@@ -9,12 +9,12 @@ import (
 )
 
 // envFileRow prefixes the sum rows of the confirmed files env_file
-// entries name; the rest of the row name is the path in the stack
-// folder.
+// entries and the file: of stack configs name; the rest of the row name is
+// the path in the stack folder.
 const envFileRow = "env_file:"
 
-// EnvFile is a file a compose env_file entry names: its content, Missing,
-// or the reason it can't be read.
+// EnvFile is a file a compose env_file entry or a stack config's file:
+// names: its content, Missing, or the reason it can't be read.
 type EnvFile struct {
 	Content []byte
 	Missing bool

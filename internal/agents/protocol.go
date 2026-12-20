@@ -80,6 +80,8 @@ const (
 	// to agents advertising CapSwarmWrite.
 	FrameReqSwarmStackDeploy = "req.swarm.stack.deploy" // SwarmDeployReq → SwarmDeployResp
 	FrameReqSwarmStackRemove = "req.swarm.stack.remove" // SwarmRemoveReq → SwarmRemoveResp
+	// Only sent to agents advertising CapSwarmStackObjects, on a manager.
+	FrameReqSwarmObjectsGC = "req.swarm.objects.gc" // SwarmObjectsGCReq → SwarmObjectsGCResp
 	// The adopt frames are only sent to agents advertising CapSwarmAdopt.
 	FrameReqSwarmStackExport = "req.swarm.stack.export" // SwarmExportReq → SwarmExportResp
 	FrameReqSwarmStackAdopt  = "req.swarm.stack.adopt"  // SwarmAdoptReq → SwarmAdoptResp
@@ -331,6 +333,10 @@ const (
 	// CapSwarmObjects, agent: answers req.swarm.objects.list and
 	// req.swarm.config.content on a manager.
 	CapSwarmObjects = "swarm.objects"
+	// CapSwarmStackObjects, agent: its Swarm deploy frame creates the
+	// Objects of the request, its remove frame takes Secrets and Configs,
+	// and it answers req.swarm.objects.gc on a manager.
+	CapSwarmStackObjects = "swarm.stack_objects"
 	// CapTunnel, server: accepts tunnel connections on TunnelPath and
 	// sends the route key in the welcome; agent: keeps a tunnel pool and
 	// dials the containers signed routes name.

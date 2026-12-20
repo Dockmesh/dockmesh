@@ -47,6 +47,10 @@ type Result struct {
 	// ones it has to find on the Swarm.
 	Networks         []network.CreateRequest
 	ExternalNetworks []string
+	// Objects are the secrets and configs the stack owns, without their
+	// values; the service references name them by StackObject.Name until
+	// BindObjects runs.
+	Objects []StackObject
 	// NotConverted lists the compose keys that are set but not part of
 	// the specs above, sorted by service and key.
 	NotConverted []NotConverted
@@ -116,6 +120,9 @@ func Convert(project *types.Project, stack string) (*Result, error) {
 		return nil, err
 	}
 	res.Networks, res.ExternalNetworks = nets, external
+	if res.Objects, err = stackObjects(project); err != nil {
+		return nil, err
+	}
 	left, err := projectNotConverted(project)
 	if err != nil {
 		return nil, err
@@ -383,6 +390,15 @@ var volumeKeys = composekeys.Table{
 	Mapped: composekeys.Set("name", "driver", "driver_opts", "labels", "external"),
 }
 
+// A stack secret takes its value from the stack's environment only.
+var secretKeys = composekeys.Table{
+	Mapped: composekeys.Set("name", "environment", "labels"),
+}
+
+var configKeys = composekeys.Table{
+	Mapped: composekeys.Set("name", "file", "environment", "content", "labels"),
+}
+
 // notConverted lists the keys of svc that convertService leaves out.
 func notConverted(svc types.ServiceConfig) ([]NotConverted, error) {
 	v, err := composekeys.JSONForm(svc)
@@ -438,14 +454,33 @@ func projectNotConverted(project *types.Project) ([]NotConverted, error) {
 		}
 		out = append(out, left...)
 	}
+	usedS, usedC := usedObjects(project)
 	for _, name := range sortedKeys(project.Secrets) {
-		if !project.Secrets[name].External {
+		s := project.Secrets[name]
+		switch {
+		case bool(s.External):
+		case !usedS[name]:
 			out = append(out, NotConverted{Key: "secrets." + name})
+		default:
+			left, err := topLevelUnmapped(secretKeys, "secrets."+name, s)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, left...)
 		}
 	}
 	for _, name := range sortedKeys(project.Configs) {
-		if !project.Configs[name].External {
+		c := project.Configs[name]
+		switch {
+		case bool(c.External):
+		case !usedC[name]:
 			out = append(out, NotConverted{Key: "configs." + name})
+		default:
+			left, err := topLevelUnmapped(configKeys, "configs."+name, c)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, left...)
 		}
 	}
 	for _, name := range sortedKeys(project.Jobs) {

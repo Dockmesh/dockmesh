@@ -68,9 +68,19 @@ var swarmUpdateGrace = 3 * time.Second
 // Swarm updates one of them, at most swarmUpdateMax. A rollback cancels
 // the hold.
 func (h *Handlers) holdWhileRollingOut(ctx context.Context, clusterID, stack string, release func()) {
+	h.holdWhileRollingOutThen(ctx, clusterID, stack, release, nil)
+}
+
+// holdWhileRollingOutThen is holdWhileRollingOut that runs settled, while
+// it still holds the stack's lock, once every service has finished
+// rolling out. A hold that runs out or is cancelled does not run it.
+func (h *Handlers) holdWhileRollingOutThen(ctx context.Context, clusterID, stack string, release func(), settled func(context.Context)) {
 	poll, limit, grace := swarmUpdatePoll, swarmUpdateMax, swarmUpdateGrace
 	if h.swarmNoGrace {
 		grace = 0
+	}
+	if settled == nil {
+		settled = func(context.Context) {}
 	}
 	key := stacklock.ClusterKey(clusterID, stack)
 	hold, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
@@ -82,6 +92,7 @@ func (h *Handlers) holdWhileRollingOut(ctx context.Context, clusterID, stack str
 	}
 	busy := check()
 	if !busy && grace <= 0 {
+		settled(hold)
 		cancel()
 		release()
 		return
@@ -93,6 +104,9 @@ func (h *Handlers) holdWhileRollingOut(ctx context.Context, clusterID, stack str
 		defer h.swarmHolds.CompareAndDelete(key, entry)
 		for start := time.Now(); !busy; busy = check() {
 			if time.Since(start) >= grace || hold.Err() != nil {
+				if hold.Err() == nil {
+					settled(hold)
+				}
 				release()
 				return
 			}
@@ -117,6 +131,7 @@ func (h *Handlers) holdWhileRollingOut(ctx context.Context, clusterID, stack str
 			case <-time.After(poll):
 			}
 			if !check() {
+				settled(hold)
 				return
 			}
 		}

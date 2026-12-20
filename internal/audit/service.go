@@ -76,9 +76,14 @@ const (
 	// ActionClusterConfigRead: someone was shown the content of a Swarm
 	// config.
 	ActionClusterConfigRead = "cluster.config_read"
-	ActionStackDeploy       = "stack.deploy"
-	ActionStackStop         = "stack.stop"
-	ActionStackAdopt        = "stack.adopt"
+	// ActionClusterSecretRemove and ActionClusterConfigRemove: Dockmesh
+	// removed a Swarm secret or config it had created; the reason says why
+	// (unused version, stack delete). The details never hold a value.
+	ActionClusterSecretRemove = "cluster.secret_remove" //nolint:gosec // G101: an audit action name
+	ActionClusterConfigRemove = "cluster.config_remove"
+	ActionStackDeploy         = "stack.deploy"
+	ActionStackStop           = "stack.stop"
+	ActionStackAdopt          = "stack.adopt"
 	// ActionStackAdoptPreview: someone read a running project's files from
 	// its folder on the server's host.
 	ActionStackAdoptPreview = "stack.adopt_preview"

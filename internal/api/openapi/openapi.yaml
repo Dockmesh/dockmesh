@@ -10204,15 +10204,27 @@ paths:
         network specs a deploy to the cluster would send, and lists what it
         refuses and warns about. Nothing is written to the cluster. The
         returned `plan_hash` is the confirmation a deploy needs. A preview with
-        refusals is not deployable. A stack whose services reference Swarm secrets or
-        configs is refused (key `secrets` or `configs`) unless the caller has
+        refusals is not deployable. A stack whose services reference external Swarm
+        secrets or configs is refused (key `secrets` or `configs`) unless the caller has
         `secrets.view` or `configs.view` on the cluster. Keys the converter does not map are
         refused unless they are known to be harmless, in which case they are
         listed as warnings. When the file uses container options (`user`,
         `logging`, …) and no reachable manager's agent takes them, the
         preview refuses with key `manager agent`, naming the agents to update.
 
-        Files named by `env_file` are read from the stack folder. An entry that
+        Secrets and configs the stack owns are listed under `objects`, never with
+        their value. A secret takes its value from the stack's environment
+        (`environment: VAR`); a config from `environment:`, inline `content:` or a
+        `file:` inside the stack folder (at most 500 KB). Each is named
+        `<name>_<h8>`, where `<name>` is `name:` or `<stack>_<key>` and `<h8>` is a
+        hash of the value (keyed for secrets), so a changed value is a new
+        object and the plan hash changes with it. A secret `file:`, `driver:`,
+        `driver_opts:` and `template_driver:` are refused; so is a value that is
+        missing, empty or too large, and a name longer than Docker allows
+        (`swarm_object_*` and `swarm_config_file_*` codes). A manager agent too
+        old for stack secrets and configs is named under `manager agent`.
+
+        Files named by `env_file` and config `file:` are read from the stack folder. An entry that
         can't be applied is refused with a `swarm_env_file_*` code. Environment
         values are masked (`KEY=***`), but a variable interpolated elsewhere in
         the compose file shows there, so the caller needs `stacks.deploy` on the
@@ -10269,8 +10281,13 @@ paths:
         service was changed outside Dockmesh after the preview, the answer is
         409 `swarm_plan_changed`. A service scaled outside Dockmesh whose file
         sets no `deploy.replicas` goes back to the count Dockmesh last set.
-        Referencing Swarm secrets or configs needs `secrets.view` or `configs.view`
+        Referencing external Swarm secrets or configs needs `secrets.view` or `configs.view`
         on the cluster as well; without it the answer is 403 before anything is written.
+        The stack's own secrets and configs come with `stacks.deploy`: the manager
+        creates the missing ones before the services and reuses those with the same
+        name. Before the write and again once the rollout has finished, the stack's
+        secrets and configs that no service uses in its current or previous spec are
+        removed (audited as `cluster.secret_remove` / `cluster.config_remove`).
 
         Needs `stacks.deploy` on the stack on that cluster. A stack deployed
         on a host, or on another cluster, is refused; so is a dependency
@@ -16655,7 +16672,7 @@ components:
         reason: {type: string}
     SwarmPreview:
       type: object
-      required: [stack, cluster_id, deployable, refusals, warnings, services, networks, external_networks, modified_outside]
+      required: [stack, cluster_id, deployable, refusals, warnings, services, networks, external_networks, objects, modified_outside]
       properties:
         stack: {type: string}
         cluster_id: {type: string}
@@ -16691,9 +16708,13 @@ components:
           type: array
           description: Networks declared external that must exist on the cluster.
           items: {type: string}
+        objects:
+          type: array
+          description: Secrets and configs the stack owns, as a deploy writes them; empty when not deployable.
+          items: {$ref: "#/components/schemas/SwarmObjectPlan"}
         modified_outside:
           type: array
-          description: Stack files changed outside Dockmesh since they were last confirmed.
+          description: Stack files, env files and config files changed outside Dockmesh since they were last confirmed.
           items: {type: string}
         confirm_token:
           type: string
@@ -16708,6 +16729,22 @@ components:
         changed_outside_file:
           type: boolean
           description: The stack's file changed since the last deploy; `changes` are named against the file as it is.
+    SwarmObjectPlan:
+      type: object
+      required: [kind, key, name, services]
+      properties:
+        kind: {type: string, enum: [secret, config]}
+        key: {type: string, description: Compose key of the secret or config.}
+        name: {type: string, description: Swarm name, ending in a hash of the value.: ''}
+        status:
+          type: string
+          enum: [new, unchanged, new_version]
+          description: "`unchanged`: an object with this name exists; `new_version`: another value of this key exists. Absent when the cluster's secrets and configs can't be read."
+        size: {type: integer, description: Size of a config in bytes; never set for a secret.}
+        services:
+          type: array
+          description: Services of the deploy that mount it.
+          items: {type: string}
     SwarmChange:
       type: object
       required: [field]
@@ -16780,7 +16817,7 @@ components:
           items: {type: string}
     SwarmDeployResult:
       type: object
-      required: [stack, cluster_id, manager, outcome, networks, services, warnings]
+      required: [stack, cluster_id, manager, outcome, networks, secrets, configs, services, warnings]
       properties:
         stack: {type: string}
         cluster_id: {type: string}
@@ -16796,6 +16833,14 @@ components:
         error: {type: string}
         networks:
           type: array
+          items: {$ref: "#/components/schemas/SwarmWriteResult"}
+        secrets:
+          type: array
+          description: The stack's own secrets, created or reused (`exists`).
+          items: {$ref: "#/components/schemas/SwarmWriteResult"}
+        configs:
+          type: array
+          description: The stack's own configs, created or reused (`exists`).
           items: {$ref: "#/components/schemas/SwarmWriteResult"}
         services:
           type: array
@@ -16870,7 +16915,7 @@ components:
           description: The key that does this on a Swarm, when there is one.
         code:
           type: string
-          description: Stable code of a finding about an `env_file`, e.g. `swarm_env_file_missing`.
+          description: Stable code of a finding about an `env_file` or a stack secret or config, e.g. `swarm_env_file_missing`, `swarm_object_env_empty`.
     StackCleanupPlan:
       type: object
       description: |
@@ -16898,7 +16943,7 @@ components:
     ClusterStackRemoval:
       type: object
       description: What deleting a stack on a Swarm cluster removes there. Volumes always stay.
-      required: [cluster_id, services, networks, kept]
+      required: [cluster_id, services, networks, secrets, configs, kept]
       properties:
         cluster_id: {type: string}
         services:
@@ -16906,6 +16951,14 @@ components:
           items: {type: string}
         networks:
           type: array
+          items: {type: string}
+        secrets:
+          type: array
+          description: Secrets Dockmesh created for the stack; CLI-created ones stay.
+          items: {type: string}
+        configs:
+          type: array
+          description: Configs Dockmesh created for the stack; CLI-created ones stay.
           items: {type: string}
         kept:
           type: array

@@ -34,7 +34,10 @@ type swarmPreviewResponse struct {
 	Services         []swarm.ServiceSpec     `json:"services"`
 	Networks         []network.CreateRequest `json:"networks"`
 	ExternalNetworks []string                `json:"external_networks"`
-	ModifiedOutside  []string                `json:"modified_outside"`
+	// Objects are the secrets and configs the stack owns, as the deploy
+	// writes them; never a value.
+	Objects         []swarmObjectPlan `json:"objects"`
+	ModifiedOutside []string          `json:"modified_outside"`
 	// ConfirmToken is what a deploy sends as confirm_external to confirm
 	// exactly the ModifiedOutside files with the content shown here.
 	ConfirmToken string `json:"confirm_token,omitempty"`
@@ -106,6 +109,7 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		Services:         []swarm.ServiceSpec{},
 		Networks:         []network.CreateRequest{},
 		ExternalNetworks: []string{},
+		Objects:          []swarmObjectPlan{},
 		ModifiedOutside:  nonNil(snap.Changed),
 		ConfirmToken:     snap.ChangeToken(),
 		ChangedOutside:   []swarmChangedService{},
@@ -114,7 +118,7 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		out.Deployable = false
 		out.Refusals = append(out.Refusals, f...)
 	}
-	if out.Deployable && len(b.req.ContainerOptions()) > 0 && (h.Hosts != nil || h.SwarmOps != nil) {
+	if out.Deployable && (len(b.req.ContainerOptions()) > 0 || len(b.req.Objects) > 0) && (h.Hosts != nil || h.SwarmOps != nil) {
 		if managers, err := h.Clusters.WriteHosts(r.Context(), id); err == nil {
 			if ok, tooOld := h.managersFor(b.req, managers); len(ok) == 0 {
 				out.Deployable = false
@@ -154,6 +158,7 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Networks = nonNil(b.req.Networks)
 		out.ExternalNetworks = nonNil(b.req.ExternalNetworks)
+		out.Objects = h.objectPlans(r.Context(), id, b.req)
 	} else if plan.Result != nil {
 		out.Services = nonNil(plan.Result.Services)
 		out.Networks = nonNil(plan.Result.Networks)

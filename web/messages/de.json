@@ -7558,5 +7558,51 @@
   "apierr_swarm_config_not_found": "Config nicht gefunden",
   "apierr_swarm_secret_not_found": "Secret nicht gefunden",
   "apierr_invalid_swarm_object_name": "Ungültiger Secret- oder Config-Name",
-  "cl_obj_content": "Inhalt"
+  "cl_obj_content": "Inhalt",
+  "stacks_swp_objects": "Secrets und Configs des Stacks ({count})",
+  "stacks_swp_objects_note": "Jeder Name endet auf einen Hash seines Werts; ein geänderter Wert ist eine neue Version, die alte wird entfernt, sobald kein Service sie mehr nutzt. Werte werden nie angezeigt.",
+  "stacks_swp_obj_col_kind": "Art",
+  "stacks_swp_obj_col_name": "Name im Swarm",
+  "stacks_swp_obj_col_status": "Status",
+  "stacks_swp_obj_col_size": "Bytes",
+  "stacks_swp_obj_secret": "Secret",
+  "stacks_swp_obj_config": "Config",
+  "stacks_swp_obj_new": "neu",
+  "stacks_swp_obj_unchanged": "unverändert",
+  "stacks_swp_obj_new_version": "neue Version",
+  "stacks_swd_objects": "Secrets und Configs:",
+  "stacks_del_cluster_secrets": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
+      "match": {
+        "countPlural=one": "{count} Secret",
+        "countPlural=*": "{count} Secrets"
+      }
+    }
+  ],
+  "stacks_del_cluster_configs": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
+      "match": {
+        "countPlural=one": "{count} Config",
+        "countPlural=*": "{count} Configs"
+      }
+    }
+  ],
+  "audit_act_cluster_secret_remove": "hat ein Swarm-Secret entfernt",
+  "audit_sen_cluster_secret_remove": "{actor} hat Swarm-Secret {target} entfernt",
+  "audit_act_cluster_config_remove": "hat eine Swarm-Config entfernt",
+  "audit_sen_cluster_config_remove": "{actor} hat Swarm-Config {target} entfernt"
 }

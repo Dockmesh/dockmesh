@@ -45,7 +45,7 @@ var auditWebhookSettingKeys = map[string]bool{
 func publicSettings(all []settings.Entry) []settings.Entry {
 	out := make([]settings.Entry, 0, len(all))
 	for _, e := range all {
-		if !auditWebhookSettingKeys[e.Key] && !selfupdate.IsCacheKey(e.Key) && !proxy.WrittenInBackground(e.Key) {
+		if !auditWebhookSettingKeys[e.Key] && !selfupdate.IsCacheKey(e.Key) && !proxy.WrittenInBackground(e.Key) && e.Key != settings.KeySwarmSecretNaming {
 			out = append(out, e)
 		}
 	}
@@ -79,6 +79,10 @@ func (h *Handlers) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 	for _, e := range entries {
 		if auditWebhookSettingKeys[e.Key] {
 			writeError(w, http.StatusBadRequest, e.Key+" is managed via /audit/webhook")
+			return
+		}
+		if e.Key == settings.KeySwarmSecretNaming {
+			writeError(w, http.StatusBadRequest, e.Key+" can't be set")
 			return
 		}
 		// An older settings page may send these back; only a change is refused.

@@ -44,6 +44,7 @@ var kinds = []kind{
 	{"Git credentials and webhook secrets", "stack_git_sources", []string{"password_encrypted", "ssh_key_encrypted", "webhook_secret"}, "", resealValue},
 	{"proxy DNS provider credentials", "proxy_dns_providers", []string{"secret"}, "", resealValue},
 	{"proxy certificate keys", "proxy_certificates", []string{"private_key"}, "", resealValue},
+	{"Swarm secret naming key", "settings", []string{"value"}, "key = 'swarm_secret_naming_key'", resealValue},
 }
 
 // Result is what a rotation did.

@@ -33,8 +33,9 @@ type Snapshot struct {
 	// missing).
 	ActiveOverride string
 	OverrideFile   []byte
-	// EnvFiles are the files env_file entries name, by path in the stack
-	// folder. Only Swarm deploys read them.
+	// EnvFiles are the files env_file entries and the file: of the stack's
+	// configs name, by path in the stack folder. Only Swarm deploys read
+	// them.
 	EnvFiles map[string]EnvFile
 	// Changed lists the tracked files and env files that differ from what
 	// Dockmesh recorded.

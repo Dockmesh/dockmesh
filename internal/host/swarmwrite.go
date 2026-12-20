@@ -19,6 +19,10 @@ var ErrAgentNoSwarmWrite = errors.New("the agent is too old to deploy to a Swarm
 // the Swarm deploy frame.
 var ErrAgentNoContainerOptions = errors.New("the manager agent is too old for these container options; update it")
 
+// ErrAgentNoStackObjects: the agent predates the secrets and configs a
+// stack owns.
+var ErrAgentNoStackObjects = errors.New("the manager agent is too old for stack secrets and configs; update it")
+
 // ErrSwarmWriteUnknown wraps a write frame that got no answer: the manager
 // may have applied all of it, part of it or nothing.
 var ErrSwarmWriteUnknown = errors.New("the manager did not answer; the outcome of the write is unknown")
@@ -26,6 +30,7 @@ var ErrSwarmWriteUnknown = errors.New("the manager did not answer; the outcome o
 type swarmWriter interface {
 	swarmDeploy(ctx context.Context, req agents.SwarmDeployReq) (agents.SwarmDeployResp, error)
 	swarmRemove(ctx context.Context, req agents.SwarmRemoveReq) (agents.SwarmRemoveResp, error)
+	swarmCollectObjects(ctx context.Context, req agents.SwarmObjectsGCReq) (agents.SwarmObjectsGCResp, error)
 }
 
 func (r *Registry) writer(id string) (swarmWriter, error) {
@@ -63,6 +68,19 @@ func (r *Registry) SwarmRemove(ctx context.Context, id string, req agents.SwarmR
 		return agents.SwarmRemoveResp{}, err
 	}
 	return w.swarmRemove(ctx, req)
+}
+
+// SwarmCollectObjects removes the unused secrets and configs of a stack
+// through manager host id.
+func (r *Registry) SwarmCollectObjects(ctx context.Context, id string, req agents.SwarmObjectsGCReq) (agents.SwarmObjectsGCResp, error) {
+	if err := req.Validate(); err != nil {
+		return agents.SwarmObjectsGCResp{}, err
+	}
+	w, err := r.writer(id)
+	if err != nil {
+		return agents.SwarmObjectsGCResp{}, err
+	}
+	return w.swarmCollectObjects(ctx, req)
 }
 
 // RegistryAuthFor maps each image with credentials for host id to its
@@ -138,7 +156,45 @@ func (r *Registry) SwarmTakesContainerOptions(id string) bool {
 	return err == nil && ag.Hello.Has(agents.CapSwarmContainerOptions)
 }
 
+// SwarmTakesStackObjects reports whether host id's agent creates and
+// removes the secrets and configs a stack owns. An offline agent does not.
+func (r *Registry) SwarmTakesStackObjects(id string) bool {
+	h, err := r.Pick(id)
+	if err != nil {
+		return false
+	}
+	rh, ok := h.(*RemoteHost)
+	if !ok {
+		return true
+	}
+	ag, err := rh.live()
+	return err == nil && ag.Hello.Has(agents.CapSwarmStackObjects)
+}
+
+func (h *RemoteHost) stackObjectsGuard(objects bool) error {
+	if !objects {
+		return nil
+	}
+	ag, err := h.live()
+	if err != nil {
+		return err
+	}
+	if !ag.Hello.Has(agents.CapSwarmStackObjects) {
+		return ErrAgentNoStackObjects
+	}
+	return nil
+}
+
 func (h *RemoteHost) swarmDeploy(ctx context.Context, req agents.SwarmDeployReq) (agents.SwarmDeployResp, error) {
+	if err := h.stackObjectsGuard(len(req.Objects) > 0); err != nil {
+		return agents.SwarmDeployResp{}, err
+	}
+	if b, err := json.Marshal(req); err != nil {
+		return agents.SwarmDeployResp{}, err
+	} else if len(b) > agents.MaxFrameBytes-64<<10 {
+		return agents.SwarmDeployResp{}, fmt.Errorf("%w: the deploy is about %d MiB, more than one request carries to an agent (%d MiB)",
+			agents.ErrSwarmWriteRefused, len(b)>>20, agents.MaxFrameBytes>>20)
+	}
 	if opts := req.ContainerOptions(); len(opts) > 0 {
 		if ag, err := h.live(); err != nil {
 			return agents.SwarmDeployResp{}, err
@@ -152,9 +208,25 @@ func (h *RemoteHost) swarmDeploy(ctx context.Context, req agents.SwarmDeployReq)
 }
 
 func (h *RemoteHost) swarmRemove(ctx context.Context, req agents.SwarmRemoveReq) (agents.SwarmRemoveResp, error) {
+	if err := h.stackObjectsGuard(len(req.Secrets)+len(req.Configs) > 0); err != nil {
+		return agents.SwarmRemoveResp{}, err
+	}
 	var out agents.SwarmRemoveResp
 	err := h.swarmWrite(ctx, agents.FrameReqSwarmStackRemove, req, &out)
 	return out, err
+}
+
+func (h *RemoteHost) swarmCollectObjects(ctx context.Context, req agents.SwarmObjectsGCReq) (agents.SwarmObjectsGCResp, error) {
+	var out agents.SwarmObjectsGCResp
+	err := h.swarmFrame(ctx, agents.CapSwarmStackObjects, ErrAgentNoStackObjects, agents.FrameReqSwarmObjectsGC, req, &out)
+	return out, err
+}
+
+func (h *LocalHost) swarmCollectObjects(ctx context.Context, req agents.SwarmObjectsGCReq) (agents.SwarmObjectsGCResp, error) {
+	if h.cli == nil || !h.cli.Connected() {
+		return agents.SwarmObjectsGCResp{}, ErrNoDocker
+	}
+	return swarmwrite.CollectObjects(ctx, h.cli.Raw(), req)
 }
 
 func (h *LocalHost) swarmDeploy(ctx context.Context, req agents.SwarmDeployReq) (agents.SwarmDeployResp, error) {

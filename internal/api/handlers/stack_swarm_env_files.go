@@ -18,7 +18,8 @@ var envFileInvalid = swarmconvert.Finding{
 }
 
 // swarmSnapshot is a stack's snapshot with the files its env_file entries
-// name. A compose file that doesn't load has none; buildSwarm reports why.
+// and the file: of its own configs name. A compose file that doesn't load
+// has none; buildSwarm reports why.
 func (h *Handlers) swarmSnapshot(ctx context.Context, name string) (*stacks.Snapshot, error) {
 	snap, err := h.Stacks.Snapshot(name)
 	if err != nil {
@@ -29,7 +30,7 @@ func (h *Handlers) swarmSnapshot(ctx context.Context, name string) (*stacks.Snap
 		return snap, nil //nolint:nilerr // buildSwarm does the same and reports it
 	}
 	defer cleanup()
-	_, refs, err := compose.LoadForSwarm(ctx, staged, name, envContent, snap.ActiveOverride)
+	unresolved, refs, err := compose.LoadForSwarm(ctx, staged, name, envContent, snap.ActiveOverride)
 	if err != nil {
 		return snap, nil //nolint:nilerr // buildSwarm loads the same files and reports it
 	}
@@ -38,6 +39,11 @@ func (h *Handlers) swarmSnapshot(ctx context.Context, name string) (*stacks.Snap
 	for _, ref := range refs {
 		if _, ok := own[ref.Path]; !ok && !ref.Outside {
 			paths = append(paths, ref.Path)
+		}
+	}
+	for _, f := range stackConfigFiles(unresolved) {
+		if !f.Outside {
+			paths = append(paths, f.Path)
 		}
 	}
 	dir, err := h.Stacks.Dir(name)

@@ -940,6 +940,7 @@ export interface SwarmPreview {
   services: Array<Record<string, unknown> & { Name?: string }>;
   networks: Array<Record<string, unknown> & { Name?: string }>;
   external_networks: string[];
+  objects: SwarmObjectPlan[];
   modified_outside: string[];
   confirm_token?: string;
   plan_hash?: string;
@@ -948,6 +949,17 @@ export interface SwarmPreview {
   changed_outside: SwarmChangedService[];
   changed_outside_unknown?: string;
   changed_outside_file?: boolean;
+}
+
+// A secret or config the stack owns, as a deploy writes it. Never a value;
+// size is set for configs only.
+export interface SwarmObjectPlan {
+  kind: 'secret' | 'config';
+  key: string;
+  name: string;
+  status?: 'new' | 'unchanged' | 'new_version';
+  size?: number;
+  services: string[];
 }
 
 // One way a running Swarm service differs from what Dockmesh deployed.
@@ -1011,6 +1023,8 @@ export interface SwarmDeployResult {
   checked_via?: string;
   error?: string;
   networks: SwarmWriteResult[];
+  secrets: SwarmWriteResult[];
+  configs: SwarmWriteResult[];
   services: Array<SwarmWriteResult & { applied?: boolean; running_tasks: number; desired_tasks: number; update_state?: string }>;
   warnings: SwarmPreviewFinding[];
   pruned?: { services: SwarmWriteResult[]; networks: SwarmWriteResult[] };
@@ -1035,6 +1049,8 @@ export interface ClusterStackRemoval {
   cluster_id: string;
   services: string[];
   networks: string[];
+  secrets: string[];
+  configs: string[];
   kept: string[];
   cluster_removed?: boolean;
 }
