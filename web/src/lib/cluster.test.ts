@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform } from './cluster';
+import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform, parseLabels, networkRefusalText } from './cluster';
 import type { ClusterDistribution, SwarmTask, NodeAvailabilityImpact } from './api';
 
 const now = Date.parse('2026-11-20T12:00:00Z');
@@ -105,5 +105,23 @@ describe('drain preview texts', () => {
   it('shows the platform', () => {
     expect(nodePlatform({ os: 'linux', arch: 'x86_64' })).toBe('linux/x86_64');
     expect(nodePlatform({})).toBe('');
+  });
+});
+
+describe('parseLabels', () => {
+  it('reads key=value lines and bare keys', () => {
+    expect(parseLabels('team=web\n\n  tier = a=b \nflag')).toEqual({ labels: { team: 'web', tier: 'a=b', flag: '' }, error: null });
+  });
+  it('names the first line that is no label', () => {
+    expect(parseLabels('ok=1\n=x\nlater=2').error).toBe('=x');
+    expect(parseLabels('a b=1').error).toBe('a b=1');
+  });
+});
+
+describe('networkRefusalText', () => {
+  it('has a text for every refusal', () => {
+    for (const r of ['ingress', 'stack', 'services', 'external', 'containers'] as const) {
+      expect(networkRefusalText(r)).not.toBe(r);
+    }
   });
 });

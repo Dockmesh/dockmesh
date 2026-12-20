@@ -370,9 +370,46 @@ export interface SwarmNetwork {
   internal?: boolean;
   encrypted?: boolean;
   subnets?: string[];
+  gateways?: string[];
   stack?: string;
+  dockmesh?: boolean;
+  labels?: Record<string, string>;
   created_at: string;
   services?: { id: string; name: string; stack?: string }[];
+}
+
+export interface ClusterNetworkCreate {
+  name: string;
+  attachable: boolean;
+  internal: boolean;
+  encrypted: boolean;
+  subnet?: string;
+  gateway?: string;
+  labels?: Record<string, string>;
+}
+
+export type NetworkDeleteRefusal = 'ingress' | 'stack' | 'services' | 'external' | 'containers';
+
+export interface ClusterNetworkUse {
+  services: { id: string; name: string; stack?: string }[];
+  hidden_services?: number;
+  stacks: { name: string; how: 'namespace' | 'external'; dockmesh: boolean }[];
+  hidden_stacks?: number;
+  containers: { host_id: string; host_name?: string; id: string; name: string }[];
+  hidden_containers?: number;
+  unchecked_hosts: string[];
+  hidden_unchecked_hosts?: number;
+  nodes_without_agent: number;
+  unreadable_stacks: string[];
+}
+
+export interface ClusterNetworkDetail {
+  cluster_id: string;
+  read_host: string;
+  network: SwarmNetwork;
+  created_by?: string;
+  in_use: ClusterNetworkUse;
+  delete_refused: NetworkDeleteRefusal[];
 }
 
 export interface ClusterDistNode extends SwarmNode {
@@ -3088,6 +3125,15 @@ export const api = {
       request<{ read_host: string; tasks: SwarmTask[]; truncated?: boolean }>(`/clusters/${encodeURIComponent(id)}/tasks`),
     networks: (id: string) =>
       request<{ read_host: string; networks: SwarmNetwork[]; truncated?: boolean }>(`/clusters/${encodeURIComponent(id)}/networks`),
+    network: (id: string, network: string) =>
+      request<ClusterNetworkDetail>(`/clusters/${encodeURIComponent(id)}/networks/${encodeURIComponent(network)}`),
+    createNetwork: (id: string, body: ClusterNetworkCreate) =>
+      request<{ cluster_id: string; id: string; name: string; manager: string }>(`/clusters/${encodeURIComponent(id)}/networks`, {
+        method: 'POST',
+        body: JSON.stringify(body)
+      }),
+    deleteNetwork: (id: string, network: string) =>
+      request<void>(`/clusters/${encodeURIComponent(id)}/networks/${encodeURIComponent(network)}`, { method: 'DELETE' }),
     volumes: (id: string) =>
       request<{ volumes: { stack: string; name: string; nodes: { host_id: string; host_name: string; driver: string }[] }[] }>(`/clusters/${encodeURIComponent(id)}/volumes`),
     nodeAvailabilityPreview: (id: string, node: string, availability: NodeAvailability) =>
