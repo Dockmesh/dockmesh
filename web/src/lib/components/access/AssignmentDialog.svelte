@@ -28,12 +28,19 @@
   let what = $state('');
   let scope = $state<Scope>({ type: 'global' });
   let busy = $state(false);
+  // Hosts that are Swarm nodes: a terminal there reaches the secrets of
+  // the tasks it runs.
+  let nodeHosts = $state<string[]>([]);
 
   $effect(() => {
     if (open) {
       who = userId || users[0]?.id || '';
       what = role || roles.find((r) => r.name === 'viewer')?.name || roles[0]?.name || '';
       scope = { type: 'global' };
+      api.clusters
+        .memberships()
+        .then((list) => (nodeHosts = list.map((x) => x.host_id)))
+        .catch(() => (nodeHosts = []));
     }
   });
 
@@ -43,6 +50,12 @@
     narrow && catalog && selectedRole
       ? catalog.areas.filter((a) => !a.scoped && (selectedRole.levels[a.key] ?? 'none') !== 'none').map((a) => a.label)
       : []
+  );
+
+  const execOnNode = $derived(
+    !!selectedRole?.extras.includes('terminal') &&
+      nodeHosts.length > 0 &&
+      (scope.type === 'global' || scope.type === 'host_tag' || (scope.type === 'host' && nodeHosts.includes(scope.host ?? '')))
   );
 
   async function save() {
@@ -79,6 +92,9 @@
     <ScopePicker bind:value={scope} label={m.access_assign_scope()} />
     {#if globalOnlyLost.length}
       <p class="note">{m.access_assign_global_only({ areas: globalOnlyLost.join(', ') })}</p>
+    {/if}
+    {#if execOnNode}
+      <p class="note" data-testid="assign-exec-swarm-hint">{m.users_exec_swarm_hint()}</p>
     {/if}
   </div>
   {#snippet footer()}

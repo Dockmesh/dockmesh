@@ -1,6 +1,6 @@
 import { m } from '$lib/paraglide/messages.js';
 import { fmtAgo } from '$lib/format';
-import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal, SwarmNetwork, JoinRefusal, JoinPreview, NodeRemoveRefusal } from '$lib/api';
+import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal, SwarmNetwork, JoinRefusal, JoinPreview, NodeRemoveRefusal, SwarmObject, SwarmObjectUse } from '$lib/api';
 import type { Tone } from '$lib/components/ui/StatusChip.svelte';
 
 export function clusterTone(state: ClusterState | undefined): Tone {
@@ -406,4 +406,23 @@ export function joinErrorText(err: unknown): string {
       return joinRefusalText(e.body.refused) || (e.message ?? String(err));
   }
   return e?.message ?? String(err);
+}
+
+// objectOrigin says who created a Swarm secret or config.
+export function objectOrigin(o: SwarmObject): string {
+  switch (o.kind) {
+    case 'stack':
+      return o.stack ? m.cl_obj_origin_stack({ stack: o.stack }) : m.cl_obj_origin_stack_hidden();
+    case 'ui':
+      return m.cl_obj_origin_ui();
+    default:
+      return m.cl_obj_origin_external();
+  }
+}
+
+// objectUsers names the services of a secret or config; a service that
+// only its previous spec references is marked, since a rollback needs it.
+export function objectUsers(o: SwarmObject): string {
+  if (o.hidden_users) return m.cl_obj_hidden_users({ n: o.hidden_users });
+  return o.used_by.map((u: SwarmObjectUse) => (u.current ? u.service : m.cl_obj_previous_only({ service: u.service }))).join(', ');
 }

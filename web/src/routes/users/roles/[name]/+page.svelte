@@ -23,6 +23,7 @@
   let roles = $state<CustomRole[]>([]);
   let users = $state<UserRow[]>([]);
   let hostNames = $state<HostNames>({});
+  let hasSwarm = $state(false);
   let loading = $state(true);
   let loadError = $state<string | null>(null);
 
@@ -53,6 +54,7 @@
       roles = rs;
       users = us;
       hostNames = withClusterNames(Object.fromEntries(hs.map((h) => [h.id, h.name])), cl);
+      hasSwarm = cl.length > 0;
       if (isNew) {
         const from = page.url.searchParams.get('from');
         const base = from ? rs.find((r) => r.name === from) : undefined;
@@ -220,7 +222,7 @@
           <div class="dm-tr" role="row" style="grid-template-columns: 56px minmax(220px, 1fr) minmax(260px, 2fr)">
             <Switch checked={dExtras.includes(e.key)} label={e.label} hideLabel disabled={!editable} onchange={(v) => toggleExtra(e.key, v)} />
             <span>{e.label}</span>
-            <span class="warntxt">⚠ {e.warning}</span>
+            <span class="warntxt">⚠ {e.warning}{#if e.key === 'terminal' && hasSwarm}<br />{m.users_exec_swarm_hint()}{/if}</span>
           </div>
         {/each}
       </div>

@@ -88,6 +88,7 @@ const ACTIONS: Record<string, [Phrase, Sentence]> = {
   'cluster.service_remove': [m.audit_act_cluster_service_remove, m.audit_sen_cluster_service_remove],
   'cluster.network_create': [m.audit_act_cluster_network_create, m.audit_sen_cluster_network_create],
   'cluster.network_remove': [m.audit_act_cluster_network_remove, m.audit_sen_cluster_network_remove],
+  'cluster.config_read': [m.audit_act_cluster_config_read, m.audit_sen_cluster_config_read],
   'host.tag_add': [m.audit_act_host_tag_add, m.audit_sen_host_tag_add],
   'host.tag_remove': [m.audit_act_host_tag_remove, m.audit_sen_host_tag_remove],
   'host.compose_engine': [m.audit_act_host_compose_engine, m.audit_sen_host_compose_engine],

@@ -12,7 +12,7 @@
   } from '$lib/api';
   import {
     clusterTone, clusterStateLabel, heaviest, taskProblems, servicesByStack,
-    nodeStateLabel, availabilityLabel, nodeLabel, labelText, networkOptions, nodePlatform, nodeRefusedText, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
+    nodeStateLabel, availabilityLabel, nodeLabel, labelText, networkOptions, nodePlatform, nodeRefusedText, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, objectOrigin, objectUsers, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
   } from '$lib/cluster';
   import { fmtAgo, fmtMem } from '$lib/format';
   import { allowed } from '$lib/rbac.svelte';
@@ -35,14 +35,15 @@
   import JoinNodeDialog from './_JoinNodeDialog.svelte';
   import RemoveNodeDialog from './_RemoveNodeDialog.svelte';
   import NetworkDialog from './_NetworkDialog.svelte';
+  import SwarmObjectDialog from './_SwarmObjectDialog.svelte';
   import { changesText } from '$lib/swarmChanges';
-  import type { SwarmChanges } from '$lib/api';
+  import type { SwarmChanges, SwarmObject, SwarmObjectKind } from '$lib/api';
   import { AlertTriangle, Info, CircleSlash, CircleDashed, Network, Waypoints, ShieldCheck, ShieldAlert } from 'lucide-svelte';
 
   const id = $derived(page.params.id ?? '');
 
-  type TabId = 'overview' | 'nodes' | 'services' | 'tasks' | 'stacks' | 'networks';
-  const TAB_IDS: TabId[] = ['overview', 'nodes', 'services', 'tasks', 'stacks', 'networks'];
+  type TabId = 'overview' | 'nodes' | 'services' | 'tasks' | 'stacks' | 'networks' | 'secrets' | 'configs';
+  const TAB_IDS: TabId[] = ['overview', 'nodes', 'services', 'tasks', 'stacks', 'networks', 'secrets', 'configs'];
   const openTab = urlTab(TAB_IDS, 'overview');
   const tab = $derived(openTab.current);
 
@@ -57,6 +58,12 @@
   let services = $state<SwarmService[] | null>(null);
   let tasks = $state<SwarmTask[] | null>(null);
   let networks = $state<SwarmNetwork[] | null>(null);
+  let secrets = $state<SwarmObject[] | null>(null);
+  let configs = $state<SwarmObject[] | null>(null);
+  let secDenied = $state(false);
+  let cfgDenied = $state(false);
+  // Why a secret or config list couldn't be read, e.g. an old agent.
+  let objError = $state<string | null>(null);
   // Set when a list is refused for want of a permission on the cluster.
   let svcDenied = $state(false);
   let netDenied = $state(false);
@@ -117,11 +124,13 @@
       }
       memberOnly = null;
       notFound = false;
-      const [d, sv, tk, nw] = await Promise.allSettled([
+      const [d, sv, tk, nw, se, cf] = await Promise.allSettled([
         api.clusters.distribution(id),
         api.clusters.services(id),
         api.clusters.tasks(id),
-        api.clusters.networks(id)
+        api.clusters.networks(id),
+        allowed('secrets.view') ? api.clusters.objects(id, 'secret') : Promise.reject(new ApiError('forbidden', 403)),
+        allowed('configs.view') ? api.clusters.objects(id, 'config') : Promise.reject(new ApiError('forbidden', 403))
       ]);
       if (!current()) return;
       readError = null;
@@ -135,6 +144,12 @@
       if (tk.status === 'fulfilled') tasks = tk.value.tasks;
       if (nw.status === 'fulfilled') networks = nw.value.networks;
       netDenied = nw.status === 'rejected' && denied(nw.reason);
+      if (se.status === 'fulfilled') secrets = se.value.objects;
+      if (cf.status === 'fulfilled') configs = cf.value.objects;
+      secDenied = se.status === 'rejected' && denied(se.reason);
+      cfgDenied = cf.status === 'rejected' && denied(cf.reason);
+      const objFail = [se, cf].find((x) => x.status === 'rejected' && !denied(x.reason)) as PromiseRejectedResult | undefined;
+      objError = objFail ? (objFail.reason instanceof ApiError && objFail.reason.body?.code === 'agent_too_old' ? m.cl_obj_agent_too_old() : errText(objFail.reason)) : null;
       if (d.status === 'fulfilled' && !d.value.stale) readAt = Date.now();
       lastLoaded = Date.now();
     } finally {
@@ -153,6 +168,8 @@
       services = null;
       tasks = null;
       networks = null;
+      secrets = null;
+      configs = null;
       readAt = null;
       loading = true;
       loadAll();
@@ -282,6 +299,15 @@
   const canJoin = $derived(allowed('clusters.nodes'));
   let netOf = $state('');
   let netOpen = $state(false);
+  let objKind = $state<SwarmObjectKind>('secret');
+  let objOf = $state('');
+  let objOpen = $state(false);
+  const canConfigRead = $derived(allowed('configs.read'));
+  function openObject(kind: SwarmObjectKind, name: string) {
+    objKind = kind;
+    objOf = name;
+    objOpen = true;
+  }
   function openAdopt(stack: string) {
     adoptStack = stack;
     adoptOpen = true;
@@ -300,7 +326,9 @@
       { key: 'tasks', label: m.cl_tab_tasks(), count: problems.size || null, dot: problems.size > 0 },
       { key: 'stacks', label: m.cl_tab_stacks(), count: namedStacks.length || null }
     ]),
-    ...(netDenied ? [] : [{ key: 'networks', label: m.cl_tab_networks(), count: networks?.length ?? null }])
+    ...(netDenied ? [] : [{ key: 'networks', label: m.cl_tab_networks(), count: networks?.length ?? null }]),
+    ...(secDenied ? [] : [{ key: 'secrets', label: m.cl_tab_secrets(), count: secrets?.length ?? null }]),
+    ...(cfgDenied ? [] : [{ key: 'configs', label: m.cl_tab_configs(), count: configs?.length ?? null }])
   ]);
 
   const figures = $derived([
@@ -433,6 +461,7 @@
   const SVC_COLS = '20px minmax(170px, 1.4fr) 92px 74px minmax(120px, 1fr) 64px 84px minmax(140px, 1.2fr) minmax(120px, 1fr) 80px';
   const TASK_COLS = '20px minmax(170px, 1.3fr) minmax(110px, 0.8fr) 90px 80px 92px minmax(180px, 2fr) 90px';
   const STACK_COLS = '20px minmax(160px, 1.4fr) minmax(200px, 1.6fr) 80px 90px';
+  const OBJ_COLS = 'minmax(200px, 1.4fr) minmax(150px, 1fr) minmax(200px, 2fr) 90px';
   const NET_COLS = 'minmax(160px, 1.3fr) 80px minmax(120px, 1fr) minmax(110px, 1fr) 100px minmax(160px, 1.6fr)';
 </script>
 
@@ -628,6 +657,10 @@
         {@render stackTable()}
       {:else if tab === 'networks'}
         {@render networkTable()}
+      {:else if tab === 'secrets'}
+        {@render objectTable('secret', secrets)}
+      {:else if tab === 'configs'}
+        {@render objectTable('config', configs)}
       {/if}
     </div>
   {/if}
@@ -659,6 +692,10 @@
 
 {#if netOpen && netOf}
   <NetworkDialog bind:open={netOpen} cluster={id} network={netOf} canDelete={canNetDelete && !readOnly} ondeleted={loadAll} />
+{/if}
+
+{#if objOpen}
+  <SwarmObjectDialog bind:open={objOpen} cluster={id} kind={objKind} name={objOf} canRead={canConfigRead} />
 {/if}
 
 {#if adoptOpen}
@@ -1012,6 +1049,35 @@
           <span role="cell" class="dm-mono dm-dim">{(n.subnets ?? []).join(', ') || '—'}</span>
           <span role="cell">{n.stack || '—'}</span>
           <span role="cell" class="dm-trunc" title={(n.services ?? []).map((s) => s.name).join(', ')}>{(n.services ?? []).map((s) => s.name).join(', ') || '—'}</span>
+        </div>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet objectTable(kind: SwarmObjectKind, list: SwarmObject[] | null)}
+  <p class="dm-sub sechead">{kind === 'secret' ? m.cl_obj_secrets_intro() : m.cl_obj_configs_intro()}</p>
+  {#if objError && !list}
+    <p class="dm-sub">{objError}</p>
+  {:else if !list}
+    <p class="dm-sub">{waitText}</p>
+  {:else if list.length === 0}
+    <p class="dm-sub empty">{kind === 'secret' ? m.cl_no_secrets() : m.cl_no_configs()}</p>
+  {:else}
+    <div class="dm-tbl" role="table" aria-label={kind === 'secret' ? m.cl_tab_secrets() : m.cl_tab_configs()} data-testid="cluster-{kind}s">
+      <div class="dm-tr dm-th" role="row" style="grid-template-columns: {OBJ_COLS}">
+        <span role="columnheader">{m.cl_col_name()}</span>
+        <span role="columnheader">{m.cl_obj_col_origin()}</span>
+        <span role="columnheader">{m.cl_obj_col_used_by()}</span>
+        <span role="columnheader">{m.cl_obj_col_age()}</span>
+      </div>
+      {#each list as o (o.id)}
+        {@const users = objectUsers(o)}
+        <div class="dm-tr" role="row" style="grid-template-columns: {OBJ_COLS}">
+          <span role="cell" class="dm-nm"><button type="button" class="nmbtn nm" title={o.id} onclick={() => openObject(kind, o.name)} data-testid="swarm-object-open">{o.name}</button></span>
+          <span role="cell" class="dm-dim">{objectOrigin(o)}{#if !o.managed}<span class="ext small">· {m.cl_obj_read_only()}</span>{/if}</span>
+          <span role="cell" class="dm-trunc" title={users}>{users || m.cl_obj_unused()}</span>
+          <span role="cell" class="dm-dim">{fmtAgo(o.created_at)}</span>
         </div>
       {/each}
     </div>

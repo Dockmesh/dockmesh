@@ -16,6 +16,7 @@ export type Perm =
   | 'registries.view' | 'registries.create' | 'registries.update' | 'registries.delete'
   | 'hosts.view' | 'hosts.create' | 'hosts.update' | 'hosts.delete' | 'hosts.tag'
   | 'clusters.create' | 'clusters.nodes'
+  | 'secrets.view' | 'secrets.manage' | 'configs.view' | 'configs.manage' | 'configs.read'
   | 'users.view' | 'users.create' | 'users.update' | 'users.delete'
   | 'roles.view' | 'roles.create' | 'roles.update' | 'roles.delete'
   | 'tokens.view' | 'tokens.create' | 'tokens.delete' | 'tokens.manage_others'
