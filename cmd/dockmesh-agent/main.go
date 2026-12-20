@@ -1146,6 +1146,15 @@ func handleRequest(ctx context.Context, conn *websocket.Conn, cli *client.Client
 		res, err := swarmwrite.ObjectRemove(ctx, cli, req)
 		respond(conn, f.ID, res, err)
 
+	case agents.FrameReqSwarmServiceRefs:
+		var req agents.SwarmServiceRefsReq
+		if err := json.Unmarshal(f.Payload, &req); err != nil {
+			respond(conn, f.ID, nil, agents.ErrSwarmWriteRefused)
+			break
+		}
+		res, err := swarmwrite.SwitchRefs(ctx, cli, req)
+		respond(conn, f.ID, res, err)
+
 	case agents.FrameReqSwarmStackExport:
 		var req agents.SwarmExportReq
 		if err := json.Unmarshal(f.Payload, &req); err != nil {

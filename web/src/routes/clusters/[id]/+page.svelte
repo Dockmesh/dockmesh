@@ -38,6 +38,7 @@
   import SwarmObjectDialog from './_SwarmObjectDialog.svelte';
   import CreateObjectDialog from './_CreateObjectDialog.svelte';
   import CopyObjectDialog from './_CopyObjectDialog.svelte';
+  import RotateObjectDialog from './_RotateObjectDialog.svelte';
   import { changesText } from '$lib/swarmChanges';
   import type { SwarmChanges, SwarmObject, SwarmObjectKind } from '$lib/api';
   import { AlertTriangle, Info, CircleSlash, CircleDashed, Network, Waypoints, ShieldCheck, ShieldAlert } from 'lucide-svelte';
@@ -370,11 +371,21 @@
       loadAll();
     }
   }
+  let rotateOpen = $state(false);
+  let rotateOf = $state<{ kind: SwarmObjectKind; name: string; retry: boolean } | null>(null);
+  function openRotate(kind: SwarmObjectKind, name: string, retry: boolean) {
+    rotateOf = { kind, name, retry };
+    rotateOpen = true;
+  }
   function objectMenu(kind: SwarmObjectKind, o: SwarmObject): MenuItem[] {
     const ref = objRef(o);
     const items: MenuItem[] = [];
     if (o.stored) {
       if (o.missing) items.push({ label: m.cl_obj_push(), hint: m.cl_obj_push_hint(), disabled: readOnly || objBusy, onclick: () => pushObjects(kind, [ref]) });
+      if (kind === 'config' || secretsEncrypted) {
+        items.push({ label: m.cl_obj_rotate(), hint: m.cl_obj_rotate_hint(), disabled: readOnly || objBusy, onclick: () => openRotate(kind, ref, false) });
+      }
+      if (o.rolling) items.push({ label: m.cl_obj_retry(), hint: m.cl_obj_retry_hint(), disabled: readOnly || objBusy || !!o.missing, onclick: () => openRotate(kind, ref, true) });
       items.push({ label: m.cl_obj_copy_action(), hint: m.cl_obj_copy_hint(), onclick: () => { copyObjOf = { kind, name: ref }; copyObjOpen = true; } });
       items.push({ separator: true });
     }
@@ -773,6 +784,10 @@
 
 {#if newObjOpen}
   <CreateObjectDialog bind:open={newObjOpen} cluster={id} kind={newObjKind} oncreated={loadAll} />
+{/if}
+
+{#if rotateOpen && rotateOf}
+  <RotateObjectDialog bind:open={rotateOpen} cluster={id} kind={rotateOf.kind} name={rotateOf.name} retry={rotateOf.retry} ondone={loadAll} />
 {/if}
 
 {#if copyObjOpen && copyObjOf}
@@ -1179,6 +1194,11 @@
           <span role="cell" class="dm-nm nmline">
             <button type="button" class="nmbtn nm" title={o.id || o.name} onclick={() => openObject(kind, objRef(o))} data-testid="swarm-object-open">{o.name}</button>
             {#if o.missing}<StatusChip tone="bad" label={m.cl_obj_missing()} />{/if}
+            {#if o.retiring}<StatusChip tone="off" label={m.cl_obj_old_version()} />{/if}
+            {#if o.rolling}
+              <StatusChip tone="warn" title={o.rolling.behind.length ? m.cl_obj_rolling_title({ names: o.rolling.behind.join(', ') }) : undefined}
+                label={m.cl_obj_rolling({ n: o.rolling.version, k: o.rolling.switched, b: o.rolling.behind.length + (o.rolling.hidden_behind ?? 0) })} />
+            {/if}
           </span>
           <span role="cell" class="dm-dim">{objectOrigin(o)}{#if !o.managed}<span class="ext small">· {m.cl_obj_read_only()}</span>{/if}</span>
           <span role="cell" class="dm-trunc" title={users}>{users || m.cl_obj_unused()}</span>

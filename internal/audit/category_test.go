@@ -23,16 +23,18 @@ var dynamicActions = map[string][]string{
 // forwarders pass an action parameter through to the audit log; the
 // index is the position of the action argument.
 var forwarders = map[string]int{
-	"audit":               1,
-	"auditDetached":       1,
-	"auditAssignment":     1,
-	"containerAction":     3,
-	"writeVersionSwitch":  2,
-	"swarmServiceAction":  4,
-	"createClusterObject": 3,
-	"createUIObject":      6,
-	"pushClusterObject":   3,
-	"deleteClusterObject": 3,
+	"audit":                1,
+	"auditDetached":        1,
+	"auditAssignment":      1,
+	"containerAction":      3,
+	"writeVersionSwitch":   2,
+	"swarmServiceAction":   4,
+	"createClusterObject":  3,
+	"createUIObject":       6,
+	"pushClusterObject":    3,
+	"deleteClusterObject":  3,
+	"rotateObject":         3,
+	"createRotatedVersion": 6,
 }
 
 // TestEveryEmittedActionHasCategory parses the server and agent sources,

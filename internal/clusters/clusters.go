@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
@@ -173,6 +174,8 @@ type Service struct {
 	nmu     sync.Mutex
 	drained map[string]map[string]string
 	now     func() time.Time
+	// objectsHook is set after the reconcile loop started.
+	objectsHook atomic.Pointer[ObjectsHook]
 }
 
 // Auditor records membership changes; audit.Service is one.
@@ -477,7 +480,7 @@ func (s *Service) Delete(ctx context.Context, id string, allow func(Access) erro
 	}
 	s.forget(id)
 	s.resolveNotices(ctx, id)
-	s.forgetNodeNotices(ctx, id)
+	s.forgetClusterNotices(ctx, id)
 	return c, a, nil
 }
 
@@ -590,6 +593,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			continue
 		}
 		s.refreshNodeNotices(ctx, c, nodes)
+		s.runObjectsHook(ctx, c.ID, by)
 		src, srcNodes, addOnly := by, nodes, false
 		if by != c.OriginHost {
 			// The origin keeps authority over members only while it may

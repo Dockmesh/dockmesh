@@ -117,6 +117,8 @@ const (
 	// They write the secrets and configs created on the cluster page.
 	FrameReqSwarmObjectCreate = "req.swarm.object.create" // UIObjectCreateReq → UIObjectCreateResp
 	FrameReqSwarmObjectRemove = "req.swarm.object.remove" // UIObjectRemoveReq → UIObjectRemoveResp
+	// Only sent to agents advertising CapSwarmObjectsRotate, on a manager.
+	FrameReqSwarmServiceRefs = "req.swarm.service.refs" // SwarmServiceRefsReq → SwarmWriteResult
 	// Only sent to agents advertising CapImageDigests.
 	FrameReqImageDigests = "req.images.digests" // SwarmImageCheckReq → SwarmImageCheckResp
 	// FrameReqNetworkTopology asks for the host's topology.Graph; only
@@ -344,6 +346,9 @@ const (
 	// CapSwarmObjectsWrite, agent: answers req.swarm.object.create and
 	// req.swarm.object.remove on a manager.
 	CapSwarmObjectsWrite = "swarm.objects.write"
+	// CapSwarmObjectsRotate, agent: answers req.swarm.service.refs on a
+	// manager.
+	CapSwarmObjectsRotate = "swarm.objects.rotate"
 	// CapTunnel, server: accepts tunnel connections on TunnelPath and
 	// sends the route key in the welcome; agent: keeps a tunnel pool and
 	// dials the containers signed routes name.

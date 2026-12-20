@@ -21,11 +21,13 @@ const (
 	KindConfig = agents.SwarmObjectConfig
 )
 
-// Version states: the active version is what stacks get; a gone one has
-// left the Swarm and its value is erased.
+// Version states: the active version is what stacks get; a retiring one
+// was replaced by a rotation and stays until no service uses it; a gone
+// one has left the Swarm and its value is erased.
 const (
-	StateActive = "active"
-	StateGone   = "gone"
+	StateActive   = "active"
+	StateRetiring = "retiring"
+	StateGone     = "gone"
 )
 
 var (
@@ -35,6 +37,9 @@ var (
 	// plaintext.
 	ErrEncryptionOff = errors.New("secrets on the cluster page need secrets encryption (DOCKMESH_SECRETS_ENCRYPT_ENV)")
 	ErrBadKind       = errors.New("kind must be secret or config")
+	// ErrChanged: another rotation or a delete changed the object since it
+	// was read.
+	ErrChanged = errors.New("the secret or config changed meanwhile; reload and try again")
 )
 
 // Version is one value of an object, under its own Swarm name.
@@ -218,6 +223,92 @@ func (s *Store) Value(ctx context.Context, o Object, version int) ([]byte, error
 		return nil, errors.New("the stored value is damaged")
 	}
 	return out, nil
+}
+
+// Retiring is the versions a rotation replaced, newest first.
+func (o Object) Retiring() []Version {
+	var out []Version
+	for _, v := range o.Versions {
+		if v.State == StateRetiring {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// Rotate stores value as the next version of o and makes it the active
+// one; the version that was active retires. Version numbers are never
+// reused, gone ones included, so a Swarm name never comes back with
+// another value. Refused with ErrChanged when o's active version is no
+// longer the one o was read with.
+func (s *Store) Rotate(ctx context.Context, o Object, actor string, value []byte) (Version, error) {
+	cur, ok := o.Active()
+	if !ok {
+		return Version{}, ErrChanged
+	}
+	sealed, err := s.seal(o.Kind, value)
+	if err != nil {
+		return Version{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Version{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE swarm_object_versions SET state = ? WHERE object_id = ? AND version = ? AND state = ?`,
+		StateRetiring, o.ID, cur.Version, StateActive)
+	if err != nil {
+		return Version{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return Version{}, ErrChanged
+	}
+	var last int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM swarm_object_versions WHERE object_id = ?`, o.ID).Scan(&last); err != nil {
+		return Version{}, err
+	}
+	next := last + 1
+	name := agents.UIObjectSwarmName(o.Name, next)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO swarm_object_versions (object_id, version, swarm_name, value_sealed, state, created_by)
+		VALUES (?, ?, ?, ?, ?, ?)`, o.ID, next, name, sealed, StateActive, actor); err != nil {
+		return Version{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Version{}, err
+	}
+	return Version{Version: next, SwarmName: name, State: StateActive, CreatedBy: actor}, nil
+}
+
+// NextVersion is the version number the next rotation of o takes.
+func (s *Store) NextVersion(ctx context.Context, o Object) (int, error) {
+	var last int
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM swarm_object_versions WHERE object_id = ?`, o.ID).Scan(&last)
+	return last + 1, err
+}
+
+// UndoRotate drops version v, which never reached the Swarm, and makes the
+// version it replaced active again.
+func (s *Store) UndoRotate(ctx context.Context, o Object, v, prev int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM swarm_object_versions WHERE object_id = ? AND version = ? AND state = ?`, o.ID, v, StateActive); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE swarm_object_versions SET state = ? WHERE object_id = ? AND version = ? AND state = ?`,
+		StateActive, o.ID, prev, StateRetiring); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Gone marks a retiring version as left the Swarm and erases its value.
+func (s *Store) Gone(ctx context.Context, o Object, version int) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE swarm_object_versions SET state = ?, value_sealed = '' WHERE object_id = ? AND version = ? AND state = ?`,
+		StateGone, o.ID, version, StateRetiring)
+	return err
 }
 
 // SetSwarmID records the id the Swarm gave a version.

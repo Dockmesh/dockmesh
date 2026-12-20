@@ -4025,6 +4025,104 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/secrets/{name}/rotate/preview:
+    post:
+      operationId: clusters.secrets.rotate_preview
+      tags: [clusters]
+      summary: Preview the rotation of a secret of the cluster page
+      description: |
+        Needs `secrets.manage` on the cluster. Lists the services whose current spec uses a
+        version of the secret: services of Dockmesh stacks are always switched, other
+        services only when they are ticked in the rotate request. With `retry` it lists the
+        services still on an older version. Services restarting with a gap (one replica,
+        update order not `start-first`) are marked. The `hash` is confirmed by the rotate
+        request. No value is sent or shown.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                retry: {type: boolean}
+      responses:
+        "200":
+          description: What a rotation would switch.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectRotatePreview"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: No secret of that name was created on this cluster's page (`swarm_object_not_stored`), or the cluster is unknown.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: The cluster can't take writes now, or the Swarm has more objects than Dockmesh reads at once.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/secrets/{name}/rotate:
+    post:
+      operationId: clusters.secrets.rotate
+      tags: [clusters]
+      summary: Rotate a secret of the cluster page
+      description: |
+        Needs `secrets.manage` on the cluster. Stores the new value as the next version
+        (`<name>_v<N+1>`), creates it in the Swarm and switches every service of a Dockmesh
+        stack plus the ticked other services to it, keeping target, uid, gid and mode. Swarm
+        rolls each service out by its `update_config`. Services that could not be switched
+        (busy, failed) keep the old version and are switched by a later request with
+        `retry`. An old version is removed once no service names it in its current or
+        previous spec. Audited as `cluster.secret_rotate` with the versions and the services switched or
+        skipped, never the value.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ClusterObjectRotate"}
+      responses:
+        "200":
+          description: The new version exists; `results` says per service what happened.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectRotateResult"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: No secret of that name was created on this cluster's page (`swarm_object_not_stored`), or the cluster is unknown.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: The services changed since the preview (`rotation_changed`, with the new `preview`), the active version is missing in the Swarm on a retry (`swarm_object_missing`) or was replaced outside Dockmesh (`swarm_object_replaced`), secrets encryption is off (`encryption_off`), the Swarm refused the write, or the cluster can't take writes now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /clusters/{id}/secrets/{name}/push:
     post:
       operationId: clusters.secrets.push
@@ -4052,7 +4150,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "409":
-          description: The Swarm has an object of that name that Dockmesh did not create (`swarm_object_exists`), the stored value can't be opened while encryption is off (`encryption_off`), or the cluster can't take writes now.
+          description: The Swarm has an object of that name that Dockmesh did not create (`swarm_object_exists`), the version was replaced outside Dockmesh (`swarm_object_replaced`), the stored value can't be opened while encryption is off (`encryption_off`), or the cluster can't take writes now.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -4263,6 +4361,104 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/configs/{name}/rotate/preview:
+    post:
+      operationId: clusters.configs.rotate_preview
+      tags: [clusters]
+      summary: Preview the rotation of a config of the cluster page
+      description: |
+        Needs `configs.manage` on the cluster. Lists the services whose current spec uses a
+        version of the config: services of Dockmesh stacks are always switched, other
+        services only when they are ticked in the rotate request. With `retry` it lists the
+        services still on an older version. Services restarting with a gap (one replica,
+        update order not `start-first`) are marked. The `hash` is confirmed by the rotate
+        request. No value is sent or shown.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                retry: {type: boolean}
+      responses:
+        "200":
+          description: What a rotation would switch.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectRotatePreview"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: No config of that name was created on this cluster's page (`swarm_object_not_stored`), or the cluster is unknown.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: The cluster can't take writes now, or the Swarm has more objects than Dockmesh reads at once.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/configs/{name}/rotate:
+    post:
+      operationId: clusters.configs.rotate
+      tags: [clusters]
+      summary: Rotate a config of the cluster page
+      description: |
+        Needs `configs.manage` on the cluster. Stores the new value as the next version
+        (`<name>_v<N+1>`), creates it in the Swarm and switches every service of a Dockmesh
+        stack plus the ticked other services to it, keeping target, uid, gid and mode. Swarm
+        rolls each service out by its `update_config`. Services that could not be switched
+        (busy, failed) keep the old version and are switched by a later request with
+        `retry`. An old version is removed once no service names it in its current or
+        previous spec. Audited as `cluster.config_rotate` with the versions and the services switched or
+        skipped, never the value.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ClusterObjectRotate"}
+      responses:
+        "200":
+          description: The new version exists; `results` says per service what happened.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectRotateResult"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: No config of that name was created on this cluster's page (`swarm_object_not_stored`), or the cluster is unknown.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: The services changed since the preview (`rotation_changed`, with the new `preview`), the active version is missing in the Swarm on a retry (`swarm_object_missing`) or was replaced outside Dockmesh (`swarm_object_replaced`), secrets encryption is off (`encryption_off`), the Swarm refused the write, or the cluster can't take writes now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /clusters/{id}/configs/{name}/push:
     post:
       operationId: clusters.configs.push
@@ -4290,7 +4486,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "409":
-          description: The Swarm has an object of that name that Dockmesh did not create (`swarm_object_exists`), the stored value can't be opened while encryption is off (`encryption_off`), or the cluster can't take writes now.
+          description: The Swarm has an object of that name that Dockmesh did not create (`swarm_object_exists`), the version was replaced outside Dockmesh (`swarm_object_replaced`), the stored value can't be opened while encryption is off (`encryption_off`), or the cluster can't take writes now.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -14363,6 +14559,19 @@ components:
         hidden_users: {type: integer, description: Consumers not shown for want of `stacks.view` on the cluster.}
         stored: {type: boolean, description: Created on the cluster page; Dockmesh keeps the value and can push it again.}
         missing: {type: boolean, description: The active version of a stored object is not in the Swarm; `id` is empty then.}
+        retiring: {type: boolean, description: A rotation replaced this version; it is removed once no service uses it.}
+        rolling:
+          type: object
+          description: Set on the active version while services still use an older one.
+          required: [version, switched, behind]
+          properties:
+            version: {type: integer}
+            switched: {type: integer, description: Services on the active version.}
+            behind:
+              type: array
+              items: {type: string}
+              description: Services still on an older version; names only with `stacks.view` on the cluster.
+            hidden_behind: {type: integer}
     ClusterObjects:
       type: object
       required: [read_host, objects, secrets_encrypted]
@@ -14388,6 +14597,68 @@ components:
       required: [cluster]
       properties:
         cluster: {type: string, description: Id of the target cluster.}
+    ClusterObjectRotate:
+      type: object
+      required: [confirm]
+      properties:
+        value: {type: string, writeOnly: true, description: The new value; required unless `retry`. Never returned.}
+        encoding: {type: string, enum: [utf-8, base64], default: utf-8}
+        retry: {type: boolean, description: Switch the services still on an older version; takes no value.}
+        confirm: {type: string, description: The `hash` of the preview.}
+        switch:
+          type: array
+          items: {type: string}
+          description: Ids of services not deployed by Dockmesh to switch too; the others keep their version.
+    ClusterObjectRotateConsumer:
+      type: object
+      required: [service_id, service, dockmesh, version]
+      properties:
+        service_id: {type: string}
+        service: {type: string}
+        stack: {type: string}
+        dockmesh: {type: boolean, description: Deployed by Dockmesh; always switched.}
+        version: {type: integer, description: Newest version of the object the service uses.}
+        gap: {type: boolean, description: One replica that stops before its replacement starts.}
+        update_state: {type: string}
+    ClusterObjectRotatePreview:
+      type: object
+      required: [cluster_id, kind, name, retry, from_version, from_swarm_name, to_version, to_swarm_name, consumers, hash]
+      properties:
+        cluster_id: {type: string}
+        kind: {type: string, enum: [secret, config]}
+        name: {type: string}
+        retry: {type: boolean}
+        from_version: {type: integer}
+        from_swarm_name: {type: string}
+        to_version: {type: integer}
+        to_swarm_name: {type: string}
+        consumers:
+          type: array
+          items: {$ref: "#/components/schemas/ClusterObjectRotateConsumer"}
+        hidden_consumers: {type: integer, description: Consumers not shown for want of `stacks.view` on the cluster.}
+        hash: {type: string}
+    ClusterObjectRotateResult:
+      type: object
+      required: [cluster_id, kind, name, version, swarm_name, manager, results, rolling]
+      properties:
+        cluster_id: {type: string}
+        kind: {type: string, enum: [secret, config]}
+        name: {type: string}
+        version: {type: integer}
+        swarm_name: {type: string}
+        manager: {type: string}
+        results:
+          type: array
+          items:
+            type: object
+            required: [result]
+            properties:
+              service: {type: string}
+              stack: {type: string}
+              result: {type: string, enum: [updated, unchanged, busy, failed, unknown, skipped]}
+              error: {type: string}
+        rolling: {type: boolean, description: Some services still use an older version.}
+        error: {type: string, description: The new version is stored but the manager did not answer its create.}
     ClusterObjectWritten:
       type: object
       required: [cluster_id, kind, name, version, swarm_name, in_swarm]

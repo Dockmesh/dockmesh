@@ -565,10 +565,14 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.With(middleware.RequirePerm(rbac.PermSecretsManage)).Delete("/clusters/{id}/secrets/{name}", h.DeleteClusterSecret)
 				r.With(middleware.RequirePerm(rbac.PermSecretsManage)).Post("/clusters/{id}/secrets/{name}/push", h.PushClusterSecret)
 				r.With(middleware.RequirePerm(rbac.PermSecretsManage)).Post("/clusters/{id}/secrets/{name}/copy", h.CopyClusterSecret)
+				r.With(middleware.RequirePerm(rbac.PermSecretsManage)).Post("/clusters/{id}/secrets/{name}/rotate/preview", h.PreviewClusterSecretRotation)
+				r.With(middleware.RequirePerm(rbac.PermSecretsManage)).Post("/clusters/{id}/secrets/{name}/rotate", h.RotateClusterSecret)
 				r.With(middleware.RequirePerm(rbac.PermConfigsManage)).Post("/clusters/{id}/configs", h.CreateClusterConfig)
 				r.With(middleware.RequirePerm(rbac.PermConfigsManage)).Delete("/clusters/{id}/configs/{name}", h.DeleteClusterConfig)
 				r.With(middleware.RequirePerm(rbac.PermConfigsManage)).Post("/clusters/{id}/configs/{name}/push", h.PushClusterConfig)
 				r.With(middleware.RequirePerm(rbac.PermConfigsManage)).Post("/clusters/{id}/configs/{name}/copy", h.CopyClusterConfig)
+				r.With(middleware.RequirePerm(rbac.PermConfigsManage)).Post("/clusters/{id}/configs/{name}/rotate/preview", h.PreviewClusterConfigRotation)
+				r.With(middleware.RequirePerm(rbac.PermConfigsManage)).Post("/clusters/{id}/configs/{name}/rotate", h.RotateClusterConfig)
 			})
 
 			// -------------------------- CONTAINER CONTROL --------------------
