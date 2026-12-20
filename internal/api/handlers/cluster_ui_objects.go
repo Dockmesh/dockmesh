@@ -396,6 +396,12 @@ func (h *Handlers) pushClusterObject(w http.ResponseWriter, r *http.Request, kin
 				writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("the Swarm has a %s named %s that was not created here", kind, v.SwarmName), "code": "swarm_object_exists"})
 				return true, nil
 			}
+			if v.SwarmID != "" && o.ID != v.SwarmID {
+				writeJSON(w, http.StatusConflict, map[string]string{
+					"error": fmt.Sprintf("%s was replaced outside Dockmesh; remove it in the Swarm and push again, or rotate to a new value", v.SwarmName), "code": "swarm_object_replaced",
+				})
+				return true, nil
+			}
 			out.ID, out.InSwarm = o.ID, true
 			writeJSON(w, http.StatusOK, out)
 			return true, nil

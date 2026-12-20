@@ -384,9 +384,15 @@ func (h *Handlers) rotateObject(w http.ResponseWriter, r *http.Request, kind, ac
 		out := rotateResponse{ClusterID: clusterID, Kind: kind, Name: stored.Name, Manager: manager, Results: []rotateResult{}}
 		if body.Retry {
 			x, found := findExact(objectsOf(objs, kind), active.SwarmName)
-			if !found || !agents.OwnedUIObject(x.Labels, stored.Name) || active.SwarmID != "" && x.ID != active.SwarmID {
+			if !found || !agents.OwnedUIObject(x.Labels, stored.Name) {
 				writeJSON(w, http.StatusConflict, map[string]string{
-					"error": fmt.Sprintf("%s is not in the Swarm, or was replaced outside Dockmesh; push it first", active.SwarmName), "code": "swarm_object_missing",
+					"error": fmt.Sprintf("%s is not in the Swarm; push it first", active.SwarmName), "code": "swarm_object_missing",
+				})
+				return true, nil
+			}
+			if active.SwarmID != "" && x.ID != active.SwarmID {
+				writeJSON(w, http.StatusConflict, map[string]string{
+					"error": fmt.Sprintf("%s was replaced outside Dockmesh; rotate to a new value", active.SwarmName), "code": "swarm_object_replaced",
 				})
 				return true, nil
 			}

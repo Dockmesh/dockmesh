@@ -4109,7 +4109,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "409":
-          description: The services changed since the preview (`rotation_changed`, with the new `preview`), the active version is missing in the Swarm on a retry (`swarm_object_missing`), secrets encryption is off (`encryption_off`), the Swarm refused the write, or the cluster can't take writes now.
+          description: The services changed since the preview (`rotation_changed`, with the new `preview`), the active version is missing in the Swarm on a retry (`swarm_object_missing`) or was replaced outside Dockmesh (`swarm_object_replaced`), secrets encryption is off (`encryption_off`), the Swarm refused the write, or the cluster can't take writes now.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -4150,7 +4150,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "409":
-          description: The Swarm has an object of that name that Dockmesh did not create (`swarm_object_exists`), the stored value can't be opened while encryption is off (`encryption_off`), or the cluster can't take writes now.
+          description: The Swarm has an object of that name that Dockmesh did not create (`swarm_object_exists`), the version was replaced outside Dockmesh (`swarm_object_replaced`), the stored value can't be opened while encryption is off (`encryption_off`), or the cluster can't take writes now.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -4445,7 +4445,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "409":
-          description: The services changed since the preview (`rotation_changed`, with the new `preview`), the active version is missing in the Swarm on a retry (`swarm_object_missing`), secrets encryption is off (`encryption_off`), the Swarm refused the write, or the cluster can't take writes now.
+          description: The services changed since the preview (`rotation_changed`, with the new `preview`), the active version is missing in the Swarm on a retry (`swarm_object_missing`) or was replaced outside Dockmesh (`swarm_object_replaced`), secrets encryption is off (`encryption_off`), the Swarm refused the write, or the cluster can't take writes now.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -4486,7 +4486,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "409":
-          description: The Swarm has an object of that name that Dockmesh did not create (`swarm_object_exists`), the stored value can't be opened while encryption is off (`encryption_off`), or the cluster can't take writes now.
+          description: The Swarm has an object of that name that Dockmesh did not create (`swarm_object_exists`), the version was replaced outside Dockmesh (`swarm_object_replaced`), the stored value can't be opened while encryption is off (`encryption_off`), or the cluster can't take writes now.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}

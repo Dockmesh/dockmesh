@@ -381,6 +381,23 @@ func TestClusterSecretRotateRefusals(t *testing.T) {
 		t.Fatalf("refused switch %d: %s", code, body)
 	}
 
+	// A version replaced outside Dockmesh is neither pushed over nor
+	// switched to.
+	f.omu.Lock()
+	for i := range f.objects.Secrets {
+		if f.objects.Secrets[i].Name == out.SwarmName {
+			f.objects.Secrets[i].ID = objID('z')
+		}
+	}
+	f.omu.Unlock()
+	if code, body := e.objAction("root", http.MethodPost, "secrets/tok/push", nil); code != http.StatusConflict || !strings.Contains(body, "swarm_object_replaced") {
+		t.Fatalf("push over a replaced version %d: %s", code, body)
+	}
+	_, p, _ = e.rotatePreview(t, "root", true)
+	if code, _, body := e.rotate(t, "root", rotateRequest{Retry: true, Confirm: p.Hash}); code != http.StatusConflict || !strings.Contains(body, "swarm_object_replaced") {
+		t.Fatalf("retry to a replaced version %d: %s", code, body)
+	}
+
 	// Without the active version in the Swarm a retry has nothing to
 	// switch to.
 	f.omu.Lock()
