@@ -102,6 +102,7 @@ var categories = map[string]string{
 	ActionClusterNodeUnverified:     CategoryChanges,
 	ActionClusterTrustRoot:          CategoryChanges,
 	ActionClusterNodeAvailability:   CategoryChanges,
+	ActionClusterNodeJoin:           CategoryChanges,
 	ActionSwarmServiceCreate:        CategoryChanges,
 	ActionSwarmServiceUpdate:        CategoryChanges,
 	ActionSwarmServiceRollback:      CategoryChanges,

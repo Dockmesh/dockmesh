@@ -268,8 +268,14 @@ func TestClusterScope(t *testing.T) {
 		t.Error("a cluster grant reached a node host")
 	}
 	clusterManage := &Access{Grants: []Grant{{Perms: PermsFor(Levels{"hosts": "manage"}, nil), Scopes: []Scope{{Type: ScopeCluster, Host: "c1"}}}}}
-	if clusterManage.Allows(PermClustersCreate) {
-		t.Error("a cluster grant gave a global-only permission")
+	for _, p := range []Perm{PermClustersCreate, PermClustersNodes} {
+		if clusterManage.Allows(p) || clusterManage.AllowsOn(p, Resource{ClusterID: "c1"}) {
+			t.Errorf("a cluster grant gave the global-only %s", p)
+		}
+	}
+	globalManage := &Access{Grants: []Grant{{Perms: PermsFor(Levels{"hosts": "manage"}, nil), Scopes: []Scope{Global}}}}
+	if !globalManage.AllowsOn(PermClustersNodes, Resource{ClusterID: "c1"}) {
+		t.Error("Hosts: Manage on everything does not join nodes")
 	}
 	tok := (&Access{Grants: []Grant{{Perms: hostsView, Scopes: []Scope{Global}}}}).Restrict(hostsView, Scope{Type: ScopeCluster, Host: "c1"})
 	if !tok.AllowsOn(PermHostsView, Resource{ClusterID: "c1"}) || tok.AllowsOn(PermHostsView, Resource{ClusterID: "c2"}) || tok.AllowsOn(PermHostsView, Resource{HostID: "m1"}) {

@@ -18,6 +18,9 @@ type DaemonInfo struct {
 	OS    string      `json:"os,omitempty"`
 	Arch  string      `json:"arch,omitempty"`
 	Swarm *SwarmState `json:"swarm,omitempty"`
+	// EngineVersion is the daemon's version; only live answers carry it,
+	// it is not stored with the hello.
+	EngineVersion string `json:"engine_version,omitempty"`
 }
 
 // SwarmState is the host's local Swarm membership as the daemon sees it.
@@ -34,8 +37,9 @@ type SwarmState struct {
 // DaemonInfoFrom converts a docker info response.
 func DaemonInfoFrom(info system.Info) *DaemonInfo {
 	d := &DaemonInfo{
-		OS:   strings.ToLower(info.OSType),
-		Arch: NormalizeArch(info.Architecture),
+		OS:            strings.ToLower(info.OSType),
+		Arch:          NormalizeArch(info.Architecture),
+		EngineVersion: strings.ToLower(info.ServerVersion),
 	}
 	sw := info.Swarm
 	st := &SwarmState{NodeID: sw.NodeID, NodeState: string(sw.LocalNodeState)}
@@ -82,8 +86,9 @@ func (d *DaemonInfo) Sanitize() *DaemonInfo {
 		return nil
 	}
 	out := &DaemonInfo{
-		OS:   token(d.OS, 32, "/_-."),
-		Arch: token(d.Arch, 32, "/_-."),
+		OS:            token(d.OS, 32, "/_-."),
+		Arch:          token(d.Arch, 32, "/_-."),
+		EngineVersion: token(d.EngineVersion, 64, ".-+~"),
 	}
 	if s := d.Swarm; s != nil {
 		st := &SwarmState{

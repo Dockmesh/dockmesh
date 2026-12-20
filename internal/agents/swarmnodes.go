@@ -10,14 +10,17 @@ import (
 // SwarmNode is one entry of a Swarm manager's node list. Only a manager
 // can list nodes; the list is what links hosts to a cluster.
 type SwarmNode struct {
-	ID            string `json:"id"`
-	Hostname      string `json:"hostname,omitempty"`
-	Role          string `json:"role"` // "manager" | "worker"
-	State         string `json:"state,omitempty"`
-	Availability  string `json:"availability,omitempty"`
-	Leader        bool   `json:"leader,omitempty"`
-	Reachability  string `json:"reachability,omitempty"`
-	Addr          string `json:"addr,omitempty"`
+	ID           string `json:"id"`
+	Hostname     string `json:"hostname,omitempty"`
+	Role         string `json:"role"` // "manager" | "worker"
+	State        string `json:"state,omitempty"`
+	Availability string `json:"availability,omitempty"`
+	Leader       bool   `json:"leader,omitempty"`
+	Reachability string `json:"reachability,omitempty"`
+	Addr         string `json:"addr,omitempty"`
+	// ManagerAddr is the address:port a manager listens on for joins and
+	// Raft (2377 unless changed with --listen-addr).
+	ManagerAddr   string `json:"manager_addr,omitempty"`
 	EngineVersion string `json:"engine_version,omitempty"`
 	NanoCPUs      int64  `json:"nano_cpus,omitempty"`
 	MemoryBytes   int64  `json:"memory_bytes,omitempty"`
@@ -37,6 +40,9 @@ type SwarmNodesResp struct {
 	Nodes []SwarmNode `json:"nodes"`
 	// TrustRoot is the Swarm's root CA (PEM) as the manager reports it.
 	TrustRoot string `json:"trust_root,omitempty"`
+	// DataPathPort is the UDP port of the overlay data path (VXLAN), 0
+	// from agents that predate it.
+	DataPathPort uint32 `json:"data_path_port,omitempty"`
 }
 
 // maxSwarmNodes bounds what the server accepts from one manager.
@@ -65,6 +71,7 @@ func SwarmNodesFrom(nodes []swarm.Node) []SwarmNode {
 		if n.ManagerStatus != nil {
 			sn.Leader = n.ManagerStatus.Leader
 			sn.Reachability = string(n.ManagerStatus.Reachability)
+			sn.ManagerAddr = n.ManagerStatus.Addr
 		}
 		out = append(out, sn)
 	}
@@ -95,6 +102,7 @@ func SanitizeSwarmNodes(nodes []SwarmNode) []SwarmNode {
 			Leader:        n.Leader && n.Role == "manager",
 			Reachability:  token(n.Reachability, 16, ""),
 			Addr:          addr(n.Addr),
+			ManagerAddr:   managerAddr(n.ManagerAddr, n.Role),
 			EngineVersion: token(strings.ToLower(n.EngineVersion), 64, ".-+~"),
 			NanoCPUs:      max(n.NanoCPUs, 0),
 			MemoryBytes:   max(n.MemoryBytes, 0),
@@ -115,6 +123,19 @@ func addr(s string) string {
 		return ""
 	}
 	return a.String()
+}
+
+// managerAddr returns s when it is an IP address with a port and role is
+// manager, else "".
+func managerAddr(s, role string) string {
+	if role != "manager" {
+		return ""
+	}
+	ap, err := netip.ParseAddrPort(s)
+	if err != nil || ap.Port() == 0 {
+		return ""
+	}
+	return ap.String()
 }
 
 // hostname returns s when it is a plausible host name (letters, digits,

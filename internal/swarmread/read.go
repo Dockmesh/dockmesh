@@ -59,6 +59,9 @@ func Read(ctx context.Context, cli API, frameType string, payload json.RawMessag
 		if sw.Cluster != nil && len(sw.Cluster.TLSInfo.TrustRoot) <= agents.MaxTrustRootPEM {
 			out.TrustRoot = sw.Cluster.TLSInfo.TrustRoot
 		}
+		if sw.Cluster != nil {
+			out.DataPathPort = sw.Cluster.DataPathPort
+		}
 		return out, nil
 
 	case agents.FrameReqSwarmServices:

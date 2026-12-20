@@ -533,6 +533,11 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Use(h.ClusterScope)
 				r.With(middleware.RequirePerm(rbac.PermHostsView)).Post("/clusters/{id}/nodes/{node}/availability/preview", h.ClusterNodeAvailabilityPreview)
 				r.With(middleware.RequirePerm(rbac.PermHostsUpdate)).Post("/clusters/{id}/nodes/{node}/availability", h.SetClusterNodeAvailability)
+				// clusters.nodes is global-only; the joining host's
+				// hosts.update is checked in the handler.
+				r.With(middleware.RequirePerm(rbac.PermClustersNodes)).Get("/clusters/{id}/nodes/join/candidates", h.ClusterJoinCandidates)
+				r.With(middleware.RequirePerm(rbac.PermClustersNodes)).Post("/clusters/{id}/nodes/join/preview", h.ClusterJoinPreview)
+				r.With(middleware.RequirePerm(rbac.PermClustersNodes)).Post("/clusters/{id}/nodes/join", h.JoinClusterNode)
 			})
 
 			// Overlay networks span the cluster, so a host role on one of its

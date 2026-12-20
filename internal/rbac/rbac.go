@@ -56,6 +56,8 @@ const (
 	PermHostsTag    Perm = "hosts.tag"
 
 	PermClustersCreate Perm = "clusters.create"
+	// PermClustersNodes joins hosts to a Swarm cluster and removes nodes.
+	PermClustersNodes Perm = "clusters.nodes"
 
 	PermUsersView   Perm = "users.view"
 	PermUsersCreate Perm = "users.create"
@@ -146,7 +148,7 @@ var globalOnly = map[Perm]bool{
 	PermTokensManageOthers: true,
 	PermAuditView:          true, PermAuditExport: true, PermAuditWrite: true,
 	PermSystemUpdate: true, PermSystemUpgrade: true,
-	PermHostsCreate: true, PermHostsTag: true, PermClustersCreate: true,
+	PermHostsCreate: true, PermHostsTag: true, PermClustersCreate: true, PermClustersNodes: true,
 	PermRegistriesCreate: true, PermRegistriesUpdate: true, PermRegistriesDelete: true,
 	PermTemplatesCreate: true, PermTemplatesUpdate: true, PermTemplatesDelete: true,
 	PermMetricsView:      true,
