@@ -60,6 +60,7 @@
     });
   });
   let encrypt = $state(true);
+  let stopServices = $state(false);
   // Selected pre-configured target (-1 = inline / build-on-the-fly).
   let preTargetId = $state<number>(-1);
 
@@ -261,6 +262,7 @@
       targetConfig = { ...(editing.target_config ?? {}) };
       preTargetId = editing.target_id ?? -1;
       encrypt = editing.encrypt;
+      stopServices = !!editing.stop_services;
       keepN = editing.retention_count;
       keepDays = editing.retention_days;
       preHooks = (editing.pre_hooks ?? []).map(hookToRow);
@@ -279,6 +281,7 @@
       targetType = 'local';
       targetConfig = { path: defaultPath };
       encrypt = true;
+      stopServices = false;
       keepN = 14;
       keepDays = 30;
       preHooks = [];
@@ -371,6 +374,7 @@
         host_id: jobCluster ? undefined : jobHost || undefined,
         cluster_id: jobCluster || undefined,
         shared_volumes: jobCluster ? sharedVolumes : undefined,
+        stop_services: jobCluster && sourceKind === 'stack' && stopServices ? true : undefined,
         target_id: preTargetId !== -1 ? preTargetId : undefined,
         target_type: targetType,
         target_config: preTargetId !== -1 ? targetConfig : inlineTargetConfig(targetType, targetConfig),
@@ -822,6 +826,17 @@
         <datalist id="hook-containers">
           {#each hookContainers as c (c)}<option value={c}></option>{/each}
         </datalist>
+      {/if}
+      {#if jobCluster && sourceKind === 'stack'}
+        <div class="wiz-field">
+          <label class="wiz-toggle">
+            <input type="checkbox" bind:checked={stopServices} data-testid="stop-services" />
+            <span class="wiz-toggle-text">
+              <span class="wiz-toggle-label">{m.backups_stop_services()}</span>
+              <span class="wiz-toggle-hint">{m.backups_stop_services_hint()}</span>
+            </span>
+          </label>
+        </div>
       {/if}
       {#if jobCluster}
         <div class="wiz-info-box">

@@ -55,7 +55,7 @@ func (f *registryFacts) Snapshot(ctx context.Context, clusterID, stack string) (
 		if err != nil {
 			return out, fmt.Errorf("inspect service %s: %w", s.Name, err)
 		}
-		cs := clusterService{ID: s.ID, Name: s.Name, Mode: s.Mode, Stack: s.Stack, Constraints: s.Constraints}
+		cs := clusterService{ID: s.ID, Name: s.Name, Mode: s.Mode, Stack: s.Stack, Replicas: s.Replicas, Constraints: s.Constraints}
 		for _, m := range d.Mounts {
 			if m.Type == "volume" && m.Source != "" {
 				cs.Volumes = append(cs.Volumes, m.Source)

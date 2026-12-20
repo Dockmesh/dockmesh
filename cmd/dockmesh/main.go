@@ -1445,6 +1445,8 @@ func main() {
 			slog.Warn("reload roles and assignments", "err", err)
 		}
 	}, h.SyncIdPAssignments)
+	backupSvc.SetStackScaler(h.BackupScaler())
+	go backupSvc.RunScaleRepair(ctx, 30*time.Second)
 	agentsSvc.OnConnect(h.ResumePendingStackDeletes)
 	for _, id := range agentsSvc.Connected() {
 		go h.ResumePendingStackDeletes(ctx, id)

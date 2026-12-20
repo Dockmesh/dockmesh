@@ -86,6 +86,7 @@ type clusterService struct {
 	Name        string
 	Mode        string
 	Stack       string
+	Replicas    *uint64
 	Volumes     []string
 	Constraints []string
 }

@@ -44,7 +44,7 @@ func TestClusterHooks(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			snap := clusterSnapshot{Members: members, Nodes: swarmNodes("n1", "n2", "w1"), Services: svcs, Tasks: tt.tasks}
-			got, err := clusterHooks([]Hook{{Service: tt.hook, Cmd: []string{"true"}}}, plan, snap)
+			got, _, err := clusterHooks([]Hook{{Service: tt.hook, Cmd: []string{"true"}}}, plan, snap)
 			if tt.err != "" {
 				if !errors.Is(err, ErrHookTask) || !strings.Contains(err.Error(), tt.err) {
 					t.Fatalf("err %v, want %q", err, tt.err)
@@ -74,7 +74,7 @@ func TestClusterHooksVolumeJob(t *testing.T) {
 		Tasks:    []agents.SwarmTask{{ServiceID: "s9", NodeID: "n1", ContainerID: "c9", State: "running", DesiredState: "running"}},
 	}
 	plan := &ClusterPlan{ClusterID: "c1", Volumes: []PlanVolume{{Name: "app_data", Class: ClassLocal, Services: []string{"app_web"}, Copies: []PlanCopy{{NodeID: "n1"}}}}}
-	if _, err := clusterHooks([]Hook{{Service: "other_db", Cmd: []string{"true"}}}, plan, snap); !errors.Is(err, ErrHookTask) || !strings.Contains(err.Error(), "does not mount") {
+	if _, _, err := clusterHooks([]Hook{{Service: "other_db", Cmd: []string{"true"}}}, plan, snap); !errors.Is(err, ErrHookTask) || !strings.Contains(err.Error(), "does not mount") {
 		t.Fatalf("hook in a service without the volume: %v", err)
 	}
 }

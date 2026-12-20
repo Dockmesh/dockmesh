@@ -19,9 +19,12 @@ type Job struct {
 	// SharedVolumes are volumes of a cluster job backed up once although
 	// their driver looks node-local, e.g. a local bind to a mounted share.
 	SharedVolumes []string `json:"shared_volumes"`
-	TargetID      int64    `json:"target_id,omitempty"`
-	TargetType    string   `json:"target_type"`
-	TargetConfig  any      `json:"target_config"`
+	// StopServices scales the replicated services that mount the backed-up
+	// volumes of a cluster stack job to 0 during each run and back after.
+	StopServices bool   `json:"stop_services,omitempty"`
+	TargetID     int64  `json:"target_id,omitempty"`
+	TargetType   string `json:"target_type"`
+	TargetConfig any    `json:"target_config"`
 	// CredentialsError is set when the inline target's stored credentials
 	// can't be decrypted.
 	CredentialsError string `json:"credentials_error,omitempty"`
@@ -60,6 +63,7 @@ type JobInput struct {
 	// ClusterID makes it a cluster job; HostID must then be empty.
 	ClusterID     string   `json:"cluster_id,omitempty"`
 	SharedVolumes []string `json:"shared_volumes,omitempty"`
+	StopServices  bool     `json:"stop_services,omitempty"`
 	// TargetID picks a saved target. Without it, TargetType/TargetConfig
 	// describe a new target that is saved under the job's name.
 	TargetID       int64    `json:"target_id,omitempty"`

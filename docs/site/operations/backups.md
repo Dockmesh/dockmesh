@@ -50,9 +50,22 @@ Each copy is read through the agent of its node, one after the other, into the s
 
 After the archive is written and read back, Dockmesh checks where the tasks run now. A task that moved to a node whose copy is not in the archive (a node failure, drain or update during the run) leaves the run **successful with warnings**, naming the service and both nodes: the archive holds the copy from the old node, and the new node's copy is not in this backup.
 
-A [hook](#hooks) of a cluster job names a service instead of a container. It runs in the service's task on every node whose copy of a node-local volume the run backs up, so each copy gets its own fresh dump; for a service with only shared storage it runs in its first task. A hook that has no running task to run in, or whose task runs on a node without a Dockmesh agent, fails the run before any hook runs. Saving such hooks needs `containers.exec` on the cluster. Cluster runs restore per volume and node ([Restore a Swarm backup](#restore-a-swarm-backup)). A volume job on a node's own host still backs up only that node's copy and restores as any host job.
+A [hook](#hooks) of a cluster job names a service instead of a container. It runs in the service's task on every node whose copy of a node-local volume the run backs up, so each copy gets its own fresh dump; for a service with only shared storage it runs in its first task. A hook of a service scaled to 0 replicas is skipped: the run ends **successful with warnings** and the archive's manifest names the skipped hook. A hook whose service has replicas but no running task, or whose task runs on a node without a Dockmesh agent, fails the run before any hook runs. Saving such hooks needs `containers.exec` on the cluster. Cluster runs restore per volume and node ([Restore a Swarm backup](#restore-a-swarm-backup)). A volume job on a node's own host still backs up only that node's copy and restores as any host job.
 
 Volume backups use a short-lived helper container: `alpine:3.24` on the server's host, `busybox:1.38` on agent hosts, both pinned by digest. Dockmesh pulls the image if it is missing and stops with the registry's error if that fails. On a host without internet access, see [outbound connections](./hardening.md). Archives of agent hosts stream through the server to the target.
+
+#### Stop the services during the backup
+
+A stack job on a cluster can stop the stack's services for each run (**Stop the services during the backup** in the wizard, `stop_services` in the API). Use it when the data must not change while it is read and no dump hook fits, or when you need a strict point in time: with the services down no task can move during the run.
+
+- The run first runs the pre-hooks, then scales every replicated service of the stack that mounts a backed-up volume to 0 and waits until its tasks are gone (up to 5 minutes, else the run fails and the services are scaled back).
+- As soon as the volumes are read, before the upload is verified, it scales each service back to the count it had and waits for its tasks. Post-hooks then run in the new tasks.
+- The stack stays locked for the whole run: a deploy, scale or restore of the stack in that time is refused as busy. A run that finds the stack busy waits up to 5 minutes for it.
+- The audit log records each scale of the stack with `by: backup job <name>, run <id>` in its details.
+- A scale-back that fails three times leaves the run **successful with warnings** and raises a notice naming the service and its count, with a link to scale it on the stack page. Dockmesh keeps trying every 30 seconds and closes the notice once the service is back.
+- If the server stops during a run with the services down, it scales them back after the next start, as soon as a manager of the cluster answers, and marks the run failed. A service that someone scaled in the meantime, or that was removed or recreated, is left as it is.
+
+Only replicated services can be stopped: saving the option is refused when a global service or a job mounts a backed-up volume (use a dump hook for those). Saving the option, and starting a run of such a job with **Run now**, need **Stacks: Deploy** on the stack, as scaling it by hand does; scheduled runs run as the job. Services already at 0 replicas are left alone.
 
 ## Targets
 

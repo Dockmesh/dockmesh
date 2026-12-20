@@ -12329,6 +12329,7 @@ components:
           type: array
           items: {type: string}
           description: "Volumes of a cluster job backed up once as shared storage although their driver looks node-local."
+        stop_services: {type: boolean, description: "Cluster stack jobs: each run scales the stack's replicated services that mount a backed-up volume to 0 and back to their count after the volumes are read. Omitted when off."}
         target_id: {type: integer, format: int64, description: Saved target (backup_targets) the job writes to.}
         target_type: {type: string, enum: [local, sftp, smb, webdav, s3], description: Type of the referenced target.}
         target_config:
@@ -12376,6 +12377,10 @@ components:
           type: array
           items: {type: string}
           description: "Cluster jobs only: volumes to back up once, as shared storage, although their driver looks node-local (e.g. a local bind to a mounted share)."
+        stop_services:
+          type: boolean
+          description: >-
+            Cluster stack jobs only: scale the stack's replicated services that mount a backed-up volume to 0 for each run and back to their count after the volumes are read. Needs stacks.deploy on the stack, also to start a run of such a job by hand; refused (400) when a global or job service mounts a backed-up volume, and on host or volume jobs.
         target_id: {type: integer, format: int64, description: "Saved target to write to. When set, target_type and target_config are ignored."}
         target_type: {type: string, enum: [local, sftp, smb, webdav, s3], description: "Without target_id, the inline target is saved as a new target named after the job."}
         target_config: {type: object}

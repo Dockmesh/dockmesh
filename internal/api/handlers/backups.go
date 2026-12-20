@@ -90,7 +90,8 @@ func (h *Handlers) CreateBackupJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if !h.requireJobAccess(w, r, nil, &in) || !h.checkBackupJobScope(w, r, in) || !h.checkBackupJobPlacement(w, r, nil, in) {
+	if !h.requireJobAccess(w, r, nil, &in) || !h.checkBackupJobScope(w, r, in) || !h.checkBackupJobPlacement(w, r, nil, in) ||
+		!h.checkStopServices(w, r, nil, in) {
 		return
 	}
 	job, err := h.Backups.CreateJob(r.Context(), in)
@@ -102,6 +103,9 @@ func (h *Handlers) CreateBackupJob(w http.ResponseWriter, r *http.Request) {
 	var created map[string]any
 	if job.ClusterID != "" {
 		created = map[string]any{"job_id": job.ID, "cluster_id": job.ClusterID}
+		if job.StopServices {
+			created["stop_services"] = true
+		}
 	}
 	h.audit(r, audit.ActionBackupJobCreate, "backup:"+job.Name, created)
 	writeJSON(w, http.StatusCreated, redactJob(job))
@@ -135,7 +139,8 @@ func (h *Handlers) UpdateBackupJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if !h.requireJobAccess(w, r, prev, &in) || !h.checkBackupJobScope(w, r, in) || !h.checkBackupJobPlacement(w, r, prev, in) {
+	if !h.requireJobAccess(w, r, prev, &in) || !h.checkBackupJobScope(w, r, in) || !h.checkBackupJobPlacement(w, r, prev, in) ||
+		!h.checkStopServices(w, r, prev, in) {
 		return
 	}
 	if in.TargetID != prev.TargetID && !h.requireNotAuditTarget(w, r, in.TargetID) {
@@ -175,6 +180,9 @@ func (h *Handlers) UpdateBackupJob(w http.ResponseWriter, r *http.Request) {
 			details = map[string]any{"job_id": job.ID}
 		}
 		details["cluster_id"] = job.ClusterID
+		if job.StopServices != prev.StopServices {
+			details["stop_services"], details["previous_stop_services"] = job.StopServices, prev.StopServices
+		}
 	}
 	h.audit(r, audit.ActionBackupJobUpdate, "backup:"+job.Name, details)
 	writeJSON(w, http.StatusOK, redactJob(job))
@@ -266,6 +274,14 @@ func (h *Handlers) RunBackupJob(w http.ResponseWriter, r *http.Request) {
 	job, ok := h.jobForAccess(w, r)
 	if !ok {
 		return
+	}
+	// A run of a job with the stop option takes the stack's services
+	// down, so whoever starts it needs what scaling them needs.
+	if job.StopServices {
+		if res := clusterJobRes(job.ClusterID, job.Sources); !h.allowedOn(r, res, rbac.PermStacksDeploy) {
+			h.writeScopeDenied(w, r, rbac.PermStacksDeploy, res, "stack "+res.StackName)
+			return
+		}
 	}
 	run, err := h.Backups.StartRun(operations.WithActor(r.Context(), opActor(r.Context())), job.ID)
 	switch {
@@ -686,7 +702,7 @@ func (h *Handlers) checkBackupJobScope(w http.ResponseWriter, r *http.Request, i
 		if !h.requireSourcesNotOwn(w, r, in.Sources) {
 			return false
 		}
-		return h.requireClusterHookExec(w, r, in)
+		return h.requireClusterHookExec(w, r, in) && h.requireClusterStopDeploy(w, r, in)
 	}
 	hostID := in.HostID
 	if hostID == "" {
@@ -754,6 +770,46 @@ func (h *Handlers) requireClusterHookExec(w http.ResponseWriter, r *http.Request
 	res := clusterJobRes(in.ClusterID, in.Sources)
 	if !h.allowedOn(r, res, rbac.PermContainersExec) {
 		h.writeScopeDenied(w, r, rbac.PermContainersExec, res, "cluster "+in.ClusterID)
+		return false
+	}
+	return true
+}
+
+// requireClusterStopDeploy guards the stop option: it scales the stack's
+// services, which needs stacks.deploy on the stack, as a manual scale does.
+func (h *Handlers) requireClusterStopDeploy(w http.ResponseWriter, r *http.Request, in backup.JobInput) bool {
+	if !in.StopServices {
+		return true
+	}
+	res := clusterJobRes(in.ClusterID, in.Sources)
+	if !h.allowedOn(r, res, rbac.PermStacksDeploy) {
+		h.writeScopeDenied(w, r, rbac.PermStacksDeploy, res, "cluster "+in.ClusterID)
+		return false
+	}
+	return true
+}
+
+// checkStopServices refuses the stop option for a stack whose backed-up
+// volumes a global or job service mounts: those can't be scaled to 0. It
+// looks at the cluster when the option is turned on or the source moves.
+func (h *Handlers) checkStopServices(w http.ResponseWriter, r *http.Request, prev *backup.Job, in backup.JobInput) bool {
+	if !in.StopServices || (prev != nil && prev.StopServices && !jobPlacementChanged(prev, in)) {
+		return true
+	}
+	if !backup.StopServicesApplies(in) {
+		writeError(w, http.StatusBadRequest, backup.ErrStopServicesKind.Error())
+		return false
+	}
+	check := h.Backups.CheckStopServices
+	if h.stopCheck != nil {
+		check = h.stopCheck
+	}
+	if err := check(r.Context(), in); err != nil {
+		if errors.Is(err, backup.ErrStopServices) {
+			writeError(w, http.StatusBadRequest, err.Error())
+		} else {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("can't check the services of stack %s on cluster %s: %s", in.Sources[0].Name, in.ClusterID, err))
+		}
 		return false
 	}
 	return true

@@ -165,6 +165,8 @@ type Handlers struct {
 	backupVolumeCheck func(ctx context.Context, hostID, name string) error
 	// clusterPlan replaces the placement lookup of cluster backup jobs in tests.
 	clusterPlan func(ctx context.Context, in backup.JobInput) (*backup.ClusterPlan, error)
+	// stopCheck replaces the service check of the stop option in tests.
+	stopCheck func(ctx context.Context, in backup.JobInput) error
 	// gitWebhookTrigger replaces GitSource.TriggerSync in tests.
 	gitWebhookTrigger func(ctx context.Context, stackName string)
 	// pendingDeleteRuns holds the hosts whose pending stack deletes are

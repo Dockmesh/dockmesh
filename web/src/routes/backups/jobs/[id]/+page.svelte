@@ -195,12 +195,13 @@
           </dd>
           <dt>{m.backups_encryption()}</dt><dd>{#if job.encrypt}<Lock size={11} /> {m.backups_encryption_age_key()}{:else}{m.backups_off()}{/if}</dd>
           <dt>{m.backups_retention()}</dt><dd>{m.backups_retention_keep_newest({ n: job.retention_count })}{job.retention_days > 0 ? m.backups_retention_none_older({ n: job.retention_days }) : ''}</dd>
+          {#if job.stop_services}<dt>{m.backups_stop_services_on()}</dt><dd>{m.backups_stop_services_job()}</dd>{/if}
           <dt>{m.backups_col_schedule()}</dt><dd>{cronHuman(job.schedule)} <span class="dm-mono dm-dim">{job.schedule}</span></dd>
           <dt>{m.backups_hooks()}</dt>
           <dd>
             {#if hookCount === 0}<span class="dm-dim">{m.backups_none_lc()}</span>{:else}
-              {#each job.pre_hooks ?? [] as h, i (`pre-${i}`)}<div class="hook"><span class="dm-dim">{m.backups_hook_before()}</span> <span class="dm-mono">{h.container}: {h.cmd.join(' ')}</span></div>{/each}
-              {#each job.post_hooks ?? [] as h, i (`post-${i}`)}<div class="hook"><span class="dm-dim">{m.backups_hook_after()}</span> <span class="dm-mono">{h.container}: {h.cmd.join(' ')}</span></div>{/each}
+              {#each job.pre_hooks ?? [] as h, i (`pre-${i}`)}<div class="hook"><span class="dm-dim">{m.backups_hook_before()}</span> <span class="dm-mono">{h.service || h.container}: {h.cmd.join(' ')}</span></div>{/each}
+              {#each job.post_hooks ?? [] as h, i (`post-${i}`)}<div class="hook"><span class="dm-dim">{m.backups_hook_after()}</span> <span class="dm-mono">{h.service || h.container}: {h.cmd.join(' ')}</span></div>{/each}
             {/if}
           </dd>
         </dl>
