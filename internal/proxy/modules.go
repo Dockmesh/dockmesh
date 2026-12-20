@@ -66,8 +66,7 @@ var ErrDNSModuleMissing = errors.New("the proxy image lacks a module this DNS pr
 const communityOVH = "github.com/caddy-dns/ovh"
 
 // checkDNSModules refuses a provider the running proxy can't load. A
-// stopped proxy is not checked; it is when the provider is saved or
-// tested again.
+// stopped proxy is not checked.
 func (s *Service) checkDNSModules(ctx context.Context, kind DNSProviderKind, cfg map[string]string) error {
 	if kind.Key != "ovh" || kind.method(cfg) != ovhOAuth2 {
 		return nil

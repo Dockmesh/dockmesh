@@ -110,7 +110,6 @@ var DNSProviderKinds = []DNSProviderKind{
 		}},
 }
 
-// The sign-in methods of OVHcloud.
 const (
 	ovhOAuth2 = "oauth2"
 	ovhAppKey = "application_key"
@@ -268,7 +267,7 @@ func (in *DNSProviderInput) validate(stored map[string]bool) error {
 			return dnsErr("config."+k, "not a setting of %s", kind.Label)
 		}
 		if v != "" && !f.inMethod(method) {
-			return dnsErr("config."+k, "belongs to another sign-in method than %s", f.Method)
+			return dnsErr("config."+k, "not used by the sign-in method %s", method)
 		}
 		// Placeholders would let the field read files or the environment
 		// of the proxy container.
@@ -282,7 +281,7 @@ func (in *DNSProviderInput) validate(stored map[string]bool) error {
 			return dnsErr("secrets."+k, "not a secret of %s", kind.Label)
 		}
 		if v != "" && !f.inMethod(method) {
-			return dnsErr("secrets."+k, "belongs to another sign-in method")
+			return dnsErr("secrets."+k, "not used by the sign-in method %s", method)
 		}
 		if len(v) > maxDNSSecret {
 			return dnsErr("secrets."+k, "too long")

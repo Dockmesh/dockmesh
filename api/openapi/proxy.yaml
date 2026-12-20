@@ -865,7 +865,7 @@ components:
         id: {type: integer, format: int64}
         name: {type: string}
         provider: {type: string}
-        method: {type: string, description: Sign-in method, for providers with several.}
+        method: {type: string, description: "Sign-in method, for providers with several."}
         config:
           type: object
           additionalProperties: {type: string}
