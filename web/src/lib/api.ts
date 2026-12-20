@@ -495,6 +495,63 @@ export interface SwarmObject {
   // active version isn't in the Swarm (id is empty then).
   stored?: boolean;
   missing?: boolean;
+  // Retiring: a rotation replaced this version. Rolling: set on the
+  // active version while services still use an older one.
+  retiring?: boolean;
+  rolling?: SwarmObjectRolling;
+}
+
+export interface SwarmObjectRolling {
+  version: number;
+  switched: number;
+  behind: string[];
+  hidden_behind?: number;
+}
+
+// A service a rotation switches: services of Dockmesh stacks always,
+// others only when ticked.
+export interface SwarmRotateConsumer {
+  service_id: string;
+  service: string;
+  stack?: string;
+  dockmesh: boolean;
+  version: number;
+  gap?: boolean;
+  update_state?: string;
+}
+
+export interface SwarmRotatePreview {
+  cluster_id: string;
+  kind: SwarmObjectKind;
+  name: string;
+  retry: boolean;
+  from_version: number;
+  from_swarm_name: string;
+  to_version: number;
+  to_swarm_name: string;
+  consumers: SwarmRotateConsumer[];
+  hidden_consumers?: number;
+  hash: string;
+}
+
+export interface SwarmRotateRequest {
+  value?: string;
+  encoding?: 'utf-8' | 'base64';
+  retry?: boolean;
+  confirm: string;
+  switch?: string[];
+}
+
+export interface SwarmRotateResult {
+  cluster_id: string;
+  kind: SwarmObjectKind;
+  name: string;
+  version: number;
+  swarm_name: string;
+  manager: string;
+  results: { service?: string; stack?: string; result: 'updated' | 'unchanged' | 'busy' | 'failed' | 'unknown' | 'skipped'; error?: string }[];
+  rolling: boolean;
+  error?: string;
 }
 
 export interface SwarmObjectList {
@@ -3292,6 +3349,16 @@ export const api = {
       request<SwarmObjectWritten>(`/clusters/${encodeURIComponent(id)}/${kind}s`, { method: 'POST', body: JSON.stringify(body) }),
     deleteObject: (id: string, kind: SwarmObjectKind, name: string) =>
       request<void>(`/clusters/${encodeURIComponent(id)}/${kind}s/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+    rotatePreview: (id: string, kind: SwarmObjectKind, name: string, retry = false) =>
+      request<SwarmRotatePreview>(`/clusters/${encodeURIComponent(id)}/${kind}s/${encodeURIComponent(name)}/rotate/preview`, {
+        method: 'POST',
+        body: JSON.stringify({ retry })
+      }),
+    rotateObject: (id: string, kind: SwarmObjectKind, name: string, body: SwarmRotateRequest) =>
+      request<SwarmRotateResult>(`/clusters/${encodeURIComponent(id)}/${kind}s/${encodeURIComponent(name)}/rotate`, {
+        method: 'POST',
+        body: JSON.stringify(body)
+      }),
     pushObject: (id: string, kind: SwarmObjectKind, name: string) =>
       request<SwarmObjectWritten>(`/clusters/${encodeURIComponent(id)}/${kind}s/${encodeURIComponent(name)}/push`, { method: 'POST' }),
     copyObject: (id: string, kind: SwarmObjectKind, name: string, target: string) =>

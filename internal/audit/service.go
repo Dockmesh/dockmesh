@@ -89,6 +89,11 @@ const (
 	ActionClusterSecretPush   = "cluster.secret_push" //nolint:gosec // G101: an audit action name
 	ActionClusterConfigPush   = "cluster.config_push"
 	ActionClusterObjectCopy   = "cluster.object_copy"
+	// ActionClusterSecretRotate and ActionClusterConfigRotate: a new
+	// version of a secret or config of the cluster page, or a retry that
+	// switched the services still on an older one.
+	ActionClusterSecretRotate = "cluster.secret_rotate" //nolint:gosec // G101: an audit action name
+	ActionClusterConfigRotate = "cluster.config_rotate"
 	ActionStackDeploy         = "stack.deploy"
 	ActionStackStop           = "stack.stop"
 	ActionStackAdopt          = "stack.adopt"

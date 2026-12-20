@@ -1454,6 +1454,7 @@ func main() {
 	}, h.SyncIdPAssignments)
 	backupSvc.SetStackScaler(h.BackupScaler())
 	go backupSvc.RunScaleRepair(ctx, 30*time.Second)
+	clustersSvc.SetObjectsHook(h.RefreshSwarmObjectNotices)
 	agentsSvc.OnConnect(h.ResumePendingStackDeletes)
 	for _, id := range agentsSvc.Connected() {
 		go h.ResumePendingStackDeletes(ctx, id)

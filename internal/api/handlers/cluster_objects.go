@@ -67,6 +67,11 @@ type clusterObject struct {
 	// version is not in the Swarm; ID is empty then.
 	Stored  bool `json:"stored,omitempty"`
 	Missing bool `json:"missing,omitempty"`
+	// Retiring: a rotation replaced this version; it goes once no service
+	// uses it. Rolling is set on the active version while some services
+	// still use an older one.
+	Retiring bool           `json:"retiring,omitempty"`
+	Rolling  *objectRolling `json:"rolling,omitempty"`
 }
 
 type clusterObjectsResponse struct {
@@ -245,6 +250,14 @@ func (h *Handlers) listClusterObjects(w http.ResponseWriter, r *http.Request, ki
 		out = append(out, showObject(acc, clusterID, kind, o))
 	}
 	resp.ReadHost, resp.Objects, resp.Truncated = reader, withStored(out, stored, true), res.Truncated
+	markRotations(acc, clusterID, resp.Objects, list, stored)
+	if h.Notices != nil && h.SwarmObjects != nil {
+		other := objectConfig
+		if kind == objectConfig {
+			other = objectSecret
+		}
+		h.refreshObjectNotices(r.Context(), clusterID, res, map[string][]swarmobjects.Object{kind: stored, other: h.storedObjects(r.Context(), clusterID, other)})
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -339,6 +352,11 @@ func (h *Handlers) clusterObject(w http.ResponseWriter, r *http.Request, kind st
 		return
 	}
 	out.ClusterID, out.ReadHost = clusterID, reader
+	if stored != nil {
+		row := []clusterObject{out.Object}
+		markRotations(acc, clusterID, row, list, []swarmobjects.Object{*stored})
+		out.Object = row[0]
+	}
 	if out.Object.Kind == agents.ObjectKindUI && out.Object.Key != "" {
 		names := map[string]bool{out.Object.Key: true, out.Object.Name: true}
 		for _, v := range out.Versions {

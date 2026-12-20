@@ -15,6 +15,23 @@ func nodeDrainedPrefix(clusterID string) string { return "swarm.node-drained." +
 
 func nodeDrainedKey(clusterID, nodeID string) string { return nodeDrainedPrefix(clusterID) + nodeID }
 
+// ObjectMissingPrefix starts the keys of the notices for secrets and
+// configs of the cluster page whose active version the Swarm lost.
+func ObjectMissingPrefix(clusterID string) string { return "swarm.object-missing." + clusterID + "." }
+
+// ObjectsHook is called after a reconcile read cluster clusterID's nodes
+// through manager, to refresh what depends on the Swarm's objects.
+type ObjectsHook func(ctx context.Context, clusterID, manager string)
+
+// SetObjectsHook sets the hook Reconcile calls per cluster it read.
+func (s *Service) SetObjectsHook(fn ObjectsHook) { s.objectsHook.Store(&fn) }
+
+func (s *Service) runObjectsHook(ctx context.Context, clusterID, manager string) {
+	if fn := s.objectsHook.Load(); fn != nil && *fn != nil {
+		(*fn)(ctx, clusterID, manager)
+	}
+}
+
 // refreshNodeNotices keeps an info notice open for every node of c that is
 // paused or drained, so a node left in maintenance shows up. Only changes
 // against the last list are written; the first list after a start also
@@ -99,7 +116,7 @@ func (s *Service) NodeAvailabilityChanged(ctx context.Context, id string, nodes 
 	s.refreshNodeNotices(ctx, c, nodes)
 }
 
-// forgetNodeNotices ends the node notices of a deleted cluster.
+// forgetNodeNotices ends the node and object notices of a deleted cluster.
 func (s *Service) forgetNodeNotices(ctx context.Context, id string) {
 	if s.notices == nil {
 		return
@@ -107,10 +124,14 @@ func (s *Service) forgetNodeNotices(ctx context.Context, id string) {
 	s.nmu.Lock()
 	delete(s.drained, id)
 	s.nmu.Unlock()
-	keys, err := s.notices.OpenKeys(ctx, nodeDrainedPrefix(id))
-	if err != nil {
-		slog.Warn("node notice", "cluster", id, "err", err)
-		return
+	var keys []string
+	for _, prefix := range []string{nodeDrainedPrefix(id), ObjectMissingPrefix(id)} {
+		k, err := s.notices.OpenKeys(ctx, prefix)
+		if err != nil {
+			slog.Warn("node notice", "cluster", id, "err", err)
+			return
+		}
+		keys = append(keys, k...)
 	}
 	for _, k := range keys {
 		if err := s.notices.Set(ctx, false, notices.RaiseInput{Key: k}); err != nil {

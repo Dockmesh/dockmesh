@@ -108,6 +108,9 @@ const (
 	OpRestore = "backup restore"
 	// OpBackup is a backup run that stopped the stack's services.
 	OpBackup = "backup"
+	// OpObjectRotation holds a stack on a cluster while its services are
+	// switched to a new version of a secret or config.
+	OpObjectRotation = "secret or config rotation"
 )
 
 // ErrBusy matches every BusyError.

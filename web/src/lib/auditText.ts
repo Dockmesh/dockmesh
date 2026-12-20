@@ -96,6 +96,8 @@ const ACTIONS: Record<string, [Phrase, Sentence]> = {
   'cluster.secret_push': [m.audit_act_cluster_secret_push, m.audit_sen_cluster_secret_push],
   'cluster.config_push': [m.audit_act_cluster_config_push, m.audit_sen_cluster_config_push],
   'cluster.object_copy': [m.audit_act_cluster_object_copy, m.audit_sen_cluster_object_copy],
+  'cluster.secret_rotate': [m.audit_act_cluster_secret_rotate, m.audit_sen_cluster_secret_rotate],
+  'cluster.config_rotate': [m.audit_act_cluster_config_rotate, m.audit_sen_cluster_config_rotate],
   'host.tag_add': [m.audit_act_host_tag_add, m.audit_sen_host_tag_add],
   'host.tag_remove': [m.audit_act_host_tag_remove, m.audit_sen_host_tag_remove],
   'host.compose_engine': [m.audit_act_host_compose_engine, m.audit_sen_host_compose_engine],

@@ -420,6 +420,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 		if wrote {
 			h.holdWhileRollingOutThen(ctx, id, name, release, func(ctx context.Context) {
 				h.collectStackObjects(ctx, r, id, name, "", "unused version", nil)
+				h.collectClusterUIVersions(ctx, r, id)
 			})
 		} else {
 			release()
