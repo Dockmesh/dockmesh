@@ -301,7 +301,8 @@ func requestTimeout(frameType string) time.Duration {
 	case FrameReqSwarmStackDeploy, FrameReqSwarmStackRemove, FrameReqSwarmStackAdopt, FrameReqSwarmServiceAction:
 		return SwarmWriteWait
 	case FrameReqSwarmNodeUpdate, FrameReqSwarmNetworkCreate, FrameReqSwarmNetworkRemove,
-		FrameReqSwarmLeave, FrameReqSwarmNodeRemove, FrameReqSwarmJoinRotate, FrameReqSwarmObjectsGC:
+		FrameReqSwarmLeave, FrameReqSwarmNodeRemove, FrameReqSwarmJoinRotate, FrameReqSwarmObjectsGC,
+		FrameReqSwarmObjectCreate, FrameReqSwarmObjectRemove:
 		return time.Minute
 	case FrameReqSwarmJoin:
 		return SwarmJoinWait

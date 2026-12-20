@@ -113,6 +113,10 @@ const (
 	// list carries metadata and consumers, never data.
 	FrameReqSwarmObjects       = "req.swarm.objects.list"   // SwarmObjectsResp
 	FrameReqSwarmConfigContent = "req.swarm.config.content" // SwarmConfigContentReq → SwarmConfigContentResp
+	// Only sent to agents advertising CapSwarmObjectsWrite, on a manager.
+	// They write the secrets and configs created on the cluster page.
+	FrameReqSwarmObjectCreate = "req.swarm.object.create" // UIObjectCreateReq → UIObjectCreateResp
+	FrameReqSwarmObjectRemove = "req.swarm.object.remove" // UIObjectRemoveReq → UIObjectRemoveResp
 	// Only sent to agents advertising CapImageDigests.
 	FrameReqImageDigests = "req.images.digests" // SwarmImageCheckReq → SwarmImageCheckResp
 	// FrameReqNetworkTopology asks for the host's topology.Graph; only
@@ -337,6 +341,9 @@ const (
 	// Objects of the request, its remove frame takes Secrets and Configs,
 	// and it answers req.swarm.objects.gc on a manager.
 	CapSwarmStackObjects = "swarm.stack_objects"
+	// CapSwarmObjectsWrite, agent: answers req.swarm.object.create and
+	// req.swarm.object.remove on a manager.
+	CapSwarmObjectsWrite = "swarm.objects.write"
 	// CapTunnel, server: accepts tunnel connections on TunnelPath and
 	// sends the route key in the welcome; agent: keeps a tunnel pool and
 	// dials the containers signed routes name.

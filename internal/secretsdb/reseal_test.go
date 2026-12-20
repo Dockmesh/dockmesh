@@ -35,6 +35,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/secrets"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stacks"
+	"github.com/dockmesh/dockmesh/internal/swarmobjects"
 )
 
 // rotateEnv is an install with one secret of every kind, stored through the
@@ -86,6 +87,7 @@ func newRotateEnv(t *testing.T) *rotateEnv {
 	must(e.db.Exec(`INSERT INTO proxy_certificates (name, certificate, private_key) VALUES ('c', '', ?)`, certKey))(t)
 	namingKey := must(e.sec.SealString("naming-key-secret"))(t)
 	must(e.db.Exec(`INSERT INTO settings (key, value) VALUES ('swarm_secret_naming_key', ?)`, namingKey))(t)
+	must(swarmobjects.NewStore(e.db, e.sec).Create(ctx, "c1", swarmobjects.KindSecret, "tok", "", []byte("swarm-secret")))(t)
 
 	authSvc := auth.NewService(e.db, []byte(strings.Repeat("k", 32)))
 	must(oidc.NewService(e.db, authSvc, e.sec, "").CreateProvider(ctx, oidc.ProviderInput{Slug: "oidc", DisplayName: "o", IssuerURL: "https://idp.example.com", ClientID: "c", ClientSecret: "oidc-secret"}))(t)
@@ -123,7 +125,7 @@ func idpMetadata(certPEM string) string {
 // want is every secret newRotateEnv stored.
 func (e *rotateEnv) want() []string {
 	return []string{"env-secret", "git-secret", "webhook-secret-1234", "job-secret", "ldap-secret", "oauth2-secret", "oidc-secret",
-		"registry-secret", "s3-secret", "ssh-secret", e.samlKey, `{"api_token":"dns-secret"}`, "cert-key-secret", "naming-key-secret", "TOKEN=app", "TOKEN=web"}
+		"registry-secret", "s3-secret", "ssh-secret", e.samlKey, `{"api_token":"dns-secret"}`, "cert-key-secret", "naming-key-secret", base64.StdEncoding.EncodeToString([]byte("swarm-secret")), "TOKEN=app", "TOKEN=web"}
 }
 
 var base64Run = regexp.MustCompile(`[A-Za-z0-9+/]{40,}={0,2}`)
@@ -374,6 +376,7 @@ func TestRotateKnowsEveryPackage(t *testing.T) {
 		"oidc": true, "proxy": true, "registries": true, "saml": true, "stacks": true,
 		"secrets": true, "secretsdb": true,
 		"api/handlers": true, // the Swarm secret naming key in settings
+		"swarmobjects": true,
 		"backup":       true, // archives; they keep their key
 	}
 	call := regexp.MustCompile(`\.(Encrypt|SealString)\(`)
