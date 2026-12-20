@@ -17,13 +17,30 @@ import (
 // for a free address: the agent only ever dials a container it resolves on
 // its own Docker daemon.
 type Route struct {
-	Agent     string `json:"agent"`
-	Container string `json:"container"`
-	Port      int    `json:"port"`
-	Exp       int64  `json:"exp"`
+	Agent string `json:"agent"`
+	// Kind is empty for a container route, which names Container.
+	Kind      string `json:"kind,omitempty"`
+	Container string `json:"container,omitempty"`
+	// Cluster, Node, Service and Tasks make up a RouteSwarmTask grant.
+	// Tasks are the container IDs of the service's running tasks on Node,
+	// taken from the manager's task list.
+	Cluster string   `json:"cluster,omitempty"`
+	Node    string   `json:"node,omitempty"`
+	Service string   `json:"service,omitempty"`
+	Tasks   []string `json:"tasks,omitempty"`
+	Port    int      `json:"port"`
+	Exp     int64    `json:"exp"`
 	// JTI makes every grant single-use on the agent.
 	JTI string `json:"jti"`
 }
+
+// RouteSwarmTask is the kind of a grant to one of a Swarm service's tasks
+// on the agent's node. Agents without CapTunnelSwarm refuse it: their route
+// decoder rejects the unknown fields.
+const RouteSwarmTask = "swarm_task"
+
+// MaxGrantTasks bounds the task containers one grant names.
+const MaxGrantTasks = 64
 
 const (
 	// RouteTTL is how long a signed route stays valid; the server signs

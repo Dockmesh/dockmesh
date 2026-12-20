@@ -214,11 +214,34 @@ func (s *Server) pick(agent string) (Session, error) {
 // Dial opens a stream to port of container on agent. The returned error is
 // a DialRefused when the agent's checks refused the target.
 func (s *Server) Dial(ctx context.Context, agent, container string, port int) (net.Conn, error) {
+	return s.dial(ctx, Route{Agent: agent, Container: container, Port: port})
+}
+
+// SwarmTarget names a Swarm service's running tasks on one node.
+type SwarmTarget struct {
+	Cluster string
+	Node    string
+	Service string
+	// Tasks are the full container IDs of the tasks, at most MaxGrantTasks.
+	Tasks []string
+}
+
+// DialSwarm opens a stream to port of one of t's tasks through agent, which
+// must run on t.Node and advertise CapTunnelSwarm.
+func (s *Server) DialSwarm(ctx context.Context, agent string, t SwarmTarget, port int) (net.Conn, error) {
+	if len(t.Tasks) == 0 || len(t.Tasks) > MaxGrantTasks {
+		return nil, ErrBadSwarmTask
+	}
+	return s.dial(ctx, Route{Agent: agent, Kind: RouteSwarmTask, Cluster: t.Cluster, Node: t.Node, Service: t.Service, Tasks: t.Tasks, Port: port})
+}
+
+func (s *Server) dial(ctx context.Context, r Route) (net.Conn, error) {
+	agent := r.Agent
 	sess, err := s.pick(agent)
 	if err != nil {
 		return nil, err
 	}
-	token, err := Route{Agent: agent, Container: container, Port: port}.Sign(s.key, time.Now())
+	token, err := r.Sign(s.key, time.Now())
 	if err != nil {
 		return nil, err
 	}

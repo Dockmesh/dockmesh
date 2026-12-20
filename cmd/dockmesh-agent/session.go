@@ -38,7 +38,7 @@ var agentCapabilities = []string{
 	agents.CapSwarmNodes, agents.CapSwarmRead, agents.CapSwarmLogs, agents.CapSwarmProve,
 	agents.CapSwarmWrite, agents.CapSwarmAdopt, agents.CapSwarmService, agents.CapSwarmScale, agents.CapSwarmImages,
 	agents.CapSwarmContainerOptions, agents.CapSwarmNodesWrite, agents.CapSwarmJoin, agents.CapNetProbe, agents.CapSwarmNetworksWrite, agents.CapReferencedFiles, agents.CapProjectFiles, agents.CapImageDigests,
-	agents.CapTunnel,
+	agents.CapTunnel, agents.CapTunnelSwarm,
 }
 
 // reconnectDelay is the wait before reconnect attempt n (0-based): the

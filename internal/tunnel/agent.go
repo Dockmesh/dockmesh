@@ -125,7 +125,8 @@ func (a *Agent) serve(ctx context.Context, st net.Conn) {
 // other error (a failed Docker inspect) reads "container not found".
 func refusal(err error) string {
 	for _, known := range []error{ErrRouteSignature, ErrRouteExpired, ErrRouteAgent, ErrRouteReplayed, ErrReplayFull,
-		ErrBadContainerRef, ErrNotRunning, ErrPortNotExposed, ErrHostNetwork, ErrNoContainerIP, ErrNotOptedIn, ErrNoResolver} {
+		ErrBadContainerRef, ErrNotRunning, ErrPortNotExposed, ErrHostNetwork, ErrNoContainerIP, ErrNotOptedIn, ErrNoResolver,
+		ErrRouteKind, ErrBadSwarmTask, ErrNoSwarm, ErrNotService} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}

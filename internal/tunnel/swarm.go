@@ -1,0 +1,203 @@
+package tunnel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"regexp"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/moby/moby/api/types/swarm"
+	"github.com/moby/moby/client"
+)
+
+// SwarmResolver looks up the agent's own Swarm node and its task
+// containers.
+type SwarmResolver interface {
+	Node(ctx context.Context) (SwarmNode, error)
+	// InspectTask resolves a task container by its full ID. Endpoints hold
+	// only its docker_gwbridge address: a task's own networks are overlays,
+	// which are not routed from the host's network namespace.
+	InspectTask(ctx context.Context, id string) (ContainerInfo, error)
+}
+
+// SwarmNode is the daemon's view of its Swarm membership. Cluster is only
+// known on managers.
+type SwarmNode struct {
+	Active  bool
+	NodeID  string
+	Cluster string
+}
+
+// GatewayBridge is the bridge network that gives Swarm task containers
+// their way to the host; the dial is bound to its interface.
+const GatewayBridge = "docker_gwbridge"
+
+// ServiceLabel is the label Docker sets on every task container.
+const ServiceLabel = "com.docker.swarm.service.name"
+
+var (
+	ErrRouteKind    = errors.New("unknown route kind")
+	ErrBadSwarmTask = errors.New("invalid Swarm task route")
+	ErrNoSwarm      = errors.New("this host is not the Swarm node the route names")
+	ErrNotService   = errors.New("container is not a task of the service")
+)
+
+var (
+	containerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	swarmID     = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
+)
+
+// swarmNodeTTL is how long the daemon's Swarm state is reused between
+// dials; a node that left the Swarm keeps no task containers, so a stale
+// answer can't make one reachable.
+const swarmNodeTTL = 10 * time.Second
+
+type swarmState struct {
+	mu   sync.Mutex
+	node SwarmNode
+	at   time.Time
+	rr   atomic.Uint64
+}
+
+func (a *Authorizer) swarmNode(ctx context.Context, now time.Time) (SwarmNode, error) {
+	a.swarm.mu.Lock()
+	defer a.swarm.mu.Unlock()
+	if !a.swarm.at.IsZero() && now.Sub(a.swarm.at) < swarmNodeTTL && !now.Before(a.swarm.at) {
+		return a.swarm.node, nil
+	}
+	n, err := a.Swarm.Node(ctx)
+	if err != nil {
+		return SwarmNode{}, fmt.Errorf("read swarm state: %w", err)
+	}
+	a.swarm.node, a.swarm.at = n, now
+	return n, nil
+}
+
+// authorizeSwarm allows a dial to one of the grant's task containers: on
+// this node of the grant's Swarm, a task of the named service, running,
+// opted in, on an allowed port, at its docker_gwbridge address. The
+// container list comes from the manager through the server, so a
+// standalone container that copies the service label is never a target.
+// Tasks are tried round-robin; the first that passes is dialled.
+func (a *Authorizer) authorizeSwarm(ctx context.Context, r Route, now time.Time) (Target, error) {
+	if r.Container != "" || !swarmID.MatchString(r.Cluster) || !swarmID.MatchString(r.Node) ||
+		!containerRef.MatchString(r.Service) || len(r.Tasks) == 0 || len(r.Tasks) > MaxGrantTasks {
+		return Target{}, ErrBadSwarmTask
+	}
+	for _, id := range r.Tasks {
+		if !containerID.MatchString(id) {
+			return Target{}, ErrBadSwarmTask
+		}
+	}
+	if r.Port < 1 || r.Port > 65535 {
+		return Target{}, ErrPortNotExposed
+	}
+	if a.Swarm == nil {
+		return Target{}, ErrNoResolver
+	}
+	node, err := a.swarmNode(ctx, now)
+	if err != nil {
+		return Target{}, err
+	}
+	if !node.Active || node.NodeID != r.Node || (node.Cluster != "" && node.Cluster != r.Cluster) {
+		return Target{}, ErrNoSwarm
+	}
+	addrs, err := a.hostAddrs()
+	if err != nil {
+		return Target{}, err
+	}
+	n := len(r.Tasks)
+	start := int(a.swarm.rr.Add(1) % uint64(n)) //nolint:gosec // n is 1..MaxGrantTasks
+	var first error
+	for i := range n {
+		id := r.Tasks[(start+i)%n]
+		t, err := a.task(ctx, id, r.Service, r.Port, addrs)
+		if err == nil {
+			return t, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return Target{}, first
+}
+
+func (a *Authorizer) task(ctx context.Context, id, service string, port int, addrs map[netip.Addr]bool) (Target, error) {
+	info, err := a.Swarm.InspectTask(ctx, id)
+	if err != nil {
+		return Target{}, fmt.Errorf("inspect %s: %w", id[:12], err)
+	}
+	if info.Service != service {
+		return Target{}, ErrNotService
+	}
+	return pickTarget(info, port, addrs, a.allowLoopback)
+}
+
+// Node reads the daemon's Swarm state.
+func (d DockerResolver) Node(ctx context.Context) (SwarmNode, error) {
+	res, err := d.Client.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		return SwarmNode{}, err
+	}
+	sw := res.Info.Swarm
+	n := SwarmNode{Active: sw.LocalNodeState == swarm.LocalNodeStateActive, NodeID: sw.NodeID}
+	if sw.Cluster != nil {
+		n.Cluster = sw.Cluster.ID
+	}
+	return n, nil
+}
+
+func (d DockerResolver) InspectTask(ctx context.Context, id string) (ContainerInfo, error) {
+	res, err := d.Client.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return ContainerInfo{}, err
+	}
+	c := res.Container
+	if c.ID != id {
+		return ContainerInfo{}, errors.New("container ID mismatch")
+	}
+	info := ContainerInfo{ExposedTCP: map[int]bool{}, LabelTCP: map[int]bool{}}
+	if c.State != nil {
+		info.Running = c.State.Running
+	}
+	if c.HostConfig != nil {
+		info.NetworkMode = string(c.HostConfig.NetworkMode)
+		for p := range c.HostConfig.PortBindings {
+			addPort(info.ExposedTCP, p)
+		}
+	}
+	if c.Config != nil {
+		for p := range c.Config.ExposedPorts {
+			addPort(info.ExposedTCP, p)
+		}
+		info.Service = c.Config.Labels[ServiceLabel]
+		d.consent(ctx, &info, c.Image, c.Config.Labels)
+	}
+	if ep, ok := d.gatewayEndpoint(ctx, id); ok {
+		info.Endpoints = append(info.Endpoints, ep)
+	}
+	return info, nil
+}
+
+// gatewayEndpoint finds the container's address on docker_gwbridge, whose
+// Containers map is keyed by the full container ID.
+func (d DockerResolver) gatewayEndpoint(ctx context.Context, id string) (Endpoint, bool) {
+	n, err := d.Client.NetworkInspect(ctx, GatewayBridge, client.NetworkInspectOptions{})
+	if err != nil || n.Network.Name != GatewayBridge {
+		return Endpoint{}, false
+	}
+	ep, ok := n.Network.Containers[id]
+	if !ok || !ep.IPv4Address.IsValid() {
+		return Endpoint{}, false
+	}
+	ip := ep.IPv4Address.Addr()
+	br := d.bridgeOfNet(n.Network, ip)
+	if br == "" {
+		return Endpoint{}, false
+	}
+	return Endpoint{IP: ip, Bridge: br}, true
+}

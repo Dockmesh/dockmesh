@@ -316,6 +316,9 @@ const (
 	// sends the route key in the welcome; agent: keeps a tunnel pool and
 	// dials the containers signed routes name.
 	CapTunnel = "tunnel"
+	// CapTunnelSwarm, agent: also dials the Swarm task containers of
+	// swarm_task routes, at their docker_gwbridge address.
+	CapTunnelSwarm = "tunnel.swarm"
 )
 
 // Stream control ops beyond the exec "resize".

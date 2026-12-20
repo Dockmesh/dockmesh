@@ -19,6 +19,7 @@ type fakeDocker struct {
 	c          container.InspectResponse
 	nets       map[string]network.Inspect
 	imageLabel string
+	imagePorts string
 }
 
 func (f fakeDocker) ContainerInspect(context.Context, string, client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
@@ -38,6 +39,9 @@ func (f fakeDocker) ImageInspect(context.Context, string, ...client.ImageInspect
 	res.Config = &dockerspec.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Labels: map[string]string{}}}
 	if f.imageLabel != "" {
 		res.Config.Labels[TargetLabel] = f.imageLabel
+	}
+	if f.imagePorts != "" {
+		res.Config.Labels[PortsLabel] = f.imagePorts
 	}
 	return res, nil
 }
@@ -75,7 +79,9 @@ func TestDockerResolver(t *testing.T) {
 		name       string
 		c          container.InspectResponse
 		imageLabel string
+		imagePorts string
 		wantOptIn  bool
+		wantPorts  []int
 		want       []Endpoint
 	}{
 		{name: "bridge", c: base(map[string]*network.EndpointSettings{"app_default": ep("0123456789abcdef", "172.20.0.5")}, optIn),
@@ -92,15 +98,32 @@ func TestDockerResolver(t *testing.T) {
 			imageLabel: "true", want: []Endpoint{{IP: netip.MustParseAddr("172.20.0.5"), Bridge: "br-0123456789ab"}}},
 		{name: "no label", c: base(map[string]*network.EndpointSettings{"app_default": ep("0123456789abcdef", "172.20.0.5")}, nil),
 			want: []Endpoint{{IP: netip.MustParseAddr("172.20.0.5"), Bridge: "br-0123456789ab"}}},
+		{name: "ports label on the container", c: base(map[string]*network.EndpointSettings{"app_default": ep("0123456789abcdef", "172.20.0.5")},
+			map[string]string{TargetLabel: "true", PortsLabel: "8080,9000"}),
+			wantOptIn: true, wantPorts: []int{8080, 9000}, want: []Endpoint{{IP: netip.MustParseAddr("172.20.0.5"), Bridge: "br-0123456789ab"}}},
+		{name: "ports label inherited from the image", c: base(map[string]*network.EndpointSettings{"app_default": ep("0123456789abcdef", "172.20.0.5")},
+			map[string]string{TargetLabel: "true", PortsLabel: "22"}),
+			imagePorts: "22", wantOptIn: true, want: []Endpoint{{IP: netip.MustParseAddr("172.20.0.5"), Bridge: "br-0123456789ab"}}},
+		{name: "ports label overriding the image's", c: base(map[string]*network.EndpointSettings{"app_default": ep("0123456789abcdef", "172.20.0.5")},
+			map[string]string{TargetLabel: "true", PortsLabel: "8080"}),
+			imagePorts: "22", wantOptIn: true, wantPorts: []int{8080}, want: []Endpoint{{IP: netip.MustParseAddr("172.20.0.5"), Bridge: "br-0123456789ab"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			info, err := DockerResolver{Client: fakeDocker{c: tt.c, nets: nets, imageLabel: tt.imageLabel}, bridgesNIC: func(br string) bool { return br == "vmbr0" }}.Inspect(context.Background(), "web")
+			info, err := DockerResolver{Client: fakeDocker{c: tt.c, nets: nets, imageLabel: tt.imageLabel, imagePorts: tt.imagePorts}, bridgesNIC: func(br string) bool { return br == "vmbr0" }}.Inspect(context.Background(), "web")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if info.OptIn != tt.wantOptIn {
 				t.Errorf("OptIn = %v, want %v", info.OptIn, tt.wantOptIn)
+			}
+			if len(info.LabelTCP) != len(tt.wantPorts) {
+				t.Errorf("LabelTCP = %v, want %v", info.LabelTCP, tt.wantPorts)
+			}
+			for _, p := range tt.wantPorts {
+				if !info.LabelTCP[p] {
+					t.Errorf("port %d from %s missing", p, PortsLabel)
+				}
 			}
 			if len(info.Endpoints) != len(tt.want) {
 				t.Fatalf("endpoints = %v, want %v", info.Endpoints, tt.want)

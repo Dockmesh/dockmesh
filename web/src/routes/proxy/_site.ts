@@ -98,6 +98,23 @@ export interface TunnelStats {
 
 export const TUNNEL_LABEL_KEY = 'dockmesh.tunnel';
 export const TUNNEL_LABEL = `${TUNNEL_LABEL_KEY}=true`;
+export const TUNNEL_PORTS_LABEL_KEY = 'dockmesh.tunnel.ports';
+
+// labelPorts reads the ports label as the agent does: any malformed entry
+// voids the whole label.
+export function labelPorts(v: string | undefined): number[] {
+  if (v === undefined) return [];
+  const parts = v.split(',');
+  if (parts.length > 64) return [];
+  const out: number[] = [];
+  for (const p of parts) {
+    const t = p.trim();
+    const n = Number(t);
+    if (!/^[0-9]+$/.test(t) || n < 1 || n > 65535) return [];
+    out.push(n);
+  }
+  return out;
+}
 
 export function containerUpstream(t: ContainerTarget): string {
   return `container:${t.host_id}/${t.container}:${t.port}`;

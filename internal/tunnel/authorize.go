@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/moby/moby/api/types/network"
@@ -33,6 +34,11 @@ type ContainerInfo struct {
 	// OptIn is true when the container itself carries TargetLabel=true and
 	// its image does not.
 	OptIn bool
+	// LabelTCP holds the ports of PortsLabel when the container itself
+	// carries it; they count as exposed.
+	LabelTCP map[int]bool
+	// Service is the Swarm service a task container belongs to.
+	Service string
 }
 
 // Endpoint is a container address and the bridge interface it lives on.
@@ -52,6 +58,14 @@ type Target struct {
 // set on the container does.
 const TargetLabel = "dockmesh.tunnel"
 
+// PortsLabel lists more ports a target allows, comma-separated, for images
+// that don't EXPOSE the port the site needs. Like TargetLabel it counts only
+// when set on the container.
+const PortsLabel = "dockmesh.tunnel.ports"
+
+// maxLabelPorts bounds the ports PortsLabel may list.
+const maxLabelPorts = 64
+
 // ContainerResolver looks a container up on the agent's own Docker daemon.
 type ContainerResolver interface {
 	Inspect(ctx context.Context, ref string) (ContainerInfo, error)
@@ -65,9 +79,12 @@ type Authorizer struct {
 	ServerKey ed25519.PublicKey
 	Self      string
 	Resolver  ContainerResolver
-	Now       func() time.Time
+	// Swarm serves RouteSwarmTask grants; nil refuses them.
+	Swarm SwarmResolver
+	Now   func() time.Time
 
 	replay replayCache
+	swarm  swarmState
 	// allowLoopback lets tests dial a listener on 127.0.0.1; localAddrs
 	// replaces hostAddrs in tests.
 	allowLoopback bool
@@ -99,7 +116,14 @@ func (a *Authorizer) Authorize(ctx context.Context, token string) (Target, error
 	if err := a.replay.use(r, now); err != nil {
 		return Target{}, err
 	}
-	if !containerRef.MatchString(r.Container) {
+	switch r.Kind {
+	case "":
+	case RouteSwarmTask:
+		return a.authorizeSwarm(ctx, r, now)
+	default:
+		return Target{}, ErrRouteKind
+	}
+	if !containerRef.MatchString(r.Container) || r.Cluster != "" || r.Node != "" || r.Service != "" || len(r.Tasks) > 0 {
 		return Target{}, ErrBadContainerRef
 	}
 	if r.Port < 1 || r.Port > 65535 {
@@ -112,15 +136,23 @@ func (a *Authorizer) Authorize(ctx context.Context, token string) (Target, error
 	if err != nil {
 		return Target{}, fmt.Errorf("inspect %s: %w", r.Container, err)
 	}
+	addrs, err := a.hostAddrs()
+	if err != nil {
+		return Target{}, err
+	}
+	return pickTarget(info, r.Port, addrs, a.allowLoopback)
+}
+
+func (a *Authorizer) hostAddrs() (map[netip.Addr]bool, error) {
 	local := a.localAddrs
 	if local == nil {
 		local = hostAddrs
 	}
 	addrs, err := local()
 	if err != nil {
-		return Target{}, fmt.Errorf("list host addresses: %w", err)
+		return nil, fmt.Errorf("list host addresses: %w", err)
 	}
-	return pickTarget(info, r.Port, addrs, a.allowLoopback)
+	return addrs, nil
 }
 
 // hostAddrs returns the addresses of the host's own interfaces. A bridge
@@ -150,7 +182,7 @@ func pickTarget(info ContainerInfo, port int, local map[netip.Addr]bool, loopbac
 	if info.NetworkMode == "host" {
 		return Target{}, ErrHostNetwork
 	}
-	if !info.ExposedTCP[port] {
+	if !info.ExposedTCP[port] && !info.LabelTCP[port] {
 		return Target{}, ErrPortNotExposed
 	}
 	for _, ep := range info.Endpoints {
@@ -179,7 +211,7 @@ func (d DockerResolver) Inspect(ctx context.Context, ref string) (ContainerInfo,
 		return ContainerInfo{}, err
 	}
 	c := res.Container
-	info := ContainerInfo{ExposedTCP: map[int]bool{}}
+	info := ContainerInfo{ExposedTCP: map[int]bool{}, LabelTCP: map[int]bool{}}
 	if c.State != nil {
 		info.Running = c.State.Running
 	}
@@ -193,7 +225,7 @@ func (d DockerResolver) Inspect(ctx context.Context, ref string) (ContainerInfo,
 		for p := range c.Config.ExposedPorts {
 			addPort(info.ExposedTCP, p)
 		}
-		info.OptIn = c.Config.Labels[TargetLabel] == "true" && !d.imageOptsIn(ctx, c.Image)
+		d.consent(ctx, &info, c.Image, c.Config.Labels)
 	}
 	if c.NetworkSettings != nil {
 		for _, name := range slices.Sorted(maps.Keys(c.NetworkSettings.Networks)) {
@@ -209,25 +241,59 @@ func (d DockerResolver) Inspect(ctx context.Context, ref string) (ContainerInfo,
 	return info, nil
 }
 
-// imageOptsIn reports whether the image carries the target label, which a
-// container inherits. Fails closed when the image can't be read.
-func (d DockerResolver) imageOptsIn(ctx context.Context, image string) bool {
+// consent fills OptIn and LabelTCP from the container's own labels. A
+// container inherits its image's labels, so a label the image carries
+// counts only when the container sets a different value; when the image
+// can't be read, neither counts.
+func (d DockerResolver) consent(ctx context.Context, info *ContainerInfo, image string, labels map[string]string) {
 	res, err := d.Client.ImageInspect(ctx, image)
 	if err != nil {
-		return true
+		return
 	}
-	return res.Config != nil && res.Config.Labels[TargetLabel] != ""
+	var fromImage map[string]string
+	if res.Config != nil {
+		fromImage = res.Config.Labels
+	}
+	info.OptIn = labels[TargetLabel] == "true" && fromImage[TargetLabel] == ""
+	if v, ok := labels[PortsLabel]; ok && v != fromImage[PortsLabel] {
+		info.LabelTCP = parsePorts(v)
+	}
+}
+
+// parsePorts reads a PortsLabel value; any malformed entry voids the whole
+// label, so a typo never allows a port the user did not mean.
+func parsePorts(v string) map[int]bool {
+	out := map[int]bool{}
+	parts := strings.Split(v, ",")
+	if len(parts) > maxLabelPorts {
+		return map[int]bool{}
+	}
+	for _, p := range parts {
+		n, err := strconv.Atoi(strings.TrimSpace(p))
+		if err != nil || n < 1 || n > 65535 {
+			return map[int]bool{}
+		}
+		out[n] = true
+	}
+	return out
 }
 
 // bridgeOf returns the interface of a bridge network when ip lies inside
 // one of its IPAM subnets, else "".
 func (d DockerResolver) bridgeOf(ctx context.Context, id string, ip netip.Addr) string {
 	n, err := d.Client.NetworkInspect(ctx, id, client.NetworkInspectOptions{})
-	if err != nil || n.Network.Driver != "bridge" {
+	if err != nil {
+		return ""
+	}
+	return d.bridgeOfNet(n.Network, ip)
+}
+
+func (d DockerResolver) bridgeOfNet(n network.Inspect, ip netip.Addr) string {
+	if n.Driver != "bridge" {
 		return ""
 	}
 	inside := false
-	for _, c := range n.Network.IPAM.Config {
+	for _, c := range n.IPAM.Config {
 		if c.Subnet.IsValid() && c.Subnet.Contains(ip) {
 			inside = true
 		}
@@ -235,7 +301,7 @@ func (d DockerResolver) bridgeOf(ctx context.Context, id string, ip netip.Addr) 
 	if !inside {
 		return ""
 	}
-	br := bridgeName(n.Network.Name, n.Network.ID, n.Network.Options)
+	br := bridgeName(n.Name, n.ID, n.Options)
 	check := bridgesNIC
 	if d.bridgesNIC != nil {
 		check = d.bridgesNIC
