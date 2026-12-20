@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -224,6 +225,10 @@ func (h *Handlers) CreateNetwork(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name required")
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(req.Driver), "overlay") {
+		writeSwarmScopeRefused(w, "overlay networks span the whole Swarm and are created on the cluster's Networks tab")
+		return
+	}
 	resp, err := target.CreateNetwork(r.Context(), req.Name, req.Driver, req.Labels)
 	if err != nil {
 		writeError(w, imageErrorStatus(err), err.Error())
@@ -245,6 +250,13 @@ func (h *Handlers) RemoveNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
+	if n, err := target.InspectNetwork(r.Context(), id); err == nil {
+		if n.Scope == "swarm" {
+			writeSwarmScopeRefused(w, "network "+n.Name+" spans the whole Swarm and is removed on the cluster's Networks tab")
+			return
+		}
+		id = n.ID
+	}
 	if err := target.RemoveNetwork(r.Context(), id); err != nil {
 		writeError(w, imageErrorStatus(err), err.Error())
 		return
@@ -264,11 +276,54 @@ func (h *Handlers) PruneNetworks(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermNetworksDelete, scopeReq, "host "+target.ID())
 		return
 	}
-	report, err := target.PruneNetworks(r.Context())
+	report, err := pruneHostNetworks(r.Context(), target)
 	if err != nil {
 		writeError(w, imageErrorStatus(err), err.Error())
 		return
 	}
 	h.audit(r, audit.ActionNetworkRemove, "", map[string]any{"pruned": len(report.NetworksDeleted), "host": target.ID()})
 	writeJSON(w, http.StatusOK, report)
+}
+
+// writeSwarmScopeRefused answers a host network call that would act on a
+// network of the whole Swarm, which needs the cluster's scope.
+func writeSwarmScopeRefused(w http.ResponseWriter, msg string) {
+	writeJSON(w, http.StatusConflict, map[string]string{"error": msg, "code": "network_swarm_scope"})
+}
+
+// hostOnlyNetworks are the networks of every Docker host that a prune
+// never removes.
+var hostOnlyNetworks = map[string]bool{"bridge": true, "host": true, "none": true, "docker_gwbridge": true}
+
+// pruneHostNetworks prunes the host's unused networks. On a Swarm manager
+// the daemon's prune also removes the cluster's unused overlay networks
+// and takes no scope filter, so on a Swarm node only local networks are
+// removed one by one; the daemon refuses those still in use.
+func pruneHostNetworks(ctx context.Context, target host.Host) (network.PruneReport, error) {
+	list, err := target.ListNetworks(ctx)
+	if err != nil {
+		return network.PruneReport{}, err
+	}
+	swarmNode := false
+	for _, n := range list {
+		if n.Scope == "swarm" {
+			swarmNode = true
+			break
+		}
+	}
+	if !swarmNode {
+		return target.PruneNetworks(ctx)
+	}
+	report := network.PruneReport{NetworksDeleted: []string{}}
+	for _, n := range list {
+		if n.Scope != "local" || n.ConfigOnly || hostOnlyNetworks[n.Name] {
+			continue
+		}
+		if err := target.RemoveNetwork(ctx, n.ID); err != nil {
+			slog.Debug("prune: network kept", "host", target.ID(), "network", n.Name, "err", err)
+			continue
+		}
+		report.NetworksDeleted = append(report.NetworksDeleted, n.Name)
+	}
+	return report, nil
 }

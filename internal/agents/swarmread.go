@@ -146,10 +146,12 @@ type SwarmNetwork struct {
 	Internal   bool     `json:"internal,omitempty"`
 	Encrypted  bool     `json:"encrypted,omitempty"`
 	Subnets    []string `json:"subnets,omitempty"`
+	Gateways   []string `json:"gateways,omitempty"`
 	Stack      string   `json:"stack,omitempty"`
 	// Dockmesh is set on networks Dockmesh created for Stack.
-	Dockmesh  bool      `json:"dockmesh,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	Dockmesh  bool              `json:"dockmesh,omitempty"`
+	Labels    map[string]string `json:"labels,omitempty"`
+	CreatedAt time.Time         `json:"created_at"`
 }
 
 // SwarmTasksReq filters the task list to one service when ServiceID is set.
@@ -346,12 +348,16 @@ func SwarmNetworksFrom(list []network.Summary) SwarmNetworksResp {
 			ID: n.ID, Name: n.Name, Driver: n.Driver, Attachable: n.Attachable,
 			Ingress: n.Ingress, Internal: n.Internal, Stack: n.Labels[LabelStackNamespace],
 			Dockmesh:  n.Labels[LabelDockmeshStack] != "" && n.Labels[LabelDockmeshStack] == n.Labels[LabelStackNamespace],
+			Labels:    n.Labels,
 			CreatedAt: n.Created,
 		}
 		_, sn.Encrypted = n.Options["encrypted"]
 		for _, c := range n.IPAM.Config {
 			if c.Subnet.IsValid() {
 				sn.Subnets = append(sn.Subnets, c.Subnet.String())
+			}
+			if c.Gateway.IsValid() {
+				sn.Gateways = append(sn.Gateways, c.Gateway.String())
 			}
 		}
 		out = append(out, sn)
@@ -527,9 +533,18 @@ func SanitizeSwarmNetworks(r SwarmNetworksResp) SwarmNetworksResp {
 			}
 		}
 		n.Subnets = subnets
+		gateways := make([]string, 0, len(n.Gateways))
+		for _, g := range capList(n.Gateways) {
+			if a, err := netip.ParseAddr(g); err == nil {
+				gateways = append(gateways, a.String())
+			}
+		}
+		n.Gateways = gateways
+		n.Labels = networkLabels(n.Labels)
 		out.Networks = append(out.Networks, n)
 	}
 	sort.Slice(out.Networks, func(i, j int) bool { return out.Networks[i].Name < out.Networks[j].Name })
+	out.Networks, out.Truncated = fitEncoded(out.Networks, out.Truncated)
 	return out
 }
 

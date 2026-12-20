@@ -23,7 +23,9 @@ paths:
       summary: Create a network on a host
       description: |
         `host` picks the host (default the server's own). Agents older than
-        this server answer 503 and need an update.
+        this server answer 503 and need an update. Driver `overlay` is refused
+        with 409 `network_swarm_scope`: overlay networks span a Swarm and are
+        created on the cluster (`POST /clusters/{id}/networks`).
       parameters:
         - $ref: "#/components/parameters/HostQuery"
       requestBody:
@@ -48,12 +50,20 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: Driver `overlay` (`network_swarm_scope`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "503": {$ref: "#/components/responses/HostUnavailable"}
   /networks/prune:
     post:
       operationId: networks.prune
       tags: [networks]
       summary: Remove unused networks on the host given by `host`
+      description: |
+        On a Swarm node only the host's own unused networks are removed, one by
+        one; overlay networks of the Swarm are left alone, also on a manager.
       parameters:
         - $ref: "#/components/parameters/HostQuery"
       responses:
@@ -143,13 +153,16 @@ paths:
       operationId: networks.remove
       tags: [networks]
       summary: Remove a network on the host given by `host`
+      description: |
+        A network with Swarm scope is refused with 409 `network_swarm_scope`;
+        it is removed on the cluster (`DELETE /clusters/{id}/networks/{network}`).
       responses:
         "204": {description: Removed.}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
-          description: Network still has active endpoints.
+          description: Network still has active endpoints, or has Swarm scope (`network_swarm_scope`).
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
