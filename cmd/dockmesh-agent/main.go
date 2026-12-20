@@ -1093,7 +1093,7 @@ func handleRequest(ctx context.Context, conn *websocket.Conn, cli *client.Client
 		respond(conn, f.ID, g, err)
 
 	case agents.FrameReqSwarmNodes, agents.FrameReqSwarmServices, agents.FrameReqSwarmServiceInspect,
-		agents.FrameReqSwarmTasks, agents.FrameReqSwarmNetworks:
+		agents.FrameReqSwarmTasks, agents.FrameReqSwarmNetworks, agents.FrameReqSwarmPlacement:
 		data, err := swarmread.Read(ctx, cli, f.Type, f.Payload)
 		respond(conn, f.ID, data, err)
 
@@ -1161,6 +1161,15 @@ func handleRequest(ctx context.Context, conn *websocket.Conn, cli *client.Client
 			break
 		}
 		res, err := swarmwrite.ServiceAction(ctx, cli, req)
+		respond(conn, f.ID, res, err)
+
+	case agents.FrameReqSwarmNodeUpdate:
+		var req agents.SwarmNodeUpdateReq
+		if err := json.Unmarshal(f.Payload, &req); err != nil {
+			respond(conn, f.ID, nil, agents.ErrSwarmWriteRefused)
+			break
+		}
+		res, err := swarmwrite.NodeUpdate(ctx, cli, req)
 		respond(conn, f.ID, res, err)
 
 	case agents.FrameReqSwarmProve:

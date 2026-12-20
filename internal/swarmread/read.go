@@ -114,6 +114,21 @@ func Read(ctx context.Context, cli API, frameType string, payload json.RawMessag
 		}
 		return agents.SwarmTasksFrom(res.Items), nil
 
+	case agents.FrameReqSwarmPlacement:
+		nodes, err := cli.NodeList(ctx, client.NodeListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		svcs, err := cli.ServiceList(ctx, client.ServiceListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		tasks, err := cli.TaskList(ctx, client.TaskListOptions{Filters: client.Filters{}.Add("desired-state", "running")})
+		if err != nil {
+			return nil, err
+		}
+		return agents.SwarmPlacementFrom(nodes.Items, svcs.Items, tasks.Items), nil
+
 	case agents.FrameReqSwarmNetworks:
 		res, err := cli.NetworkList(ctx, client.NetworkListOptions{Filters: client.Filters{}.Add("scope", "swarm")})
 		if err != nil {

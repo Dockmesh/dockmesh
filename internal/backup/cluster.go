@@ -128,15 +128,8 @@ type volumeSpec struct {
 // nodeIDPattern holds Swarm node ids; they become archive entry names.
 var nodeIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
 
-// sharedTypes are the driver_opts types of the local driver that mount
-// network storage.
-var sharedTypes = map[string]bool{"nfs": true, "nfs4": true, "cifs": true, "smb3": true}
-
 func sharedDriver(driver string, opts map[string]string) bool {
-	if driver != "" && driver != "local" {
-		return true
-	}
-	return sharedTypes[strings.ToLower(opts["type"])]
+	return agents.SharedVolumeDriver(driver, opts)
 }
 
 // stackVolumeSpecs reads the named volumes of a stack's compose file with
