@@ -32,7 +32,7 @@ func TestSwarmNodesFrom(t *testing.T) {
 			Annotations: swarm.Annotations{Labels: map[string]string{"zone": "a"}}},
 			Description: swarm.NodeDescription{Hostname: "m1", Platform: swarm.Platform{OS: "linux", Architecture: "x86_64"},
 				Engine: swarm.EngineDescription{Labels: map[string]string{"tier": "edge"}}},
-			Status: swarm.NodeStatus{State: swarm.NodeStateReady},
+			Status:        swarm.NodeStatus{State: swarm.NodeStateReady},
 			ManagerStatus: &swarm.ManagerStatus{Leader: true, Reachability: swarm.ReachabilityReachable}},
 		{ID: "n2", Spec: swarm.NodeSpec{Role: swarm.NodeRoleWorker}},
 	}
