@@ -15,9 +15,13 @@ func managedContainer(s *Service, imageID string) *container.InspectResponse {
 		HostConfig: &container.HostConfig{
 			NetworkMode: proxyNetworkMode,
 			Binds:       s.proxyBinds(),
+			DNS:         []netip.Addr{},
 		},
 		Config: &container.Config{
-			Cmd:    append([]string(nil), proxyCmd...),
+			Cmd: append([]string(nil), proxyCmd...),
+			// What Docker reports for a container of the official image created without env.
+			Env: []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "CADDY_VERSION=v2.11.7",
+				"XDG_CONFIG_HOME=/config", "XDG_DATA_HOME=/data"},
 			Labels: map[string]string{specLabel: s.specHash(), "dockmesh.component": "proxy", adminIDLabel: "dockmesh-admin-0123456789abcdef0123456789abcdef"},
 		},
 	}
