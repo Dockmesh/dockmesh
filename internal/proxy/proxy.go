@@ -142,11 +142,13 @@ type Service struct {
 	notices      noticeSetter
 	settings     SettingsStore
 
-	// image is the Caddy image to run; imageOverride is set when it
-	// comes from DOCKMESH_PROXY_IMAGE.
+	// image is the Caddy image to run; imageOverride is set while it is a
+	// custom image, from DOCKMESH_PROXY_IMAGE (envImage) or the custom
+	// image setting.
 	imageMu       sync.RWMutex
 	image         string
-	imageOverride bool
+	imageOverride atomic.Bool
+	envImage      bool
 	// shouldRun reports the stored proxy_enabled choice; set by StartWatchdog.
 	shouldRun func() bool
 	// startProxy replaces startAndVerify in tests.
@@ -239,7 +241,8 @@ func (s *Service) Enabled() bool { return s.enabled.Load() }
 func (s *Service) SetImage(image string) {
 	if image != "" {
 		s.setImage(image)
-		s.imageOverride = true
+		s.imageOverride.Store(true)
+		s.envImage = true
 	}
 }
 

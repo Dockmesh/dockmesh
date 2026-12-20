@@ -505,6 +505,7 @@ func (h *Handlers) GetProxyVersion(w http.ResponseWriter, r *http.Request) {
 	// A custom image can name a private registry.
 	if !info.Managed && !canEditProxy(r) {
 		info.Image = ""
+		info.CustomImage = ""
 	}
 	writeJSON(w, http.StatusOK, info)
 }

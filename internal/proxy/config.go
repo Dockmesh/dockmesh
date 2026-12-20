@@ -247,8 +247,8 @@ type caddyChallenges struct {
 }
 
 type caddyDNSChallenge struct {
-	Provider  map[string]string `json:"provider"`
-	Resolvers []string          `json:"resolvers,omitempty"`
+	Provider  map[string]any `json:"provider"`
+	Resolvers []string       `json:"resolvers,omitempty"`
 }
 
 const (

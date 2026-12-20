@@ -102,6 +102,13 @@ var DNSProviderKinds = []DNSProviderKind{
 			{Key: "application_secret", Label: "Application secret", Help: "The application secret.", Secret: true, Required: true, Method: ovhAppKey},
 			{Key: "consumer_key", Label: "Consumer key", Help: "The consumer key limited to the zone.", Secret: true, Required: true, Method: ovhAppKey},
 		}},
+	{Key: customDNS, Label: "Other provider (custom image)",
+		Guide: "Build a Caddy image with xcaddy and the provider's caddy-dns module, set it under Caddy › Custom image, and enter the module's settings. Give the credential only the rights on the zone the challenge needs.",
+		Fields: []DNSField{
+			{Key: "module", Label: "Module", Help: "The module's name under dns.providers, e.g. porkbun for dns.providers.porkbun.", Required: true},
+			{Key: "settings", Label: "Settings (JSON)", Help: `The module's settings as a JSON object, without "name". Write {secret} where the secret below goes, e.g. {"api_key": "{secret}"}.`, Required: true, Multiline: true},
+			{Key: "secret", Label: "Secret (optional)", Help: "Stored encrypted and handed to Caddy as a file in place of {secret}.", Secret: true},
+		}},
 	{Key: "duckdns", Label: "DuckDNS",
 		Guide: "Copy the token shown on duckdns.org after signing in. DuckDNS tokens always cover every subdomain of the account.",
 		Fields: []DNSField{
@@ -131,6 +138,10 @@ func (k DNSProviderKind) method(cfg map[string]string) string {
 
 // inMethod reports whether field f is used by the sign-in method m.
 func (f DNSField) inMethod(m string) bool { return f.Method == "" || f.Method == m }
+
+// customDNS is the provider kind for DNS modules without a guided form;
+// its module name and settings are config values.
+const customDNS = "custom"
 
 func dnsKind(key string) (DNSProviderKind, bool) {
 	for _, k := range DNSProviderKinds {
@@ -269,6 +280,9 @@ func (in *DNSProviderInput) validate(stored map[string]bool) error {
 		if v != "" && !f.inMethod(method) {
 			return dnsErr("config."+k, "not used by the sign-in method %s", method)
 		}
+		if kind.Key == customDNS && k == "settings" {
+			continue
+		}
 		// Placeholders would let the field read files or the environment
 		// of the proxy container.
 		if !dnsValueRe.MatchString(v) || len(v) > 256 {
@@ -298,6 +312,11 @@ func (in *DNSProviderInput) validate(stored map[string]bool) error {
 				return dnsErr("secrets."+k, "%v", err)
 			}
 			in.Secrets[k] = key
+		}
+	}
+	if kind.Key == customDNS {
+		if err := in.validateCustom(stored); err != nil {
+			return err
 		}
 	}
 	if ep := in.Config["endpoint"]; kind.Key == "ovh" && ep != "" && ovhAPIs[ep] == "" {
@@ -401,9 +420,12 @@ func dnsSecretFile(id int64, key string, set time.Time) string {
 // caddyProvider is the provider object of an ACME DNS challenge. Secret
 // values are {file.…} placeholders Caddy resolves when it loads the
 // module, so they are never part of the config the admin API returns.
-func (d dnsIssuer) caddyProvider() map[string]string {
+func (d dnsIssuer) caddyProvider() map[string]any {
+	if d.provider == customDNS {
+		return d.customProvider()
+	}
 	kind, _ := dnsKind(d.provider)
-	p := map[string]string{"name": d.provider}
+	p := map[string]any{"name": d.provider}
 	for _, f := range kind.Fields {
 		switch {
 		case !f.Secret:
@@ -672,6 +694,9 @@ func (s *Service) CreateDNSProvider(ctx context.Context, in DNSProviderInput, ac
 	if err := s.checkWildcardsFree(ctx, 0, in.Wildcards); err != nil {
 		return nil, err
 	}
+	if in.Provider == customDNS && !s.imageOverride.Load() {
+		return nil, ErrDNSNeedsCustomImage
+	}
 	var taken int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM proxy_dns_providers WHERE name = ?`, in.Name).Scan(&taken); err != nil {
 		return nil, err
@@ -861,7 +886,7 @@ func (s *Service) applySecrets(ctx context.Context) error {
 	if err := s.refreshSecrets(ctx); err != nil {
 		return err
 	}
-	if s.Enabled() && (s.imageOverride || certsWereOn != s.certsOn.Load()) {
+	if s.Enabled() && (s.imageOverride.Load() || certsWereOn != s.certsOn.Load()) {
 		if err := s.EnableProxy(ctx); err != nil {
 			return err
 		}

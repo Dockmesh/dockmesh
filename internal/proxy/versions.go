@@ -29,7 +29,7 @@ var TestedVersions = []CaddyVersion{
 }
 
 var (
-	ErrVersionReadOnly       = errors.New("the Caddy image is set with DOCKMESH_PROXY_IMAGE, so Dockmesh doesn't manage its version")
+	ErrVersionReadOnly       = errors.New("the proxy runs a custom Caddy image, so Dockmesh doesn't manage its version")
 	ErrUnknownVersion        = errors.New("not a Caddy version tested with this Dockmesh release")
 	ErrNoPreviousVersion     = errors.New("no previous Caddy version to roll back to")
 	ErrVersionSwitchFailed   = errors.New("caddy version switch failed")
@@ -48,10 +48,14 @@ type VersionInfo struct {
 	Default   string         `json:"default"`
 	Previous  string         `json:"previous,omitempty"`
 	Available []CaddyVersion `json:"available"`
-	// Managed is false while DOCKMESH_PROXY_IMAGE is set;
-	// ReadOnlyReason says why.
+	// Managed is false while a custom image runs; ReadOnlyReason says
+	// why.
 	Managed        bool   `json:"managed"`
 	ReadOnlyReason string `json:"read_only_reason,omitempty"`
+	// CustomImage is the custom image set in the UI; CustomFromEnv is set
+	// when DOCKMESH_PROXY_IMAGE sets the image instead.
+	CustomImage   string `json:"custom_image"`
+	CustomFromEnv bool   `json:"custom_from_env"`
 }
 
 func findVersion(v string) (CaddyVersion, bool) {
@@ -90,7 +94,7 @@ func (s *Service) setImage(img string) {
 // applyStoredVersion selects the version saved by the last switch. A
 // version this release no longer ships falls back to the default.
 func (s *Service) applyStoredVersion() {
-	if s.imageOverride || s.settings == nil {
+	if s.imageOverride.Load() || s.settings == nil {
 		return
 	}
 	if img := s.settings.Get(KeyCaddyImage, ""); img != "" {
@@ -120,11 +124,12 @@ func (s *Service) VersionInfo() *VersionInfo {
 		Image:     img,
 		Default:   versionOfImage(DefaultProxyImage),
 		Available: TestedVersions,
-		Managed:   !s.imageOverride,
+		Managed:   !s.imageOverride.Load(),
 	}
-	if s.imageOverride {
+	if s.imageOverride.Load() {
 		info.ReadOnlyReason = ErrVersionReadOnly.Error()
 	}
+	info.CustomImage, info.CustomFromEnv = s.CustomImage()
 	if s.settings != nil {
 		info.Previous = s.settings.Get(KeyCaddyPrevious, "")
 	}
@@ -148,7 +153,7 @@ const switchTimeout = 5 * time.Minute
 // and ErrVersionSwitchFailed returned. The image of the version left
 // behind is kept for a rollback; older tested images are removed.
 func (s *Service) SwitchVersion(ctx context.Context, version string) (VersionChange, error) {
-	if s.imageOverride {
+	if s.imageOverride.Load() {
 		return VersionChange{}, ErrVersionReadOnly
 	}
 	target, ok := findVersion(version)
@@ -170,7 +175,7 @@ func (s *Service) SwitchVersion(ctx context.Context, version string) (VersionCha
 
 // RollbackVersion switches back to the version before the last switch.
 func (s *Service) RollbackVersion(ctx context.Context) (VersionChange, error) {
-	if s.imageOverride {
+	if s.imageOverride.Load() {
 		return VersionChange{}, ErrVersionReadOnly
 	}
 	if s.settings == nil {

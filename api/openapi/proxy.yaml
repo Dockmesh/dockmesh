@@ -354,12 +354,56 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /proxy/custom-image:
+    put:
+      operationId: proxy.set_custom_image
+      tags: [proxy]
+      summary: Run a custom Caddy image, or go back to Dockmesh's images
+      description: |
+        Sets a Caddy image the admin built, for example with xcaddy and the DNS
+        module of a provider without a guided form (`provider: custom`). An empty
+        `image` clears it: the proxy goes back to the channel or tested version,
+        or the image with the DNS modules while DNS providers exist. A custom image
+        is never updated by Dockmesh and gets the DNS credential and certificate
+        key files mounted, so the call needs `proxy.dns.manage` and
+        `proxy.certs.manage`. Like an image update the image is pulled first, the
+        new container must load the config and sites that answered before must
+        still answer; otherwise the previous image runs again and 502 is returned.
+        409 while `DOCKMESH_PROXY_IMAGE` is set. Audited as `proxy.custom_image_update`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: {type: string, example: "registry.example.com/caddy-porkbun:2.11.9", maxLength: 255}
+      responses:
+        "200":
+          description: Switched.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyVersionInfo"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: "`DOCKMESH_PROXY_IMAGE` is set, or the proxy is switched on but its container isn't running."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: Pulling the image failed, or the new container didn't load the config or sites stopped answering; the previous image runs again.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /proxy/version:
     get:
       operationId: proxy.version
       tags: [proxy]
       summary: Running Caddy version and the tested versions to switch to
-      description: Without `proxy.update`, `image` is empty while a custom image runs.
+      description: Without `proxy.update`, `image` and `custom_image` are empty while a custom image runs.
       responses:
         "200":
           description: Version info.
@@ -522,7 +566,11 @@ paths:
         DNS-01 on: the proxy moves to the Caddy image with the DNS modules
         (`ghcr.io/dockmesh/caddy`) through the checked image switch, unless
         `DOCKMESH_PROXY_IMAGE` sets a custom image. Wildcards listed here get
-        a certificate by DNS challenge; sites under them use it.
+        a certificate by DNS challenge; sites under them use it. Provider
+        `custom` takes `config.module` (the name under `dns.providers`),
+        `config.settings` (the module's settings as a JSON object, `{secret}`
+        where `secrets.secret` goes; other placeholders are refused) and needs a
+        custom image with that module (409 otherwise).
       requestBody:
         required: true
         content:
@@ -817,7 +865,7 @@ components:
       type: object
       required: [key, label, fields, token_help]
       properties:
-        key: {type: string, enum: [cloudflare, googleclouddns, route53, hetzner, ovh, duckdns]}
+        key: {type: string, enum: [cloudflare, googleclouddns, route53, hetzner, ovh, custom, duckdns]}
         label: {type: string}
         token_help: {type: string, description: Which least-privilege credential to create.}
         fields:
@@ -835,7 +883,7 @@ components:
       required: [name, provider]
       properties:
         name: {type: string, maxLength: 64}
-        provider: {type: string, enum: [cloudflare, googleclouddns, route53, hetzner, ovh, duckdns]}
+        provider: {type: string, enum: [cloudflare, googleclouddns, route53, hetzner, ovh, custom, duckdns]}
         config:
           type: object
           additionalProperties: {type: string}
@@ -984,6 +1032,8 @@ components:
               image: {type: string}
         managed: {type: boolean}
         read_only_reason: {type: string, description: Set when `managed` is false.}
+        custom_image: {type: string, description: "Custom image set with `PUT /proxy/custom-image`; empty without `proxy.update`."}
+        custom_from_env: {type: boolean, description: "`DOCKMESH_PROXY_IMAGE` sets the image; the custom image setting can't change it."}
     ProxySettings:
       type: object
       properties:

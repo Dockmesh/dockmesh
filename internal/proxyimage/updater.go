@@ -83,7 +83,7 @@ const (
 )
 
 var (
-	ErrCustomImage    = errors.New("the proxy runs a custom image (DOCKMESH_PROXY_IMAGE), which is never updated")
+	ErrCustomImage    = errors.New("the proxy runs a custom image, which is never updated")
 	ErrPinned         = errors.New("image updates are pinned")
 	ErrNoManifest     = errors.New("no verified, unexpired channel manifest")
 	ErrNotOffered     = errors.New("that digest is not the update offered for this proxy")

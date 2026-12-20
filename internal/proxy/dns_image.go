@@ -57,7 +57,7 @@ func (s *Service) mountsSecrets(img string) bool {
 	if s.certsOn.Load() {
 		return true
 	}
-	if s.imageOverride {
+	if s.imageOverride.Load() {
 		return s.dnsOn.Load()
 	}
 	return IsDNSImage(img)
@@ -169,7 +169,7 @@ func (s *Service) wantDNSImage() string {
 // A custom image (DOCKMESH_PROXY_IMAGE) is left alone; it must bring the
 // modules itself.
 func (s *Service) ensureDNSImage(ctx context.Context) (*VersionChange, error) {
-	if s.imageOverride {
+	if s.imageOverride.Load() {
 		return nil, nil
 	}
 	cur := s.currentImage()
@@ -188,7 +188,7 @@ func (s *Service) ensureDNSImage(ctx context.Context) (*VersionChange, error) {
 // checkKeepsDNS refuses a version switch to an image without the DNS
 // modules while DNS-01 is on.
 func (s *Service) checkKeepsDNS(img string) error {
-	if s.dnsOn.Load() && !s.imageOverride && !IsDNSImage(img) {
+	if s.dnsOn.Load() && !s.imageOverride.Load() && !IsDNSImage(img) {
 		return ErrDNSNeedsImage
 	}
 	return nil
