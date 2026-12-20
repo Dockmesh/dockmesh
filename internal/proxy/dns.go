@@ -683,8 +683,8 @@ func (s *Service) CreateDNSProvider(ctx context.Context, in DNSProviderInput, ac
 	if err != nil {
 		return nil, err
 	}
-	// Last, so nothing that can still be refused leaves the proxy on
-	// another image.
+	// After the input checks, so a refused input leaves the proxy on its
+	// image. The module check needs the switched image.
 	switched, err := s.ensureDNSImage(ctx)
 	if err != nil {
 		return nil, err
