@@ -374,7 +374,7 @@ func TestRotateKnowsEveryPackage(t *testing.T) {
 		"oidc": true, "proxy": true, "registries": true, "saml": true, "stacks": true,
 		"secrets": true, "secretsdb": true,
 		"api/handlers": true, // the Swarm secret naming key in settings
-		"backup": true, // archives; they keep their key
+		"backup":       true, // archives; they keep their key
 	}
 	call := regexp.MustCompile(`\.(Encrypt|SealString)\(`)
 	found := map[string]bool{}

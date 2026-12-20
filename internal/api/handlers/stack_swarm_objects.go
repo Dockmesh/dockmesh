@@ -239,10 +239,7 @@ func (h *Handlers) objectPlans(ctx context.Context, clusterID string, req agents
 			p.Size = len(o.Data)
 		}
 		for _, s := range req.Services {
-			cs := s.Spec.TaskTemplate.ContainerSpec
-			uses := slices.ContainsFunc(cs.Secrets, func(r *swarm.SecretReference) bool { return o.Kind == agents.SwarmObjectSecret && r.SecretName == o.Name }) ||
-				slices.ContainsFunc(cs.Configs, func(r *swarm.ConfigReference) bool { return o.Kind == agents.SwarmObjectConfig && r.ConfigName == o.Name })
-			if uses {
+			if references(s.Spec.TaskTemplate.ContainerSpec, o) {
 				p.Services = append(p.Services, s.Spec.Name)
 			}
 		}
@@ -252,6 +249,14 @@ func (h *Handlers) objectPlans(ctx context.Context, clusterID string, req agents
 		out = append(out, p)
 	}
 	return out
+}
+
+// references reports whether cs mounts o.
+func references(cs *swarm.ContainerSpec, o agents.SwarmObjectWrite) bool {
+	if o.Kind == agents.SwarmObjectSecret {
+		return slices.ContainsFunc(cs.Secrets, func(r *swarm.SecretReference) bool { return r.SecretName == o.Name })
+	}
+	return slices.ContainsFunc(cs.Configs, func(r *swarm.ConfigReference) bool { return r.ConfigName == o.Name })
 }
 
 func objectStatus(have agents.SwarmObjectsResp, stack string, o agents.SwarmObjectWrite) string {
