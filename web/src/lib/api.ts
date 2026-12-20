@@ -1740,6 +1740,8 @@ export interface BackupJob {
   /** Set on jobs that back up a Swarm stack or volume across a cluster. */
   cluster_id: string;
   shared_volumes: string[];
+  /** Cluster stack jobs: scale the services to 0 during each run. */
+  stop_services?: boolean;
   target_id?: number;
   target_type: string;
   target_config: any;
@@ -1777,6 +1779,7 @@ export interface BackupJobInput {
   host_id?: string;
   cluster_id?: string;
   shared_volumes?: string[];
+  stop_services?: boolean;
   // A saved target; without it target_type/target_config are saved as a
   // new target named after the job.
   target_id?: number;
