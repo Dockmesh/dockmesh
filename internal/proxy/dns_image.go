@@ -100,9 +100,8 @@ func (s *Service) ensureSecretsDir() (string, error) {
 	return dir, nil
 }
 
-// writeSecretFiles makes the directory hold exactly files. Each file is
-// written to a temporary name and renamed, so Caddy never reads half a
-// credential.
+// writeSecretFiles writes files into the directory. Each file is written
+// to a temporary name and renamed, so Caddy never reads half a credential.
 func (s *Service) writeSecretFiles(files map[string][]byte) error {
 	dir, err := s.ensureSecretsDir()
 	if err != nil {
@@ -130,12 +129,18 @@ func (s *Service) writeSecretFiles(files map[string][]byte) error {
 			return err
 		}
 	}
+	return nil
+}
+
+// pruneSecretFiles removes every file of the directory not in keep.
+func (s *Service) pruneSecretFiles(keep map[string][]byte) error {
+	dir := s.secretsDir()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
-		if _, keep := files[e.Name()]; !keep {
+		if _, ok := keep[e.Name()]; !ok {
 			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}

@@ -31,6 +31,9 @@
   let acme = $state<ACMEEvent[]>([]);
   let ops = $state<Operation[]>([]);
   let preview = $state<string | null>(null);
+  // tlsSource names the DNS provider or uploaded certificate the site
+  // gets its certificate from.
+  let tlsSource = $state<{ label: string; name: string; tab: string } | null>(null);
   let previewErr = $state('');
   let showEdit = $state(false);
 
@@ -74,6 +77,7 @@
       ops = list.filter((o) => o.ref === opRef.proxySite(host));
       operations.track(ops);
       if (s) metrics = await api.proxy.routeMetrics(s.id).catch(() => null);
+      tlsSource = s ? await loadTLSSource(s) : null;
     } catch (e) {
       toast.error(m.proxy_site_load_failed(), (e as Error).message);
     } finally {
@@ -92,6 +96,21 @@
     if (tab === 'config' && site && preview === null && !previewErr) untrack(loadPreview);
   });
   $effect(() => autoRefresh(load, 15_000));
+
+  async function loadTLSSource(s: Site): Promise<typeof tlsSource> {
+    const https = s.options?.https;
+    if (s.tls_mode === 'dns' && https?.dns_provider) {
+      const list = await api.proxy.dnsProviders().catch(() => null);
+      const p = list?.providers.find((x) => x.id === https.dns_provider);
+      return { label: m.proxy_sm_dns_provider(), name: p?.name ?? `#${https.dns_provider}`, tab: 'dns' };
+    }
+    if (s.tls_mode === 'own' && https?.certificate) {
+      const list = await api.proxy.certificates().catch(() => null);
+      const c = list?.certificates.find((x) => x.id === https.certificate);
+      return { label: m.proxy_sm_own_cert(), name: c?.name ?? `#${https.certificate}`, tab: 'certificates' };
+    }
+    return null;
+  }
 
   async function loadPreview() {
     if (!site) return;
@@ -279,6 +298,9 @@
             {/if}
           {/if}
           <dt>HTTPS</dt><dd>{TLS_LABEL[site.tls_mode]}</dd>
+          {#if tlsSource}
+            <dt>{tlsSource.label}</dt><dd><a href="/proxy?tab={tlsSource.tab}">{tlsSource.name}</a></dd>
+          {/if}
           {#if site.tls_mode !== 'none'}
             <dt>{m.proxy_sm_certificate()}</dt>
             <dd>
