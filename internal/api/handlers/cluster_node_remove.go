@@ -141,7 +141,7 @@ func (h *Handlers) removeManagerFor(ctx context.Context, clusterID string) (stri
 	if err != nil {
 		return "", agents.SwarmPlacementResp{}, err
 	}
-	var last error = clusters.ErrNoWriter
+	last := clusters.ErrNoWriter
 	for _, m := range managers {
 		place, err := ops.SwarmPlacement(ctx, m)
 		if err != nil {

@@ -84,7 +84,7 @@ const (
 	OpNodeRemove = "node remove"
 	// OpJoinTokensRotate holds ClusterKey(cluster, "nodes") while the
 	// join tokens are rotated, so no join runs with the old one.
-	OpJoinTokensRotate = "join token rotation"
+	OpJoinTokensRotate = "join token rotation" //nolint:gosec // G101: an operation name
 	// OpServerUpdate holds every stack while the server installs a new version.
 	OpServerUpdate = "server update"
 	// OpAgentUpdate holds a host's stacks while its agent restarts into
