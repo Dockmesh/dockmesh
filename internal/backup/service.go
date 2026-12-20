@@ -293,6 +293,7 @@ func onlyEnabledChanged(cur *Job, in JobInput) bool {
 		Sources: cur.Sources, Schedule: cur.Schedule, RetentionCount: cur.RetentionCount,
 		RetentionDays: cur.RetentionDays, Encrypt: cur.Encrypt, PreHooks: cur.PreHooks,
 		PostHooks: cur.PostHooks, Enabled: in.Enabled, ClusterID: cur.ClusterID, SharedVolumes: cur.SharedVolumes,
+		StopServices: cur.StopServices,
 	}
 	a, errA := json.Marshal(normalizeInput(same))
 	b, errB := json.Marshal(normalizeInput(in))
@@ -417,6 +418,9 @@ func (s *Service) GetRun(ctx context.Context, id int64) (*Run, error) {
 // SetClusterFacts lets jobs back up Swarm stacks and volumes across the
 // nodes of a cluster.
 func (s *Service) SetClusterFacts(f clusterFacts) { s.exec.cluster.Store(&clusterFactsRef{facts: f}) }
+
+// SetStackScaler wires the scaling the stop option of cluster jobs uses.
+func (s *Service) SetStackScaler(sc StackScaler) { s.exec.scaler.Store(&stackScalerRef{s: sc}) }
 
 // PreviewCluster resolves where the volumes of a cluster job's source live
 // right now, as a run would.
@@ -554,6 +558,10 @@ func validateJob(in JobInput) error {
 // to another cluster: its runs were taken where it ran before.
 var ErrJobKindChanged = errors.New("a backup job can't move between a host and a cluster or to another cluster; create a new job instead")
 
+// ErrStopServicesKind refuses the stop option outside cluster stack jobs:
+// it scales the stack's Swarm services.
+var ErrStopServicesKind = errors.New("stop_services only applies to cluster jobs that back up a stack")
+
 var (
 	ErrHookServiceOnHost  = errors.New("a hook names a service only on cluster jobs; on a host it names a container")
 	ErrClusterHookService = errors.New("a hook of a cluster job names a Swarm service, not a container")
@@ -567,6 +575,9 @@ func validateClusterJob(in JobInput) error {
 		if len(in.SharedVolumes) > 0 {
 			return errors.New("shared_volumes only applies to cluster jobs")
 		}
+		if in.StopServices {
+			return ErrStopServicesKind
+		}
 		for _, h := range hooks {
 			if h.Service != "" {
 				return ErrHookServiceOnHost
@@ -579,6 +590,9 @@ func validateClusterJob(in JobInput) error {
 	}
 	if HasSystemSource(in.Sources) {
 		return errors.New("system backups run on the server host only")
+	}
+	if in.StopServices && (len(in.Sources) != 1 || in.Sources[0].Type != "stack") {
+		return ErrStopServicesKind
 	}
 	for _, h := range hooks {
 		if h.Container != "" || !agents.ValidObjectName(h.Service) {

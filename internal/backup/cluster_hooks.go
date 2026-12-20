@@ -31,23 +31,23 @@ type hookTask struct {
 // in: every task on a node whose copy of a node-local volume of that
 // service is in the plan, so each copy gets its own dump; otherwise the
 // task with the lowest slot. A task on a node without agent fails the
-// whole list.
-func clusterHooks(hooks []Hook, plan *ClusterPlan, snap clusterSnapshot) ([]hookTask, error) {
+// whole list. A hook of a replicated service scaled to 0 is skipped: its
+// data is at rest. skipped says which hooks were left out.
+func clusterHooks(hooks []Hook, plan *ClusterPlan, snap clusterSnapshot) (out []hookTask, skipped []string, err error) {
 	names := nodeNames(snap.Nodes)
 	hostOf := map[string]string{}
 	for _, m := range snap.Members {
 		hostOf[m.NodeID] = m.HostID
 	}
-	var out []hookTask
 	for _, h := range hooks {
 		svc, ok := hookService(h.Service, plan.Stack, snap.Services)
 		if !ok {
-			return nil, fmt.Errorf("%w: service %s is not running on cluster %s", ErrHookTask, h.Service, plan.ClusterID)
+			return nil, nil, fmt.Errorf("%w: service %s is not running on cluster %s", ErrHookTask, h.Service, plan.ClusterID)
 		}
 		// A volume job's scope is the volume, so its hooks only reach the
 		// services that mount it.
 		if plan.Stack == "" && !slices.ContainsFunc(plan.Volumes, func(pv PlanVolume) bool { return slices.Contains(pv.Services, svc.Name) }) {
-			return nil, fmt.Errorf("%w: service %s does not mount the job's volume", ErrHookTask, svc.Name)
+			return nil, nil, fmt.Errorf("%w: service %s does not mount the job's volume", ErrHookTask, svc.Name)
 		}
 		planned := map[string]bool{}
 		for _, pv := range plan.Volumes {
@@ -75,15 +75,19 @@ func clusterHooks(hooks []Hook, plan *ClusterPlan, snap clusterSnapshot) ([]hook
 		} else if len(tasks) > 1 {
 			tasks = tasks[:1]
 		}
+		if len(tasks) == 0 && svc.Mode == "replicated" && svc.Replicas != nil && *svc.Replicas == 0 {
+			skipped = append(skipped, fmt.Sprintf("service %s has 0 replicas, so its hook %q was skipped", svc.Name, strings.Join(h.Cmd, " ")))
+			continue
+		}
 		if len(tasks) == 0 {
-			return nil, fmt.Errorf("%w: service %s has no running task on a node whose data is backed up", ErrHookTask, svc.Name)
+			return nil, nil, fmt.Errorf("%w: service %s has no running task on a node whose data is backed up", ErrHookTask, svc.Name)
 		}
 		for _, t := range tasks {
 			if strings.HasPrefix(t.Image, ownImagePrefix) {
-				return nil, fmt.Errorf("%w: service %s runs a Dockmesh image; hooks don't run in Dockmesh's own containers", ErrHookTask, svc.Name)
+				return nil, nil, fmt.Errorf("%w: service %s runs a Dockmesh image; hooks don't run in Dockmesh's own containers", ErrHookTask, svc.Name)
 			}
 			if hostOf[t.NodeID] == "" {
-				return nil, fmt.Errorf("%w: service %s runs on node %s, which has no Dockmesh agent", ErrHookTask, svc.Name, names.of(t.NodeID))
+				return nil, nil, fmt.Errorf("%w: service %s runs on node %s, which has no Dockmesh agent", ErrHookTask, svc.Name, names.of(t.NodeID))
 			}
 			out = append(out, hookTask{
 				Hook:   Hook{Service: svc.Name, Container: t.ContainerID, Cmd: h.Cmd},
@@ -92,7 +96,7 @@ func clusterHooks(hooks []Hook, plan *ClusterPlan, snap clusterSnapshot) ([]hook
 			})
 		}
 	}
-	return out, nil
+	return out, skipped, nil
 }
 
 // hookService finds the service a hook names, by its full Swarm name or,

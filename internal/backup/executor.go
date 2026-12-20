@@ -54,6 +54,7 @@ type Executor struct {
 	// cluster reads where the volumes of cluster jobs live; empty without
 	// Swarm support. Set after the scheduler may already run.
 	cluster atomic.Pointer[clusterFactsRef]
+	scaler  atomic.Pointer[stackScalerRef]
 
 	// runOps carries the operation of a run from begin to complete.
 	runOps sync.Map
@@ -240,11 +241,30 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	op.StepStart(StepPrepare, "")
 	var hostTarget hostBackupTarget
 	var plan *ClusterPlan
+	var warns []string
+	var toStop []scaledService
 	hookJob := job
 	if job.ClusterID != "" {
-		var err error
-		if plan, hookJob, hostTarget, err = e.prepareCluster(ctx, job, runID); err != nil {
+		cr, err := e.prepareCluster(ctx, job, runID)
+		if err != nil {
 			return fail("plan", err), nil, nil
+		}
+		plan, hookJob, hostTarget, warns = cr.plan, cr.hookJob, cr.host, cr.skipped
+		if job.StopServices {
+			sc := e.stackScaler()
+			if sc == nil {
+				return fail("stop services", errors.New("scaling Swarm services is not available")), nil, nil
+			}
+			if toStop, err = stopTargets(plan, cr.snap); err != nil {
+				return fail("stop services", err), nil, nil
+			}
+			// Held until the services are back, so no deploy or scale
+			// changes them while they are down.
+			release, err := e.lockStack(ctx, runID, sc, plan.ClusterID, plan.Stack)
+			if err != nil {
+				return fail("lock stack", err), nil, nil
+			}
+			defer release()
 		}
 	} else {
 		resolved, err := e.resolveHost(job.HostID)
@@ -293,6 +313,47 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	step = StepArchive
 	op.StepStart(StepArchive, "")
 
+	// The services come back as soon as their data is read, before the
+	// upload is verified; the deferred call covers every early return.
+	// It runs before the post-hooks, which are placed again in the new
+	// tasks.
+	var stopped []scaledService
+	scaledBack := false
+	scaleBackNow := func() {
+		if scaledBack || len(stopped) == 0 {
+			return
+		}
+		scaledBack = true
+		if err := e.scaleBack(ctx, runID, job, plan, stopped); err != nil {
+			warns = append(warns, err.Error())
+		}
+		if len(job.PostHooks) == 0 {
+			return
+		}
+		post, host, skipped, err := e.replacePostHooks(context.WithoutCancel(ctx), runID, job, plan)
+		warns = append(warns, skipped...)
+		placed := *hookJob
+		placed.PostHooks = post
+		hookJob = &placed
+		if err != nil {
+			e.logf(ctx, runID, "warn", "post-hooks not run: %s", err)
+			warns = append(warns, "post-hooks not run: "+err.Error())
+			return
+		}
+		hostTarget = host
+	}
+	if len(toStop) > 0 {
+		defer func() {
+			scaleBackNow()
+			out = withWarnings(out, warns)
+		}()
+		var err error
+		stopped, err = e.stopServices(ctx, runID, job, plan, toStop)
+		if err != nil {
+			return fail("stop services", err), nil, nil
+		}
+	}
+
 	act := newActivity()
 	defer watchIdle(act, stop)()
 	relPath := relativePath(job, runID)
@@ -329,6 +390,7 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	progress := &progressWriter{w: encW, op: op, step: StepArchive, act: act}
 	if plan != nil {
 		_, err = e.streamCluster(ctx, runID, job, plan, progress)
+		scaleBackNow()
 	} else {
 		_, err = e.streamSources(ctx, job.Sources, hostTarget, progress)
 	}
@@ -370,12 +432,35 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	op.StepDone(StepVerify, "checksum matches")
 	e.recordHostKey(ctx, runID, target, loc)
 	out = runOutcome{status: StatusSuccess, size: stored.n, path: relPath, sum: sum}
-	if plan != nil {
+	// Stopped services had no task that could move; where they start
+	// again is not a move during the backup.
+	if plan != nil && len(stopped) == 0 {
 		if moved := e.recheckCluster(ctx, runID, plan); moved != nil {
 			out.status, out.err = StatusSuccessWithWarnings, moved
 		}
 	}
+	if len(toStop) == 0 {
+		out = withWarnings(out, warns)
+	}
 	return out, target, loc
+}
+
+// withWarnings turns a successful outcome into success_with_warnings when
+// warns is not empty; a failed run keeps its status and names them too.
+func withWarnings(out runOutcome, warns []string) runOutcome {
+	if len(warns) == 0 {
+		return out
+	}
+	msg := strings.Join(warns, "; ")
+	switch out.status {
+	case StatusFailed:
+		out.err = fmt.Errorf("%w; %s", out.err, msg)
+	case StatusSuccess:
+		out.status, out.err = StatusSuccessWithWarnings, errors.New(msg)
+	case StatusSuccessWithWarnings:
+		out.err = fmt.Errorf("%w; %s", out.err, msg)
+	}
+	return out
 }
 
 // runPostHooks uses a context that survives cancellation of the run: a

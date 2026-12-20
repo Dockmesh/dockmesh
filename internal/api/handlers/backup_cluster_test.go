@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -234,6 +235,73 @@ func TestClusterBackupJobPlacement(t *testing.T) {
 	moved := backupJobBody("v1", "agent-1", "volume", "pgdata")
 	if rr := e.do(http.MethodPut, "/backups/jobs/"+strconv.FormatInt(ids["volume on a node"], 10), boss, moved); rr.Code != http.StatusConflict {
 		t.Errorf("moving a cluster job to a host: %d %s", rr.Code, rr.Body)
+	}
+}
+
+// The stop option is saved on cluster stack jobs only, needs stacks.deploy
+// on the stack as a manual scale does, and is refused when a service that
+// can't be scaled to 0 mounts a backed-up volume.
+func TestClusterBackupStopServices(t *testing.T) {
+	e := newClusterBackupEnv(t)
+	ctx := context.Background()
+	mode := "replicated"
+	e.h.stopCheck = func(_ context.Context, in backup.JobInput) error {
+		if mode != "replicated" {
+			return fmt.Errorf("%w: service %s_app runs in %s mode", backup.ErrStopServices, in.Sources[0].Name, mode)
+		}
+		return nil
+	}
+	if err := e.h.Roles.CreateRole(ctx, rbac.RoleInput{
+		Name: "backup-only", Display: "Backup only", Levels: rbac.Levels{"backups": "manage", "stacks": "view"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.user("boss", "admin")
+	boss := e.login("boss").AccessToken
+	backupOnly := e.clusterUser("bonly", "backup-only")
+	cadmin := e.clusterUser("cadmin", rbac.RoleHostAdmin)
+	stop := func(b map[string]any) map[string]any {
+		b["stop_services"] = true
+		return b
+	}
+	tests := []struct {
+		name  string
+		tok   string
+		body  map[string]any
+		mode  string
+		want  int
+		msg   string
+		saved bool
+	}{
+		{"cluster stack job", boss, stop(backupJobBody("st1", "", "stack", "swarmapp")), "replicated", http.StatusCreated, "", true},
+		{"cluster host admin", cadmin, stop(backupJobBody("st2", "", "stack", "swarmapp")), "replicated", http.StatusCreated, "", true},
+		{"without stacks.deploy", backupOnly, stop(backupJobBody("st3", "", "stack", "swarmapp")), "replicated", http.StatusForbidden, "out_of_scope", false},
+		{"without the option", backupOnly, backupJobBody("st4", "", "stack", "swarmapp"), "replicated", http.StatusCreated, "", false},
+		{"global service", boss, stop(backupJobBody("st5", "", "stack", "swarmapp")), "global", http.StatusBadRequest, "runs in global mode", false},
+		{"cluster volume job", boss, stop(clusterJobBody("st6", "volume", "app_data")), "replicated", http.StatusBadRequest, "jobs that back up a stack", false},
+		{"host job", boss, stop(backupJobBody("st7", "local", "volume", "data")), "replicated", http.StatusBadRequest, "jobs that back up a stack", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mode = tt.mode
+			rr := e.do(http.MethodPost, "/backups/jobs", tt.tok, tt.body)
+			if rr.Code != tt.want || !strings.Contains(rr.Body.String(), tt.msg) {
+				t.Fatalf("%d, want %d with %q: %s", rr.Code, tt.want, tt.msg, rr.Body)
+			}
+			if rr.Code != http.StatusCreated {
+				return
+			}
+			var got backup.Job
+			if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.StopServices != tt.saved {
+				t.Errorf("stop_services %v, want %v", got.StopServices, tt.saved)
+			}
+			if !tt.saved && strings.Contains(rr.Body.String(), "stop_services") {
+				t.Errorf("a job without the option answers stop_services: %s", rr.Body)
+			}
+		})
 	}
 }
 

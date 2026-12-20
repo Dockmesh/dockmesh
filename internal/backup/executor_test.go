@@ -27,11 +27,16 @@ type fakeHost struct {
 	failVol  map[string]error
 	hookExit map[string]int
 	calls    []string
+	// onTar runs when a volume is read.
+	onTar func()
 }
 
 func (f *fakeHost) Pick(string) (hostBackupTarget, error) { return f, nil }
 
 func (f *fakeHost) VolumeTar(_ context.Context, name string) (io.ReadCloser, error) {
+	if f.onTar != nil {
+		f.onTar()
+	}
 	if tarErr, failing := f.failVol[name]; failing {
 		// Half an archive, then the error a dying tar would produce.
 		data := f.volumes[name]

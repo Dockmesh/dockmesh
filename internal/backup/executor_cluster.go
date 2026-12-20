@@ -67,49 +67,93 @@ func (e *Executor) planJob(ctx context.Context, job *Job) (*ClusterPlan, cluster
 	return planCluster(ctx, facts, job.ClusterID, stack, specs, job.SharedVolumes, stack == "")
 }
 
+// clusterRun is a planned cluster run: the plan, the Swarm state it was
+// made from, the job with its hooks placed in tasks and the host that
+// runs them. skipped lists the hooks left out, as warnings.
+type clusterRun struct {
+	plan    *ClusterPlan
+	snap    clusterSnapshot
+	hookJob *Job
+	host    clusterHookHost
+	skipped []string
+}
+
 // prepareCluster plans a cluster run, places its hooks in the tasks they
 // run in and records its copies before the first byte is read. A blocker
 // or a hook without a task fails the run here, before anything runs or is
-// written. The returned job carries the placed hooks, the host runs them.
-func (e *Executor) prepareCluster(ctx context.Context, job *Job, runID int64) (*ClusterPlan, *Job, hostBackupTarget, error) {
+// written. Skipped hooks go into the plan's warnings, so the manifest
+// holds them.
+func (e *Executor) prepareCluster(ctx context.Context, job *Job, runID int64) (*clusterRun, error) {
 	plan, snap, err := e.planJob(ctx, job)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	e.syncAgentNotices(ctx, job, plan, snap)
 	for _, w := range plan.Warnings {
 		e.logf(ctx, runID, "warn", "%s", w)
 	}
 	if len(plan.Blockers) > 0 {
-		return nil, nil, nil, blockerError(plan)
+		return nil, blockerError(plan)
 	}
-	hookJob := *job
-	host := clusterHookHost{hosts: map[string]hostBackupTarget{}}
-	for _, list := range []*[]Hook{&hookJob.PreHooks, &hookJob.PostHooks} {
-		placed, err := clusterHooks(*list, plan, snap)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		*list = nil
-		for _, t := range placed {
-			h, err := e.resolveHost(t.HostID)
-			if err != nil {
-				return nil, nil, nil, fmt.Errorf("%w: node %s: %w", ErrHookTask, t.Node, err)
-			}
-			host.hosts[t.Hook.Container] = stoppableHost{h}
-			e.logf(ctx, runID, "info", "hook of service %s runs in its task on node %s", t.Hook.Service, t.Node)
-			*list = append(*list, t.Hook)
-		}
+	cr := &clusterRun{plan: plan, snap: snap}
+	if cr.hookJob, cr.host, cr.skipped, err = e.placeHooks(ctx, runID, job, plan, snap); err != nil {
+		return nil, err
 	}
+	plan.Warnings = append(plan.Warnings, cr.skipped...)
 	for _, pv := range plan.Volumes {
 		for _, c := range pv.Copies {
 			e.logf(ctx, runID, "info", "volume %s (%s): copy on node %s", pv.Name, pv.Class, c.NodeName)
 		}
 	}
 	if err := e.store.setRunCopies(ctx, runID, planCopies(plan)); err != nil {
-		return nil, nil, nil, fmt.Errorf("record the run's copies: %w", err)
+		return nil, fmt.Errorf("record the run's copies: %w", err)
 	}
-	return plan, &hookJob, host, nil
+	return cr, nil
+}
+
+// placeHooks returns job with its hooks placed in the tasks of snap and
+// the host that runs them.
+func (e *Executor) placeHooks(ctx context.Context, runID int64, job *Job, plan *ClusterPlan, snap clusterSnapshot) (*Job, clusterHookHost, []string, error) {
+	hookJob := *job
+	host := clusterHookHost{hosts: map[string]hostBackupTarget{}}
+	var skipped []string
+	for _, list := range []*[]Hook{&hookJob.PreHooks, &hookJob.PostHooks} {
+		placed, skip, err := clusterHooks(*list, plan, snap)
+		if err != nil {
+			return nil, host, nil, err
+		}
+		for _, s := range skip {
+			e.logf(ctx, runID, "warn", "%s", s)
+		}
+		skipped = append(skipped, skip...)
+		*list = nil
+		for _, t := range placed {
+			h, err := e.resolveHost(t.HostID)
+			if err != nil {
+				return nil, host, nil, fmt.Errorf("%w: node %s: %w", ErrHookTask, t.Node, err)
+			}
+			host.hosts[t.Hook.Container] = stoppableHost{h}
+			e.logf(ctx, runID, "info", "hook of service %s runs in its task on node %s", t.Hook.Service, t.Node)
+			*list = append(*list, t.Hook)
+		}
+	}
+	return &hookJob, host, skipped, nil
+}
+
+// replacePostHooks places the post-hooks again after the stop option
+// scaled the services back: the tasks they were placed in are gone.
+func (e *Executor) replacePostHooks(ctx context.Context, runID int64, job *Job, plan *ClusterPlan) ([]Hook, clusterHookHost, []string, error) {
+	snap, err := e.clusterFacts().Snapshot(ctx, plan.ClusterID, plan.Stack)
+	if err != nil {
+		return nil, clusterHookHost{}, nil, fmt.Errorf("read cluster %s: %w", plan.ClusterID, err)
+	}
+	postOnly := *job
+	postOnly.PreHooks = nil
+	placed, host, skipped, err := e.placeHooks(ctx, runID, &postOnly, plan, snap)
+	if err != nil {
+		return nil, clusterHookHost{}, nil, err
+	}
+	return placed.PostHooks, host, skipped, nil
 }
 
 // streamCluster writes the format-2 archive of a planned cluster run.

@@ -89,6 +89,8 @@ const (
 	// OpRestore holds a stack on a cluster while a backup restores its
 	// volumes.
 	OpRestore = "backup restore"
+	// OpBackup is a backup run that stopped the stack's services.
+	OpBackup = "backup"
 )
 
 // ErrBusy matches every BusyError.

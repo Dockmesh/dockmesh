@@ -30,7 +30,7 @@ func (s *store) targets() *targets.TargetStore { return targets.NewTargetStore(s
 
 func (s *store) listJobs(ctx context.Context) ([]Job, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, COALESCE(host_id, ''), cluster_id, shared_volumes, COALESCE(target_id, 0), target_type, target_config, sources, schedule,
+		SELECT id, name, COALESCE(host_id, ''), cluster_id, shared_volumes, stop_services, COALESCE(target_id, 0), target_type, target_config, sources, schedule,
 		       retention_count, retention_days, encrypt, pre_hooks, post_hooks,
 		       enabled, COALESCE(needs_review, 0), COALESCE(review_reason, ''),
 		       COALESCE(review_acked, 0),
@@ -100,7 +100,7 @@ func (s *store) getJobForRun(ctx context.Context, id int64) (*Job, error) {
 
 func (s *store) queryJob(ctx context.Context, id int64, includeDeleted bool) (*Job, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, name, COALESCE(host_id, ''), cluster_id, shared_volumes, COALESCE(target_id, 0), target_type, target_config, sources, schedule,
+		SELECT id, name, COALESCE(host_id, ''), cluster_id, shared_volumes, stop_services, COALESCE(target_id, 0), target_type, target_config, sources, schedule,
 		       retention_count, retention_days, encrypt, pre_hooks, post_hooks,
 		       enabled, COALESCE(needs_review, 0), COALESCE(review_reason, ''),
 		       COALESCE(review_acked, 0),
@@ -123,10 +123,10 @@ func (s *store) createJob(ctx context.Context, in JobInput) (int64, error) {
 	post, _ := json.Marshal(in.PostHooks)
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO backup_jobs
-			(name, host_id, cluster_id, shared_volumes, target_id, target_type, target_config, sources, schedule,
+			(name, host_id, cluster_id, shared_volumes, stop_services, target_id, target_type, target_config, sources, schedule,
 			 retention_count, retention_days, encrypt, pre_hooks, post_hooks, enabled)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		in.Name, in.HostID, in.ClusterID, sharedJSON(in.SharedVolumes), nullID(in.TargetID), in.TargetType, tcfg, string(srcs), in.Schedule,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		in.Name, in.HostID, in.ClusterID, sharedJSON(in.SharedVolumes), boolInt(in.StopServices), nullID(in.TargetID), in.TargetType, tcfg, string(srcs), in.Schedule,
 		in.RetentionCount, in.RetentionDays, boolInt(in.Encrypt),
 		string(pre), string(post), boolInt(in.Enabled))
 	if err != nil {
@@ -148,13 +148,13 @@ func (s *store) updateJob(ctx context.Context, id int64, in JobInput, switched b
 	post, _ := json.Marshal(in.PostHooks)
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE backup_jobs SET
-			name = ?, host_id = ?, cluster_id = ?, shared_volumes = ?, target_id = ?, target_type = ?, target_config = ?, sources = ?,
+			name = ?, host_id = ?, cluster_id = ?, shared_volumes = ?, stop_services = ?, target_id = ?, target_type = ?, target_config = ?, sources = ?,
 			schedule = ?, retention_count = ?, retention_days = ?,
 			encrypt = ?, pre_hooks = ?, post_hooks = ?, enabled = ?,
 			target_changed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE target_changed_at END,
 			updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
-		in.Name, in.HostID, in.ClusterID, sharedJSON(in.SharedVolumes), nullID(in.TargetID), in.TargetType, tcfg, string(srcs), in.Schedule,
+		in.Name, in.HostID, in.ClusterID, sharedJSON(in.SharedVolumes), boolInt(in.StopServices), nullID(in.TargetID), in.TargetType, tcfg, string(srcs), in.Schedule,
 		in.RetentionCount, in.RetentionDays, boolInt(in.Encrypt),
 		string(pre), string(post), boolInt(in.Enabled), switched, id)
 	return err
@@ -259,16 +259,29 @@ func (s *store) startRun(ctx context.Context, j *Job) (int64, error) {
 
 // failInterruptedRuns fails runs left in state running by a process that
 // stopped mid-run. Their target_path stays without a hash, so the next
-// retention pass of the job removes the partial archive.
+// retention pass of the job removes the partial archive. Services such a
+// run had scaled to 0 go to the repair pass.
 func (s *store) failInterruptedRuns(ctx context.Context) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := claimInterruptedScaled(ctx, tx); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `
 		UPDATE backup_runs SET status = ?, finished_at = ?, sha256 = '',
 			error = 'interrupted: the server stopped during this run'
 		WHERE status = ?`, StatusFailed, time.Now(), StatusRunning)
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
 }
 
 func (s *store) setRunPath(ctx context.Context, runID int64, path string, loc *RunLocation) error {
@@ -515,10 +528,10 @@ type rowScanner interface {
 func (s *store) scanJob(r rowScanner) (*Job, error) {
 	var j Job
 	var tcfg, srcs, pre, post, shared string
-	var enabled, encrypt, needsReview, reviewAcked int
+	var enabled, encrypt, needsReview, reviewAcked, stop int
 	var lastRun, nextRun sql.NullTime
 	if err := r.Scan(
-		&j.ID, &j.Name, &j.HostID, &j.ClusterID, &shared, &j.TargetID, &j.TargetType, &tcfg, &srcs, &j.Schedule,
+		&j.ID, &j.Name, &j.HostID, &j.ClusterID, &shared, &stop, &j.TargetID, &j.TargetType, &tcfg, &srcs, &j.Schedule,
 		&j.RetentionCount, &j.RetentionDays, &encrypt, &pre, &post,
 		&enabled, &needsReview, &j.ReviewReason, &reviewAcked,
 		&lastRun, &nextRun, &j.CreatedAt, &j.UpdatedAt,
@@ -526,6 +539,7 @@ func (s *store) scanJob(r rowScanner) (*Job, error) {
 		return nil, err
 	}
 	j.Enabled = enabled == 1
+	j.StopServices = stop == 1
 	j.Encrypt = encrypt == 1
 	j.NeedsReview = needsReview == 1
 	j.ReviewAcked = reviewAcked == 1

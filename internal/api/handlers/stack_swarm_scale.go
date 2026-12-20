@@ -164,26 +164,8 @@ func (h *Handlers) scaleOnCluster(w http.ResponseWriter, r *http.Request) bool {
 	wctx := context.WithoutCancel(r.Context())
 	target := &scaling.ClusterTarget{ClusterID: clusterID, Stack: name, Service: service,
 		Apply: func(ctx context.Context, replicas int) (int, error) {
-			n := uint64(max(replicas, 0))
-			areq := agents.SwarmServiceActionReq{Stack: name, Service: full, ID: svc.ID, Action: agents.SwarmServiceScale, Replicas: &n}
 			var err error
-			for _, m := range managers {
-				hostRelease, lerr := h.StackLocks.TryLock(stacklock.HostKey(m, name), stacklock.OpScale)
-				if lerr != nil {
-					err = lerr
-					continue
-				}
-				out.Manager = m
-				var res agents.SwarmWriteResult
-				res, err = h.swarmService().SwarmServiceAction(ctx, m, areq)
-				hostRelease()
-				if err == nil && res.Action != agents.SwarmActionUpdated {
-					err = errors.New(res.Error)
-				}
-				if !writeNotSent(err) {
-					break
-				}
-			}
+			out.Manager, err = h.writeSwarmScale(ctx, managers, name, full, svc.ID, uint64(max(replicas, 0)), stacklock.OpScale)
 			return prev, err
 		}}
 	result, err := target.Scale(wctx, "", "", req.Replicas)
@@ -215,4 +197,31 @@ func (h *Handlers) scaleOnCluster(w http.ResponseWriter, r *http.Request) bool {
 	})
 	writeJSON(w, http.StatusOK, out)
 	return true
+}
+
+// writeSwarmScale sends a scale of service id to the first manager that
+// takes it and returns that manager. A manager whose host lock is busy or
+// that never got the write is skipped.
+func (h *Handlers) writeSwarmScale(ctx context.Context, managers []string, stack, full, id string, n uint64, op string) (string, error) {
+	areq := agents.SwarmServiceActionReq{Stack: stack, Service: full, ID: id, Action: agents.SwarmServiceScale, Replicas: &n}
+	var err error
+	manager := ""
+	for _, m := range managers {
+		hostRelease, lerr := h.StackLocks.TryLock(stacklock.HostKey(m, stack), op)
+		if lerr != nil {
+			err = lerr
+			continue
+		}
+		manager = m
+		var res agents.SwarmWriteResult
+		res, err = h.swarmService().SwarmServiceAction(ctx, m, areq)
+		hostRelease()
+		if err == nil && res.Action != agents.SwarmActionUpdated {
+			err = errors.New(res.Error)
+		}
+		if !writeNotSent(err) {
+			break
+		}
+	}
+	return manager, err
 }
