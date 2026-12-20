@@ -206,7 +206,7 @@ A network's name opens what it is and what uses it: services, the stack that cre
 - `ingress`: recreating it is a CLI task with all services stopped;
 - a network a stack created: remove it from the stack's compose file and deploy again (for a stack deployed outside Dockmesh, use the CLI);
 - a network that services use, that a Dockmesh stack on the cluster names as external (its next deploy would fail), or that standalone containers on a node with an agent use;
-- any network while a Dockmesh stack on the cluster has a compose file that can't be read, since it might name the network.
+- any network while a Dockmesh stack on the cluster has a compose file that can't be read, since it might name the network. The message names the stack: fix its compose file until its Swarm deploy preview shows no error, or delete the stack, then remove the network again. Stacks you can't view are only counted; someone who can view them has to fix them.
 
 Nodes without an agent can't be checked; the manager itself still refuses while containers there use the network, and the dialog says how many nodes weren't checked. Services and stacks are named only with Stacks: View on the cluster and containers only with Containers: View on them; the rest is counted. External references and standalone containers are listed for users who may remove the network (Networks: Manage on the cluster); others see the services and the owning stack. Labels of a stack's network show only with Stacks: View on that stack. Creating is recorded as `cluster.network_create` and removing as `cluster.network_remove`. Pruning cluster networks is not offered.
 

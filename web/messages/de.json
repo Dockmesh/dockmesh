@@ -7112,6 +7112,8 @@
   "cl_net_refused_external": "Ein Stack auf diesem Cluster nennt es als externes Netz; sein nächstes Deploy würde fehlschlagen.",
   "cl_net_refused_containers": "Container außerhalb von Swarm sind daran angeschlossen.",
   "cl_net_refused_unreadable": "Ein Stack auf diesem Cluster hat eine Compose-Datei, die sich nicht lesen lässt, und braucht dieses Netz vielleicht; repariere zuerst den Stack.",
+  "cl_net_refused_unreadable_named": "Der Stack {stacks} hat eine Compose-Datei, die sich nicht lesen lässt, und braucht dieses Netz vielleicht. Öffne den Stack, korrigiere die Compose-Datei, bis die Swarm-Deploy-Vorschau keinen Fehler mehr zeigt (oder lösche den Stack), und entferne das Netz dann erneut.",
+  "cl_net_refused_unreadable_hidden": "{n} Stack(s), die du nicht sehen darfst, haben eine Compose-Datei, die sich nicht lesen lässt, und brauchen dieses Netz vielleicht. Jemand, der sie sehen darf, muss sie zuerst korrigieren.",
   "cl_net_partial": "Externe Verweise von Stacks und Container außerhalb von Swarm sehen Benutzer, die das Netz entfernen dürfen.",
   "cl_net_hidden_n": "{n}, die du nicht sehen darfst",
   "cl_net_delete": "Netz entfernen",

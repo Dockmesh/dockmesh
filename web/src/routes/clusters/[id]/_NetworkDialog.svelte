@@ -122,7 +122,7 @@
       {/if}
       {#if canDelete && refused.length}
         <div class="refused" data-testid="network-refused">
-          {#each refused as r (r)}<p><AlertTriangle size={13} strokeWidth={1.8} /> {networkRefusalText(r)}</p>{/each}
+          {#each refused as r (r)}<p><AlertTriangle size={13} strokeWidth={1.8} /> {networkRefusalText(r, use)}</p>{/each}
         </div>
       {/if}
     {/if}

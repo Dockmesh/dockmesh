@@ -7112,6 +7112,8 @@
   "cl_net_refused_external": "A stack on this cluster names it as external network; its next deploy would fail.",
   "cl_net_refused_containers": "Containers outside Swarm are attached to it.",
   "cl_net_refused_unreadable": "A stack on this cluster has a compose file that can't be read, so it may need this network; fix the stack first.",
+  "cl_net_refused_unreadable_named": "Stack {stacks} has a compose file that can't be read, so it may need this network. Open the stack, fix its compose file until the Swarm deploy preview shows no error (or delete the stack), then remove the network again.",
+  "cl_net_refused_unreadable_hidden": "{n} stack(s) you can't view have a compose file that can't be read, so they may need this network. Someone who can view them has to fix them first.",
   "cl_net_partial": "External references by stacks and containers outside Swarm are shown to users who may remove the network.",
   "cl_net_hidden_n": "{n} you can't view",
   "cl_net_delete": "Remove network",

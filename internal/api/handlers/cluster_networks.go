@@ -724,11 +724,25 @@ func deleteRefusedText(n agents.SwarmNetwork, refused []string, use networkUse) 
 	case netRefuseExternal:
 		return fmt.Sprintf("%s is named as external network by %d stack(s) on this cluster; their next deploy would fail", n.Name, countHow(use.Stacks, "external")+use.HiddenStacks)
 	case netRefuseUnreadable:
-		return fmt.Sprintf("the compose files of %d stack(s) on this cluster can't be read, so it is unknown whether they need %s; fix them first", len(use.UnreadableStacks)+use.HiddenUnreadableStacks, n.Name)
+		return unreadableRefusedText(n.Name, use.UnreadableStacks, use.HiddenUnreadableStacks)
 	case netRefuseContainers:
 		return fmt.Sprintf("%s is in use by %d container(s) outside Swarm", n.Name, len(use.Containers)+use.HiddenContainers)
 	}
 	return "the network can't be removed"
+}
+
+// unreadableRefusedText names the stacks the caller may see; the others
+// only count, since their names are hidden from this caller.
+func unreadableRefusedText(network string, stacks []string, hidden int) string {
+	fix := "open the stack, fix its compose file until its Swarm deploy preview shows no error (or delete the stack), then remove the network again"
+	switch {
+	case len(stacks) == 0:
+		return fmt.Sprintf("%d stack(s) on this cluster that you can't see have a compose file that can't be read, so they may need %s; someone who can see them has to fix them first", hidden, network)
+	case hidden > 0:
+		return fmt.Sprintf("the compose file of stack %s (and of %d stack(s) you can't see) can't be read, so it may need %s; %s", strings.Join(stacks, ", "), hidden, network, fix)
+	default:
+		return fmt.Sprintf("the compose file of stack %s can't be read, so it may need %s; %s", strings.Join(stacks, ", "), network, fix)
+	}
 }
 
 func countHow(list []networkStackUse, how string) int {

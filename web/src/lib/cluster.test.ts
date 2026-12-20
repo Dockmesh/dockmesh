@@ -128,6 +128,15 @@ describe('networkRefusalText', () => {
       expect(networkRefusalText(r)).not.toBe(r);
     }
   });
+  it('names the unreadable stacks and the fix', () => {
+    const named = networkRefusalText('unreadable', { unreadable_stacks: ['broken'], hidden_unreadable_stacks: 0 });
+    expect(named).toContain('broken');
+    expect(named).toContain('fix its compose file');
+    expect(networkRefusalText('unreadable', { unreadable_stacks: ['a'], hidden_unreadable_stacks: 2 })).toContain('a, 2 you can');
+    const hidden = networkRefusalText('unreadable', { unreadable_stacks: [], hidden_unreadable_stacks: 3 });
+    expect(hidden).toContain('3 stack(s)');
+    expect(hidden).not.toContain('Open the stack');
+  });
 });
 
 describe('network helpers', () => {

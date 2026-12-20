@@ -1,6 +1,6 @@
 import { m } from '$lib/paraglide/messages.js';
 import { fmtAgo } from '$lib/format';
-import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal, SwarmNetwork, JoinRefusal, JoinPreview, NodeRemoveRefusal, SwarmObject } from '$lib/api';
+import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal, ClusterNetworkUse, SwarmNetwork, JoinRefusal, JoinPreview, NodeRemoveRefusal, SwarmObject } from '$lib/api';
 import type { Tone } from '$lib/components/ui/StatusChip.svelte';
 
 export function clusterTone(state: ClusterState | undefined): Tone {
@@ -310,7 +310,7 @@ export function nodeRemoveRefusedText(refused: NodeRemoveRefusal, name: string):
   }
 }
 
-export function networkRefusalText(r: NetworkDeleteRefusal): string {
+export function networkRefusalText(r: NetworkDeleteRefusal, use?: Pick<ClusterNetworkUse, 'unreadable_stacks' | 'hidden_unreadable_stacks'>): string {
   switch (r) {
     case 'ingress':
       return m.cl_net_refused_ingress();
@@ -320,8 +320,13 @@ export function networkRefusalText(r: NetworkDeleteRefusal): string {
       return m.cl_net_refused_services();
     case 'external':
       return m.cl_net_refused_external();
-    case 'unreadable':
+    case 'unreadable': {
+      const stacks = use?.unreadable_stacks ?? [];
+      const hidden = use?.hidden_unreadable_stacks ?? 0;
+      if (stacks.length) return m.cl_net_refused_unreadable_named({ stacks: [...stacks, ...(hidden ? [m.cl_net_hidden_n({ n: hidden })] : [])].join(', ') });
+      if (hidden) return m.cl_net_refused_unreadable_hidden({ n: hidden });
       return m.cl_net_refused_unreadable();
+    }
     case 'containers':
       return m.cl_net_refused_containers();
   }
