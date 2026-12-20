@@ -50,8 +50,9 @@ func (s *Service) applyStoredCustomImage() {
 	s.imageOverride.Store(true)
 }
 
-// CustomImage returns the custom image set in the UI and whether
-// DOCKMESH_PROXY_IMAGE overrides the setting.
+// CustomImage returns the custom image, the setting or
+// DOCKMESH_PROXY_IMAGE when that is set, and whether it comes from the
+// environment.
 func (s *Service) CustomImage() (img string, fromEnv bool) {
 	if s.envImage {
 		return s.currentImage(), true
@@ -129,6 +130,9 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 	var before map[string]routeHealth
 	if s.Enabled() {
 		before = s.probeRoutes(ctx)
+		if !anyHealthy(before) && len(before) > 0 {
+			slog.Warn("proxy: no site answered before the image switch, so the switch is checked only by the config load", "sites", len(before))
+		}
 	}
 	restore := func() error {
 		s.setImage(oldImage)
@@ -166,6 +170,9 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 			return ch, fmt.Errorf("%w: %w, and %w: %w", ErrVersionSwitchFailed, err, ErrVersionRollbackFailed, rbErr)
 		}
 		ch.Info = s.VersionInfo()
+		if ctx.Err() != nil {
+			return ch, fmt.Errorf("%w; rolled back", ErrHealthCheckTimedOut)
+		}
 		return ch, fmt.Errorf("%w: %w; rolled back", ErrVersionSwitchFailed, err)
 	}
 	ch.Info = s.VersionInfo()

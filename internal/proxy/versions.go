@@ -48,12 +48,11 @@ type VersionInfo struct {
 	Default   string         `json:"default"`
 	Previous  string         `json:"previous,omitempty"`
 	Available []CaddyVersion `json:"available"`
-	// Managed is false while a custom image runs; ReadOnlyReason says
-	// why.
+	// Managed is false while a custom image runs; ReadOnlyReason says why.
 	Managed        bool   `json:"managed"`
 	ReadOnlyReason string `json:"read_only_reason,omitempty"`
-	// CustomImage is the custom image set in the UI; CustomFromEnv is set
-	// when DOCKMESH_PROXY_IMAGE sets the image instead.
+	// CustomImage is the custom image; CustomFromEnv says it comes from
+	// DOCKMESH_PROXY_IMAGE.
 	CustomImage   string `json:"custom_image"`
 	CustomFromEnv bool   `json:"custom_from_env"`
 }

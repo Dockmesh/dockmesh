@@ -41,11 +41,6 @@ func (s *Service) proxyModules(ctx context.Context) (map[string]string, error) {
 	return parseModules(out), nil
 }
 
-func (s *Service) proxyRunning(ctx context.Context) bool {
-	_, err := s.proxyModules(ctx)
-	return !errors.Is(err, errModulesUnknown)
-}
-
 func parseModules(out []byte) map[string]string {
 	mods := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(out))

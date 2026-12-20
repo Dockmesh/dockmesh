@@ -38,7 +38,7 @@ func (h *Handlers) SetProxyCustomImage(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, proxy.ErrImagePull):
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
-	case errors.Is(err, proxy.ErrVersionSwitchFailed):
+	case errors.Is(err, proxy.ErrVersionSwitchFailed), errors.Is(err, proxy.ErrHealthCheckTimedOut):
 		result := "rolled back"
 		if errors.Is(err, proxy.ErrVersionRollbackFailed) {
 			result = "rollback failed"

@@ -14364,7 +14364,7 @@ components:
               image: {type: string}
         managed: {type: boolean}
         read_only_reason: {type: string, description: Set when `managed` is false.}
-        custom_image: {type: string, description: "Custom image set with `PUT /proxy/custom-image`; empty without `proxy.update`."}
+        custom_image: {type: string, description: "Custom image, from `PUT /proxy/custom-image` or `DOCKMESH_PROXY_IMAGE`; empty without `proxy.update`."}
         custom_from_env: {type: boolean, description: "`DOCKMESH_PROXY_IMAGE` sets the image; the custom image setting can't change it."}
     ProxySettings:
       type: object

@@ -548,12 +548,18 @@ func (t *dnsTester) ovh(ctx context.Context) (*DNSTestResult, error) {
 // testCustom can't talk to an unknown provider's API; it checks that the
 // running proxy has the module.
 func (s *Service) testCustom(ctx context.Context, in DNSProviderInput) *DNSTestResult {
-	kind, _ := dnsKind(customDNS)
-	if err := s.checkDNSModules(ctx, kind, in.Config); err != nil {
+	if !s.imageOverride.Load() {
+		return &DNSTestResult{Message: ErrDNSNeedsCustomImage.Error()}
+	}
+	mods, err := s.proxyModules(ctx)
+	switch {
+	case errors.Is(err, errModulesUnknown):
+		return &DNSTestResult{Message: "The proxy isn't running, so its modules can't be checked. Credentials of other providers can't be tested from Dockmesh."}
+	case err != nil:
 		return &DNSTestResult{Message: err.Error()}
 	}
-	if !s.proxyRunning(ctx) {
-		return &DNSTestResult{Message: "The proxy isn't running, so its modules can't be checked. Credentials of other providers can't be tested from Dockmesh."}
+	if _, ok := mods["dns.providers."+in.Config["module"]]; !ok {
+		return &DNSTestResult{Message: "The proxy image has no module dns.providers." + in.Config["module"] + "; build the image with it."}
 	}
 	return &DNSTestResult{OK: true, Message: "The proxy image has dns.providers." + in.Config["module"] + ". Credentials of other providers can't be tested from Dockmesh; Caddy reports a wrong one under Activity when it requests the certificate."}
 }

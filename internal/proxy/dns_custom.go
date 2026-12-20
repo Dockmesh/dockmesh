@@ -1,11 +1,11 @@
 package proxy
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -104,10 +104,6 @@ func checkCustomValue(v any, depth int) error {
 // customProvider is the provider object of a custom provider: its
 // settings with {secret} replaced by the placeholder of the secret file.
 func (d dnsIssuer) customProvider() map[string]any {
-	module := d.config["module"]
-	if module == "" {
-		module = customDNS
-	}
 	p := map[string]any{}
 	if raw := d.config["settings"]; raw != "" {
 		if s, err := parseCustomSettings(raw); err == nil {
@@ -115,15 +111,8 @@ func (d dnsIssuer) customProvider() map[string]any {
 		}
 	}
 	file := "{file." + SecretsMountDir + "/" + dnsSecretFile(d.id, "secret", d.secretsSet) + "}"
-	hasSecret := false
-	for _, k := range d.secrets {
-		hasSecret = hasSecret || k == "secret"
-	}
-	replaced, _ := replaceSecretRef(p, file, hasSecret).(map[string]any)
-	if replaced == nil {
-		replaced = map[string]any{}
-	}
-	replaced["name"] = module
+	replaced := replaceSecretRef(p, file, slices.Contains(d.secrets, "secret")).(map[string]any)
+	replaced["name"] = d.config["module"]
 	return replaced
 }
 
@@ -147,7 +136,7 @@ func replaceSecretRef(v any, file string, hasSecret bool) any {
 		}
 		return strings.ReplaceAll(x, customSecretRef, file)
 	case json.Number:
-		return json.RawMessage(bytes.TrimSpace([]byte(x.String())))
+		return json.RawMessage(x)
 	}
 	return v
 }
