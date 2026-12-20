@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform, parseLabels, networkRefusalText, networkOptions, labelText, netErrorText, joinRefusalText, joinCheckText, joinErrorText, nodeRemoveRefusedText } from './cluster';
-import type { ClusterDistribution, SwarmTask, NodeAvailabilityImpact } from './api';
+import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform, parseLabels, networkRefusalText, networkOptions, labelText, netErrorText, joinRefusalText, joinCheckText, joinErrorText, nodeRemoveRefusedText, objectOrigin, objectUsers } from './cluster';
+import type { ClusterDistribution, SwarmTask, NodeAvailabilityImpact, SwarmObject } from './api';
 
 const now = Date.parse('2026-11-20T12:00:00Z');
 const ago = (min: number) => new Date(now - min * 60_000).toISOString();
@@ -168,5 +168,23 @@ describe('worker join', () => {
     expect(joinErrorText({ body: { code: 'swarm_join_refused', refused: 'ports_closed' }, message: 'x' })).toBe(joinRefusalText('ports_closed'));
     expect(joinErrorText({ body: { code: 'swarm_join_refused', refused: 'no_quorum' }, message: 'no quorum' })).toBe('no quorum');
     expect(joinErrorText({ body: { code: 'swarm_join_failed' }, message: 'the host could not join' })).toBe('the host could not join');
+  });
+});
+
+describe('Swarm objects', () => {
+  const obj = (p: Partial<SwarmObject>): SwarmObject => ({ id: 'x', name: 'x', kind: 'external', managed: false, created_at: '', updated_at: '', used_by: [], ...p });
+  it('names who created an object', () => {
+    expect(objectOrigin(obj({ kind: 'stack', stack: 'sec' }))).toContain('sec');
+    expect(objectOrigin(obj({ kind: 'stack' }))).toBe('by a stack');
+    expect(objectOrigin(obj({}))).toBe('outside Dockmesh');
+  });
+  it('marks services that use only the previous version', () => {
+    const o = obj({ used_by: [
+      { service_id: 'a', service: 'sec_api', current: true, previous: true },
+      { service_id: 'b', service: 'sec_web', current: false, previous: true }
+    ] });
+    expect(objectUsers(o)).toBe('sec_api, sec_web (previous version only)');
+    expect(objectUsers(obj({ hidden_users: 3 }))).toBe('3 services');
+    expect(objectUsers(obj({}))).toBe('');
   });
 });

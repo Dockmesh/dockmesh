@@ -73,9 +73,12 @@ const (
 	// ActionClusterJoinTokensRotate: someone replaced a Swarm's join
 	// tokens. The details never hold a token.
 	ActionClusterJoinTokensRotate = "cluster.join_tokens_rotate" //nolint:gosec // G101: an audit action name
-	ActionStackDeploy             = "stack.deploy"
-	ActionStackStop               = "stack.stop"
-	ActionStackAdopt              = "stack.adopt"
+	// ActionClusterConfigRead: someone was shown the content of a Swarm
+	// config.
+	ActionClusterConfigRead = "cluster.config_read"
+	ActionStackDeploy       = "stack.deploy"
+	ActionStackStop         = "stack.stop"
+	ActionStackAdopt        = "stack.adopt"
 	// ActionStackAdoptPreview: someone read a running project's files from
 	// its folder on the server's host.
 	ActionStackAdoptPreview = "stack.adopt_preview"

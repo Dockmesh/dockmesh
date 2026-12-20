@@ -465,6 +465,49 @@ export interface ClusterNetworkUse {
   partial?: boolean;
 }
 
+export type SwarmObjectKind = 'secret' | 'config';
+
+export interface SwarmObjectUse {
+  service_id: string;
+  service: string;
+  stack?: string;
+  current: boolean;
+  previous: boolean;
+  target?: string;
+}
+
+export interface SwarmObject {
+  id: string;
+  name: string;
+  kind: 'stack' | 'ui' | 'external';
+  managed: boolean;
+  stack?: string;
+  key?: string;
+  version?: number;
+  driver?: string;
+  templated?: boolean;
+  labels?: Record<string, string>;
+  created_at: string;
+  updated_at: string;
+  used_by: SwarmObjectUse[];
+  hidden_users?: number;
+}
+
+export interface SwarmObjectDetail {
+  cluster_id: string;
+  read_host: string;
+  object: SwarmObject;
+  versions: { id: string; name: string; version?: number; created_at: string; in_use: boolean }[];
+}
+
+export interface SwarmConfigContent {
+  id: string;
+  name: string;
+  size: number;
+  encoding: 'utf-8' | 'base64';
+  content: string;
+}
+
 export interface ClusterNetworkDetail {
   cluster_id: string;
   read_host: string;
@@ -3196,6 +3239,12 @@ export const api = {
       }),
     deleteNetwork: (id: string, network: string) =>
       request<void>(`/clusters/${encodeURIComponent(id)}/networks/${encodeURIComponent(network)}`, { method: 'DELETE' }),
+    objects: (id: string, kind: SwarmObjectKind) =>
+      request<{ read_host: string; objects: SwarmObject[]; truncated?: boolean }>(`/clusters/${encodeURIComponent(id)}/${kind}s`),
+    object: (id: string, kind: SwarmObjectKind, name: string) =>
+      request<SwarmObjectDetail>(`/clusters/${encodeURIComponent(id)}/${kind}s/${encodeURIComponent(name)}`),
+    configContent: (id: string, name: string) =>
+      request<SwarmConfigContent>(`/clusters/${encodeURIComponent(id)}/configs/${encodeURIComponent(name)}/content`),
     volumes: (id: string) =>
       request<{ volumes: { stack: string; name: string; nodes: { host_id: string; host_name: string; driver: string }[] }[] }>(`/clusters/${encodeURIComponent(id)}/volumes`),
     nodeAvailabilityPreview: (id: string, node: string, availability: NodeAvailability) =>

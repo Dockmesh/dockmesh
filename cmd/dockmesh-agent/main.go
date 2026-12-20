@@ -1097,6 +1097,10 @@ func handleRequest(ctx context.Context, conn *websocket.Conn, cli *client.Client
 		data, err := swarmread.Read(ctx, cli, f.Type, f.Payload)
 		respond(conn, f.ID, data, err)
 
+	case agents.FrameReqSwarmObjects, agents.FrameReqSwarmConfigContent:
+		data, err := swarmread.Objects(ctx, cli, f.Type, f.Payload)
+		respond(conn, f.ID, data, err)
+
 	case agents.FrameReqSwarmStackDeploy:
 		var req agents.SwarmDeployReq
 		if err := json.Unmarshal(f.Payload, &req); err != nil {

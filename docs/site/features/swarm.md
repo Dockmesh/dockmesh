@@ -3,7 +3,7 @@ title: Docker Swarm
 description: Preview in 0.6. See a Docker Swarm's nodes, services, tasks and logs, deploy and update stacks on it, and what is not supported yet.
 ---
 
-Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks and networks and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services, can set a node to active, pause or drain ([Node availability](#node-availability)), can add a host as a worker ([Adding a worker](#adding-a-worker)), remove a worker and rotate the join tokens ([Removing a worker](#removing-a-worker)) and can create and remove overlay networks ([Overlay networks](#overlay-networks)), but does not add or remove managers or change secrets or configs.
+Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks, networks, secrets and configs and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services, can set a node to active, pause or drain ([Node availability](#node-availability)), can add a host as a worker ([Adding a worker](#adding-a-worker)), remove a worker and rotate the join tokens ([Removing a worker](#removing-a-worker)) and can create and remove overlay networks ([Overlay networks](#overlay-networks)). It lists secrets and configs with the services that use them ([Secrets and configs](#secrets-and-configs)), but does not add or remove managers or create, change or remove secrets or configs.
 
 Hosts that are not Swarm nodes are unaffected. On a host that is a Swarm node, Dockmesh leaves the Swarm's task containers alone, refuses to migrate Swarm stacks and labels Swarm stack volumes and networks, even before a cluster exists. The Hosts page then offers to create one. Everything else on this page needs a cluster.
 
@@ -150,6 +150,15 @@ Dockmesh never forces a leave or a remove: a forced remove of a running node wou
 
 Removing a worker and rotating the tokens need `clusters.nodes` (Hosts: Manage on everything); the remove preview needs Hosts: View on the cluster. They are recorded as `cluster.node_remove` (node, host, the steps done, never forced) and `cluster.join_tokens_rotate`.
 
+## Secrets and configs
+
+The cluster page's **Secrets** and **Configs** tabs list the Swarm's secrets and configs: name, who created them (a stack, Dockmesh, or outside Dockmesh), the services that use them and their age. A service that uses one only in its previous spec, the one `docker service rollback` returns to, is marked *previous version only*. Click a name for its id, labels (configs only), driver, the other versions of the same stack object and the full list of services with the file name inside the container.
+
+- **Values.** A secret's value is never read or shown. A config's content is shown on request with **Show content** to users with the extra **Read Swarm config contents** (`configs.read`); every read is written to the audit log (`cluster.config_read`). Configs are readable by anyone with Docker access, so put sensitive values into secrets.
+- **Created outside Dockmesh.** Secrets and configs created with `docker secret create` or `docker config create` are marked *read-only*. Dockmesh lists them and stacks can use them as `external: true`, but it never changes or removes them.
+- **Using secrets and configs in a deploy.** A stack that references a Swarm secret or config deploys only for users who also have Swarm secrets & configs: View on the cluster. Otherwise someone with Stacks: Deploy on one stack could mount any secret or config of the cluster into a service and read it through a terminal or the logs. The preview names them and refuses the deploy. The same holds the other way round: Stacks: Deploy together with this View level on a cluster can read every secret and config there by mounting it, so give both only to people you would trust with the values.
+- **Agent version.** The lists need a manager whose agent is 0.7.0 or newer; with an older one the tabs say so.
+
 ## Overlay networks
 
 The cluster's **Networks** tab lists the Swarm's networks. **New network** creates an overlay network on the whole cluster through a verified manager whose agent is 0.7.0 or newer:
@@ -203,7 +212,7 @@ Cluster backup jobs back up a Swarm stack's volumes on every node that holds the
 Planned for 0.7.0:
 
 - Proxy routes to Swarm services. A route can point at a published port of a node like any other upstream.
-- Swarm secrets and configs. A stack can use external ones that exist on the Swarm.
+- Creating, rotating and removing Swarm secrets and configs, and secrets and configs a stack defines itself. A stack can use external ones that exist on the Swarm; the cluster page lists them ([Secrets and configs](#secrets-and-configs)).
 
 The auto-scaler for Swarm services comes later.
 
@@ -225,12 +234,14 @@ A role can be assigned on a cluster (scope type `cluster`). It covers the cluste
 - setting a node to active, pause or drain with Hosts: Manage (`hosts.update`);
 - adding a host as a worker with `clusters.nodes`, which only Hosts: Manage on everything grants, and Hosts: Manage on that host; removing a worker and rotating the join tokens with `clusters.nodes`; the remove preview with Hosts: View;
 - services and tasks with Stacks: View;
+- secrets and configs with Swarm secrets & configs: View (`secrets.view`, `configs.view`), the services that use them with Stacks: View as well, and a config's content with the extra **Read Swarm config contents** (`configs.read`); a role on a node's host grants none of them;
 - overlay networks with Networks: View, creating and removing them with Networks: Manage (`networks.create`, `networks.delete`); a role on a node's host grants neither;
 - the topology with Networks: View and Stacks: View;
 - service logs with `containers.logs` (Containers: View or Stacks: View);
 - the stack volumes per node with Volumes: View and Hosts: View;
 - deleting a stack on the cluster with `stacks.delete` (Stacks: Manage);
 - adopting an External stack with `stacks.adopt` (Stacks: Manage) and `containers.env`;
+- deploying a stack that uses Swarm secrets or configs needs `secrets.view` or `configs.view` on the cluster in addition to Stacks: Deploy;
 - deploying the stacks already on the cluster with Stacks: Deploy, which also checks images, scales services, resumes a paused update and keeps the running state;
 - changes made outside Dockmesh with Stacks: View; the changed values, apart from replicas, only with Stacks: Deploy or `containers.env`;
 - rolling back a service of a stack on the cluster with Stacks: Operate;
@@ -240,7 +251,7 @@ A stack that was never deployed and wasn't created for a host has no target; its
 
 A deploy runs its services on any node of the Swarm, so Stacks: Deploy on a cluster reaches every node. It does not cover the hosts that are its nodes or their containers; give those a host or host tag assignment. A role on a host that is a node does not reach the cluster: such a user sees "Member of cluster X" on the host, without the cluster's state, other nodes or services. Creating and deleting clusters needs `clusters.create`, which is only granted on everything. See [Permissions](../concepts/permissions.md).
 
-> **Warning:** A user who can open a terminal (`containers.exec`) on a node host can read the secrets of the task containers there under `/run/secrets`, just as the terminal shows a container's environment.
+> **Warning:** A user who can open a terminal (`containers.exec`) on a node host can read the secrets of the task containers there under `/run/secrets`, just as the terminal shows a container's environment. The role editor and the assignment dialog say so for the terminal extra once a cluster exists.
 
 ## Nodes without an agent
 

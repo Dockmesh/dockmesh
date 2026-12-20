@@ -21,6 +21,7 @@ import (
 	"github.com/moby/moby/api/types/swarm"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/clusters"
 	"github.com/dockmesh/dockmesh/internal/compose"
@@ -406,6 +407,13 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if secrets, configs := unseenObjects(r, id, b.req); len(secrets) > 0 {
+		h.writeScopeDenied(w, r, rbac.PermSecretsView, rbac.Resource{ClusterID: id}, "secrets of cluster "+id)
+		return
+	} else if len(configs) > 0 {
+		h.writeScopeDenied(w, r, rbac.PermConfigsView, rbac.Resource{ClusterID: id}, "configs of cluster "+id)
+		return
+	}
 	prune, err := h.pruneCandidates(r.Context(), id, b.req)
 	if err != nil {
 		slog.Info("swarm deploy: prune candidates", "stack", name, "err", err)
@@ -769,6 +777,48 @@ func (h *Handlers) auditSwarmService(r *http.Request, stack, clusterID, manager 
 	h.auditDetached(r, audit.ActionSwarmServiceUpdate, s.Name, map[string]any{
 		"stack": stack, "cluster": clusterID, "manager": manager, "id": s.ID, "result": s.Action, "applied": *s.Applied,
 	})
+}
+
+// unseenObjects returns the secrets and configs the services of req
+// reference that the caller may not view on the cluster. A stack-scoped
+// deployer could otherwise mount any of them into a service it controls
+// and read it through a terminal or the logs.
+func unseenObjects(r *http.Request, clusterID string, req agents.SwarmDeployReq) (secrets, configs []string) {
+	res := rbac.Resource{ClusterID: clusterID}
+	seeSecrets := middleware.AllowedOn(r.Context(), rbac.PermSecretsView, res)
+	seeConfigs := middleware.AllowedOn(r.Context(), rbac.PermConfigsView, res)
+	for _, s := range req.Services {
+		cs := s.Spec.TaskTemplate.ContainerSpec
+		if cs == nil {
+			continue
+		}
+		for _, ref := range cs.Secrets {
+			if ref != nil && !seeSecrets && !slices.Contains(secrets, ref.SecretName) {
+				secrets = append(secrets, ref.SecretName)
+			}
+		}
+		for _, ref := range cs.Configs {
+			if ref != nil && !seeConfigs && !slices.Contains(configs, ref.ConfigName) {
+				configs = append(configs, ref.ConfigName)
+			}
+		}
+	}
+	slices.Sort(secrets)
+	slices.Sort(configs)
+	return secrets, configs
+}
+
+func unseenFindings(secrets, configs []string) []swarmconvert.Finding {
+	var out []swarmconvert.Finding
+	if len(secrets) > 0 {
+		out = append(out, swarmconvert.Finding{Key: "secrets",
+			Message: "Using the Swarm secrets " + strings.Join(secrets, ", ") + " needs Swarm secrets & configs: View on the cluster."})
+	}
+	if len(configs) > 0 {
+		out = append(out, swarmconvert.Finding{Key: "configs",
+			Message: "Using the Swarm configs " + strings.Join(configs, ", ") + " needs Swarm secrets & configs: View on the cluster."})
+	}
+	return out
 }
 
 // refuseOtherTarget answers 409 when the stack is deployed anywhere but

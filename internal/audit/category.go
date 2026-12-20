@@ -105,6 +105,7 @@ var categories = map[string]string{
 	ActionClusterNodeJoin:           CategoryChanges,
 	ActionClusterNodeRemove:         CategoryChanges,
 	ActionClusterJoinTokensRotate:   CategoryChanges,
+	ActionClusterConfigRead:         CategoryAccess,
 	ActionSwarmServiceCreate:        CategoryChanges,
 	ActionSwarmServiceUpdate:        CategoryChanges,
 	ActionSwarmServiceRollback:      CategoryChanges,

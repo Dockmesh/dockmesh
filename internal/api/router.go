@@ -210,6 +210,11 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.With(middleware.RequirePerm(rbac.PermNetworksView)).Get("/clusters/{id}/networks", h.ClusterNetworks)
 				r.With(middleware.RequirePerm(rbac.PermNetworksView)).Get("/clusters/{id}/networks/{network}", h.ClusterNetwork)
 				r.With(middleware.RequirePerm(rbac.PermVolumesView)).Get("/clusters/{id}/volumes", h.ClusterVolumes)
+				r.With(middleware.RequirePerm(rbac.PermSecretsView)).Get("/clusters/{id}/secrets", h.ClusterSecrets)
+				r.With(middleware.RequirePerm(rbac.PermSecretsView)).Get("/clusters/{id}/secrets/{name}", h.ClusterSecret)
+				r.With(middleware.RequirePerm(rbac.PermConfigsView)).Get("/clusters/{id}/configs", h.ClusterConfigs)
+				r.With(middleware.RequirePerm(rbac.PermConfigsView)).Get("/clusters/{id}/configs/{name}", h.ClusterConfig)
+				r.With(middleware.RequirePerm(rbac.PermConfigsRead)).Get("/clusters/{id}/configs/{name}/content", h.ClusterConfigContent)
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermClustersCreate))

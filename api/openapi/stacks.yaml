@@ -585,7 +585,9 @@ paths:
         network specs a deploy to the cluster would send, and lists what it
         refuses and warns about. Nothing is written to the cluster. The
         returned `plan_hash` is the confirmation a deploy needs. A preview with
-        refusals is not deployable. Keys the converter does not map are
+        refusals is not deployable. A stack whose services reference Swarm secrets or
+        configs is refused (key `secrets` or `configs`) unless the caller has
+        `secrets.view` or `configs.view` on the cluster. Keys the converter does not map are
         refused unless they are known to be harmless, in which case they are
         listed as warnings. When the file uses container options (`user`,
         `logging`, …) and no reachable manager's agent takes them, the
@@ -648,6 +650,8 @@ paths:
         service was changed outside Dockmesh after the preview, the answer is
         409 `swarm_plan_changed`. A service scaled outside Dockmesh whose file
         sets no `deploy.replicas` goes back to the count Dockmesh last set.
+        Referencing Swarm secrets or configs needs `secrets.view` or `configs.view`
+        on the cluster as well; without it the answer is 403 before anything is written.
 
         Needs `stacks.deploy` on the stack on that cluster. A stack deployed
         on a host, or on another cluster, is refused; so is a dependency

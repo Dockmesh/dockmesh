@@ -66,6 +66,12 @@ var Areas = []Area{
 		{Key: "manage", Label: "Manage", Items: []string{"Add and revoke hosts", "Edit host tags", "Drain hosts and upgrade agents", "Create Swarm clusters", "Join hosts to Swarm clusters"},
 			Perms: []Perm{PermHostsCreate, PermHostsUpdate, PermHostsDelete, PermHostsTag, PermClustersCreate, PermClustersNodes}},
 	}},
+	{Key: "swarm_objects", Label: "Swarm secrets & configs", Scoped: true, Levels: []Level{none,
+		{Key: "view", Label: "View", Items: []string{"See names, versions and consumers of Swarm secrets and configs", "Use Swarm secrets and configs in a stack deploy"},
+			Perms: []Perm{PermSecretsView, PermConfigsView}},
+		{Key: "manage", Label: "Manage", Items: []string{"Create, rotate, push and delete Swarm secrets and configs"},
+			Perms: []Perm{PermSecretsManage, PermConfigsManage}},
+	}},
 	{Key: "proxy", Label: "Proxy", Levels: []Level{none,
 		{Key: "view", Label: "View", Items: []string{"See routes and certificates"},
 			Perms: []Perm{PermProxyView}},
@@ -117,6 +123,8 @@ var Extras = []Extra{
 		Perms: []Perm{PermBackupsKeyExport}},
 	{Key: "proxy_credentials", Label: "Manage DNS credentials and certificate keys of the proxy", Warning: "DNS credentials can change DNS records of your domains, and a private key lets its holder impersonate the domains of its certificate. Normally admins only.",
 		Perms: []Perm{PermProxyDNSManage, PermProxyCertsManage}},
+	{Key: "configs_read", Label: "Read Swarm config contents", Warning: "Configs are readable by anyone with Docker access. Use secrets for sensitive values.",
+		Perms: []Perm{PermConfigsRead}},
 }
 
 // mergedExtras maps replaced extra keys to the extra that holds their
@@ -277,17 +285,17 @@ func allTop() Levels {
 // BuiltinRoles are seeded on every start and can't be edited.
 var BuiltinRoles = []RoleDef{
 	{Name: RoleAdmin, Display: "Admin", Description: "Everything, including users, roles, settings and updates.",
-		Levels: allTop(), Extras: []string{"terminal", "files", "env", "backup_download", "key_export", "proxy_credentials"}},
+		Levels: allTop(), Extras: []string{"terminal", "files", "env", "backup_download", "key_export", "proxy_credentials", "configs_read"}},
 	{Name: RoleHostAdmin, Display: "Host Admin", Description: "Runs hosts end to end: stacks, containers, proxy, backups, alerts. No users or instance settings.",
-		Levels: Levels{"stacks": "manage", "containers": "manage", "resources": "manage", "hosts": "manage", "proxy": "manage", "backups": "manage", "alerts": "manage", "settings": "view"},
-		Extras: []string{"terminal", "files", "env", "backup_download"}},
+		Levels: Levels{"stacks": "manage", "containers": "manage", "resources": "manage", "hosts": "manage", "proxy": "manage", "backups": "manage", "alerts": "manage", "settings": "view", "swarm_objects": "manage"},
+		Extras: []string{"terminal", "files", "env", "backup_download", "configs_read"}},
 	{Name: RoleDeployer, Display: "Deployer", Description: "Ships changes: deploys stacks and edits compose. Cannot delete stacks or open terminals.",
-		Levels: Levels{"stacks": "deploy", "containers": "operate", "resources": "view", "hosts": "view", "proxy": "view", "backups": "view", "alerts": "view"}},
+		Levels: Levels{"stacks": "deploy", "containers": "operate", "resources": "view", "hosts": "view", "proxy": "view", "backups": "view", "alerts": "view", "swarm_objects": "view"}},
 	{Name: RoleOperator, Display: "Operator", Description: "Day-to-day operations: start, stop, restart, logs and terminal. No deploys.",
-		Levels: Levels{"stacks": "operate", "containers": "operate", "resources": "view", "hosts": "view", "backups": "view", "alerts": "view"},
+		Levels: Levels{"stacks": "operate", "containers": "operate", "resources": "view", "hosts": "view", "backups": "view", "alerts": "view", "swarm_objects": "view"},
 		Extras: []string{"terminal"}},
 	{Name: RoleViewer, Display: "Viewer", Description: "Read-only: sees everything it is assigned to, changes nothing.",
-		Levels: Levels{"stacks": "view", "containers": "view", "resources": "view", "hosts": "view", "proxy": "view", "backups": "view", "alerts": "view", "settings": "view"}},
+		Levels: Levels{"stacks": "view", "containers": "view", "resources": "view", "hosts": "view", "proxy": "view", "backups": "view", "alerts": "view", "settings": "view", "swarm_objects": "view"}},
 }
 
 // BuiltinRole returns the built-in definition of name.
