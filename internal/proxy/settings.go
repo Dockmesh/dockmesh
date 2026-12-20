@@ -105,7 +105,11 @@ func (g Settings) validate() error {
 }
 
 func (g Settings) acmeIssuer() caddyIssuer {
-	return caddyIssuer{Module: "acme", CA: acmeDirectories[g.ACMECA], Email: g.ACMEEmail}
+	ca := acmeDirectories[g.ACMECA]
+	if d := labValue(labACMEDirectory); d != "" {
+		ca = d
+	}
+	return caddyIssuer{Module: "acme", CA: ca, Email: g.ACMEEmail}
 }
 
 func (g Settings) trustedProxies() *caddyIPSource {

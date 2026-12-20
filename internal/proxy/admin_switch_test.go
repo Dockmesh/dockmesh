@@ -37,6 +37,7 @@ type fakeDocker struct {
 	failCreate  bool
 	failStartID string
 	onStart     func(id string)
+	created     []client.ContainerCreateOptions
 }
 
 func (f *fakeDocker) record(call string) {
@@ -56,6 +57,9 @@ func (f *fakeDocker) ContainerInspect(_ context.Context, id string, _ client.Con
 
 func (f *fakeDocker) ContainerCreate(_ context.Context, o client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
 	f.record("create " + o.Name)
+	f.mu.Lock()
+	f.created = append(f.created, o)
+	f.mu.Unlock()
 	if f.failCreate {
 		return client.ContainerCreateResult{}, errors.New("create refused")
 	}

@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"path"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -96,6 +97,9 @@ func (s *Service) proxyBindsFor(img string) []string {
 	if s.mountsSecrets(img) {
 		binds = append(binds, s.secretsDir()+":"+SecretsMountDir+":ro,Z")
 	}
+	if ca := labValue(labCAFile); ca != "" {
+		binds = append(binds, ca+":"+labCAMount+":ro,z")
+	}
 	return binds
 }
 
@@ -105,7 +109,13 @@ func (s *Service) specHash() string {
 
 func (s *Service) specHashFor(img string) string {
 	h := sha256.New()
-	for _, part := range [][]string{{img}, proxyCmd, s.proxyBindsFor(img), {proxyNetworkMode, proxyRestartPolicy}} {
+	parts := [][]string{{img}, proxyCmd, s.proxyBindsFor(img), {proxyNetworkMode, proxyRestartPolicy}}
+	// Only lab builds add parts, so the hash of every other build stays
+	// the same and its container is kept.
+	if env, hosts := labContainerEnv(), labExtraHosts(); len(env)+len(hosts) > 0 {
+		parts = append(parts, env, hosts)
+	}
+	for _, part := range parts {
 		for _, p := range part {
 			h.Write([]byte(p))
 			h.Write([]byte{0})
@@ -222,7 +232,25 @@ func hasProxyShape(c *container.InspectResponse, binds []string) bool {
 		len(h.Devices) == 0 &&
 		len(h.SecurityOpt) == 0 &&
 		h.PidMode == "" &&
-		len(h.VolumesFrom) == 0
+		len(h.VolumesFrom) == 0 &&
+		len(h.DNS) == 0 &&
+		slices.Equal(h.ExtraHosts, labExtraHosts()) &&
+		!slices.ContainsFunc(c.Config.Env, redirectsTraffic)
+}
+
+// redirectsTraffic reports env entries that would let a copied container
+// trust other CAs, proxy its outbound requests or preload code. The image's
+// own environment has none of them.
+func redirectsTraffic(env string) bool {
+	if slices.Contains(labContainerEnv(), env) {
+		return false
+	}
+	key, _, _ := strings.Cut(env, "=")
+	switch strings.ToUpper(key) {
+	case "SSL_CERT_FILE", "SSL_CERT_DIR", "LD_PRELOAD", "LD_LIBRARY_PATH":
+		return true
+	}
+	return strings.HasSuffix(strings.ToUpper(key), "_PROXY")
 }
 
 // ensureImage pulls img if Docker doesn't have it.
@@ -298,6 +326,7 @@ func (s *Service) createContainer(ctx context.Context, cli containerAPI, img, na
 	cfg := &container.Config{
 		Image: img,
 		Cmd:   proxyCmd,
+		Env:   labContainerEnv(),
 		Labels: map[string]string{
 			"dockmesh.managed":   "true",
 			"dockmesh.component": "proxy",
@@ -309,6 +338,7 @@ func (s *Service) createContainer(ctx context.Context, cli containerAPI, img, na
 		NetworkMode:   proxyNetworkMode,
 		RestartPolicy: container.RestartPolicy{Name: proxyRestartPolicy},
 		Binds:         s.proxyBindsFor(img),
+		ExtraHosts:    labExtraHosts(),
 	}
 	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: &dnetwork.NetworkingConfig{}, Name: name})
 	if err != nil {
