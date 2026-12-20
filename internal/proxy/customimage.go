@@ -99,6 +99,15 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 	if s.settings == nil {
 		return VersionChange{}, errSettingsUnavailable
 	}
+	parent := context.WithoutCancel(ctx)
+	if img != "" && s.Enabled() && (s.docker != nil || s.pullImage != nil) {
+		pullCtx, cancel := context.WithTimeout(parent, switchTimeout)
+		err := s.ensureImage(pullCtx, img)
+		cancel()
+		if err != nil {
+			return VersionChange{}, fmt.Errorf("%w: %w", ErrImagePull, err)
+		}
+	}
 	// Taken before lifecycle, in the order provider changes take them, so
 	// no custom provider is created while the image is cleared.
 	s.dnsMu.Lock()
@@ -110,15 +119,6 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 		}
 		if n > 0 {
 			return VersionChange{}, ErrCustomImageInUse
-		}
-	}
-	parent := context.WithoutCancel(ctx)
-	if img != "" && s.Enabled() && (s.docker != nil || s.pullImage != nil) {
-		pullCtx, cancel := context.WithTimeout(parent, switchTimeout)
-		err := s.ensureImage(pullCtx, img)
-		cancel()
-		if err != nil {
-			return VersionChange{}, fmt.Errorf("%w: %w", ErrImagePull, err)
 		}
 	}
 	s.lifecycle.Lock()

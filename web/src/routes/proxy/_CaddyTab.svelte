@@ -196,7 +196,7 @@
           <span class="dm-sub">{m.proxy_custom_from_env()}</span>
         {:else if canCustom}
           <div class="row">
-            <input class="dm-input dm-mono" bind:value={customImage} placeholder="registry.example.com/caddy-dns:2.11.9" autocomplete="off" spellcheck="false" aria-label={m.proxy_custom_title()} />
+            <input class="dm-input dm-mono img" bind:value={customImage} placeholder="registry.example.com/caddy-dns:2.11.9" autocomplete="off" spellcheck="false" aria-label={m.proxy_custom_title()} />
             <button type="button" class="dm-btn" disabled={customBusy || !customImage.trim() || customImage.trim() === info.custom_image} onclick={() => setCustom(customImage.trim())}>{m.proxy_custom_use()}</button>
             {#if info.custom_image}
               <button type="button" class="dm-btn dm-btn-ghost" disabled={customBusy} onclick={() => setCustom('')}>{m.proxy_custom_clear()}</button>
@@ -307,6 +307,7 @@
 <style>
   .cad { display: flex; flex-direction: column; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .img { flex: 1 1 28rem; max-width: 40rem; }
   .upd { display: flex; flex-direction: column; gap: 6px; }
   .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 4px 0 0; font-size: 13px; }
   .kv dt { opacity: 0.7; }
