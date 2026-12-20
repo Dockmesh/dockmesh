@@ -116,8 +116,8 @@ func (s *Service) NodeAvailabilityChanged(ctx context.Context, id string, nodes 
 	s.refreshNodeNotices(ctx, c, nodes)
 }
 
-// forgetNodeNotices ends the node and object notices of a deleted cluster.
-func (s *Service) forgetNodeNotices(ctx context.Context, id string) {
+// forgetClusterNotices ends the node and object notices of a deleted cluster.
+func (s *Service) forgetClusterNotices(ctx context.Context, id string) {
 	if s.notices == nil {
 		return
 	}
@@ -128,7 +128,7 @@ func (s *Service) forgetNodeNotices(ctx context.Context, id string) {
 	for _, prefix := range []string{nodeDrainedPrefix(id), ObjectMissingPrefix(id)} {
 		k, err := s.notices.OpenKeys(ctx, prefix)
 		if err != nil {
-			slog.Warn("node notice", "cluster", id, "err", err)
+			slog.Warn("cluster notice", "cluster", id, "prefix", prefix, "err", err)
 			return
 		}
 		keys = append(keys, k...)

@@ -5,7 +5,7 @@
   import { Button, Input, Modal } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
   import { m } from '$lib/paraglide/messages.js';
-  import { objectErrorText } from '$lib/cluster';
+  import { fileToBase64, objectErrorText } from '$lib/cluster';
   import { AlertTriangle, Info } from 'lucide-svelte';
 
   let {
@@ -37,17 +37,10 @@
   const size = $derived(file ? file.size : new TextEncoder().encode(value).length);
   const tooLarge = $derived(size > limit);
 
-  function toBase64(buf: ArrayBuffer): string {
-    let bin = '';
-    const bytes = new Uint8Array(buf);
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-  }
-
   async function pick(e: Event) {
     const f = (e.currentTarget as HTMLInputElement).files?.[0];
     if (!f) return;
-    file = { name: f.name, data: toBase64(await f.arrayBuffer()), size: f.size };
+    file = await fileToBase64(f);
     value = '';
   }
 

@@ -480,7 +480,7 @@ func (s *Service) Delete(ctx context.Context, id string, allow func(Access) erro
 	}
 	s.forget(id)
 	s.resolveNotices(ctx, id)
-	s.forgetNodeNotices(ctx, id)
+	s.forgetClusterNotices(ctx, id)
 	return c, a, nil
 }
 

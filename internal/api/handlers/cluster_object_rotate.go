@@ -328,7 +328,6 @@ func (h *Handlers) rotateObject(w http.ResponseWriter, r *http.Request, kind, ac
 	} else {
 		v, err := objectValue(kind, clusterObjectCreateRequest{Value: body.Value, Encoding: body.Encoding})
 		if err != nil {
-			body.Value = ""
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error(), "code": "swarm_object_invalid"})
 			return
 		}

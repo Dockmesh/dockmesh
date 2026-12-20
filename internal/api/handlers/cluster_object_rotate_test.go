@@ -448,14 +448,27 @@ func TestClusterObjectMissingNotice(t *testing.T) {
 	if !open() {
 		t.Fatal("no notice for the missing secret")
 	}
-	list, err := e.h.Notices.Open(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, n := range list {
-		if n.Key == key && (!strings.Contains(n.Title, "tok") || strings.Contains(n.Body, testSecretValue)) {
-			t.Fatalf("notice %+v", n)
+	ofKey := func() []notices.Notice {
+		list, err := e.h.Notices.Open(context.Background())
+		if err != nil {
+			t.Fatal(err)
 		}
+		var out []notices.Notice
+		for _, n := range list {
+			if n.Key == key {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	first := ofKey()
+	if len(first) != 1 || !strings.Contains(first[0].Title, "tok") || strings.Contains(first[0].Body, testSecretValue) {
+		t.Fatalf("notice %+v", first)
+	}
+	// Every reconcile refreshes: an open notice stays the same one.
+	e.h.RefreshSwarmObjectNotices(context.Background(), "c1", "local")
+	if again := ofKey(); len(again) != 1 || again[0].ID != first[0].ID || !again[0].CreatedAt.Equal(first[0].CreatedAt) {
+		t.Fatalf("notice churned: %+v then %+v", first, again)
 	}
 	if code, body := e.objAction("root", http.MethodPost, "secrets/tok/push", nil); code != http.StatusOK {
 		t.Fatalf("push %d: %s", code, body)

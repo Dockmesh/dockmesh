@@ -372,6 +372,15 @@ export function netErrorText(err: unknown): string {
   return e?.message ?? String(err);
 }
 
+// fileToBase64 reads a picked file for a secret or config value, so binary
+// data survives the JSON body.
+export async function fileToBase64(f: File): Promise<{ name: string; data: string; size: number }> {
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return { name: f.name, data: btoa(bin), size: f.size };
+}
+
 // objectErrorText is the message of a failed secret or config write.
 export function objectErrorText(err: unknown): string {
   const e = err as { body?: { code?: string }; message?: string };
