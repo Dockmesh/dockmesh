@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'New role area Swarm secrets & configs: the built-in roles get it (Admin and Host Admin Manage plus Read Swarm config contents, the others View), custom roles start at None. A stack that references a Swarm secret now deploys only for users with Swarm secrets & configs: View on the cluster; give custom deployer roles that level where they deploy such stacks'
+time: 2026-12-20T16:15:32.40447107Z
+custom:
+    Audience: admins
+    Gate: swarm-objects-catalog swarm-objects-builtin-roles swarm-objects-identities swarm-objects-access proxy-dns-admin-permission proxy-dns-admin-extra
+    Id: swarm-secrets-view

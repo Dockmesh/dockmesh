@@ -1,0 +1,3 @@
+kind: Added
+body: The cluster page lists a Swarm's secrets and configs with the services that use them, read-only; a config's content is shown with the new extra Read Swarm config contents and audited
+time: 2026-12-20T16:15:32.014710254Z
