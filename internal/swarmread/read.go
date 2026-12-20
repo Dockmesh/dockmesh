@@ -142,7 +142,11 @@ func Read(ctx context.Context, cli API, frameType string, payload json.RawMessag
 	return nil, fmt.Errorf("unknown swarm frame %q", frameType)
 }
 
-func requireManager(ctx context.Context, cli API) (swarm.Info, error) {
+type infoAPI interface {
+	Info(ctx context.Context, options client.InfoOptions) (client.SystemInfoResult, error)
+}
+
+func requireManager(ctx context.Context, cli infoAPI) (swarm.Info, error) {
 	res, err := cli.Info(ctx, client.InfoOptions{})
 	if err != nil {
 		return swarm.Info{}, fmt.Errorf("read swarm state: %w", err)

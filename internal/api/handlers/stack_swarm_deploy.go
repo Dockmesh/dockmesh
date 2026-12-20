@@ -21,6 +21,7 @@ import (
 	"github.com/moby/moby/api/types/swarm"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/clusters"
 	"github.com/dockmesh/dockmesh/internal/compose"
@@ -406,6 +407,10 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if names := unseenSecrets(r, id, b.req); len(names) > 0 {
+		h.writeScopeDenied(w, r, rbac.PermSecretsView, rbac.Resource{ClusterID: id}, "secrets of cluster "+id)
+		return
+	}
 	prune, err := h.pruneCandidates(r.Context(), id, b.req)
 	if err != nil {
 		slog.Info("swarm deploy: prune candidates", "stack", name, "err", err)
@@ -769,6 +774,37 @@ func (h *Handlers) auditSwarmService(r *http.Request, stack, clusterID, manager 
 	h.auditDetached(r, audit.ActionSwarmServiceUpdate, s.Name, map[string]any{
 		"stack": stack, "cluster": clusterID, "manager": manager, "id": s.ID, "result": s.Action, "applied": *s.Applied,
 	})
+}
+
+// unseenSecrets returns the secrets the services of req reference when
+// the caller may not view the cluster's secrets. A stack-scoped deployer
+// could otherwise mount any secret of the cluster into a service it
+// controls and read it through a terminal or the logs.
+func unseenSecrets(r *http.Request, clusterID string, req agents.SwarmDeployReq) []string {
+	if middleware.AllowedOn(r.Context(), rbac.PermSecretsView, rbac.Resource{ClusterID: clusterID}) {
+		return nil
+	}
+	var names []string
+	for _, s := range req.Services {
+		cs := s.Spec.TaskTemplate.ContainerSpec
+		if cs == nil {
+			continue
+		}
+		for _, ref := range cs.Secrets {
+			if ref != nil && !slices.Contains(names, ref.SecretName) {
+				names = append(names, ref.SecretName)
+			}
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func secretsViewFinding(names []string) swarmconvert.Finding {
+	return swarmconvert.Finding{
+		Key:     "secrets",
+		Message: "Using the Swarm secrets " + strings.Join(names, ", ") + " needs Swarm secrets & configs: View on the cluster.",
+	}
 }
 
 // refuseOtherTarget answers 409 when the stack is deployed anywhere but

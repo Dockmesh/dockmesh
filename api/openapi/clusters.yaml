@@ -1095,6 +1095,166 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/secrets:
+    get:
+      operationId: clusters.secrets
+      tags: [clusters]
+      summary: Swarm secrets of the cluster
+      description: |
+        Needs `secrets.view` on the cluster; a host role on a node does not grant it.
+        Names, who created each secret (`kind`: `stack`, `ui` or `external`) and the
+        services that reference it in their current or previous spec. A secret's value
+        is never read. Callers without `stacks.view` on the cluster get only the number
+        of consumers (`hidden_users`) and no stack names. External secrets (created
+        outside Dockmesh) have `managed: false` and are read-only. At most 1000 per
+        kind; `truncated` is set when the manager had more.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Read through the cluster's manager; `read_host` names it.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjects"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The cluster's manager is offline or not a manager anymore, or its agent is too old for the secret and config frames (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/secrets/{name}:
+    get:
+      operationId: clusters.secrets.get
+      tags: [clusters]
+      summary: One Swarm secret, its versions and consumers
+      description: |
+        Needs `secrets.view` on the cluster. `name` is the secret's name in the Swarm
+        (its id works too). `versions` lists the secrets of the same stack or
+        Dockmesh object, newest first; an external secret has only itself. Never
+        returns the value.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The secret.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectDetail"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The cluster's manager can't be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/configs:
+    get:
+      operationId: clusters.configs
+      tags: [clusters]
+      summary: Swarm configs of the cluster
+      description: |
+        Needs `configs.view` on the cluster; a host role on a node does not grant it.
+        As the secrets list, without content; with `stacks.view` on the cluster each
+        config also carries its labels.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Read through the cluster's manager; `read_host` names it.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjects"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The cluster's manager can't be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/configs/{name}:
+    get:
+      operationId: clusters.configs.get
+      tags: [clusters]
+      summary: One Swarm config, its versions and consumers
+      description: |
+        Needs `configs.view` on the cluster. As the secret detail, without content.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The config.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectDetail"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The cluster's manager can't be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/configs/{name}/content:
+    get:
+      operationId: clusters.configs.content
+      tags: [clusters]
+      summary: Content of a Swarm config
+      description: |
+        Needs `configs.read` on the cluster (the extra "Read Swarm config contents").
+        Configs are readable by anyone with Docker access; sensitive values belong in
+        secrets. Text when the data is valid UTF-8, else base64 (`encoding`). Audited
+        as `cluster.config_read`.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The content.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterConfigContent"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The cluster's manager can't be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /ws/clusters/{id}/services/{service}/logs:
     get:
       operationId: ws.clusters.service_logs
@@ -1774,6 +1934,75 @@ components:
                     items: {$ref: "#/components/schemas/ClusterServiceRef"}
                   created_here: {type: boolean, description: Created on the cluster page.}
         truncated: {type: boolean}
+    ClusterObjectUse:
+      type: object
+      required: [service_id, service, current, previous]
+      properties:
+        service_id: {type: string}
+        service: {type: string}
+        stack: {type: string}
+        current: {type: boolean, description: The service's current spec references the object.}
+        previous: {type: boolean, description: The service's previous spec (what a rollback returns to) references the object.}
+        target: {type: string, description: File name inside the container.}
+    ClusterObject:
+      type: object
+      required: [id, name, kind, managed, created_at, updated_at, used_by]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        kind: {type: string, enum: [stack, ui, external]}
+        managed: {type: boolean, description: False for objects created outside Dockmesh; those are read-only.}
+        stack: {type: string, description: Stack namespace; only for callers with `stacks.view` on the cluster.}
+        key: {type: string, description: Name in the compose file or on the cluster page, for objects Dockmesh created.}
+        version: {type: integer}
+        driver: {type: string, description: External secret store driver.}
+        templated: {type: boolean}
+        labels:
+          type: object
+          additionalProperties: {type: string}
+          description: Configs only, for callers with `stacks.view` on the cluster.
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        used_by:
+          type: array
+          items: {$ref: "#/components/schemas/ClusterObjectUse"}
+        hidden_users: {type: integer, description: Consumers not shown for want of `stacks.view` on the cluster.}
+    ClusterObjects:
+      type: object
+      required: [read_host, objects]
+      properties:
+        read_host: {type: string}
+        objects:
+          type: array
+          items: {$ref: "#/components/schemas/ClusterObject"}
+        truncated: {type: boolean}
+    ClusterObjectDetail:
+      type: object
+      required: [cluster_id, read_host, object, versions]
+      properties:
+        cluster_id: {type: string}
+        read_host: {type: string}
+        object: {$ref: "#/components/schemas/ClusterObject"}
+        versions:
+          type: array
+          items:
+            type: object
+            required: [id, name, created_at, in_use]
+            properties:
+              id: {type: string}
+              name: {type: string}
+              version: {type: integer}
+              created_at: {type: string, format: date-time}
+              in_use: {type: boolean}
+    ClusterConfigContent:
+      type: object
+      required: [id, name, size, encoding, content]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        size: {type: integer, description: Bytes.}
+        encoding: {type: string, enum: [utf-8, base64]}
+        content: {type: string}
     SwarmNetwork:
       type: object
       required: [id, name, driver, created_at]

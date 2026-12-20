@@ -59,6 +59,14 @@ const (
 	// PermClustersNodes joins hosts to a Swarm cluster as workers.
 	PermClustersNodes Perm = "clusters.nodes"
 
+	// Swarm secrets and configs of a cluster. View shows names, versions
+	// and consumers, never a value; config contents need PermConfigsRead.
+	PermSecretsView   Perm = "secrets.view"
+	PermSecretsManage Perm = "secrets.manage"
+	PermConfigsView   Perm = "configs.view"
+	PermConfigsManage Perm = "configs.manage"
+	PermConfigsRead   Perm = "configs.read"
+
 	PermUsersView   Perm = "users.view"
 	PermUsersCreate Perm = "users.create"
 	PermUsersUpdate Perm = "users.update"
