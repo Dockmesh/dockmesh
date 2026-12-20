@@ -111,8 +111,8 @@ func (e *Executor) prepareCluster(ctx context.Context, job *Job, runID int64) (*
 	return cr, nil
 }
 
-// placeHooks returns job with its hooks placed in the tasks of snap and
-// the host that runs them.
+// placeHooks returns job with its hooks placed in the tasks of snap, the
+// host that runs them and the hooks it skipped.
 func (e *Executor) placeHooks(ctx context.Context, runID int64, job *Job, plan *ClusterPlan, snap clusterSnapshot) (*Job, clusterHookHost, []string, error) {
 	hookJob := *job
 	host := clusterHookHost{hosts: map[string]hostBackupTarget{}}
@@ -120,7 +120,7 @@ func (e *Executor) placeHooks(ctx context.Context, runID int64, job *Job, plan *
 	for _, list := range []*[]Hook{&hookJob.PreHooks, &hookJob.PostHooks} {
 		placed, skip, err := clusterHooks(*list, plan, snap)
 		if err != nil {
-			return nil, host, nil, err
+			return nil, clusterHookHost{}, nil, err
 		}
 		for _, s := range skip {
 			e.logf(ctx, runID, "warn", "%s", s)
@@ -130,7 +130,7 @@ func (e *Executor) placeHooks(ctx context.Context, runID int64, job *Job, plan *
 		for _, t := range placed {
 			h, err := e.resolveHost(t.HostID)
 			if err != nil {
-				return nil, host, nil, fmt.Errorf("%w: node %s: %w", ErrHookTask, t.Node, err)
+				return nil, clusterHookHost{}, nil, fmt.Errorf("%w: node %s: %w", ErrHookTask, t.Node, err)
 			}
 			host.hosts[t.Hook.Container] = stoppableHost{h}
 			e.logf(ctx, runID, "info", "hook of service %s runs in its task on node %s", t.Hook.Service, t.Node)

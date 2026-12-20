@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/clusters"
 	"github.com/dockmesh/dockmesh/internal/i18n"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/rbac"
@@ -137,12 +138,12 @@ func (e *Executor) stopServices(ctx context.Context, runID int64, job *Job, plan
 	sc := e.stackScaler()
 	var done []scaledService
 	for _, t := range targets {
-		if err := e.store.recordScaled(ctx, runID, plan.ClusterID, plan.Stack, t.Name, t.Replicas); err != nil {
+		if err := e.store.recordScaled(ctx, runID, plan.ClusterID, plan.Stack, t, t.Replicas); err != nil {
 			return done, fmt.Errorf("record the count of service %s: %w", t.Name, err)
 		}
 		done = append(done, t)
 		e.logf(ctx, runID, "info", "scaling service %s from %d to 0 for the backup", t.Name, t.Replicas)
-		if err := sc.ScaleService(ctx, plan.ClusterID, plan.Stack, t.Name, 0, scaleActor(job)); err != nil {
+		if err := sc.ScaleService(ctx, plan.ClusterID, plan.Stack, t.Name, 0, scaleActor(job, runID)); err != nil {
 			return done, fmt.Errorf("%w: scale service %s to 0: %w", ErrStopServices, t.Name, err)
 		}
 	}
@@ -204,7 +205,7 @@ func (e *Executor) scaleBack(ctx context.Context, runID int64, job *Job, plan *C
 	for _, t := range stopped {
 		var err error
 		for attempt := 1; attempt <= scaleBackAttempts; attempt++ {
-			if err = sc.ScaleService(ctx, plan.ClusterID, plan.Stack, t.Name, t.Replicas, scaleActor(job)); err == nil {
+			if err = sc.ScaleService(ctx, plan.ClusterID, plan.Stack, t.Name, t.Replicas, scaleActor(job, runID)); err == nil {
 				break
 			}
 			e.logf(ctx, runID, "warn", "scale service %s back to %d (attempt %d of %d): %s", t.Name, t.Replicas, attempt, scaleBackAttempts, err)
@@ -252,8 +253,8 @@ func (e *Executor) scaleBack(ctx context.Context, runID int64, job *Job, plan *C
 	return nil
 }
 
-func scaleActor(job *Job) string {
-	return fmt.Sprintf("backup job %s", job.Name)
+func scaleActor(job *Job, runID int64) string {
+	return fmt.Sprintf("backup job %s, run %d", job.Name, runID)
 }
 
 func scaledDownNoticeKey(clusterID, service string) string {
@@ -293,13 +294,16 @@ type pendingScale struct {
 	ClusterID string
 	Stack     string
 	Service   string
+	ServiceID string
 	Replicas  uint64
 	JobName   string
 }
 
 // RepairScaledDown scales back the services that an interrupted run, or a
 // run whose own scale-back failed, left at 0. A service whose count is no
-// longer 0 was scaled by someone else and is left as it is. Rows that
+// longer 0 was scaled by someone else, and a service or cluster that was
+// removed or recreated since is not the one the run stopped: both are left
+// as they are. Rows that
 // can't be repaired yet (cluster or agents not reachable, stack busy) stay
 // for the next pass. It reports how many rows it settled.
 func (s *Service) RepairScaledDown(ctx context.Context) int {
@@ -332,17 +336,19 @@ func (e *Executor) repairScale(ctx context.Context, sc StackScaler, facts cluste
 	}
 	defer release()
 	snap, err := facts.Snapshot(ctx, p.ClusterID, p.Stack)
-	if err != nil {
+	if err != nil && !errors.Is(err, clusters.ErrNotFound) {
 		return err
 	}
 	i := slices.IndexFunc(snap.Services, func(c clusterService) bool { return c.Name == p.Service })
 	switch {
-	case i < 0:
-		slog.Info("backup scale repair: service is gone", "service", p.Service, "run", p.RunID)
+	case err != nil:
+		slog.Info("backup scale repair: cluster is gone", "cluster", p.ClusterID, "run", p.RunID)
+	case i < 0 || p.ServiceID != "" && snap.Services[i].ID != p.ServiceID:
+		slog.Info("backup scale repair: service is gone or was recreated", "service", p.Service, "run", p.RunID)
 	case snap.Services[i].Replicas == nil || *snap.Services[i].Replicas != 0:
 		slog.Info("backup scale repair: service was scaled meanwhile, left as it is", "service", p.Service, "run", p.RunID)
 	default:
-		if err := sc.ScaleService(ctx, p.ClusterID, p.Stack, p.Service, p.Replicas, fmt.Sprintf("backup job %s (repair)", p.JobName)); err != nil {
+		if err := sc.ScaleService(ctx, p.ClusterID, p.Stack, p.Service, p.Replicas, fmt.Sprintf("backup job %s, repair of run %d", p.JobName, p.RunID)); err != nil {
 			return err
 		}
 		slog.Info("backup scale repair: service scaled back", "service", p.Service, "replicas", p.Replicas, "run", p.RunID)
@@ -373,10 +379,10 @@ func (s *Service) RunScaleRepair(ctx context.Context, every time.Duration) {
 // store
 // -----------------------------------------------------------------------------
 
-func (s *store) recordScaled(ctx context.Context, runID int64, clusterID, stack, service string, replicas uint64) error {
+func (s *store) recordScaled(ctx context.Context, runID int64, clusterID, stack string, svc scaledService, replicas uint64) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO backup_run_scaled (run_id, cluster_id, stack, service, replicas) VALUES (?, ?, ?, ?, ?)`,
-		runID, clusterID, stack, service, int64(min(replicas, 1<<31))) //nolint:gosec // bounded
+		INSERT INTO backup_run_scaled (run_id, cluster_id, stack, service, service_id, replicas) VALUES (?, ?, ?, ?, ?, ?)`,
+		runID, clusterID, stack, svc.Name, svc.ID, int64(min(replicas, 1<<31))) //nolint:gosec // bounded
 	return err
 }
 
@@ -396,7 +402,7 @@ func (s *store) setScalePending(ctx context.Context, runID int64, service string
 // pendingScaled lists the scale-backs the repair pass owes, oldest first.
 func (s *store) pendingScaled(ctx context.Context) ([]pendingScale, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT sc.run_id, sc.cluster_id, sc.stack, sc.service, sc.replicas, COALESCE(r.job_name, '')
+		SELECT sc.run_id, sc.cluster_id, sc.stack, sc.service, sc.service_id, sc.replicas, COALESCE(r.job_name, '')
 		FROM backup_run_scaled sc LEFT JOIN backup_runs r ON r.id = sc.run_id
 		WHERE sc.pending = 1 AND sc.restored_at IS NULL
 		ORDER BY sc.run_id, sc.service`)
@@ -408,7 +414,7 @@ func (s *store) pendingScaled(ctx context.Context) ([]pendingScale, error) {
 	for rows.Next() {
 		var p pendingScale
 		var n int64
-		if err := rows.Scan(&p.RunID, &p.ClusterID, &p.Stack, &p.Service, &n, &p.JobName); err != nil {
+		if err := rows.Scan(&p.RunID, &p.ClusterID, &p.Stack, &p.Service, &p.ServiceID, &n, &p.JobName); err != nil {
 			return nil, err
 		}
 		p.Replicas = uint64(max(n, 0))

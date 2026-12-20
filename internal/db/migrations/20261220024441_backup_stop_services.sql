@@ -11,6 +11,9 @@ CREATE TABLE backup_run_scaled (
     cluster_id  TEXT NOT NULL,
     stack       TEXT NOT NULL,
     service     TEXT NOT NULL,
+    -- Swarm id of the service: a service recreated under the same name
+    -- is not the one the run stopped.
+    service_id  TEXT NOT NULL DEFAULT '',
     replicas    INTEGER NOT NULL,
     -- pending: the scale-back is left to the repair pass (the run was
     -- interrupted, or its own scale-back failed).

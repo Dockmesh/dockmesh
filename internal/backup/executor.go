@@ -245,26 +245,29 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	var toStop []scaledService
 	hookJob := job
 	if job.ClusterID != "" {
+		// Taken before the plan, so the counts the run records and
+		// restores are the ones no deploy or scale changes until the
+		// services are back.
+		if job.StopServices {
+			sc := e.stackScaler()
+			if sc == nil || len(job.Sources) != 1 {
+				return fail("stop services", errors.New("scaling Swarm services is not available")), nil, nil
+			}
+			release, err := e.lockStack(ctx, runID, sc, job.ClusterID, job.Sources[0].Name)
+			if err != nil {
+				return fail("lock stack", err), nil, nil
+			}
+			defer release()
+		}
 		cr, err := e.prepareCluster(ctx, job, runID)
 		if err != nil {
 			return fail("plan", err), nil, nil
 		}
 		plan, hookJob, hostTarget, warns = cr.plan, cr.hookJob, cr.host, cr.skipped
 		if job.StopServices {
-			sc := e.stackScaler()
-			if sc == nil {
-				return fail("stop services", errors.New("scaling Swarm services is not available")), nil, nil
-			}
 			if toStop, err = stopTargets(plan, cr.snap); err != nil {
 				return fail("stop services", err), nil, nil
 			}
-			// Held until the services are back, so no deploy or scale
-			// changes them while they are down.
-			release, err := e.lockStack(ctx, runID, sc, plan.ClusterID, plan.Stack)
-			if err != nil {
-				return fail("lock stack", err), nil, nil
-			}
-			defer release()
 		}
 	} else {
 		resolved, err := e.resolveHost(job.HostID)
@@ -342,11 +345,11 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 		}
 		hostTarget = host
 	}
+	defer func() {
+		scaleBackNow()
+		out = withWarnings(out, warns)
+	}()
 	if len(toStop) > 0 {
-		defer func() {
-			scaleBackNow()
-			out = withWarnings(out, warns)
-		}()
 		var err error
 		stopped, err = e.stopServices(ctx, runID, job, plan, toStop)
 		if err != nil {
@@ -439,9 +442,6 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 			out.status, out.err = StatusSuccessWithWarnings, moved
 		}
 	}
-	if len(toStop) == 0 {
-		out = withWarnings(out, warns)
-	}
 	return out, target, loc
 }
 
@@ -453,12 +453,10 @@ func withWarnings(out runOutcome, warns []string) runOutcome {
 	}
 	msg := strings.Join(warns, "; ")
 	switch out.status {
-	case StatusFailed:
+	case StatusFailed, StatusSuccessWithWarnings:
 		out.err = fmt.Errorf("%w; %s", out.err, msg)
 	case StatusSuccess:
 		out.status, out.err = StatusSuccessWithWarnings, errors.New(msg)
-	case StatusSuccessWithWarnings:
-		out.err = fmt.Errorf("%w; %s", out.err, msg)
 	}
 	return out
 }

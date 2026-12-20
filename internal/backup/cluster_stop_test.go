@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/clusters"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
@@ -98,8 +99,7 @@ func newStopTest(t *testing.T) (*Service, *fakeCluster, *fakeScaler, JobInput) {
 	return svc, facts, sc, in
 }
 
-// stopRows returns the scale rows of a run as "service=replicas pending
-// restored".
+// stopRows returns the scale rows of a run, one line per service.
 func stopRows(t *testing.T, svc *Service, runID int64) []string {
 	t.Helper()
 	rows, err := svc.exec.db.Query(`SELECT service, replicas, pending, restored_at IS NOT NULL FROM backup_run_scaled WHERE run_id = ? ORDER BY service`, runID)
@@ -254,12 +254,16 @@ func TestScaleRepairAfterCrash(t *testing.T) {
 	tests := []struct {
 		name     string
 		live     uint64
+		newID    string
+		gone     error
 		wantLive uint64
 		calls    []string
 	}{
 		{name: "left at 0", live: 0, wantLive: 2, calls: []string{"app_web=2"}},
 		{name: "crash before the scale-down", live: 2, wantLive: 2},
 		{name: "scaled by a user meanwhile", live: 3, wantLive: 3},
+		{name: "service recreated at 0", live: 0, newID: "s9", wantLive: 0},
+		{name: "cluster removed", live: 0, gone: clusters.ErrNotFound, wantLive: 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -273,10 +277,14 @@ func TestScaleRepairAfterCrash(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := svc.exec.store.recordScaled(ctx, runID, "c1", "app", "app_web", 2); err != nil {
+			if err := svc.exec.store.recordScaled(ctx, runID, "c1", "app", scaledService{ID: "s1", Name: "app_web"}, 2); err != nil {
 				t.Fatal(err)
 			}
 			facts.snap.Services[0].Replicas = replicas(tt.live)
+			if tt.newID != "" {
+				facts.snap.Services[0].ID = tt.newID
+			}
+			facts.readErr = tt.gone
 			if got := svc.RepairScaledDown(ctx); got != 0 || len(sc.calls) != 0 {
 				t.Fatalf("repair touched a running run: %d rows, calls %v", got, sc.calls)
 			}
@@ -332,7 +340,7 @@ func TestScaleRepairWaitsForCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.exec.store.recordScaled(ctx, runID, "c1", "app", "app_web", 2); err != nil {
+	if err := svc.exec.store.recordScaled(ctx, runID, "c1", "app", scaledService{ID: "s1", Name: "app_web"}, 2); err != nil {
 		t.Fatal(err)
 	}
 	facts.snap.Services[0].Replicas = replicas(0)

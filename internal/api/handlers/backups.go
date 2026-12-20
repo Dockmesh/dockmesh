@@ -103,6 +103,9 @@ func (h *Handlers) CreateBackupJob(w http.ResponseWriter, r *http.Request) {
 	var created map[string]any
 	if job.ClusterID != "" {
 		created = map[string]any{"job_id": job.ID, "cluster_id": job.ClusterID}
+		if job.StopServices {
+			created["stop_services"] = true
+		}
 	}
 	h.audit(r, audit.ActionBackupJobCreate, "backup:"+job.Name, created)
 	writeJSON(w, http.StatusCreated, redactJob(job))
@@ -177,6 +180,9 @@ func (h *Handlers) UpdateBackupJob(w http.ResponseWriter, r *http.Request) {
 			details = map[string]any{"job_id": job.ID}
 		}
 		details["cluster_id"] = job.ClusterID
+		if job.StopServices != prev.StopServices {
+			details["stop_services"], details["previous_stop_services"] = job.StopServices, prev.StopServices
+		}
 	}
 	h.audit(r, audit.ActionBackupJobUpdate, "backup:"+job.Name, details)
 	writeJSON(w, http.StatusOK, redactJob(job))
@@ -268,6 +274,14 @@ func (h *Handlers) RunBackupJob(w http.ResponseWriter, r *http.Request) {
 	job, ok := h.jobForAccess(w, r)
 	if !ok {
 		return
+	}
+	// A run of a job with the stop option takes the stack's services
+	// down, so whoever starts it needs what scaling them needs.
+	if job.StopServices {
+		if res := clusterJobRes(job.ClusterID, job.Sources); !h.allowedOn(r, res, rbac.PermStacksDeploy) {
+			h.writeScopeDenied(w, r, rbac.PermStacksDeploy, res, "stack "+res.StackName)
+			return
+		}
 	}
 	run, err := h.Backups.StartRun(operations.WithActor(r.Context(), opActor(r.Context())), job.ID)
 	switch {
@@ -782,7 +796,7 @@ func (h *Handlers) checkStopServices(w http.ResponseWriter, r *http.Request, pre
 	if !in.StopServices || (prev != nil && prev.StopServices && !jobPlacementChanged(prev, in)) {
 		return true
 	}
-	if in.ClusterID == "" || len(in.Sources) != 1 || in.Sources[0].Type != "stack" {
+	if !backup.StopServicesApplies(in) {
 		writeError(w, http.StatusBadRequest, backup.ErrStopServicesKind.Error())
 		return false
 	}

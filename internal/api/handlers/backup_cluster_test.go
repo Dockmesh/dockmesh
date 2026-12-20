@@ -57,6 +57,7 @@ func newClusterBackupEnv(t *testing.T) *authzEnv {
 		r.With(middleware.RequirePerm(rbac.PermBackupsRestore)).Post("/backups/runs/{id}/restore-stack", e.h.RestoreStackBackup)
 		r.With(middleware.RequirePerm(rbac.PermBackupsRestore)).Post("/backups/runs/{id}/restore-plan", e.h.PlanClusterRestore)
 		r.With(middleware.RequirePerm(rbac.PermBackupsDelete)).Delete("/backups/jobs/{id}", e.h.DeleteBackupJob)
+		r.With(middleware.RequirePerm(rbac.PermBackupsRun)).Post("/backups/jobs/{id}/run", e.h.RunBackupJob)
 	})
 	return e
 }
@@ -281,6 +282,7 @@ func TestClusterBackupStopServices(t *testing.T) {
 		{"cluster volume job", boss, stop(clusterJobBody("st6", "volume", "app_data")), "replicated", http.StatusBadRequest, "jobs that back up a stack", false},
 		{"host job", boss, stop(backupJobBody("st7", "local", "volume", "data")), "replicated", http.StatusBadRequest, "jobs that back up a stack", false},
 	}
+	ids := map[string]int64{}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mode = tt.mode
@@ -301,7 +303,16 @@ func TestClusterBackupStopServices(t *testing.T) {
 			if !tt.saved && strings.Contains(rr.Body.String(), "stop_services") {
 				t.Errorf("a job without the option answers stop_services: %s", rr.Body)
 			}
+			ids[tt.name] = got.ID
 		})
+	}
+
+	// Starting a run of a job with the stop option needs stacks.deploy too.
+	runJob := func(name, tok string) int {
+		return e.do(http.MethodPost, "/backups/jobs/"+strconv.FormatInt(ids[name], 10)+"/run", tok, nil).Code
+	}
+	if got := runJob("cluster stack job", backupOnly); got != http.StatusForbidden {
+		t.Errorf("run of a stop job without stacks.deploy: %d", got)
 	}
 }
 

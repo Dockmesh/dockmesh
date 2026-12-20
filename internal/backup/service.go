@@ -562,6 +562,12 @@ var ErrJobKindChanged = errors.New("a backup job can't move between a host and a
 // it scales the stack's Swarm services.
 var ErrStopServicesKind = errors.New("stop_services only applies to cluster jobs that back up a stack")
 
+// StopServicesApplies reports whether in is a job the stop option can be
+// set on: a cluster job with a stack source.
+func StopServicesApplies(in JobInput) bool {
+	return in.ClusterID != "" && len(in.Sources) == 1 && in.Sources[0].Type == "stack"
+}
+
 var (
 	ErrHookServiceOnHost  = errors.New("a hook names a service only on cluster jobs; on a host it names a container")
 	ErrClusterHookService = errors.New("a hook of a cluster job names a Swarm service, not a container")
@@ -591,7 +597,7 @@ func validateClusterJob(in JobInput) error {
 	if HasSystemSource(in.Sources) {
 		return errors.New("system backups run on the server host only")
 	}
-	if in.StopServices && (len(in.Sources) != 1 || in.Sources[0].Type != "stack") {
+	if in.StopServices && !StopServicesApplies(in) {
 		return ErrStopServicesKind
 	}
 	for _, h := range hooks {

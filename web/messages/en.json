@@ -1804,7 +1804,7 @@
   "backups_cluster_add_host": "Add host {node}",
   "backups_cluster_hooks_info": "Hooks of a cluster job name a service. They run in its task on every node whose copy of a node-local volume is backed up, otherwise in its first task. Every such node needs a Dockmesh agent.",
   "backups_stop_services": "Stop the services during the backup",
-  "backups_stop_services_hint": "Scales the stack's replicated services that use a backed-up volume to 0, reads the volumes, then scales them back to their count. Pre-hooks run before the stop, post-hooks after the services are back. The services are down for the time it takes to read the volumes; needs Stacks: deploy on the stack.",
+  "backups_stop_services_hint": "Scales the stack's replicated services that use a backed-up volume to 0, reads the volumes, then scales them back to their count. Pre-hooks run before the stop, post-hooks after the services are back. The services are down for the time it takes to read the volumes; saving it and Run now need Stacks: deploy on the stack.",
   "backups_stop_services_on": "Stops services",
   "backups_stop_services_job": "Scales the stack's services to 0 during each run and back after",
   "backups_cluster_copies": "Copies in this archive",
