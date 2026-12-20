@@ -220,10 +220,10 @@ func Compute(r agents.SwarmPlacementResp, nodeID, to string) (Preview, error) {
 			place(s, c)
 			imp.Placeable++
 		}
-		switch {
-		case imp.Placeable == imp.Tasks:
+		switch imp.Placeable {
+		case imp.Tasks:
 			imp.Outcome = OutcomeMoves
-		case imp.Placeable == 0:
+		case 0:
 			imp.Outcome = OutcomeNoNode
 		default:
 			imp.Outcome = OutcomePartial
@@ -275,7 +275,7 @@ func why(s agents.SwarmPlacementService, c *node) (code, detail string) {
 		}
 		return ReasonPlatform, strings.Join(list, ", ")
 	}
-	if s.MaxPerNode > 0 && uint64(c.perService[s.ID]) >= s.MaxPerNode {
+	if n := c.perService[s.ID]; s.MaxPerNode > 0 && n >= 0 && uint64(n) >= s.MaxPerNode {
 		return ReasonMaxPerNode, fmt.Sprint(s.MaxPerNode)
 	}
 	if s.ReserveNanoCPUs > 0 && c.freeCPU < s.ReserveNanoCPUs {
