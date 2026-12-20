@@ -42,16 +42,17 @@ func TestProxySwarmTargetScope(t *testing.T) {
 	e.role("proxyop", []rbac.Perm{rbac.PermProxyView, rbac.PermProxyCreate, rbac.PermProxyUpdate, rbac.PermProxyDelete})
 	e.role("appview", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeStack, Host: "c1", Value: "app"})
 	e.role("clusterview", []rbac.Perm{rbac.PermContainersView}, rbac.Scope{Type: rbac.ScopeCluster, Host: "c1"})
+	e.role("anywhereview", []rbac.Perm{rbac.PermStacksView}, rbac.Scope{Type: rbac.ScopeStack, Value: "app"})
 	e.user("boss", "admin")
 	e.user("proxyonly", "proxyop")
-	for _, u := range []struct{ name, role string }{{"appop", "appview"}, {"clusterop", "clusterview"}} {
+	for _, u := range []struct{ name, role string }{{"appop", "appview"}, {"clusterop", "clusterview"}, {"anywhereop", "anywhereview"}} {
 		op := e.user(u.name, "proxyop")
 		if _, err := e.h.Roles.AddAssignment(ctx, rbac.Assignment{UserID: op.ID, Role: u.role, Scope: e.roleScopes[u.role][0]}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	tok := map[string]string{}
-	for _, u := range []string{"boss", "proxyonly", "appop", "clusterop"} {
+	for _, u := range []string{"boss", "proxyonly", "appop", "clusterop", "anywhereop"} {
 		tok[u] = e.login(u).AccessToken
 	}
 
@@ -88,6 +89,14 @@ func TestProxySwarmTargetScope(t *testing.T) {
 		if rr := e.do(http.MethodGet, path, tok["proxyonly"], nil); rr.Code != http.StatusForbidden {
 			t.Errorf("%s without cluster access: %d", path, rr.Code)
 		}
+	}
+	// A stack scope without a host reaches stack app on any cluster, but
+	// learns nothing about a cluster that can't be read.
+	if got := strings.Join(list("anywhereop"), " "); got != "app_web:80" {
+		t.Errorf("anywhereop sees %q", got)
+	}
+	if rr := e.do(http.MethodGet, "/proxy/clusters/nope/services", tok["anywhereop"], nil); rr.Code != http.StatusForbidden {
+		t.Errorf("unknown cluster for a stack scope without a host: %d %s", rr.Code, rr.Body)
 	}
 
 	create := func(user, host, upstream string, opts any) (int, int64, string) {

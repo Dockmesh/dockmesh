@@ -808,17 +808,29 @@ func (h *Handlers) ListProxySwarmServices(w http.ResponseWriter, r *http.Request
 		h.writeScopeDenied(w, r, rbac.PermContainersView, rbac.Resource{ClusterID: id}, "cluster "+id)
 		return
 	}
+	// A stack scope without a host reaches every cluster; such callers
+	// get no detail on why a cluster can't be read.
+	res := rbac.Resource{ClusterID: id}
+	detail := h.allowedOn(r, res, rbac.PermContainersView) || h.allowedOn(r, res, rbac.PermStacksView)
+	readFailed := func(err error) {
+		if detail {
+			writeClusterReadError(w, err)
+			return
+		}
+		h.writeScopeDenied(w, r, rbac.PermContainersView, res, "cluster "+id)
+	}
 	if _, err := h.Clusters.Get(r.Context(), id); err != nil {
-		writeClusterReadError(w, err)
+		readFailed(err)
 		return
 	}
-	hostID, ok := h.clusterReadHostOf(w, r, id)
-	if !ok {
+	hostID, err := h.Clusters.ReadHost(r.Context(), id)
+	if err != nil {
+		readFailed(err)
 		return
 	}
 	list, err := h.swarm().SwarmServices(r.Context(), hostID)
 	if err != nil {
-		writeClusterReadError(w, err)
+		readFailed(err)
 		return
 	}
 	out := []proxySwarmService{}
