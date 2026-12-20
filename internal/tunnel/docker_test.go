@@ -26,7 +26,10 @@ func TestSwarmTaskOnDocker(t *testing.T) {
 	}
 	port := 80
 	if p := os.Getenv("DOCKMESH_TEST_SWARM_PORT"); p != "" {
-		port, _ = strconv.Atoi(p)
+		var err error
+		if port, err = strconv.Atoi(p); err != nil {
+			t.Fatal("DOCKMESH_TEST_SWARM_PORT is not a port")
+		}
 	}
 	cli, err := client.New(client.FromEnv)
 	if err != nil {
@@ -52,6 +55,7 @@ func TestSwarmTaskOnDocker(t *testing.T) {
 	}
 	h := startAuthHarness(t, &Authorizer{Resolver: d, Swarm: d})
 	target := SwarmTarget{Cluster: node.Cluster, Node: node.NodeID, Service: service, Tasks: tasks}
+	// A worker doesn't know the cluster ID, and its agent doesn't check it.
 	if target.Cluster == "" {
 		target.Cluster = "worker"
 	}

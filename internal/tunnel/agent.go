@@ -93,7 +93,9 @@ func (a *Agent) serve(ctx context.Context, st net.Conn) {
 		_ = st.Close()
 		return
 	}
-	t, err := a.Auth.Authorize(ctx, token)
+	actx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	t, err := a.Auth.Authorize(actx, token)
+	cancel()
 	if err != nil {
 		slog.Warn("tunnel dial refused", "err", err)
 		_ = writeReply(st, refusal(err))

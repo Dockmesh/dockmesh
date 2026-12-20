@@ -63,7 +63,6 @@ const TargetLabel = "dockmesh.tunnel"
 // when set on the container.
 const PortsLabel = "dockmesh.tunnel.ports"
 
-// maxLabelPorts bounds the ports PortsLabel may list.
 const maxLabelPorts = 64
 
 // ContainerResolver looks a container up on the agent's own Docker daemon.
@@ -225,7 +224,7 @@ func (d DockerResolver) Inspect(ctx context.Context, ref string) (ContainerInfo,
 		for p := range c.Config.ExposedPorts {
 			addPort(info.ExposedTCP, p)
 		}
-		d.consent(ctx, &info, c.Image, c.Config.Labels)
+		consent(&info, d.imageLabels(ctx, c.Image), c.Config.Labels)
 	}
 	if c.NetworkSettings != nil {
 		for _, name := range slices.Sorted(maps.Keys(c.NetworkSettings.Networks)) {
@@ -241,18 +240,25 @@ func (d DockerResolver) Inspect(ctx context.Context, ref string) (ContainerInfo,
 	return info, nil
 }
 
+// imageLabels returns the labels of image, or nil when it can't be read.
+func (d DockerResolver) imageLabels(ctx context.Context, image string) map[string]string {
+	res, err := d.Client.ImageInspect(ctx, image)
+	if err != nil {
+		return nil
+	}
+	if res.Config == nil || res.Config.Labels == nil {
+		return map[string]string{}
+	}
+	return res.Config.Labels
+}
+
 // consent fills OptIn and LabelTCP from the container's own labels. A
 // container inherits its image's labels, so a label the image carries
 // counts only when the container sets a different value; when the image
-// can't be read, neither counts.
-func (d DockerResolver) consent(ctx context.Context, info *ContainerInfo, image string, labels map[string]string) {
-	res, err := d.Client.ImageInspect(ctx, image)
-	if err != nil {
+// can't be read (fromImage nil), neither counts.
+func consent(info *ContainerInfo, fromImage, labels map[string]string) {
+	if fromImage == nil {
 		return
-	}
-	var fromImage map[string]string
-	if res.Config != nil {
-		fromImage = res.Config.Labels
 	}
 	info.OptIn = labels[TargetLabel] == "true" && fromImage[TargetLabel] == ""
 	if v, ok := labels[PortsLabel]; ok && v != fromImage[PortsLabel] {
@@ -269,8 +275,9 @@ func parsePorts(v string) map[int]bool {
 		return map[int]bool{}
 	}
 	for _, p := range parts {
-		n, err := strconv.Atoi(strings.TrimSpace(p))
-		if err != nil || n < 1 || n > 65535 {
+		p = strings.TrimSpace(p)
+		n, err := strconv.Atoi(p)
+		if err != nil || strings.TrimLeft(p, "0123456789") != "" || n < 1 || n > 65535 {
 			return map[int]bool{}
 		}
 		out[n] = true

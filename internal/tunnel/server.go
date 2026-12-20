@@ -236,8 +236,7 @@ func (s *Server) DialSwarm(ctx context.Context, agent string, t SwarmTarget, por
 }
 
 func (s *Server) dial(ctx context.Context, r Route) (net.Conn, error) {
-	agent := r.Agent
-	sess, err := s.pick(agent)
+	sess, err := s.pick(r.Agent)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +266,7 @@ func (s *Server) dial(ctx context.Context, r Route) (net.Conn, error) {
 		}
 		var refused DialRefused
 		if !errors.As(err, &refused) {
-			slog.Debug("tunnel dial", "agent", agent, "err", err)
+			slog.Debug("tunnel dial", "agent", r.Agent, "err", err)
 		}
 		return nil, err
 	}

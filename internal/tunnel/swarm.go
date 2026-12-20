@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/swarm"
 	"github.com/moby/moby/client"
 )
@@ -18,10 +19,16 @@ import (
 // containers.
 type SwarmResolver interface {
 	Node(ctx context.Context) (SwarmNode, error)
-	// InspectTask resolves a task container by its full ID. Endpoints hold
-	// only its docker_gwbridge address: a task's own networks are overlays,
-	// which are not routed from the host's network namespace.
-	InspectTask(ctx context.Context, id string) (ContainerInfo, error)
+	// Tasks returns a lookup for the tasks of one grant, which reads what
+	// the tasks share (docker_gwbridge, their image) only once.
+	Tasks() TaskLookup
+}
+
+// TaskLookup resolves a task container by its full ID. Endpoints hold only
+// its docker_gwbridge address: a task's own networks are overlays, which
+// are not routed from the host's network namespace.
+type TaskLookup interface {
+	Inspect(ctx context.Context, id string) (ContainerInfo, error)
 }
 
 // SwarmNode is the daemon's view of its Swarm membership. Cluster is only
@@ -56,9 +63,22 @@ var (
 // answer can't make one reachable.
 const swarmNodeTTL = 10 * time.Second
 
+// A daemon that doesn't answer `info` (a manager without quorum) must not
+// hold every Swarm dial: the call is bounded, and its failure is reused
+// for a while like an answer.
+const (
+	swarmNodeTimeout  = 3 * time.Second
+	swarmNodeErrorTTL = 2 * time.Second
+)
+
+// maxTaskTries bounds the tasks one dial inspects; the server tries the
+// next node when all of them fail.
+const maxTaskTries = 8
+
 type swarmState struct {
 	mu   sync.Mutex
 	node SwarmNode
+	err  error
 	at   time.Time
 	rr   atomic.Uint64
 }
@@ -66,15 +86,21 @@ type swarmState struct {
 func (a *Authorizer) swarmNode(ctx context.Context, now time.Time) (SwarmNode, error) {
 	a.swarm.mu.Lock()
 	defer a.swarm.mu.Unlock()
-	if !a.swarm.at.IsZero() && now.Sub(a.swarm.at) < swarmNodeTTL && !now.Before(a.swarm.at) {
-		return a.swarm.node, nil
+	ttl := swarmNodeTTL
+	if a.swarm.err != nil {
+		ttl = swarmNodeErrorTTL
 	}
+	if !a.swarm.at.IsZero() && now.Sub(a.swarm.at) < ttl && !now.Before(a.swarm.at) {
+		return a.swarm.node, a.swarm.err
+	}
+	ctx, cancel := context.WithTimeout(ctx, swarmNodeTimeout)
+	defer cancel()
 	n, err := a.Swarm.Node(ctx)
 	if err != nil {
-		return SwarmNode{}, fmt.Errorf("read swarm state: %w", err)
+		err = fmt.Errorf("read swarm state: %w", err)
 	}
-	a.swarm.node, a.swarm.at = n, now
-	return n, nil
+	a.swarm.node, a.swarm.err, a.swarm.at = n, err, now
+	return n, err
 }
 
 // authorizeSwarm allows a dial to one of the grant's task containers: on
@@ -82,7 +108,9 @@ func (a *Authorizer) swarmNode(ctx context.Context, now time.Time) (SwarmNode, e
 // opted in, on an allowed port, at its docker_gwbridge address. The
 // container list comes from the manager through the server, so a
 // standalone container that copies the service label is never a target.
-// Tasks are tried round-robin; the first that passes is dialled.
+// Tasks are tried round-robin, at most maxTaskTries; the first that passes
+// is dialled. A refusal that comes from the service's spec holds for every
+// task, so it ends the search.
 func (a *Authorizer) authorizeSwarm(ctx context.Context, r Route, now time.Time) (Target, error) {
 	if r.Container != "" || !swarmID.MatchString(r.Cluster) || !swarmID.MatchString(r.Node) ||
 		!containerRef.MatchString(r.Service) || len(r.Tasks) == 0 || len(r.Tasks) > MaxGrantTasks {
@@ -110,34 +138,37 @@ func (a *Authorizer) authorizeSwarm(ctx context.Context, r Route, now time.Time)
 	if err != nil {
 		return Target{}, err
 	}
+	lookup := a.Swarm.Tasks()
 	n := len(r.Tasks)
 	start := int(a.swarm.rr.Add(1) % uint64(n)) //nolint:gosec // n is 1..MaxGrantTasks
 	var first error
-	for i := range n {
+	for i := range min(n, maxTaskTries) {
 		id := r.Tasks[(start+i)%n]
-		t, err := a.task(ctx, id, r.Service, r.Port, addrs)
+		t, err := task(ctx, lookup, id, r.Service, r.Port, addrs, a.allowLoopback)
 		if err == nil {
 			return t, nil
 		}
 		if first == nil {
 			first = err
 		}
+		if errors.Is(err, ErrNotService) || errors.Is(err, ErrNotOptedIn) || errors.Is(err, ErrPortNotExposed) || errors.Is(err, ErrHostNetwork) {
+			return Target{}, err
+		}
 	}
 	return Target{}, first
 }
 
-func (a *Authorizer) task(ctx context.Context, id, service string, port int, addrs map[netip.Addr]bool) (Target, error) {
-	info, err := a.Swarm.InspectTask(ctx, id)
+func task(ctx context.Context, lookup TaskLookup, id, service string, port int, addrs map[netip.Addr]bool, loopback bool) (Target, error) {
+	info, err := lookup.Inspect(ctx, id)
 	if err != nil {
 		return Target{}, fmt.Errorf("inspect %s: %w", id[:12], err)
 	}
 	if info.Service != service {
 		return Target{}, ErrNotService
 	}
-	return pickTarget(info, port, addrs, a.allowLoopback)
+	return pickTarget(info, port, addrs, loopback)
 }
 
-// Node reads the daemon's Swarm state.
 func (d DockerResolver) Node(ctx context.Context) (SwarmNode, error) {
 	res, err := d.Client.Info(ctx, client.InfoOptions{})
 	if err != nil {
@@ -151,7 +182,20 @@ func (d DockerResolver) Node(ctx context.Context) (SwarmNode, error) {
 	return n, nil
 }
 
-func (d DockerResolver) InspectTask(ctx context.Context, id string) (ContainerInfo, error) {
+func (d DockerResolver) Tasks() TaskLookup {
+	return &taskLookup{d: d, images: map[string]map[string]string{}}
+}
+
+// taskLookup serves one grant, so it is used by one goroutine only.
+type taskLookup struct {
+	d        DockerResolver
+	gw       network.Inspect
+	gwLoaded bool
+	images   map[string]map[string]string
+}
+
+func (l *taskLookup) Inspect(ctx context.Context, id string) (ContainerInfo, error) {
+	d := l.d
 	res, err := d.Client.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return ContainerInfo{}, err
@@ -175,9 +219,17 @@ func (d DockerResolver) InspectTask(ctx context.Context, id string) (ContainerIn
 			addPort(info.ExposedTCP, p)
 		}
 		info.Service = c.Config.Labels[ServiceLabel]
-		d.consent(ctx, &info, c.Image, c.Config.Labels)
+		img, seen := l.images[c.Image]
+		if !seen {
+			img = d.imageLabels(ctx, c.Image)
+			l.images[c.Image] = img
+		}
+		consent(&info, img, c.Config.Labels)
 	}
-	if ep, ok := d.gatewayEndpoint(ctx, id); ok {
+	if !info.OptIn || !info.Running {
+		return info, nil
+	}
+	if ep, ok := l.gatewayEndpoint(ctx, id); ok {
 		info.Endpoints = append(info.Endpoints, ep)
 	}
 	return info, nil
@@ -185,17 +237,23 @@ func (d DockerResolver) InspectTask(ctx context.Context, id string) (ContainerIn
 
 // gatewayEndpoint finds the container's address on docker_gwbridge, whose
 // Containers map is keyed by the full container ID.
-func (d DockerResolver) gatewayEndpoint(ctx context.Context, id string) (Endpoint, bool) {
-	n, err := d.Client.NetworkInspect(ctx, GatewayBridge, client.NetworkInspectOptions{})
-	if err != nil || n.Network.Name != GatewayBridge {
+func (l *taskLookup) gatewayEndpoint(ctx context.Context, id string) (Endpoint, bool) {
+	if !l.gwLoaded {
+		n, err := l.d.Client.NetworkInspect(ctx, GatewayBridge, client.NetworkInspectOptions{})
+		if err != nil {
+			return Endpoint{}, false
+		}
+		l.gw, l.gwLoaded = n.Network, true
+	}
+	if l.gw.Name != GatewayBridge {
 		return Endpoint{}, false
 	}
-	ep, ok := n.Network.Containers[id]
+	ep, ok := l.gw.Containers[id]
 	if !ok || !ep.IPv4Address.IsValid() {
 		return Endpoint{}, false
 	}
 	ip := ep.IPv4Address.Addr()
-	br := d.bridgeOfNet(n.Network, ip)
+	br := l.d.bridgeOfNet(l.gw, ip)
 	if br == "" {
 		return Endpoint{}, false
 	}

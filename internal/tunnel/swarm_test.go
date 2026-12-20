@@ -22,18 +22,21 @@ import (
 )
 
 type fakeSwarm struct {
-	node  SwarmNode
-	tasks map[string]ContainerInfo
-	calls atomic.Int32
-	seen  []string
+	node    SwarmNode
+	nodeErr error
+	tasks   map[string]ContainerInfo
+	calls   atomic.Int32
+	seen    []string
 }
 
 func (f *fakeSwarm) Node(context.Context) (SwarmNode, error) {
 	f.calls.Add(1)
-	return f.node, nil
+	return f.node, f.nodeErr
 }
 
-func (f *fakeSwarm) InspectTask(_ context.Context, id string) (ContainerInfo, error) {
+func (f *fakeSwarm) Tasks() TaskLookup { return f }
+
+func (f *fakeSwarm) Inspect(_ context.Context, id string) (ContainerInfo, error) {
 	f.seen = append(f.seen, id)
 	c, ok := f.tasks[id]
 	if !ok {
@@ -164,6 +167,108 @@ func TestAuthorizeSwarmSpreadsTasks(t *testing.T) {
 	}
 }
 
+func TestAuthorizeSwarmBoundsWork(t *testing.T) {
+	key, _ := NewRouteKey()
+	now := time.Unix(1_800_000_000, 0)
+	ids := make([]string, MaxGrantTasks)
+	tasks := map[string]ContainerInfo{}
+	for i := range ids {
+		ids[i] = strings.Repeat(strconv.FormatInt(int64(i%16), 16), 63) + strconv.FormatInt(int64(i/16), 16)
+	}
+	stopped := ContainerInfo{Service: "web", OptIn: true, ExposedTCP: map[int]bool{80: true}}
+	unlabelled := ContainerInfo{Service: "web", Running: true, ExposedTCP: map[int]bool{80: true}}
+	tests := []struct {
+		name      string
+		info      ContainerInfo
+		wantErr   error
+		wantTries int
+	}{
+		{name: "stopped tasks: at most maxTaskTries", info: stopped, wantErr: ErrNotRunning, wantTries: maxTaskTries},
+		{name: "refusal from the spec ends the search", info: unlabelled, wantErr: ErrNotOptedIn, wantTries: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, id := range ids {
+				tasks[id] = tt.info
+			}
+			sw := &fakeSwarm{node: SwarmNode{Active: true, NodeID: "n1"}, tasks: tasks}
+			a := &Authorizer{ServerKey: key.Public().(ed25519.PublicKey), Self: "a1", Swarm: sw, Now: func() time.Time { return now },
+				localAddrs: func() (map[netip.Addr]bool, error) { return map[netip.Addr]bool{}, nil }}
+			r := Route{Agent: "a1", Kind: RouteSwarmTask, Cluster: "c1", Node: "n1", Service: "web", Tasks: ids, Port: 80}
+			if _, err := a.Authorize(context.Background(), signAt(t, key, r, now)); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(sw.seen) != tt.wantTries {
+				t.Fatalf("inspected %d tasks, want %d", len(sw.seen), tt.wantTries)
+			}
+		})
+	}
+}
+
+func TestSwarmNodeErrorIsReused(t *testing.T) {
+	key, _ := NewRouteKey()
+	now := time.Unix(1_800_000_000, 0)
+	sw := &fakeSwarm{nodeErr: errors.New("daemon busy")}
+	a := &Authorizer{ServerKey: key.Public().(ed25519.PublicKey), Self: "a1", Swarm: sw, Now: func() time.Time { return now }}
+	r := Route{Agent: "a1", Kind: RouteSwarmTask, Cluster: "c1", Node: "n1", Service: "web", Tasks: []string{taskID('a')}, Port: 80}
+	for range 3 {
+		if _, err := a.Authorize(context.Background(), signAt(t, key, r, now)); err == nil || !strings.Contains(err.Error(), "daemon busy") {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if n := sw.calls.Load(); n != 1 {
+		t.Fatalf("Node read %d times, want 1", n)
+	}
+	now = now.Add(swarmNodeErrorTTL)
+	_, _ = a.Authorize(context.Background(), signAt(t, key, r, now))
+	if n := sw.calls.Load(); n != 2 {
+		t.Fatalf("Node read %d times after the error TTL, want 2", n)
+	}
+}
+
+func TestTaskLookupReadsSharedStateOnce(t *testing.T) {
+	gw := netOf("ed198bfb35847b8d54fb", GatewayBridge, "bridge", "172.18.0.0/16")
+	gw.Options = map[string]string{"com.docker.network.bridge.name": GatewayBridge}
+	gw.Containers = map[string]network.EndpointResource{}
+	f := &countingDocker{swarmDocker: swarmDocker{fakeDocker: fakeDocker{nets: map[string]network.Inspect{GatewayBridge: gw}}}}
+	for i := range 3 {
+		id := taskID(byte('a' + i))
+		gw.Containers[id] = network.EndpointResource{IPv4Address: netip.MustParsePrefix("172.18.0." + strconv.Itoa(3+i) + "/16")}
+	}
+	lookup := DockerResolver{Client: f, bridgesNIC: func(string) bool { return false }}.Tasks()
+	for i := range 3 {
+		id := taskID(byte('a' + i))
+		f.c = container.InspectResponse{ID: id, Image: "img", State: &container.State{Running: true}, HostConfig: &container.HostConfig{},
+			Config: &container.Config{Labels: map[string]string{TargetLabel: "true", ServiceLabel: "web"}}}
+		info, err := lookup.Inspect(context.Background(), id)
+		if err != nil || len(info.Endpoints) != 1 {
+			t.Fatalf("task %d: %+v, %v", i, info, err)
+		}
+	}
+	if f.nets != 1 || f.images != 1 {
+		t.Fatalf("network inspects = %d, image inspects = %d; want 1 each", f.nets, f.images)
+	}
+}
+
+type countingDocker struct {
+	swarmDocker
+	nets, images int
+}
+
+func (f *countingDocker) ContainerInspect(ctx context.Context, id string, o client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+	return f.swarmDocker.ContainerInspect(ctx, id, o)
+}
+
+func (f *countingDocker) NetworkInspect(ctx context.Context, id string, o client.NetworkInspectOptions) (client.NetworkInspectResult, error) {
+	f.nets++
+	return f.swarmDocker.NetworkInspect(ctx, id, o)
+}
+
+func (f *countingDocker) ImageInspect(ctx context.Context, image string, o ...client.ImageInspectOption) (client.ImageInspectResult, error) {
+	f.images++
+	return f.swarmDocker.ImageInspect(ctx, image, o...)
+}
+
 func TestSwarmGrantFitsRequest(t *testing.T) {
 	key, _ := NewRouteKey()
 	ids := make([]string, MaxGrantTasks)
@@ -271,7 +376,7 @@ func TestDockerResolverInspectTask(t *testing.T) {
 				Client:     swarmDocker{fakeDocker: fakeDocker{c: tt.c, nets: map[string]network.Inspect{GatewayBridge: tt.gw}}},
 				bridgesNIC: func(br string) bool { return br == "vmbr0" },
 			}
-			info, err := d.InspectTask(context.Background(), id)
+			info, err := d.Tasks().Inspect(context.Background(), id)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("want an error")
@@ -330,6 +435,7 @@ func TestParsePorts(t *testing.T) {
 		{in: "0", want: nil},
 		{in: "65536", want: nil},
 		{in: "8000-8010", want: nil},
+		{in: "+8080", want: nil},
 		{in: strings.TrimSuffix(strings.Repeat("1,", maxLabelPorts+1), ","), want: nil},
 	}
 	for _, tt := range tests {
