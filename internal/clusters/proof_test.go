@@ -526,6 +526,17 @@ func (n *noticeRec) Set(_ context.Context, active bool, in notices.RaiseInput) e
 
 func (n *noticeRec) open(key string) bool { return n.active[key] }
 
+func (n *noticeRec) OpenKeys(_ context.Context, prefix string) ([]string, error) {
+	var out []string
+	for k, on := range n.active {
+		if on && strings.HasPrefix(k, prefix) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 // With several managers the origin alone can't pin a root: a manager whose
 // agent reports none (too old) is no agreement, and the cluster stays
 // unpinned until one does.

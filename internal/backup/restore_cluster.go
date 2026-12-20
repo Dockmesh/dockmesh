@@ -250,7 +250,7 @@ func planClusterRestore(ctx context.Context, clusterID, source, target string, s
 			v.Exists = ok
 			if !ok && v.Problem == "" {
 				v.Problem = missingVolumeProblem(ctx, v, snap.Members, inspect)
-			} else if ok && v.Class == ClassLocal && sharedDriver(fact.Driver, fact.Options) {
+			} else if ok && v.Class == ClassLocal && agents.SharedVolumeDriver(fact.Driver, fact.Options) {
 				v.Problem = fmt.Sprintf("volume %s on node %s is network storage now, but the backup holds a node-local copy; restore it by hand from the downloaded archive", v.Dest, v.NodeName)
 			}
 		}

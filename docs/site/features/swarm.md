@@ -3,11 +3,11 @@ title: Docker Swarm
 description: Preview in 0.6. See a Docker Swarm's nodes, services, tasks and logs, deploy and update stacks on it, and what is not supported yet.
 ---
 
-Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks and networks and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, and can scale replicated services, but does not change nodes, secrets or configs.
+Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks and networks and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services and can set a node to active, pause or drain ([Node availability](#node-availability)), but does not add or remove nodes or change secrets or configs.
 
 Hosts that are not Swarm nodes are unaffected. On a host that is a Swarm node, Dockmesh leaves the Swarm's task containers alone, refuses to migrate Swarm stacks and labels Swarm stack volumes and networks, even before a cluster exists. The Hosts page then offers to create one. Everything else on this page needs a cluster.
 
-> **Preview:** Swarm support is a preview in 0.6. Managing secrets, configs, networks and nodes, and backups of Swarm stacks, are planned for 0.7.0; [Not in 0.6.0 yet](#not-in-060-yet) lists what is missing.
+> **Preview:** Swarm support is a preview in 0.6. Managing secrets, configs and networks, and adding or removing nodes, are planned for 0.7.0; [Not in 0.6.0 yet](#not-in-060-yet) lists what is missing.
 
 ## What Dockmesh shows
 
@@ -100,6 +100,25 @@ The background update check also checks the images of every service on a cluster
 
 **Scale** on a replicated service of a Dockmesh stack sets its replica count, 0 to 100; Swarm starts or stops tasks until the service runs that many. Tasks that can't be placed stay pending, and the **Tasks** tab shows Swarm's reason (for example no node left under `max_replicas_per_node`). A service that looks like a database with mounted volumes asks before it scales above one, as on hosts. The host-stack checks for `container_name` and published host ports don't apply: Swarm's routing mesh shares a published port between tasks. A stack being migrated can't be scaled, and neither can a service whose update is still running or paused: any change to the service would restart the paused rollout, so resume, roll back or deploy first. When the compose file sets `deploy.replicas`, the next deploy sets the service back to that count; a notification says so after scaling. Scaling is also refused while the stack's files changed outside Dockmesh. Scaling needs Stacks: Deploy on the stack's cluster.
 
+## Node availability
+
+The node menu on the cluster's **Nodes** tab sets a node to one of Swarm's three availabilities:
+
+- **Active**: Swarm may place tasks on the node.
+- **Pause**: the tasks on the node keep running, but Swarm places no new ones there.
+- **Drain**: Swarm stops the node's tasks and starts them on other active nodes. Containers that are no Swarm task, host stacks included, keep running; use **Move host stacks off this host** (on the node menu and the host page) for those.
+
+Active and pause apply at once. A drain shows a preview first: for each service with a task on the node, whether its tasks find another node, only some of them ("only 2 of 3 replicas can run"), or none ("no node left"), with the reason per node: down or not active, a placement constraint, the image's platform, `max_replicas_per_node`, the CPU and memory reservations, or a host-mode port already in use. A global service just loses its task on the node. Tasks that find no node stay pending until one can take them. The preview also warns about data that stays on the node: a bind mount or a volume that is not shared storage (NFS, CIFS or a volume plugin) starts empty elsewhere. It is a prediction from one manager's view, made like Swarm's scheduler decides; Swarm itself places the tasks.
+
+The drain is sent with the preview you confirmed. When the cluster changed in between so that the preview would differ, Dockmesh shows the new one and asks again. Only the node's availability changes, through a verified manager whose agent is 0.7.0 or newer; a concurrent change to the node fails instead of being overwritten.
+
+Refused, with the reason:
+
+- pausing or draining the last node that is active and ready;
+- any change while the cluster has no quorum or no manager can be reached.
+
+Draining a manager does not touch the Raft quorum; when no manager stays active, the preview says that the managers keep the quorum but run no tasks. While a node is paused or drained, an info notice for users with Hosts: Manage on everything names it, so a node left in maintenance shows up; it ends when the node is active again, also when someone changed it with `docker node update`. The node list shows each node's platform and labels, which placement constraints match against. Every change is recorded as `cluster.node_availability` with the preview's counts.
+
 ## Deleting a stack
 
 **Delete stack…** on a stack on a cluster lists what goes and asks for the stack's name. Dockmesh then removes the services it deployed or adopted and the networks it created for the stack, through a verified manager, and after that the stack's files. It also works when someone already removed the stack with `docker stack rm`.
@@ -132,7 +151,7 @@ Planned for 0.7.0:
 
 - Managing overlay networks on the cluster page, and proxy routes to Swarm services. A deploy creates the networks its stack needs, a manager's host can create and remove plain overlay networks ([Networks](./networks.md)), and a route can point at a published port of a node like any other upstream.
 - Swarm secrets and configs. A stack can use external ones that exist on the Swarm.
-- Node availability, and adding or removing nodes.
+- Adding or removing nodes.
 
 The auto-scaler for Swarm services comes later.
 
@@ -150,7 +169,8 @@ Kubernetes is not supported.
 
 A role can be assigned on a cluster (scope type `cluster`). It covers the cluster itself:
 
-- the node list with Hosts: View;
+- the node list and the drain preview with Hosts: View; the preview names services and volumes only with Stacks: View as well;
+- setting a node to active, pause or drain with Hosts: Manage (`hosts.update`);
 - services and tasks with Stacks: View;
 - overlay networks with Networks: View;
 - the topology with Networks: View and Stacks: View;

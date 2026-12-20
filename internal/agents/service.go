@@ -300,6 +300,8 @@ func requestTimeout(frameType string) time.Duration {
 		return 11 * time.Minute
 	case FrameReqSwarmStackDeploy, FrameReqSwarmStackRemove, FrameReqSwarmStackAdopt, FrameReqSwarmServiceAction:
 		return SwarmWriteWait
+	case FrameReqSwarmNodeUpdate:
+		return time.Minute
 	case FrameReqStacksDirApply:
 		return stacksDirApplyWait
 	case FrameReqSwarmImagesCheck:

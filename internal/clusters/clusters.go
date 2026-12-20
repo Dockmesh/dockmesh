@@ -168,7 +168,11 @@ type Service struct {
 	sole map[string]bool
 	// reader is the host each cluster is read through (see readers).
 	reader map[string]string
-	now    func() time.Time
+	// nmu guards drained: per cluster, the nodes with an open notice
+	// and the availability it names.
+	nmu     sync.Mutex
+	drained map[string]map[string]string
+	now     func() time.Time
 }
 
 // Auditor records membership changes; audit.Service is one.
@@ -473,6 +477,7 @@ func (s *Service) Delete(ctx context.Context, id string, allow func(Access) erro
 	}
 	s.forget(id)
 	s.resolveNotices(ctx, id)
+	s.forgetNodeNotices(ctx, id)
 	return c, a, nil
 }
 
@@ -584,6 +589,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			}
 			continue
 		}
+		s.refreshNodeNotices(ctx, c, nodes)
 		src, srcNodes, addOnly := by, nodes, false
 		if by != c.OriginHost {
 			// The origin keeps authority over members only while it may

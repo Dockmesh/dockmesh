@@ -323,6 +323,25 @@ func (s *Service) Set(ctx context.Context, active bool, in RaiseInput) error {
 	return s.Resolve(ctx, in.Key)
 }
 
+// OpenKeys returns the keys of the open notices that start with prefix.
+func (s *Service) OpenKeys(ctx context.Context, prefix string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT key FROM notices WHERE resolved_at IS NULL AND substr(key, 1, ?) = ? ORDER BY key`, len(prefix), prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
 // Open returns every unresolved notice in English, without audience
 // filtering.
 func (s *Service) Open(ctx context.Context) ([]Notice, error) {

@@ -258,10 +258,10 @@ volumes:
 	var names []string
 	for _, s := range specs {
 		names = append(names, s.Name)
-		if s.Name == "app_files" && !sharedDriver(s.Driver, s.DriverOpts) {
+		if s.Name == "app_files" && !agents.SharedVolumeDriver(s.Driver, s.DriverOpts) {
 			t.Errorf("app_files not shared: %+v", s)
 		}
-		if s.Name == "app_data" && sharedDriver(s.Driver, s.DriverOpts) {
+		if s.Name == "app_data" && agents.SharedVolumeDriver(s.Driver, s.DriverOpts) {
 			t.Errorf("app_data shared: %+v", s)
 		}
 	}

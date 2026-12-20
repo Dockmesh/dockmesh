@@ -12,7 +12,7 @@
   } from '$lib/api';
   import {
     clusterTone, clusterStateLabel, heaviest, taskProblems, servicesByStack,
-    nodeStateLabel, availabilityLabel, nodeLabel, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
+    nodeStateLabel, availabilityLabel, nodeLabel, nodePlatform, nodeRefusedText, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
   } from '$lib/cluster';
   import { fmtAgo, fmtMem } from '$lib/format';
   import { allowed } from '$lib/rbac.svelte';
@@ -23,10 +23,12 @@
   import { latest } from '$lib/latest';
   import { urlTab } from '$lib/urlTab.svelte';
   import { pageContext } from '$lib/stores/pageContext.svelte';
-  import { Button, Skeleton, EmptyState, StatBar, StatusChip, Tabs, LiveIndicator, Segmented } from '$lib/components/ui';
+  import { Button, Skeleton, EmptyState, StatBar, StatusChip, Tabs, LiveIndicator, Segmented, Menu } from '$lib/components/ui';
+  import type { MenuItem } from '$lib/components/ui/Menu.svelte';
   import type { Tone } from '$lib/components/ui/StatusChip.svelte';
   import AdoptStackDialog from './_AdoptStackDialog.svelte';
   import ScaleServiceDialog from './_ScaleServiceDialog.svelte';
+  import DrainNodeDialog from './_DrainNodeDialog.svelte';
   import ImageUpdateDialog from './_ImageUpdateDialog.svelte';
   import { changesText } from '$lib/swarmChanges';
   import type { SwarmChanges } from '$lib/api';
@@ -207,6 +209,42 @@
   let scaleOpen = $state(false);
   let adoptStack = $state('');
   let adoptOpen = $state(false);
+
+  // Swarm node availability. Active and pause go straight through; a drain
+  // opens its preview first.
+  let drainOf = $state<{ id: string; name: string } | null>(null);
+  let drainOpen = $state(false);
+  let settingNode = $state('');
+  async function setAvailability(n: ClusterDistNode, to: 'active' | 'pause') {
+    const name = nodeLabel(n);
+    settingNode = n.id;
+    try {
+      await api.clusters.setNodeAvailability(id, n.id, to);
+      toast.success(m.cl_node_avail_done({ name, availability: availabilityLabel(to) }));
+      loadAll();
+    } catch (e) {
+      const why = e instanceof ApiError ? (e.body?.code === 'agent_too_old' ? m.cl_node_agent_too_old() : nodeRefusedText(e.body?.refused, name) ?? e.message) : undefined;
+      toast.error(m.cl_node_avail_failed({ name }), why);
+    } finally {
+      settingNode = '';
+    }
+  }
+  function nodeMenu(n: ClusterDistNode): MenuItem[] {
+    const a = n.availability;
+    const items: MenuItem[] = [
+      { heading: m.cl_node_avail_heading() },
+      { label: m.cl_node_set_active(), hint: m.cl_node_set_active_hint(), checked: a === 'active', disabled: a === 'active', onclick: () => setAvailability(n, 'active') },
+      { label: m.cl_node_set_pause(), hint: m.cl_node_set_pause_hint(), checked: a === 'pause', disabled: a === 'pause', onclick: () => setAvailability(n, 'pause') },
+      { label: m.cl_node_set_drain(), hint: m.cl_node_set_drain_hint(), checked: a === 'drain', disabled: a === 'drain', danger: true,
+        onclick: () => { drainOf = { id: n.id, name: nodeLabel(n) }; drainOpen = true; } }
+    ];
+    if (n.host_id && hostNames[n.host_id] && n.host_id !== 'local') {
+      items.push({ separator: true }, { label: m.cl_node_move_stacks(), href: `/hosts/${n.host_id}?drain=1` });
+    }
+    return items;
+  }
+  const canSetNodes = $derived(allowed('hosts.update'));
+  const labelText = (l: Record<string, string> | undefined) => Object.entries(l ?? {}).map(([k, v]) => (v ? `${k}=${v}` : k));
   function openAdopt(stack: string) {
     adoptStack = stack;
     adoptOpen = true;
@@ -353,7 +391,7 @@
     }
   }
 
-  const NODE_COLS = '20px minmax(160px, 1.4fr) 80px 90px 100px 110px 60px 90px minmax(110px, 1fr) 120px';
+  const NODE_COLS = $derived(`20px minmax(160px, 1.4fr) 80px 90px 100px 110px 60px 90px 110px minmax(110px, 1fr) 120px${canSetNodes ? ' 36px' : ''}`);
   const DIST_COLS = 'minmax(170px, 1.3fr) minmax(150px, 1.2fr) minmax(130px, 1fr) minmax(130px, 1fr) 110px';
   const SVC_COLS = '20px minmax(170px, 1.4fr) 92px 74px minmax(120px, 1fr) 64px 84px minmax(140px, 1.2fr) minmax(120px, 1fr) 80px';
   const TASK_COLS = '20px minmax(170px, 1.3fr) minmax(110px, 0.8fr) 90px 80px 92px minmax(180px, 2fr) 90px';
@@ -557,6 +595,10 @@
   <ScaleServiceDialog bind:open={scaleOpen} stack={scaleOf.stack} service={scaleOf.service} onscaled={loadAll} />
 {/if}
 
+{#if drainOpen && drainOf}
+  <DrainNodeDialog bind:open={drainOpen} cluster={id} node={drainOf.id} name={drainOf.name} ondone={loadAll} />
+{/if}
+
 {#if adoptOpen}
   <AdoptStackDialog bind:open={adoptOpen} cluster={id} stack={adoptStack} onadopted={loadAll} />
 {/if}
@@ -667,17 +709,24 @@
         <span role="columnheader">{m.cl_col_manager()}</span>
         <span role="columnheader" class="r">{m.cl_col_tasks()}</span>
         <span role="columnheader">{m.cl_col_engine()}</span>
+        <span role="columnheader">{m.cl_col_platform()}</span>
         <span role="columnheader">{m.common_agent()}</span>
         <span role="columnheader">{m.cl_col_address()}</span>
+        {#if canSetNodes}<span role="columnheader"></span>{/if}
       </div>
       {#each nodes as n (n.id)}
         {@const mb = memberOf(n.host_id)}
+        {@const nl = labelText(n.labels)}
+        {@const el = labelText(n.engine_labels)}
         <div class="dm-tr" role="row" style="grid-template-columns: {NODE_COLS}">
           <span role="cell"><span class="dm-dot {nodeTone(n)}"></span></span>
           <span role="cell" class="dm-nm">
             <span class="nmline">
               {#if n.host_id && hostNames[n.host_id]}<a href="/hosts/{n.host_id}">{nodeLabel(n)}</a>{:else}<span class="nm">{nodeLabel(n)}</span>{/if}
             </span>
+            {#if nl.length}
+              <small class="nlabels" title="{m.cl_node_labels()}: {nl.join(', ')}{el.length ? `\n${m.cl_node_engine_labels()}: ${el.join(', ')}` : ''}" data-testid="node-labels">{nl.join(' · ')}</small>
+            {/if}
           </span>
           <span role="cell" class="dm-dim">{n.role === 'manager' ? m.hosts_member_role_manager() : m.hosts_member_role_worker()}</span>
           <span role="cell" class:badc={n.state !== 'ready'}>{nodeStateLabel(n.state)}</span>
@@ -685,6 +734,7 @@
           <span role="cell" class:lead-t={n.leader} class:badc={n.role === 'manager' && n.reachability === 'unreachable'} class:dm-dim={n.role !== 'manager'}>{managerStatus(n)}</span>
           <span role="cell" class="r dm-num">{n.state === 'ready' && !dist?.stale ? n.tasks : '—'}</span>
           <span role="cell" class="dm-mono">{n.engine_version || '—'}</span>
+          <span role="cell" class="dm-mono dm-dim">{nodePlatform(n) || '—'}</span>
           <span role="cell" class="agentc">
             {#if n.host_id && hostNames[n.host_id]}<a class="lnk" href="/hosts/{n.host_id}">{hostNames[n.host_id]}</a>{:else if n.host_id}{m.cl_agent_yes()}{:else}<span class="dm-dim">{m.cl_no_agent()}</span>{/if}
             {#if mb?.verified}
@@ -699,6 +749,11 @@
               <span class="proof warn" title={addrHint(mb.addr_warning)} data-testid="node-addr-warning"><AlertTriangle size={12} strokeWidth={1.8} /></span>
             {/if}
           </span>
+          {#if canSetNodes}
+            <span role="cell" data-testid="node-menu">
+              {#if !readOnly && settingNode !== n.id}<Menu label={m.cl_node_actions_for({ name: nodeLabel(n) })} items={nodeMenu(n)} width={240} />{/if}
+            </span>
+          {/if}
         </div>
       {/each}
     </div>
@@ -928,6 +983,7 @@
   .linkbtn { all: unset; cursor: pointer; color: var(--bad); text-decoration: underline; }
   .nm { font-weight: 600; }
   .nmline { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .nlabels { display: block; font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lead { color: var(--accent); font-size: var(--fs-xs); font-weight: 600; }
   .lead-t { color: var(--accent); font-weight: 600; }
   .warnc { color: var(--warn); }

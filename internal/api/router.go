@@ -526,6 +526,14 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Post("/hosts/{id}/drain/{drain_id}/abort", h.AbortDrain)
 			})
 
+			// Swarm node availability, checked on the cluster's scope: a
+			// host role on the node's own host does not grant it.
+			r.Group(func(r chi.Router) {
+				r.Use(h.ClusterScope)
+				r.With(middleware.RequirePerm(rbac.PermHostsView)).Post("/clusters/{id}/nodes/{node}/availability/preview", h.ClusterNodeAvailabilityPreview)
+				r.With(middleware.RequirePerm(rbac.PermHostsUpdate)).Post("/clusters/{id}/nodes/{node}/availability", h.SetClusterNodeAvailability)
+			})
+
 			// -------------------------- CONTAINER CONTROL --------------------
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermContainersUpdate))

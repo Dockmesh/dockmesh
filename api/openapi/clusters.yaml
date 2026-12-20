@@ -219,6 +219,165 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/nodes/{node}/availability/preview:
+    post:
+      operationId: clusters.nodeAvailabilityPreview
+      tags: [clusters]
+      summary: Predict what setting a node to active, pause or drain does
+      description: |
+        Needs `hosts.view` on the cluster (global or `cluster` scope; a host
+        scope on the node is not enough). Read through the first verified
+        manager whose agent can change nodes; the change goes to the same one.
+
+        For `drain`, every service with a task meant to run on the node is
+        listed with what happens to it: `moves` (every task finds another
+        node), `partial` (only `placeable` of `tasks` do), `no_node`, or
+        `global` (a global service just loses its task there). Another node
+        takes a task when it is active and ready and meets the placement
+        constraints, the image platforms, `max_replicas_per_node`, the CPU and
+        memory reservations and the host-mode ports; `reasons` group the nodes
+        by the first rule each fails. `data` lists bind mounts and volumes that
+        are not shared storage: their data stays on the node while the task
+        starts elsewhere with an empty one. `outside` counts the containers on
+        the node's host that are no Swarm task; a drain leaves them running.
+
+        `refused` is set when the change would not be accepted:
+        `last_active` (no other node is active and ready) or `unchanged`.
+        Without `stacks.view` on the cluster, services and data are left out
+        and `hidden_services` counts them. `hash` is what a drain confirms.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: node
+          in: path
+          required: true
+          schema: {type: string}
+          description: Swarm node id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [availability]
+              properties:
+                availability: {type: string, enum: [active, pause, drain]}
+      responses:
+        "200":
+          description: The prediction.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NodeAvailabilityPreview"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: Unknown cluster, or the node is not in the Swarm.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: The cluster has no quorum or no manager can be reached (`code` `swarm_node_refused`, `refused` `no_quorum` or `unreachable`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NodeAvailabilityRefused"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No verified manager agent is online, or every one is too old to change nodes (`code` `agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/nodes/{node}/availability:
+    post:
+      operationId: clusters.setNodeAvailability
+      tags: [clusters]
+      summary: Set a node to active, pause or drain
+      description: |
+        Needs `hosts.update` on the cluster (global or `cluster` scope; a
+        host scope on the node is not enough). The server predicts the change
+        again as the preview does; `drain` needs `confirm` set to the hash of
+        the preview the caller accepted and answers 409
+        `swarm_node_preview_changed` with the new preview when it differs.
+        `active` and `pause` need no confirmation. Refused with 409
+        `swarm_node_refused` when no other node would be active and ready,
+        when the cluster has no quorum, or when no manager can be reached.
+        Only the node's availability changes; the update carries the node
+        version the manager just read, so a concurrent change fails instead of
+        being overwritten. While a node is paused or drained an info notice
+        names it. Recorded as `cluster.node_availability`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: node
+          in: path
+          required: true
+          schema: {type: string}
+          description: Swarm node id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [availability]
+              properties:
+                availability: {type: string, enum: [active, pause, drain]}
+                confirm: {type: string, description: "The `hash` of the confirmed preview; required for `drain`."}
+      responses:
+        "200":
+          description: The node has the new availability.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cluster_id, node_id, from, to, manager]
+                properties:
+                  cluster_id: {type: string}
+                  node_id: {type: string}
+                  hostname: {type: string}
+                  from: {type: string, enum: [active, pause, drain]}
+                  to: {type: string, enum: [active, pause, drain]}
+                  manager: {type: string, description: The manager host the change went through.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: Unknown cluster, or the node is not in the Swarm.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: |
+            Refused (`swarm_node_refused` with `refused`), the preview changed
+            (`swarm_node_preview_changed` with `preview`), the manager refused
+            because the node changed meanwhile (`swarm_write_refused`), or
+            another change of this node is running (`stack_busy`).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: "#/components/schemas/NodeAvailabilityRefused"}
+                  - {$ref: "#/components/schemas/NodeAvailabilityPreviewChanged"}
+                  - {$ref: "#/components/schemas/Error"}
+                  - {$ref: "#/components/schemas/StackBusyError"}
+        "502":
+          description: The manager answered with an error, or did not answer.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No verified manager agent is online, or every one is too old to change nodes (`code` `agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /clusters/{id}/distribution:
     get:
       operationId: clusters.distribution
@@ -771,6 +930,89 @@ components:
               nano_cpus: {type: integer, format: int64}
               memory_bytes: {type: integer, format: int64}
               tls_issuer: {type: string, description: SHA-256 (hex) of the public key that issued the node's certificate; changes with a CA rotation.}
+              labels:
+                type: object
+                additionalProperties: {type: string}
+                description: Node labels (`node.labels.*` in placement constraints).
+              engine_labels:
+                type: object
+                additionalProperties: {type: string}
+                description: Labels of the node's Docker daemon (`engine.labels.*`).
+              os: {type: string, description: Operating system as the node reports it, lower case.}
+              arch: {type: string, description: "Architecture as the node reports it (e.g. `x86_64`, `aarch64`), lower case."}
+    NodeAvailabilityRefused:
+      type: object
+      required: [error, code, refused]
+      properties:
+        error: {type: string}
+        code: {type: string, enum: [swarm_node_refused]}
+        refused: {type: string, enum: [last_active, unchanged, no_quorum, unreachable]}
+    NodeAvailabilityPreviewChanged:
+      type: object
+      required: [error, code, preview]
+      properties:
+        error: {type: string}
+        code: {type: string, enum: [swarm_node_preview_changed]}
+        preview: {$ref: "#/components/schemas/NodeAvailabilityPreview"}
+    NodeAvailabilityPreview:
+      type: object
+      required: [cluster_id, manager, node_id, role, from, to, services, data, info, hash]
+      properties:
+        cluster_id: {type: string}
+        manager: {type: string, description: The manager host the preview was read through.}
+        node_id: {type: string}
+        hostname: {type: string}
+        role: {type: string, enum: [manager, worker]}
+        state: {type: string}
+        from: {type: string, enum: [active, pause, drain]}
+        to: {type: string, enum: [active, pause, drain]}
+        refused: {type: string, enum: [last_active, unchanged]}
+        services:
+          type: array
+          items:
+            type: object
+            required: [id, name, mode, tasks, placeable, outcome]
+            properties:
+              id: {type: string}
+              name: {type: string}
+              stack: {type: string}
+              mode: {type: string}
+              replicas: {type: integer, format: int64}
+              tasks: {type: integer, description: Tasks meant to run on the node.}
+              placeable: {type: integer, description: How many of them another node can take.}
+              outcome: {type: string, enum: [moves, partial, no_node, global]}
+              reasons:
+                type: array
+                items:
+                  type: object
+                  required: [code, nodes]
+                  properties:
+                    code: {type: string, enum: [down, not_active, constraint, platform, max_per_node, cpu, memory, host_port]}
+                    detail: {type: string, description: The constraint, the platforms, the limit, the port or the availability.}
+                    nodes: {type: array, items: {type: string}, description: Hostnames of the nodes this keeps out, at most 20.}
+                    more: {type: integer, description: Further nodes this keeps out that are not named.}
+        data:
+          type: array
+          items:
+            type: object
+            required: [service, type, target]
+            properties:
+              service: {type: string}
+              type: {type: string, enum: [bind, volume]}
+              source: {type: string, description: Volume name or host path; empty for an anonymous volume.}
+              target: {type: string}
+        info:
+          type: array
+          items: {type: string, enum: [pending_stays, managers_no_tasks, pause_keeps_tasks]}
+        truncated: {type: boolean}
+        hash: {type: string}
+        hidden_services: {type: integer}
+        outside:
+          type: object
+          required: [host_id, containers]
+          properties:
+            host_id: {type: string}
+            containers: {type: integer, description: Running containers on the node's host that are no Swarm task.}
     ClusterDistribution:
       type: object
       required: [nodes, tasks, counted_nodes, fair_share]
@@ -793,6 +1035,10 @@ components:
               engine_version: {type: string}
               nano_cpus: {type: integer, format: int64}
               memory_bytes: {type: integer, format: int64}
+              labels: {type: object, additionalProperties: {type: string}}
+              engine_labels: {type: object, additionalProperties: {type: string}}
+              os: {type: string}
+              arch: {type: string}
               host_id: {type: string, description: The Dockmesh host linked to the node; absent for nodes without an agent.}
               tasks: {type: integer, description: Running tasks on the node.}
               cpu_percent: {type: number}

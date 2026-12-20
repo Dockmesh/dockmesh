@@ -24,6 +24,12 @@ type SwarmNode struct {
 	// TLSIssuer is IssuerKeyID of the issuer of the node's certificate;
 	// it changes when the Swarm's CA is rotated.
 	TLSIssuer string `json:"tls_issuer,omitempty"`
+	// Labels are the node labels an admin set (node.labels.* in
+	// constraints), EngineLabels those of the daemon (engine.labels.*).
+	Labels       map[string]string `json:"labels,omitempty"`
+	EngineLabels map[string]string `json:"engine_labels,omitempty"`
+	OS           string            `json:"os,omitempty"`
+	Arch         string            `json:"arch,omitempty"`
 }
 
 // SwarmNodesResp is the agent's answer to FrameReqSwarmNodes.
@@ -51,6 +57,10 @@ func SwarmNodesFrom(nodes []swarm.Node) []SwarmNode {
 			NanoCPUs:      n.Description.Resources.NanoCPUs,
 			MemoryBytes:   n.Description.Resources.MemoryBytes,
 			TLSIssuer:     IssuerKeyID(n.Description.TLSInfo.CertIssuerPublicKey),
+			Labels:        n.Spec.Labels,
+			EngineLabels:  n.Description.Engine.Labels,
+			OS:            n.Description.Platform.OS,
+			Arch:          n.Description.Platform.Architecture,
 		}
 		if n.ManagerStatus != nil {
 			sn.Leader = n.ManagerStatus.Leader
@@ -89,6 +99,10 @@ func SanitizeSwarmNodes(nodes []SwarmNode) []SwarmNode {
 			NanoCPUs:      max(n.NanoCPUs, 0),
 			MemoryBytes:   max(n.MemoryBytes, 0),
 			TLSIssuer:     token(n.TLSIssuer, 64, ""),
+			Labels:        labels(n.Labels),
+			EngineLabels:  labels(n.EngineLabels),
+			OS:            token(strings.ToLower(n.OS), 32, ""),
+			Arch:          token(strings.ToLower(n.Arch), 32, "_-"),
 		})
 	}
 	return out
