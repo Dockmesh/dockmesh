@@ -36,6 +36,7 @@ func TestObjectCreate(t *testing.T) {
 		{"empty", fakeDaemon{}, agents.UIObjectCreateReq{Kind: agents.SwarmObjectSecret, Name: "tok_v1", Labels: uiLabels("tok", "1")}, "data"},
 		{"secret too large", fakeDaemon{}, agents.UIObjectCreateReq{Kind: agents.SwarmObjectSecret, Name: "tok_v1", Labels: uiLabels("tok", "1"), Data: make([]byte, agents.MaxStackObjectBytes+1)}, "data"},
 		{"daemon refuses", fakeDaemon{failObject: "tok_v1"}, good, "name conflicts"},
+		{"bare name taken", fakeDaemon{secrets: []swarm.Secret{{ID: "x", Spec: swarm.SecretSpec{Annotations: swarm.Annotations{Name: "tok"}}}}}, good, "named tok exists"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,8 +87,8 @@ func TestObjectRemove(t *testing.T) {
 		{"same name, other id", fakeDaemon{secrets: []swarm.Secret{ui}}, agents.UIObjectRemoveReq{Kind: "secret", ID: "other", Name: "tok_v1"}, "", agents.SwarmActionMissing},
 		{"stack object", fakeDaemon{secrets: []swarm.Secret{stack}}, agents.UIObjectRemoveReq{Kind: "secret", ID: "s2", Name: "web_pw_aaaaaaaa"}, "not created on the cluster page", ""},
 		{"created outside", fakeDaemon{secrets: []swarm.Secret{cli}}, agents.UIObjectRemoveReq{Kind: "secret", ID: "s3", Name: "outside"}, "not created on the cluster page", ""},
-		{"in use", fakeDaemon{secrets: []swarm.Secret{ui}, services: []swarm.Service{using("s1", false)}}, agents.UIObjectRemoveReq{Kind: "secret", ID: "s1", Name: "tok_v1"}, "in use by api", ""},
-		{"in use by previous spec", fakeDaemon{secrets: []swarm.Secret{ui}, services: []swarm.Service{using("s1", true)}}, agents.UIObjectRemoveReq{Kind: "secret", ID: "s1", Name: "tok_v1"}, "in use by api", ""},
+		{"in use", fakeDaemon{secrets: []swarm.Secret{ui}, services: []swarm.Service{using("s1", false)}}, agents.UIObjectRemoveReq{Kind: "secret", ID: "s1", Name: "tok_v1"}, "in use by 1 service", ""},
+		{"in use by previous spec", fakeDaemon{secrets: []swarm.Secret{ui}, services: []swarm.Service{using("s1", true)}}, agents.UIObjectRemoveReq{Kind: "secret", ID: "s1", Name: "tok_v1"}, "in use by 1 service", ""},
 		{"bad id", fakeDaemon{}, agents.UIObjectRemoveReq{Kind: "secret", ID: "", Name: "tok_v1"}, "invalid", ""},
 		{"worker", fakeDaemon{worker: true, secrets: []swarm.Secret{ui}}, agents.UIObjectRemoveReq{Kind: "secret", ID: "s1", Name: "tok_v1"}, "manager", ""},
 	}

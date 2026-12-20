@@ -72,8 +72,10 @@
       <dl class="props">
         <dt>{m.cl_obj_col_origin()}</dt><dd>{objectOrigin(o)}</dd>
         <dt>{m.cl_obj_col_age()}</dt><dd>{fmtAgo(o.created_at)}</dd>
-        {#if o.stored}<dt>{m.cl_obj_swarm_name()}</dt><dd class="dm-mono">{o.name}</dd>{/if}
-        {#if o.stored}<dt>{m.cl_obj_stored()}</dt><dd>{m.cl_obj_stored_yes()}</dd>{/if}
+        {#if o.stored}
+          <dt>{m.cl_obj_swarm_name()}</dt><dd class="dm-mono">{o.name}</dd>
+          <dt>{m.cl_obj_stored()}</dt><dd>{m.cl_obj_stored_yes()}</dd>
+        {/if}
         <dt>ID</dt><dd class="dm-mono">{o.id || '—'}</dd>
         {#if o.driver}<dt>{m.cl_obj_driver()}</dt><dd>{o.driver}</dd>{/if}
         {#if o.templated}<dt>{m.cl_obj_templated()}</dt><dd>{m.cl_obj_templated_yes()}</dd>{/if}

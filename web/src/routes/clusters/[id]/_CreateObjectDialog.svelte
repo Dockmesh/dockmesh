@@ -24,8 +24,10 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
 
+  // Cleared on open and on close, so a value typed and cancelled doesn't
+  // stay in the page.
   $effect(() => {
-    if (!open) return;
+    open;
     name = '';
     value = '';
     file = null;
@@ -84,7 +86,7 @@
         <p class="file" data-testid="object-file">{m.cl_obj_file_loaded({ name: file.name, size: file.size })}
           <button type="button" class="link" onclick={() => (file = null)}>{m.cl_obj_file_clear()}</button></p>
       {:else}
-        <textarea id="cobj-value" class="val dm-mono" bind:value rows="6" autocomplete="off" spellcheck="false" data-testid="object-value"></textarea>
+        <textarea id="cobj-value" class="val dm-mono" class:masked={kind === 'secret'} bind:value rows="6" autocomplete="off" spellcheck="false" data-testid="object-value"></textarea>
       {/if}
       <label class="pick">
         <input type="file" onchange={pick} data-testid="object-file-input" />
@@ -121,6 +123,9 @@
     color: var(--fg);
     font-size: 12px;
     resize: vertical;
+  }
+  .masked {
+    -webkit-text-security: disc;
   }
   .pick {
     display: inline-flex;

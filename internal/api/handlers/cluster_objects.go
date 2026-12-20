@@ -213,12 +213,12 @@ func withStored(out []clusterObject, stored []swarmobjects.Object, inSwarm bool)
 
 func (h *Handlers) listClusterObjects(w http.ResponseWriter, r *http.Request, kind string) {
 	clusterID := chi.URLParam(r, "id")
-	stored := h.storedObjects(r.Context(), clusterID, kind)
-	resp := clusterObjectsResponse{SecretsEncrypted: h.SwarmObjects != nil && h.SwarmObjects.SealsSecrets()}
 	if h.Clusters == nil || h.Hosts == nil {
 		writeError(w, http.StatusServiceUnavailable, "clusters are not available")
 		return
 	}
+	stored := h.storedObjects(r.Context(), clusterID, kind)
+	resp := clusterObjectsResponse{SecretsEncrypted: h.SwarmObjects != nil && h.SwarmObjects.SealsSecrets()}
 	reader, err := h.Clusters.ReadHost(r.Context(), clusterID)
 	var res agents.SwarmObjectsResp
 	if err == nil {
@@ -345,7 +345,7 @@ func (h *Handlers) clusterObject(w http.ResponseWriter, r *http.Request, kind st
 			names[v.Name] = true
 		}
 		refs := h.objectStackRefs(r.Context(), clusterID, kind, names)
-		out.ReferencedBy, out.HiddenReferences = visibleStacks(acc, clusterID, refs)
+		out.ReferencedBy, out.HiddenReferences = visibleNames(acc, clusterID, refs)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

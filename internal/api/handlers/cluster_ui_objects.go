@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
@@ -146,6 +147,8 @@ func writeSwarmObjectError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error(), "code": "agent_too_old"})
 	case errors.Is(err, clusters.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, swarmobjects.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error(), "code": "swarm_object_not_stored"})
 	case errors.Is(err, swarmobjects.ErrEncryptionOff), errors.Is(err, secrets.ErrSealedButDisabled):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": swarmobjects.ErrEncryptionOff.Error(), "code": "encryption_off"})
 	case errors.Is(err, agents.ErrSwarmWriteRefused):
@@ -176,35 +179,32 @@ func objectValue(kind string, body clusterObjectCreateRequest) ([]byte, error) {
 	default:
 		return nil, errors.New("encoding must be utf-8 or base64")
 	}
-	limit := agents.MaxStackObjectBytes
-	if kind == objectConfig {
-		limit = agents.MaxConfigBytes
-	}
+	limit := agents.MaxUIObjectBytes(kind)
 	if len(value) == 0 || len(value) > limit {
 		return nil, fmt.Errorf("the value must be 1 byte to %d KB", limit/1024)
 	}
 	return value, nil
 }
 
-func createAction(kind string) string {
-	if kind == objectConfig {
-		return audit.ActionClusterConfigCreate
-	}
-	return audit.ActionClusterSecretCreate
+// lockObject serialises create, push, copy and delete of one object, so a
+// push can't recreate what a delete just removed.
+func (h *Handlers) lockObject(clusterID, kind, name string) func() {
+	m, _ := h.objectLocks.LoadOrStore(clusterID+"/"+kind+"/"+name, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
-func pushAction(kind string) string {
-	if kind == objectConfig {
-		return audit.ActionClusterConfigPush
-	}
-	return audit.ActionClusterSecretPush
+func writeObjectExists(w http.ResponseWriter, kind, name string) {
+	writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("a %s named %s exists on this cluster", kind, name), "code": "swarm_object_exists"})
 }
 
-func removeAction(kind string) string {
-	if kind == objectConfig {
-		return audit.ActionClusterConfigRemove
-	}
-	return audit.ActionClusterSecretRemove
+// writeTruncated refuses a write checked against a list the manager cut
+// short: a name beyond the cut would go unseen.
+func writeTruncated(w http.ResponseWriter) {
+	writeJSON(w, http.StatusConflict, map[string]string{
+		"error": "the Swarm has more secrets and configs than Dockmesh reads at once, so names can't be checked; use the docker CLI", "code": "swarm_object_refused",
+	})
 }
 
 // takenInSwarm returns a Swarm object whose name is name or one of the
@@ -222,8 +222,9 @@ func takenInSwarm(list []agents.SwarmObject, name string) (agents.SwarmObject, b
 // first version in the Swarm. When the manager's answer is lost, the
 // object stays stored, so Push to Swarm can finish it.
 func (h *Handlers) createUIObject(w http.ResponseWriter, r *http.Request, clusterID, kind, name string, value []byte, action string, extra map[string]any) {
+	defer h.lockObject(clusterID, kind, name)()
 	if _, err := h.SwarmObjects.Get(r.Context(), clusterID, kind, name); err == nil {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("a %s named %s exists on this cluster", kind, name), "code": "swarm_object_exists"})
+		writeObjectExists(w, kind, name)
 		return
 	}
 	actor := middleware.UserID(r.Context())
@@ -232,6 +233,10 @@ func (h *Handlers) createUIObject(w http.ResponseWriter, r *http.Request, cluste
 		details[k] = v
 	}
 	err := h.forEachObjectManager(r.Context(), clusterID, func(ctx context.Context, manager string, objs agents.SwarmObjectsResp) (bool, error) {
+		if objs.Truncated {
+			writeTruncated(w)
+			return true, nil
+		}
 		if o, taken := takenInSwarm(objectsOf(objs, kind), name); taken {
 			writeJSON(w, http.StatusConflict, map[string]string{
 				"error": fmt.Sprintf("the Swarm already has a %s named %s; pick another name", kind, o.Name), "code": "swarm_object_exists",
@@ -240,7 +245,7 @@ func (h *Handlers) createUIObject(w http.ResponseWriter, r *http.Request, cluste
 		}
 		stored, err := h.SwarmObjects.Create(ctx, clusterID, kind, name, actor, value)
 		if errors.Is(err, swarmobjects.ErrExists) {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("a %s named %s exists on this cluster", kind, name), "code": "swarm_object_exists"})
+			writeObjectExists(w, kind, name)
 			return true, nil
 		}
 		if err != nil {
@@ -283,7 +288,7 @@ func (h *Handlers) createUIObject(w http.ResponseWriter, r *http.Request, cluste
 }
 
 // createClusterObject handles the create of either kind.
-func (h *Handlers) createClusterObject(w http.ResponseWriter, r *http.Request, kind string) {
+func (h *Handlers) createClusterObject(w http.ResponseWriter, r *http.Request, kind, action string) {
 	if !h.uiObjectsReady(w) {
 		return
 	}
@@ -320,7 +325,7 @@ func (h *Handlers) createClusterObject(w http.ResponseWriter, r *http.Request, k
 	if !objectsWritable(w, c) {
 		return
 	}
-	h.createUIObject(w, r, clusterID, kind, name, value, createAction(kind), nil)
+	h.createUIObject(w, r, clusterID, kind, name, value, action, nil)
 }
 
 // CreateClusterSecret stores a secret sealed and creates it in the Swarm
@@ -328,7 +333,7 @@ func (h *Handlers) createClusterObject(w http.ResponseWriter, r *http.Request, k
 //
 //	POST /api/v1/clusters/{id}/secrets
 func (h *Handlers) CreateClusterSecret(w http.ResponseWriter, r *http.Request) {
-	h.createClusterObject(w, r, objectSecret)
+	h.createClusterObject(w, r, objectSecret, audit.ActionClusterSecretCreate)
 }
 
 // CreateClusterConfig stores a config and creates it in the Swarm as
@@ -336,7 +341,7 @@ func (h *Handlers) CreateClusterSecret(w http.ResponseWriter, r *http.Request) {
 //
 //	POST /api/v1/clusters/{id}/configs
 func (h *Handlers) CreateClusterConfig(w http.ResponseWriter, r *http.Request) {
-	h.createClusterObject(w, r, objectConfig)
+	h.createClusterObject(w, r, objectConfig, audit.ActionClusterConfigCreate)
 }
 
 // storedObject loads the object of the cluster page named by the URL;
@@ -359,7 +364,8 @@ func (h *Handlers) storedObject(w http.ResponseWriter, r *http.Request, kind str
 	return o, true
 }
 
-func (h *Handlers) pushClusterObject(w http.ResponseWriter, r *http.Request, kind string) {
+func (h *Handlers) pushClusterObject(w http.ResponseWriter, r *http.Request, kind, action string) {
+	defer h.lockObject(chi.URLParam(r, "id"), kind, chi.URLParam(r, "name"))()
 	stored, ok := h.storedObject(w, r, kind)
 	if !ok {
 		return
@@ -403,14 +409,14 @@ func (h *Handlers) pushClusterObject(w http.ResponseWriter, r *http.Request, kin
 		details := map[string]any{"cluster": clusterID, "swarm_name": v.SwarmName, "version": v.Version, "manager": manager}
 		if err != nil {
 			details["error"] = err.Error()
-			h.auditDetached(r, pushAction(kind), stored.Name, details)
+			h.auditDetached(r, action, stored.Name, details)
 			writeSwarmObjectError(w, err)
 			return true, nil
 		}
 		if serr := h.SwarmObjects.SetSwarmID(context.WithoutCancel(ctx), stored, v.Version, res.ID); serr != nil {
 			slog.Warn("swarm object: record id", "cluster", clusterID, "name", stored.Name, "err", serr)
 		}
-		h.auditDetached(r, pushAction(kind), stored.Name, details)
+		h.auditDetached(r, action, stored.Name, details)
 		out.ID, out.InSwarm = res.ID, true
 		writeJSON(w, http.StatusOK, out)
 		return true, nil
@@ -426,14 +432,14 @@ func (h *Handlers) pushClusterObject(w http.ResponseWriter, r *http.Request, kin
 //
 //	POST /api/v1/clusters/{id}/secrets/{name}/push
 func (h *Handlers) PushClusterSecret(w http.ResponseWriter, r *http.Request) {
-	h.pushClusterObject(w, r, objectSecret)
+	h.pushClusterObject(w, r, objectSecret, audit.ActionClusterSecretPush)
 }
 
 // PushClusterConfig is PushClusterSecret for configs.
 //
 //	POST /api/v1/clusters/{id}/configs/{name}/push
 func (h *Handlers) PushClusterConfig(w http.ResponseWriter, r *http.Request) {
-	h.pushClusterObject(w, r, objectConfig)
+	h.pushClusterObject(w, r, objectConfig, audit.ActionClusterConfigPush)
 }
 
 func (h *Handlers) copyClusterObject(w http.ResponseWriter, r *http.Request, kind string) {
@@ -465,12 +471,17 @@ func (h *Handlers) copyClusterObject(w http.ResponseWriter, r *http.Request, kin
 	if !objectsWritable(w, c) {
 		return
 	}
+	release := h.lockObject(stored.ClusterID, kind, stored.Name)
 	v, ok := stored.Active()
+	var value []byte
+	if ok {
+		value, err = h.SwarmObjects.Value(r.Context(), stored, v.Version)
+	}
+	release()
 	if !ok {
 		writeError(w, http.StatusConflict, "no active version is stored")
 		return
 	}
-	value, err := h.SwarmObjects.Value(r.Context(), stored, v.Version)
 	if err != nil {
 		writeSwarmObjectError(w, err)
 		return
@@ -508,7 +519,7 @@ func findExact(list []agents.SwarmObject, name string) (agents.SwarmObject, bool
 func uiVersions(list []agents.SwarmObject, name string) []agents.SwarmObject {
 	var out []agents.SwarmObject
 	for _, o := range list {
-		if o.Kind() == agents.ObjectKindUI && agents.OwnedUIObject(o.Labels, name) && agents.IsUIObjectVersionOf(o.Name, name) {
+		if agents.OwnedUIObject(o.Labels, name) && agents.IsUIObjectVersionOf(o.Name, name) {
 			out = append(out, o)
 		}
 	}
@@ -561,16 +572,16 @@ func specsReference(b *swarmBuild, kind string, names map[string]bool) bool {
 	return false
 }
 
-// visibleStacks splits stacks into the ones the caller may view on the
-// cluster and a count of the others.
-func visibleStacks(acc *rbac.Access, clusterID string, stacks []string) (shown []string, hidden int) {
+// visibleNames splits stack or service names into the ones the caller may
+// see (with stacks.view on the cluster) and a count of the others.
+func visibleNames(acc *rbac.Access, clusterID string, names []string) (shown []string, hidden int) {
 	if acc.AllowsOn(rbac.PermStacksView, rbac.Resource{ClusterID: clusterID}) {
-		return stacks, 0
+		return names, 0
 	}
-	return nil, len(stacks)
+	return nil, len(names)
 }
 
-func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, kind string) {
+func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, kind, action string) {
 	ref := chi.URLParam(r, "name")
 	if !agents.ValidObjectName(ref) {
 		writeError(w, http.StatusBadRequest, "invalid secret or config name")
@@ -588,6 +599,7 @@ func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, k
 	if !objectsWritable(w, c) {
 		return
 	}
+	defer h.lockObject(clusterID, kind, ref)()
 	stored, err := h.SwarmObjects.Get(r.Context(), clusterID, kind, ref)
 	haveStored := err == nil
 	if err != nil && !errors.Is(err, swarmobjects.ErrNotFound) {
@@ -597,6 +609,10 @@ func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, k
 	}
 	acc := middleware.AccessOf(r.Context())
 	err = h.forEachObjectManager(r.Context(), clusterID, func(ctx context.Context, manager string, objs agents.SwarmObjectsResp) (bool, error) {
+		if objs.Truncated {
+			writeTruncated(w)
+			return true, nil
+		}
 		list := objectsOf(objs, kind)
 		name := stored.Name
 		if !haveStored {
@@ -610,18 +626,21 @@ func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, k
 				return true, nil
 			}
 			name = o.Labels[agents.LabelDockmeshKey]
+			if s, err := h.SwarmObjects.Get(ctx, clusterID, kind, name); err == nil {
+				stored, haveStored = s, true
+			}
+		}
+		if name != ref {
+			defer h.lockObject(clusterID, kind, name)()
 		}
 		versions := uiVersions(list, name)
 		if users := usersOf(versions); len(users) > 0 {
-			shown := users
-			if !acc.AllowsOn(rbac.PermStacksView, rbac.Resource{ClusterID: clusterID}) {
-				shown = nil
-			}
+			shown, hidden := visibleNames(acc, clusterID, users)
 			msg := fmt.Sprintf("%s is in use by %d service(s)", name, len(users))
 			if len(shown) > 0 {
 				msg = fmt.Sprintf("%s is in use by %s; remove it from those services first", name, strings.Join(shown, ", "))
 			}
-			writeJSON(w, http.StatusConflict, map[string]any{"error": msg, "code": "swarm_object_in_use", "services": nonNil(shown), "hidden_services": len(users) - len(shown)})
+			writeJSON(w, http.StatusConflict, map[string]any{"error": msg, "code": "swarm_object_in_use", "services": nonNil(shown), "hidden_services": hidden})
 			return true, nil
 		}
 		names := map[string]bool{name: true}
@@ -632,7 +651,7 @@ func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, k
 			names[v.SwarmName] = true
 		}
 		if refs := h.objectStackRefs(ctx, clusterID, kind, names); len(refs) > 0 {
-			shown, hidden := visibleStacks(acc, clusterID, refs)
+			shown, hidden := visibleNames(acc, clusterID, refs)
 			msg := fmt.Sprintf("%d stack(s) on this cluster reference %s; their next deploy would fail", len(refs), name)
 			if len(shown) > 0 {
 				msg = fmt.Sprintf("stack %s references %s; remove it from the compose file first, or its next deploy fails", strings.Join(shown, ", "), name)
@@ -652,7 +671,7 @@ func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, k
 					return false, err
 				}
 				details["removed"], details["error"] = removed, err.Error()
-				h.auditDetached(r, removeAction(kind), name, details)
+				h.auditDetached(r, action, name, details)
 				writeSwarmObjectError(w, err)
 				return true, nil
 			}
@@ -666,7 +685,7 @@ func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, k
 			}
 		}
 		details["removed"] = nonNil(removed)
-		h.auditDetached(r, removeAction(kind), name, details)
+		h.auditDetached(r, action, name, details)
 		w.WriteHeader(http.StatusNoContent)
 		return true, nil
 	})
@@ -714,14 +733,14 @@ func usersOf(list []agents.SwarmObject) []string {
 //
 //	DELETE /api/v1/clusters/{id}/secrets/{name}
 func (h *Handlers) DeleteClusterSecret(w http.ResponseWriter, r *http.Request) {
-	h.deleteClusterObject(w, r, objectSecret)
+	h.deleteClusterObject(w, r, objectSecret, audit.ActionClusterSecretRemove)
 }
 
 // DeleteClusterConfig is DeleteClusterSecret for configs.
 //
 //	DELETE /api/v1/clusters/{id}/configs/{name}
 func (h *Handlers) DeleteClusterConfig(w http.ResponseWriter, r *http.Request) {
-	h.deleteClusterObject(w, r, objectConfig)
+	h.deleteClusterObject(w, r, objectConfig, audit.ActionClusterConfigRemove)
 }
 
 // resolveUIObjects points the references of the build's services that

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/moby/moby/api/types/swarm"
 	"github.com/moby/moby/client"
@@ -25,12 +24,17 @@ func ObjectCreate(ctx context.Context, cli API, req agents.UIObjectCreateReq) (a
 	if err := requireManager(ctx, cli); err != nil {
 		return agents.UIObjectCreateResp{}, err
 	}
-	have, err := objectsNamed(ctx, cli, req.Kind, []string{req.Name})
+	// The bare name too: a stack referencing it as external would switch
+	// to this object on its next deploy.
+	key := req.Labels[agents.LabelDockmeshKey]
+	have, err := objectsNamed(ctx, cli, req.Kind, []string{req.Name, key})
 	if err != nil {
 		return agents.UIObjectCreateResp{}, err
 	}
-	if _, ok := have[req.Name]; ok {
-		return agents.UIObjectCreateResp{}, fmt.Errorf("%w: a %s named %s exists", agents.ErrSwarmWriteRefused, req.Kind, req.Name)
+	for _, n := range []string{req.Name, key} {
+		if _, ok := have[n]; ok {
+			return agents.UIObjectCreateResp{}, fmt.Errorf("%w: a %s named %s exists", agents.ErrSwarmWriteRefused, req.Kind, n)
+		}
 	}
 	r := createObject(ctx, cli, req)
 	if r.Action != agents.SwarmActionCreated {
@@ -68,7 +72,7 @@ func ObjectRemove(ctx context.Context, cli API, req agents.UIObjectRemoveReq) (a
 		return agents.UIObjectRemoveResp{}, err
 	}
 	if len(users) > 0 {
-		return agents.UIObjectRemoveResp{}, fmt.Errorf("%w: %s %s is in use by %s", agents.ErrSwarmWriteRefused, req.Kind, req.Name, strings.Join(users, ", "))
+		return agents.UIObjectRemoveResp{}, fmt.Errorf("%w: %s %s is in use by %d service(s)", agents.ErrSwarmWriteRefused, req.Kind, req.Name, len(users))
 	}
 	r := agents.SwarmWriteResult{Name: o.name, ID: o.id, Action: agents.SwarmActionRemoved}
 	if err := removeObject(ctx, cli, req.Kind, o.id, objectRemoveTries); err != nil {

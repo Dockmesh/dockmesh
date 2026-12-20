@@ -21,13 +21,11 @@ const (
 	KindConfig = agents.SwarmObjectConfig
 )
 
-// Version states: the active version is what stacks get; a retiring one
-// still runs in services that were not switched; a gone one has left the
-// Swarm and its value is erased.
+// Version states: the active version is what stacks get; a gone one has
+// left the Swarm and its value is erased.
 const (
-	StateActive   = "active"
-	StateRetiring = "retiring"
-	StateGone     = "gone"
+	StateActive = "active"
+	StateGone   = "gone"
 )
 
 var (
@@ -41,24 +39,24 @@ var (
 
 // Version is one value of an object, under its own Swarm name.
 type Version struct {
-	Version   int       `json:"version"`
-	SwarmName string    `json:"swarm_name"`
-	SwarmID   string    `json:"swarm_id,omitempty"`
-	State     string    `json:"state"`
-	CreatedBy string    `json:"created_by,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	Version   int
+	SwarmName string
+	SwarmID   string
+	State     string
+	CreatedBy string
+	CreatedAt time.Time
 }
 
 // Object is a secret or config of one cluster, with its versions that are
 // not gone, newest first.
 type Object struct {
-	ID        int64     `json:"-"`
-	ClusterID string    `json:"cluster_id"`
-	Kind      string    `json:"kind"`
-	Name      string    `json:"name"`
-	CreatedBy string    `json:"created_by,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	Versions  []Version `json:"versions"`
+	ID        int64
+	ClusterID string
+	Kind      string
+	Name      string
+	CreatedBy string
+	CreatedAt time.Time
+	Versions  []Version
 }
 
 // Active is the version stacks use.

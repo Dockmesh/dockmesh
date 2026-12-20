@@ -18,6 +18,14 @@ func ValidUIObjectName(s string) bool {
 	return len(s) <= MaxUIObjectName && swarmObjectName.MatchString(s) && !uiVersionSuffix.MatchString(s)
 }
 
+// MaxUIObjectBytes is Docker's limit on the data of a secret or config.
+func MaxUIObjectBytes(kind string) int {
+	if kind == SwarmObjectConfig {
+		return MaxConfigBytes
+	}
+	return MaxStackObjectBytes
+}
+
 // UIObjectSwarmName is the Swarm name of version v of UI object name.
 func UIObjectSwarmName(name string, v int) string {
 	return name + "_v" + strconv.Itoa(v)
@@ -67,10 +75,7 @@ func ValidateUIObjectCreate(o UIObjectCreateReq) error {
 	if len(o.Labels) != 3 {
 		return refuse("%s %s carries other labels", o.Kind, o.Name)
 	}
-	limit := MaxStackObjectBytes
-	if o.Kind == SwarmObjectConfig {
-		limit = MaxConfigBytes
-	}
+	limit := MaxUIObjectBytes(o.Kind)
 	if len(o.Data) == 0 || len(o.Data) > limit {
 		return refuse("%s %s: data must be 1 byte to %d KB", o.Kind, o.Name, limit/1024)
 	}
@@ -90,7 +95,7 @@ func (r UIObjectRemoveReq) Validate() error {
 	if r.Kind != SwarmObjectSecret && r.Kind != SwarmObjectConfig {
 		return refuse("object kind must be secret or config")
 	}
-	if SanitizeObjectID(r.ID) == "" || SanitizeObjectID(r.ID) != r.ID || !ValidStackObjectName(r.Name) {
+	if id := SanitizeObjectID(r.ID); id == "" || id != r.ID || !ValidStackObjectName(r.Name) {
 		return refuse("invalid %s", r.Kind)
 	}
 	return nil

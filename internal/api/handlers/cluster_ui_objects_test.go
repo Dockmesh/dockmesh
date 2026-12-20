@@ -428,3 +428,45 @@ func TestUIObjectCreateLogValue(t *testing.T) {
 		t.Fatalf("request shape %s", b)
 	}
 }
+
+// Deleting by the Swarm name of a version erases the stored value as well,
+// so the object can't be pushed back afterwards.
+func TestClusterSecretDeleteBySwarmName(t *testing.T) {
+	e, f := newUIEnv(t, true)
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusCreated {
+		t.Fatalf("%d: %s", code, body)
+	}
+	if code, body := e.objAction("root", http.MethodDelete, "secrets/tok_v1", nil); code != http.StatusNoContent {
+		t.Fatalf("delete %d: %s", code, body)
+	}
+	if len(f.removes) != 1 {
+		t.Fatalf("removes %+v", f.removes)
+	}
+	if _, err := e.h.SwarmObjects.Get(context.Background(), "c1", "secret", "tok"); !errors.Is(err, swarmobjects.ErrNotFound) {
+		t.Fatalf("still stored after delete by Swarm name: %v", err)
+	}
+	if code, body := e.objAction("root", http.MethodPost, "secrets/tok/push", nil); code != http.StatusNotFound {
+		t.Fatalf("push after delete %d: %s", code, body)
+	}
+}
+
+// A list the manager cut short can't prove a name is free or find every
+// version, so writes are refused.
+func TestClusterObjectWritesRefusedOnTruncatedList(t *testing.T) {
+	e, f := newUIEnv(t, true)
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: "v"}); code != http.StatusCreated {
+		t.Fatalf("%d: %s", code, body)
+	}
+	f.omu.Lock()
+	f.objects.Truncated = true
+	f.omu.Unlock()
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "other", Value: "v"}); code != http.StatusConflict || !strings.Contains(body, "swarm_object_refused") {
+		t.Fatalf("create %d: %s", code, body)
+	}
+	if code, body := e.objAction("root", http.MethodDelete, "secrets/tok", nil); code != http.StatusConflict || !strings.Contains(body, "swarm_object_refused") {
+		t.Fatalf("delete %d: %s", code, body)
+	}
+	if len(f.creates) != 1 || len(f.removes) != 0 {
+		t.Fatalf("writes %d creates %d removes", len(f.creates), len(f.removes))
+	}
+}
