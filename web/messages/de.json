@@ -7275,6 +7275,7 @@
   "proxy_service": "Service",
   "proxy_tunnel_last_error": "Letzter Fehler",
   "apierr_container_targets_need_agent_hosts": "Container-Ziele brauchen Agent-Hosts.",
+  "apierr_swarm_targets_need_clusters": "Swarm-Ziele brauchen Cluster.",
   "proxy_tab_dns": "DNS-Provider",
   "proxy_tls_dns": "DNS-Challenge (DNS-01)",
   "proxy_sm_tls_dns_hint": "weist den Namen per DNS-Eintrag nach; für Wildcards und Namen, die aus dem Internet nicht erreichbar sind",
