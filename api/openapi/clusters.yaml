@@ -989,7 +989,8 @@ components:
                   properties:
                     code: {type: string, enum: [down, not_active, constraint, platform, max_per_node, cpu, memory, host_port]}
                     detail: {type: string, description: The constraint, the platforms, the limit, the port or the availability.}
-                    nodes: {type: array, items: {type: string}, description: Hostnames of the nodes this keeps out.}
+                    nodes: {type: array, items: {type: string}, description: Hostnames of the nodes this keeps out, at most 20.}
+                    more: {type: integer, description: Further nodes this keeps out that are not named.}
         data:
           type: array
           items:

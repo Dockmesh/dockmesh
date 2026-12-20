@@ -263,6 +263,7 @@ export interface NodeAvailabilityReason {
   code: 'down' | 'not_active' | 'constraint' | 'platform' | 'max_per_node' | 'cpu' | 'memory' | 'host_port';
   detail?: string;
   nodes: string[];
+  more?: number;
 }
 
 export interface NodeAvailabilityImpact {

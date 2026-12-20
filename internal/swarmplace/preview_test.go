@@ -2,6 +2,7 @@ package swarmplace
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -38,9 +39,9 @@ func impactOf(p Preview, name string) ServiceImpact {
 	return ServiceImpact{}
 }
 
-// The part B gate stack: pinned (constraint on w1, local volume), spread
-// (3 replicas, one per node), glob (global).
-func TestDrainPreviewGateStack(t *testing.T) {
+// A pinned service (constraint on w1, local volume), a spread one (3
+// replicas, one per node) and a global one.
+func TestDrainPreviewMixedStack(t *testing.T) {
 	r := agents.SwarmPlacementResp{
 		Nodes: lab(),
 		Services: []agents.SwarmPlacementService{
@@ -310,5 +311,25 @@ func TestPreviewErrorsAndHash(t *testing.T) {
 	d, _ := Compute(r, "w1", "drain")
 	if d.Hash() == a.Hash() {
 		t.Error("hash did not change with the node's availability")
+	}
+}
+
+func TestReasonNodesAreCapped(t *testing.T) {
+	nodes := []agents.SwarmNode{{ID: "t", Hostname: "target", Role: "worker", State: "ready", Availability: "active"}}
+	for i := range 25 {
+		nodes = append(nodes, agents.SwarmNode{ID: fmt.Sprintf("n%02d", i), Hostname: fmt.Sprintf("h%02d", i), Role: "worker", State: "ready", Availability: "active"})
+	}
+	r := agents.SwarmPlacementResp{
+		Nodes:    nodes,
+		Services: []agents.SwarmPlacementService{{ID: "a", Name: "a", Mode: "replicated", Replicas: u64(1), Constraints: []string{"node.hostname == target"}}},
+		Tasks:    tasks("a", "t"),
+	}
+	p, err := Compute(r, "t", "drain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := impactOf(p, "a").Reasons
+	if len(got) != 1 || len(got[0].Nodes) != maxReasonNodes || got[0].More != 5 {
+		t.Fatalf("reasons %+v", got)
 	}
 }

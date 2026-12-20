@@ -80,8 +80,6 @@ func validNodeID(s string) bool {
 	return true
 }
 
-// nodeAvailabilityInput reads the node from the path and the wanted
-// availability from the body.
 func nodeAvailabilityInput(w http.ResponseWriter, r *http.Request) (string, nodeAvailabilityRequest, bool) {
 	node := chi.URLParam(r, "node")
 	if !validNodeID(node) {
@@ -153,7 +151,7 @@ func (h *Handlers) previewNodeAvailability(w http.ResponseWriter, r *http.Reques
 	}
 	out.ClusterID, out.Preview, out.Hash = clusterID, p, p.Hash()
 	if to == agents.NodeDrain {
-		out.Outside = h.containersOutsideSwarm(r.Context(), c, node)
+		out.Outside = h.containersOutsideSwarm(r, c, node)
 	}
 	return out, place, true
 }
@@ -166,11 +164,13 @@ func placementNotSent(err error) bool {
 }
 
 // containersOutsideSwarm counts the running containers on the node's host
-// that are no Swarm task; nil when the node has no agent or it can't be
-// asked.
-func (h *Handlers) containersOutsideSwarm(ctx context.Context, c clusters.Cluster, node string) *nodeOutside {
+// that are no Swarm task; nil when the node has no agent, it can't be
+// asked, or the caller may not view that host (a cluster role doesn't
+// cover its node hosts).
+func (h *Handlers) containersOutsideSwarm(r *http.Request, c clusters.Cluster, node string) *nodeOutside {
+	ctx := r.Context()
 	hostID := clusters.HostOfNode(c)[node]
-	if hostID == "" || h.Hosts == nil {
+	if hostID == "" || h.Hosts == nil || !middleware.AllowedOn(ctx, rbac.PermHostsView, h.hostScopeReq(hostID)) {
 		return nil
 	}
 	target, err := h.Hosts.Pick(hostID)
@@ -236,6 +236,15 @@ func (h *Handlers) SetClusterNodeAvailability(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusServiceUnavailable, "locks are not available")
 		return
 	}
+	// The last-active-node rule spans the cluster, so two changes of
+	// different nodes must not both pass it; the node key also keeps out
+	// other operations on this one node.
+	clusterRelease, err := h.StackLocks.TryLock(stacklock.ClusterKey(clusterID, "nodes"), stacklock.OpNodeAvailability)
+	if err != nil {
+		writeStackBusy(w, err)
+		return
+	}
+	defer clusterRelease()
 	release, err := h.StackLocks.TryLock(stacklock.ClusterKey(clusterID, "node:"+node), stacklock.OpNodeAvailability)
 	if err != nil {
 		writeStackBusy(w, err)
@@ -259,7 +268,7 @@ func (h *Handlers) SetClusterNodeAvailability(w http.ResponseWriter, r *http.Req
 		return
 	}
 	ureq := agents.SwarmNodeUpdateReq{NodeID: node, From: p.From, Availability: req.Availability}
-	res, err := h.swarmNodes().SwarmNodeUpdate(context.WithoutCancel(r.Context()), p.Manager, ureq)
+	_, err = h.swarmNodes().SwarmNodeUpdate(context.WithoutCancel(r.Context()), p.Manager, ureq)
 	details := map[string]any{
 		"node": node, "hostname": p.Hostname, "from": p.From, "to": req.Availability, "manager": p.Manager,
 	}
@@ -285,7 +294,7 @@ func (h *Handlers) SetClusterNodeAvailability(w http.ResponseWriter, r *http.Req
 	}
 	h.Clusters.NodeAvailabilityChanged(context.WithoutCancel(r.Context()), clusterID, nodes)
 	writeJSON(w, http.StatusOK, nodeAvailabilityResponse{
-		ClusterID: clusterID, NodeID: node, Hostname: res.Hostname, From: p.From, To: req.Availability, Manager: p.Manager,
+		ClusterID: clusterID, NodeID: node, Hostname: p.Hostname, From: p.From, To: req.Availability, Manager: p.Manager,
 	})
 }
 

@@ -128,9 +128,6 @@ type volumeSpec struct {
 // nodeIDPattern holds Swarm node ids; they become archive entry names.
 var nodeIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
 
-func sharedDriver(driver string, opts map[string]string) bool {
-	return agents.SharedVolumeDriver(driver, opts)
-}
 
 // stackVolumeSpecs reads the named volumes of a stack's compose file with
 // the names Swarm gives them.
@@ -334,7 +331,7 @@ func classify(spec volumeSpec, present []presentCopy, override bool) (string, st
 	if driver == "" && len(present) > 0 {
 		driver, opts = present[0].fact.Driver, present[0].fact.Options
 	}
-	if !sharedDriver(driver, opts) {
+	if !agents.SharedVolumeDriver(driver, opts) {
 		return ClassLocal, ""
 	}
 	for _, p := range present[min(1, len(present)):] {

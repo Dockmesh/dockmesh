@@ -7369,5 +7369,9 @@
   "cl_drain_changed": "The preview changed since you opened it. Check it again.",
   "audit_act_cluster_node_availability": "changed a node's availability",
   "audit_sen_cluster_node_availability": "{actor} changed the availability of a node in cluster {target}",
-  "hosts_member_availability_link": "Change its Swarm availability on the cluster page"
+  "hosts_member_availability_link": "Change its Swarm availability on the cluster page",
+  "apierr_invalid_node_availability": "Availability must be active, pause or drain",
+  "apierr_invalid_node_id": "Invalid node ID",
+  "apierr_locks_unavailable": "Locks are not available",
+  "cl_drain_reason_more": "{nodes} and {n} more"
 }

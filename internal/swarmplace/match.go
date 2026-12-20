@@ -41,8 +41,8 @@ func parseConstraint(s string) (constraint, bool) {
 	return constraint{}, false
 }
 
-// is applies the operator to whether the value equals one of what,
-// compared without case as Swarm does.
+// is applies the operator to whether what equals the value, compared
+// without case as Swarm does.
 func (c constraint) is(what string) bool {
 	return strings.EqualFold(c.value, what) == c.equal
 }

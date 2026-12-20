@@ -16,6 +16,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/clusters"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/swarmplace"
 )
 
@@ -294,5 +295,27 @@ func TestNodeAvailabilityRefusedWithoutQuorum(t *testing.T) {
 	}
 	if len(f.updates) != 0 {
 		t.Fatalf("sent %+v", f.updates)
+	}
+}
+
+// Changes of different nodes in one cluster are serialised: the rule that
+// keeps one node active spans the cluster.
+func TestNodeAvailabilityTakesTheClusterLock(t *testing.T) {
+	e, f := newNodeEnv(t)
+	e.user("root2", "admin")
+	release, err := e.h.StackLocks.TryLock(stacklock.ClusterKey("c1", "nodes"), stacklock.OpNodeAvailability)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body := e.setNode("root2", "n1", "pause", "")
+	release()
+	if code != http.StatusConflict || !strings.Contains(body, "stack_busy") {
+		t.Fatalf("while another node changes: %d %s", code, body)
+	}
+	if len(f.updates) != 0 {
+		t.Fatalf("sent %+v", f.updates)
+	}
+	if code, body := e.setNode("root2", "n1", "pause", ""); code != http.StatusOK {
+		t.Fatalf("after release: %d %s", code, body)
 	}
 }

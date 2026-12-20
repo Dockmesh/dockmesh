@@ -50,12 +50,18 @@ const (
 )
 
 // Reason is one cause that keeps a task off Nodes (hostnames, or ids for
-// nodes without one).
+// nodes without one). Nodes names at most maxReasonNodes; More counts the
+// rest.
 type Reason struct {
 	Code   string   `json:"code"`
 	Detail string   `json:"detail,omitempty"`
 	Nodes  []string `json:"nodes"`
+	More   int      `json:"more,omitempty"`
 }
+
+// maxReasonNodes bounds the answer for large clusters: every blocked
+// service lists its reasons.
+const maxReasonNodes = 20
 
 // ServiceImpact is what a drain does to one service with tasks on the
 // node. Tasks counts those tasks; Placeable how many of them find another
@@ -334,6 +340,10 @@ func reasons(s agents.SwarmPlacementService, nodes []*node) []Reason {
 		if i < 0 {
 			out = append(out, Reason{Code: code, Detail: detail})
 			i = len(out) - 1
+		}
+		if len(out[i].Nodes) == maxReasonNodes {
+			out[i].More++
+			continue
 		}
 		out[i].Nodes = append(out[i].Nodes, name)
 	}

@@ -581,9 +581,6 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		list, state, by := s.askManagers(ctx, c, snap)
 		nodes := list.Nodes
 		s.record(c.ID, state, nodes, time.Now())
-		if nodes != nil {
-			s.refreshNodeNotices(ctx, c, nodes)
-		}
 		if nodes == nil {
 			if c.Trust.Pending {
 				if err := s.checkPendingRoot(ctx, c, snap); err != nil {
@@ -592,6 +589,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			}
 			continue
 		}
+		s.refreshNodeNotices(ctx, c, nodes)
 		src, srcNodes, addOnly := by, nodes, false
 		if by != c.OriginHost {
 			// The origin keeps authority over members only while it may

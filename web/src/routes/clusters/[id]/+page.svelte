@@ -716,14 +716,16 @@
       </div>
       {#each nodes as n (n.id)}
         {@const mb = memberOf(n.host_id)}
+        {@const nl = labelText(n.labels)}
+        {@const el = labelText(n.engine_labels)}
         <div class="dm-tr" role="row" style="grid-template-columns: {NODE_COLS}">
           <span role="cell"><span class="dm-dot {nodeTone(n)}"></span></span>
           <span role="cell" class="dm-nm">
             <span class="nmline">
               {#if n.host_id && hostNames[n.host_id]}<a href="/hosts/{n.host_id}">{nodeLabel(n)}</a>{:else}<span class="nm">{nodeLabel(n)}</span>{/if}
             </span>
-            {#if labelText(n.labels).length}
-              <small class="nlabels" title="{m.cl_node_labels()}: {labelText(n.labels).join(', ')}{labelText(n.engine_labels).length ? `\n${m.cl_node_engine_labels()}: ${labelText(n.engine_labels).join(', ')}` : ''}" data-testid="node-labels">{labelText(n.labels).join(' · ')}</small>
+            {#if nl.length}
+              <small class="nlabels" title="{m.cl_node_labels()}: {nl.join(', ')}{el.length ? `\n${m.cl_node_engine_labels()}: ${el.join(', ')}` : ''}" data-testid="node-labels">{nl.join(' · ')}</small>
             {/if}
           </span>
           <span role="cell" class="dm-dim">{n.role === 'manager' ? m.hosts_member_role_manager() : m.hosts_member_role_worker()}</span>

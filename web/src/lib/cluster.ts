@@ -235,7 +235,7 @@ export function nodePlatform(n: { os?: string; arch?: string }): string {
 
 /** One line per cause that keeps a drained node's task off other nodes. */
 export function drainReasonText(r: NodeAvailabilityReason): string {
-  const nodes = r.nodes.join(', ');
+  const nodes = r.more ? m.cl_drain_reason_more({ nodes: r.nodes.join(', '), n: r.more }) : r.nodes.join(', ');
   const detail = r.code === 'not_active' ? availabilityLabel(r.detail) : (r.detail ?? '');
   switch (r.code) {
     case 'down':
