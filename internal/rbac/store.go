@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -186,14 +187,27 @@ func LoadRoles(ctx context.Context, q querier) ([]Role, error) {
 		return nil, err
 	}
 	defer erows.Close()
+	merged := map[string]map[string]bool{}
 	for erows.Next() {
 		var name, extra string
 		if err := erows.Scan(&name, &extra); err != nil {
 			return nil, err
 		}
-		if r, ok := byName[name]; ok {
-			r.Extras = append(r.Extras, extra)
+		r, ok := byName[name]
+		if !ok {
+			continue
 		}
+		if into, ok := mergedExtras[extra]; ok {
+			if merged[name] == nil {
+				merged[name] = map[string]bool{}
+			}
+			merged[name][extra] = true
+			if len(merged[name]) == len(mergedFrom(into)) && !slices.Contains(r.Extras, into) {
+				r.Extras = append(r.Extras, into)
+			}
+			continue
+		}
+		r.Extras = append(r.Extras, extra)
 	}
 	if err := erows.Err(); err != nil {
 		return nil, err

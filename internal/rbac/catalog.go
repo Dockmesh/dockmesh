@@ -115,10 +115,23 @@ var Extras = []Extra{
 		Perms: []Perm{PermBackupsDownload}},
 	{Key: "key_export", Label: "Export the backup encryption key", Warning: "With the key, any backup can be decrypted. Normally admins only.",
 		Perms: []Perm{PermBackupsKeyExport}},
-	{Key: "proxy_dns", Label: "Manage DNS provider credentials of the proxy", Warning: "The credentials can change DNS records of your domains. Normally admins only.",
-		Perms: []Perm{PermProxyDNSManage}},
-	{Key: "proxy_certs", Label: "Upload certificates and private keys for the proxy", Warning: "A private key lets its holder impersonate the domains of the certificate. Normally admins only.",
-		Perms: []Perm{PermProxyCertsManage}},
+	{Key: "proxy_credentials", Label: "Manage DNS credentials and certificate keys of the proxy", Warning: "DNS credentials can change DNS records of your domains, and a private key lets its holder impersonate the domains of its certificate. Normally admins only.",
+		Perms: []Perm{PermProxyDNSManage, PermProxyCertsManage}},
+}
+
+// mergedExtras maps replaced extra keys to the extra that holds their
+// permissions now. A stored custom role gets it only when it had every
+// key merged into it, so no role gains a permission.
+var mergedExtras = map[string]string{"proxy_dns": "proxy_credentials", "proxy_certs": "proxy_credentials"}
+
+func mergedFrom(extra string) []string {
+	var out []string
+	for k, v := range mergedExtras {
+		if v == extra {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // Levels maps an area key to a level key. Missing areas are "none".
@@ -264,7 +277,7 @@ func allTop() Levels {
 // BuiltinRoles are seeded on every start and can't be edited.
 var BuiltinRoles = []RoleDef{
 	{Name: RoleAdmin, Display: "Admin", Description: "Everything, including users, roles, settings and updates.",
-		Levels: allTop(), Extras: []string{"terminal", "files", "env", "backup_download", "key_export", "proxy_dns", "proxy_certs"}},
+		Levels: allTop(), Extras: []string{"terminal", "files", "env", "backup_download", "key_export", "proxy_credentials"}},
 	{Name: RoleHostAdmin, Display: "Host Admin", Description: "Runs hosts end to end: stacks, containers, proxy, backups, alerts. No users or instance settings.",
 		Levels: Levels{"stacks": "manage", "containers": "manage", "resources": "manage", "hosts": "manage", "proxy": "manage", "backups": "manage", "alerts": "manage", "settings": "view"},
 		Extras: []string{"terminal", "files", "env", "backup_download"}},
