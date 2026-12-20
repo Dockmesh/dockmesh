@@ -3881,7 +3881,10 @@ paths:
         is never read. Callers without `stacks.view` on the cluster get only the number
         of consumers (`hidden_users`) and no stack names. External secrets (created
         outside Dockmesh) have `managed: false` and are read-only. At most 1000 per
-        kind; `truncated` is set when the manager had more.
+        kind; `truncated` is set when the manager had more. Secrets created on the
+        cluster page are `stored`; one whose active version the Swarm lacks is listed
+        with `missing`. When no manager answers but the cluster has stored objects,
+        the answer is 200 with only those and `read_error`.
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
       responses:
@@ -3900,6 +3903,54 @@ paths:
               schema: {$ref: "#/components/schemas/Error"}
         "503":
           description: The cluster's manager is offline or not a manager anymore, or its agent is too old for the secret and config frames (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+    post:
+      operationId: clusters.secrets.create
+      tags: [clusters]
+      summary: Create a secret on the cluster page
+      description: |
+        Needs `secrets.manage` on the cluster; a host role on a node does not grant it.
+        Refused with 409 `encryption_off` while secrets encryption is off (DOCKMESH_SECRETS_ENCRYPT_ENV), so no secret is ever stored as plaintext. Dockmesh keeps the value and creates it in the Swarm as `<name>_v1` with
+        the labels `dockmesh.object=ui`, `dockmesh.key` and `dockmesh.version`. A
+        compose file uses it as `external: true` with that name; a deploy to this
+        cluster mounts the active version under the compose key. The value is
+        500 KB at most and is never returned, logged or audited. Audited as
+        `cluster.secret_create`.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ClusterObjectCreate"}
+      responses:
+        "201":
+          description: Stored and created in the Swarm. `in_swarm` is false (with `error`) when the manager's answer was lost; push it then.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectWritten"}
+        "400":
+          description: Invalid name or value (`swarm_object_invalid`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: The name is taken on the cluster or in the Swarm (`swarm_object_exists`), encryption is off (`encryption_off`), the cluster has no quorum or no reachable manager (`swarm_object_refused`), or the manager refused (`swarm_write_refused`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can be asked, or its agent is too old (`agent_too_old`).
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -3936,6 +3987,136 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+    delete:
+      operationId: clusters.secrets.delete
+      tags: [clusters]
+      summary: Delete a secret of the cluster page
+      description: |
+        Needs `secrets.manage` on the cluster. `name` is the name given on the cluster page
+        (or the Swarm name of a version left without a stored value). Removes every
+        version from the Swarm and erases the stored value. Refused while a service
+        uses a version in its current or previous spec (`swarm_object_in_use`, naming
+        the services for callers with `stacks.view` on the cluster) or a Dockmesh
+        stack on the cluster references it (`swarm_object_referenced`). A stack's
+        own secrets (`swarm_object_owned`) and ones created outside Dockmesh
+        (`swarm_object_external`) are never removed here. Audited as
+        `cluster.secret_remove` with reason `user`.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        "204": {description: Removed.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: In use, referenced, owned by a stack, created outside Dockmesh, or the cluster can't take writes now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectRefused"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/secrets/{name}/push:
+    post:
+      operationId: clusters.secrets.push
+      tags: [clusters]
+      summary: Create a secret of the cluster page in the Swarm again
+      description: |
+        Needs `secrets.manage` on the cluster. Creates the active version from the stored
+        value when the Swarm lacks it (`missing` in the list), e.g. after it was
+        removed with the CLI. Nothing happens when the Swarm has it. Audited as
+        `cluster.secret_push`.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The active version is in the Swarm.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectWritten"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: No secret of that name was created on this cluster's page (`swarm_object_not_stored`), or the cluster is unknown.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: The Swarm has an object of that name that Dockmesh did not create (`swarm_object_exists`), the stored value can't be opened while encryption is off (`encryption_off`), or the cluster can't take writes now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/secrets/{name}/copy:
+    post:
+      operationId: clusters.secrets.copy
+      tags: [clusters]
+      summary: Copy a secret of the cluster page to another cluster
+      description: |
+        Needs `secrets.manage` on this cluster and on the target. For a Swarm that was
+        rebuilt and so became a new cluster: the active value becomes version 1 of
+        a secret of the same name on the target, created in its Swarm. The secret
+        here stays until it is deleted. Audited as `cluster.object_copy`.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ClusterObjectCopy"}
+      responses:
+        "201":
+          description: Copied.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectWritten"}
+        "400":
+          description: No or the same target cluster (`swarm_object_invalid`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: Unknown cluster, or no secret of that name on this cluster's page (`swarm_object_not_stored`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: As for a create on the target.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager of the target can be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /clusters/{id}/configs:
     get:
       operationId: clusters.configs
@@ -3966,6 +4147,54 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+    post:
+      operationId: clusters.configs.create
+      tags: [clusters]
+      summary: Create a config on the cluster page
+      description: |
+        Needs `configs.manage` on the cluster; a host role on a node does not grant it.
+        Stored sealed while secrets encryption is on, else as plain text: configs are readable by anyone with Docker access. Dockmesh keeps the value and creates it in the Swarm as `<name>_v1` with
+        the labels `dockmesh.object=ui`, `dockmesh.key` and `dockmesh.version`. A
+        compose file uses it as `external: true` with that name; a deploy to this
+        cluster mounts the active version under the compose key. The value is
+        1000 KB at most and is never returned, logged or audited. Audited as
+        `cluster.config_create`.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ClusterObjectCreate"}
+      responses:
+        "201":
+          description: Stored and created in the Swarm. `in_swarm` is false (with `error`) when the manager's answer was lost; push it then.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectWritten"}
+        "400":
+          description: Invalid name or value (`swarm_object_invalid`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: The name is taken on the cluster or in the Swarm (`swarm_object_exists`), encryption is off (`encryption_off`), the cluster has no quorum or no reachable manager (`swarm_object_refused`), or the manager refused (`swarm_write_refused`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /clusters/{id}/configs/{name}:
     get:
       operationId: clusters.configs.get
@@ -3993,6 +4222,136 @@ paths:
               schema: {$ref: "#/components/schemas/Error"}
         "503":
           description: The cluster's manager can't be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+    delete:
+      operationId: clusters.configs.delete
+      tags: [clusters]
+      summary: Delete a config of the cluster page
+      description: |
+        Needs `configs.manage` on the cluster. `name` is the name given on the cluster page
+        (or the Swarm name of a version left without a stored value). Removes every
+        version from the Swarm and erases the stored value. Refused while a service
+        uses a version in its current or previous spec (`swarm_object_in_use`, naming
+        the services for callers with `stacks.view` on the cluster) or a Dockmesh
+        stack on the cluster references it (`swarm_object_referenced`). A stack's
+        own configs (`swarm_object_owned`) and ones created outside Dockmesh
+        (`swarm_object_external`) are never removed here. Audited as
+        `cluster.config_remove` with reason `user`.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        "204": {description: Removed.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: In use, referenced, owned by a stack, created outside Dockmesh, or the cluster can't take writes now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectRefused"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/configs/{name}/push:
+    post:
+      operationId: clusters.configs.push
+      tags: [clusters]
+      summary: Create a config of the cluster page in the Swarm again
+      description: |
+        Needs `configs.manage` on the cluster. Creates the active version from the stored
+        value when the Swarm lacks it (`missing` in the list), e.g. after it was
+        removed with the CLI. Nothing happens when the Swarm has it. Audited as
+        `cluster.config_push`.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The active version is in the Swarm.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectWritten"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: No config of that name was created on this cluster's page (`swarm_object_not_stored`), or the cluster is unknown.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: The Swarm has an object of that name that Dockmesh did not create (`swarm_object_exists`), the stored value can't be opened while encryption is off (`encryption_off`), or the cluster can't take writes now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can be asked, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/configs/{name}/copy:
+    post:
+      operationId: clusters.configs.copy
+      tags: [clusters]
+      summary: Copy a config of the cluster page to another cluster
+      description: |
+        Needs `configs.manage` on this cluster and on the target. For a Swarm that was
+        rebuilt and so became a new cluster: the active value becomes version 1 of
+        a config of the same name on the target, created in its Swarm. The config
+        here stays until it is deleted. Audited as `cluster.object_copy`.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ClusterObjectCopy"}
+      responses:
+        "201":
+          description: Copied.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterObjectWritten"}
+        "400":
+          description: No or the same target cluster (`swarm_object_invalid`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: Unknown cluster, or no config of that name on this cluster's page (`swarm_object_not_stored`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: As for a create on the target.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager of the target can be asked, or its agent is too old (`agent_too_old`).
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -14002,15 +14361,56 @@ components:
           type: array
           items: {$ref: "#/components/schemas/ClusterObjectUse"}
         hidden_users: {type: integer, description: Consumers not shown for want of `stacks.view` on the cluster.}
+        stored: {type: boolean, description: Created on the cluster page; Dockmesh keeps the value and can push it again.}
+        missing: {type: boolean, description: The active version of a stored object is not in the Swarm; `id` is empty then.}
     ClusterObjects:
       type: object
-      required: [read_host, objects]
+      required: [read_host, objects, secrets_encrypted]
       properties:
         read_host: {type: string}
         objects:
           type: array
           items: {$ref: "#/components/schemas/ClusterObject"}
         truncated: {type: boolean}
+        secrets_encrypted: {type: boolean, description: Secrets encryption is on, so secrets can be created on the cluster page.: ''}
+        read_error: {type: string, description: Set when no manager answered; `objects` are then only the stored ones, without their Swarm state.: ''}
+    ClusterObjectCreate:
+      type: object
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          description: 1 to 56 letters, digits, `.`, `-` or `_`, starting and ending with a letter or digit, not ending in `_v<number>`.
+        value: {type: string, writeOnly: true, description: Never returned.}
+        encoding: {type: string, enum: [utf-8, base64], default: utf-8}
+    ClusterObjectCopy:
+      type: object
+      required: [cluster]
+      properties:
+        cluster: {type: string, description: Id of the target cluster.}
+    ClusterObjectWritten:
+      type: object
+      required: [cluster_id, kind, name, version, swarm_name, in_swarm]
+      properties:
+        cluster_id: {type: string}
+        kind: {type: string, enum: [secret, config]}
+        name: {type: string}
+        version: {type: integer}
+        swarm_name: {type: string}
+        id: {type: string}
+        manager: {type: string}
+        in_swarm: {type: boolean}
+        error: {type: string}
+    ClusterObjectRefused:
+      type: object
+      required: [error, code]
+      properties:
+        error: {type: string}
+        code: {type: string, enum: [swarm_object_in_use, swarm_object_referenced, swarm_object_owned, swarm_object_external, swarm_object_refused, swarm_write_refused]}
+        services: {type: array, items: {type: string}, description: Services using it, for callers with `stacks.view` on the cluster.: ''}
+        hidden_services: {type: integer}
+        stacks: {type: array, items: {type: string}, description: Stacks referencing it, for callers with `stacks.view` on the cluster.: ''}
+        hidden_stacks: {type: integer}
     ClusterObjectDetail:
       type: object
       required: [cluster_id, read_host, object, versions]
@@ -14029,6 +14429,11 @@ components:
               version: {type: integer}
               created_at: {type: string, format: date-time}
               in_use: {type: boolean}
+        referenced_by:
+          type: array
+          items: {type: string}
+          description: Dockmesh stacks on the cluster whose files use this object of the cluster page, deployed or not; for callers with `stacks.view` on the cluster.
+        hidden_references: {type: integer}
     ClusterConfigContent:
       type: object
       required: [id, name, size, encoding, content]
