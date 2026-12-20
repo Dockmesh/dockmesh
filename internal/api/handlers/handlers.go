@@ -90,9 +90,9 @@ type Handlers struct {
 	// swarmHolds maps a stack's cluster lock key to the cancel func of the
 	// goroutine that holds it while Swarm rolls out (holdWhileRollingOut).
 	swarmHolds sync.Map
-	// objectLocks serialises the writes to one secret or config of a
-	// cluster page by "<cluster>/<kind>/<name>" (*sync.Mutex).
-	objectLocks sync.Map
+	// objectLocks serialises the writes to the secrets and configs of the
+	// cluster page, striped by a hash of cluster, kind and name.
+	objectLocks [64]sync.Mutex
 	// swarmChangesCache holds recent reads of GET swarm-changes by
 	// "<cluster>/<stack>".
 	swarmChangesCache  sync.Map

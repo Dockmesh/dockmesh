@@ -5,12 +5,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/go-chi/chi/v5"
 
@@ -188,9 +188,12 @@ func objectValue(kind string, body clusterObjectCreateRequest) ([]byte, error) {
 
 // lockObject serialises create, push, copy and delete of one object, so a
 // push can't recreate what a delete just removed.
+// A caller holds at most one of these locks at a time; two names may share
+// a stripe.
 func (h *Handlers) lockObject(clusterID, kind, name string) func() {
-	m, _ := h.objectLocks.LoadOrStore(clusterID+"/"+kind+"/"+name, &sync.Mutex{})
-	mu := m.(*sync.Mutex)
+	f := fnv.New32a()
+	_, _ = f.Write([]byte(clusterID + "/" + kind + "/" + name))
+	mu := &h.objectLocks[f.Sum32()%uint32(len(h.objectLocks))]
 	mu.Lock()
 	return mu.Unlock
 }
@@ -365,11 +368,11 @@ func (h *Handlers) storedObject(w http.ResponseWriter, r *http.Request, kind str
 }
 
 func (h *Handlers) pushClusterObject(w http.ResponseWriter, r *http.Request, kind, action string) {
-	defer h.lockObject(chi.URLParam(r, "id"), kind, chi.URLParam(r, "name"))()
 	stored, ok := h.storedObject(w, r, kind)
 	if !ok {
 		return
 	}
+	defer h.lockObject(stored.ClusterID, kind, stored.Name)()
 	clusterID := stored.ClusterID
 	c, err := h.Clusters.Get(r.Context(), clusterID)
 	if err != nil {
@@ -599,7 +602,6 @@ func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, k
 	if !objectsWritable(w, c) {
 		return
 	}
-	defer h.lockObject(clusterID, kind, ref)()
 	stored, err := h.SwarmObjects.Get(r.Context(), clusterID, kind, ref)
 	haveStored := err == nil
 	if err != nil && !errors.Is(err, swarmobjects.ErrNotFound) {
@@ -630,8 +632,22 @@ func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, k
 				stored, haveStored = s, true
 			}
 		}
-		if name != ref {
-			defer h.lockObject(clusterID, kind, name)()
+		// The checks below run under the object's lock on a fresh list, so
+		// a push that finished meanwhile is seen.
+		defer h.lockObject(clusterID, kind, name)()
+		fresh, err := h.swarmObjectWrites().SwarmObjects(ctx, manager)
+		if err != nil {
+			return false, err
+		}
+		if fresh.Truncated {
+			writeTruncated(w)
+			return true, nil
+		}
+		list = objectsOf(fresh, kind)
+		if s, err := h.SwarmObjects.Get(ctx, clusterID, kind, name); err == nil {
+			stored, haveStored = s, true
+		} else {
+			haveStored = false
 		}
 		versions := uiVersions(list, name)
 		if users := usersOf(versions); len(users) > 0 {
