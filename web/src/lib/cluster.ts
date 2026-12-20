@@ -1,6 +1,6 @@
 import { m } from '$lib/paraglide/messages.js';
 import { fmtAgo } from '$lib/format';
-import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal, SwarmNetwork } from '$lib/api';
+import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal, SwarmNetwork, JoinRefusal, JoinPreview } from '$lib/api';
 import type { Tone } from '$lib/components/ui/StatusChip.svelte';
 
 export function clusterTone(state: ClusterState | undefined): Tone {
@@ -345,5 +345,52 @@ export function labelText(l: Record<string, string> | undefined): string[] {
 export function netErrorText(err: unknown): string {
   const e = err as { body?: { code?: string }; message?: string };
   if (e?.body?.code === 'agent_too_old') return m.cl_net_agent_too_old();
+  return e?.message ?? String(err);
+}
+
+export function joinRefusalText(code: JoinRefusal | undefined): string {
+  switch (code) {
+    case 'host_offline':
+      return m.cl_join_r_offline();
+    case 'agent_too_old':
+      return m.cl_join_r_agent_old();
+    case 'state_unknown':
+      return m.cl_join_r_unknown();
+    case 'in_swarm':
+      return m.cl_join_r_in_swarm();
+    case 'not_linux':
+      return m.cl_join_r_not_linux();
+    case 'no_managers':
+      return m.cl_join_r_no_managers();
+    case 'ports_closed':
+      return m.cl_join_r_ports();
+  }
+  return '';
+}
+
+export function joinCheckText(c: JoinPreview['checks'][number]): string {
+  if (c.ok) return m.cl_join_c_ok();
+  switch (c.error) {
+    case 'timeout':
+      return m.cl_join_c_timeout();
+    case 'refused':
+      return m.cl_join_c_refused();
+    case 'unreachable':
+      return m.cl_join_c_unreachable();
+  }
+  return m.cl_join_c_failed();
+}
+
+export function joinErrorText(err: unknown): string {
+  const e = err as { body?: { code?: string; refused?: JoinRefusal | 'no_quorum' | 'unreachable' }; message?: string };
+  switch (e?.body?.code) {
+    case 'agent_too_old':
+      return m.cl_join_r_agent_old();
+    case 'swarm_join_advertise_addr':
+      return m.cl_join_advertise_needed();
+    case 'swarm_join_refused':
+      if (e.body.refused === 'no_quorum' || e.body.refused === 'unreachable') break;
+      return joinRefusalText(e.body.refused) || (e.message ?? String(err));
+  }
   return e?.message ?? String(err);
 }

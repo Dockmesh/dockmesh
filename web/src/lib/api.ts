@@ -278,6 +278,47 @@ export interface NodeAvailabilityImpact {
   reasons?: NodeAvailabilityReason[];
 }
 
+export interface JoinRequest {
+  host_id: string;
+  advertise_addr?: string;
+  data_path_addr?: string;
+}
+
+export type JoinRefusal =
+  | 'host_offline' | 'agent_too_old' | 'state_unknown' | 'in_swarm' | 'not_linux' | 'no_managers' | 'ports_closed';
+
+export interface JoinCandidate {
+  host_id: string;
+  host_name: string;
+  kind: 'local' | 'agent';
+  refused?: JoinRefusal;
+  reason?: string;
+}
+
+export interface JoinPreview {
+  cluster_id: string;
+  host_id: string;
+  host_name: string;
+  manager?: string;
+  checks: { manager?: string; addr: string; port: number; ok: boolean; error?: 'timeout' | 'refused' | 'unreachable' | 'failed' }[];
+  udp_ports: number[];
+  warnings: { code: 'engine_version' | 'manager_port_unchecked'; text: string }[];
+  refused?: JoinRefusal;
+  reason?: string;
+}
+
+export interface JoinResult {
+  cluster_id: string;
+  host_id: string;
+  node_id?: string;
+  hostname?: string;
+  state?: string;
+  role?: string;
+  ready: boolean;
+  linked: boolean;
+  verified: boolean;
+}
+
 export interface NodeAvailabilityPreview {
   cluster_id: string;
   manager: string;
@@ -3149,6 +3190,11 @@ export const api = {
         `/clusters/${encodeURIComponent(id)}/nodes/${encodeURIComponent(node)}/availability`,
         { method: 'POST', body: JSON.stringify({ availability, confirm }) }
       ),
+    joinCandidates: (id: string) => request<JoinCandidate[]>(`/clusters/${encodeURIComponent(id)}/nodes/join/candidates`),
+    joinPreview: (id: string, body: JoinRequest) =>
+      request<JoinPreview>(`/clusters/${encodeURIComponent(id)}/nodes/join/preview`, { method: 'POST', body: JSON.stringify(body) }),
+    join: (id: string, body: JoinRequest) =>
+      request<JoinResult>(`/clusters/${encodeURIComponent(id)}/nodes/join`, { method: 'POST', body: JSON.stringify(body) }),
     adoptPreview: (id: string, stack: string) =>
       request<SwarmAdoptPreview>(`/clusters/${encodeURIComponent(id)}/stacks/${encodeURIComponent(stack)}/adopt`),
     adopt: (id: string, stack: string, planHash: string) =>

@@ -50,6 +50,10 @@ func HostKey(id, stack string) Key { return Key{Target: Host(id), Stack: stack} 
 // free and deploy it to two different places.
 func TargetKey(stack string) Key { return Key{Target: Target{Kind: "stack"}, Stack: stack} }
 
+// JoinKey holds host id while it joins a Swarm, whichever cluster it
+// joins, so two joins of one host never run at once.
+func JoinKey(id string) Key { return Key{Target: Target{Kind: "swarm-join", ID: id}} }
+
 // ClusterKey is the key of stack on Swarm cluster id.
 func ClusterKey(id, stack string) Key {
 	return Key{Target: Target{Kind: KindCluster, ID: id}, Stack: stack}
@@ -71,6 +75,9 @@ const (
 	// OpNodeAvailability holds ClusterKey(cluster, "node:"+node id) while
 	// a Swarm node's availability changes.
 	OpNodeAvailability = "node availability change"
+	// OpNodeJoin holds ClusterKey(cluster, "nodes") and JoinKey(host)
+	// while a host joins the Swarm as a worker.
+	OpNodeJoin = "node join"
 	// OpServerUpdate holds every stack while the server installs a new version.
 	OpServerUpdate = "server update"
 	// OpAgentUpdate holds a host's stacks while its agent restarts into

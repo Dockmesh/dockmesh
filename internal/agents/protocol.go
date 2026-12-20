@@ -91,6 +91,12 @@ const (
 	// agents advertising CapSwarmNodesWrite.
 	FrameReqSwarmPlacement  = "req.swarm.placement"   // SwarmPlacementResp
 	FrameReqSwarmNodeUpdate = "req.swarm.node.update" // SwarmNodeUpdateReq → SwarmNodeUpdateResp
+	// Only sent to agents advertising CapSwarmJoin: the token frame to a
+	// manager, the join frame to the host that joins.
+	FrameReqSwarmJoinToken = "req.swarm.join.token" //nolint:gosec // G101: a frame name, not a credential; → SwarmJoinTokenResp
+	FrameReqSwarmJoin      = "req.swarm.join"       // SwarmJoinReq → SwarmJoinResp
+	// Only sent to agents advertising CapNetProbe.
+	FrameReqNetProbe = "req.net.probe" // NetProbeReq → NetProbeResp
 	// The network frames are answered only by a manager and only sent to
 	// agents advertising CapSwarmNetworksWrite.
 	FrameReqSwarmNetworkCreate = "req.swarm.network.create" // SwarmNetworkCreateReq → SwarmNetworkCreateResp
@@ -298,6 +304,11 @@ const (
 	// CapSwarmNodesWrite, agent: answers req.swarm.placement and
 	// req.swarm.node.update on a manager.
 	CapSwarmNodesWrite = "swarm.nodes.write"
+	// CapSwarmJoin, agent: answers req.swarm.join.token on a manager and
+	// req.swarm.join on a host outside any Swarm.
+	CapSwarmJoin = "swarm.join"
+	// CapNetProbe, agent: answers req.net.probe.
+	CapNetProbe = "net.probe"
 	// CapSwarmNetworksWrite, agent: answers req.swarm.network.create and
 	// req.swarm.network.remove on a manager.
 	CapSwarmNetworksWrite = "swarm.networks.write"

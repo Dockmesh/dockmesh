@@ -64,9 +64,12 @@ const (
 	// ActionClusterNodeAvailability: someone set a Swarm node to active,
 	// pause or drain.
 	ActionClusterNodeAvailability = "cluster.node_availability"
-	ActionStackDeploy             = "stack.deploy"
-	ActionStackStop               = "stack.stop"
-	ActionStackAdopt              = "stack.adopt"
+	// ActionClusterNodeJoin: a host joined a Swarm as a worker through
+	// Dockmesh. The details never hold the join token.
+	ActionClusterNodeJoin = "cluster.node_join"
+	ActionStackDeploy     = "stack.deploy"
+	ActionStackStop       = "stack.stop"
+	ActionStackAdopt      = "stack.adopt"
 	// ActionStackAdoptPreview: someone read a running project's files from
 	// its folder on the server's host.
 	ActionStackAdoptPreview = "stack.adopt_preview"

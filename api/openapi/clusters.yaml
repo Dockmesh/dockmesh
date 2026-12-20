@@ -378,6 +378,155 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/nodes/join/candidates:
+    get:
+      operationId: clusters.joinCandidates
+      tags: [clusters]
+      summary: List the hosts that could join the cluster as workers
+      description: |
+        Needs `clusters.nodes` (only granted on everything). Lists every host
+        the caller holds `hosts.update` on that is not a node of this cluster.
+        `refused` says why a host can't join: `host_offline`, `agent_too_old`
+        (no join frames), `state_unknown`, `in_swarm` (in any Swarm state but
+        inactive) or `not_linux`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: The hosts, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/JoinCandidate"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: Unknown cluster.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/nodes/join/preview:
+    post:
+      operationId: clusters.joinPreview
+      tags: [clusters]
+      summary: Check whether a host can join the cluster as a worker
+      description: |
+        Needs `clusters.nodes` (only granted on everything) and `hosts.update`
+        on the joining host. Reads the node list through the first verified
+        manager and has the joining host open a TCP connection to every
+        reachable manager on 2377 and 7946 (3 s each). UDP 7946 and the data
+        path port can't be checked this way; `udp_ports` lists them for the
+        user to open. No join token is read.
+
+        `refused` is set when a join would be refused: the candidate reasons,
+        `no_managers` (no reachable manager reports an address) or
+        `ports_closed` (a check failed; `reason` names it). `warnings` carry
+        `engine_version` (another major Docker version than a manager) and
+        `manager_port_unchecked` (a manager listens on another port than 2377).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/JoinRequest"}
+      responses:
+        "200":
+          description: The checks.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JoinPreview"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: Unknown cluster or host.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: The cluster has no quorum or no manager can be reached (`code` `swarm_join_refused`, `refused` `no_quorum` or `unreachable`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No verified manager agent is online, or it is too old to hand out a join token (`code` `agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/nodes/join:
+    post:
+      operationId: clusters.join
+      tags: [clusters]
+      summary: Join a host to the cluster as a worker
+      description: |
+        Needs `clusters.nodes` (only granted on everything) and `hosts.update`
+        on the joining host. Runs the preview's checks again and refuses as it
+        would. Then reads the worker join token on the manager and hands it to
+        the joining host's agent, which runs `docker swarm join`. The token is
+        never stored, logged, audited or returned. Waits up to 60 s for the
+        node to be `ready`; the host is then linked to the cluster as usual.
+        `ready` false means the node joined but isn't ready yet (`state`).
+        Manager joins are not offered. Recorded as `cluster.node_join`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/JoinRequest"}
+      responses:
+        "200":
+          description: The host joined.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JoinResult"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: Unknown cluster or host.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: |
+            Refused (`code` `swarm_join_refused`, with `refused` and the
+            `preview` when a check failed), or another node change of the
+            cluster runs (`code` `stack_busy`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Docker could not choose the address to advertise; set `advertise_addr` (`code` `swarm_join_advertise_addr`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: Reading the token or the join failed (`code` `swarm_join_token`, `swarm_join_failed`), or the host did not answer (`swarm_join_unknown`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No verified manager agent is online, or it is too old (`code` `agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /clusters/{id}/distribution:
     get:
       operationId: clusters.distribution
@@ -1091,6 +1240,76 @@ components:
                 description: Labels of the node's Docker daemon (`engine.labels.*`).
               os: {type: string, description: Operating system as the node reports it, lower case.}
               arch: {type: string, description: "Architecture as the node reports it (e.g. `x86_64`, `aarch64`), lower case."}
+    JoinRequest:
+      type: object
+      required: [host_id]
+      properties:
+        host_id: {type: string}
+        advertise_addr:
+          type: string
+          description: IP address, IP:port or interface name the node advertises; empty lets Docker choose.
+        data_path_addr:
+          type: string
+          description: IP address or interface name for overlay traffic; empty uses the advertise address.
+    JoinCandidate:
+      type: object
+      required: [host_id, host_name, kind]
+      properties:
+        host_id: {type: string}
+        host_name: {type: string}
+        kind: {type: string, enum: [local, agent]}
+        refused: {type: string, enum: [host_offline, agent_too_old, state_unknown, in_swarm, not_linux]}
+        reason: {type: string}
+    JoinPreview:
+      type: object
+      required: [cluster_id, host_id, host_name, checks, udp_ports, warnings]
+      properties:
+        cluster_id: {type: string}
+        host_id: {type: string}
+        host_name: {type: string}
+        manager:
+          type: string
+          description: Host id of the manager the token is read through.
+        checks:
+          type: array
+          items:
+            type: object
+            required: [addr, port, ok]
+            properties:
+              manager: {type: string, description: Hostname of the manager node.}
+              addr: {type: string}
+              port: {type: integer, enum: [2377, 7946]}
+              ok: {type: boolean}
+              error: {type: string, enum: [timeout, refused, unreachable, failed]}
+        udp_ports:
+          type: array
+          items: {type: integer}
+          description: UDP ports that must be open between all nodes (7946 and the data path port).
+        warnings:
+          type: array
+          items:
+            type: object
+            required: [code, text]
+            properties:
+              code: {type: string, enum: [engine_version, manager_port_unchecked]}
+              text: {type: string}
+        refused:
+          type: string
+          enum: [host_offline, agent_too_old, state_unknown, in_swarm, not_linux, no_managers, ports_closed]
+        reason: {type: string}
+    JoinResult:
+      type: object
+      required: [cluster_id, host_id, ready, linked, verified]
+      properties:
+        cluster_id: {type: string}
+        host_id: {type: string}
+        node_id: {type: string}
+        hostname: {type: string}
+        state: {type: string}
+        role: {type: string, description: The node's role in the manager's node list; anything but worker is never ready.}
+        ready: {type: boolean}
+        linked: {type: boolean, description: The host is linked to the cluster as a node.}
+        verified: {type: boolean, description: The node's identity proof holds.}
     NodeAvailabilityRefused:
       type: object
       required: [error, code, refused]

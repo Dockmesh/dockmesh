@@ -96,7 +96,10 @@ type Handlers struct {
 	// swarmChangesUncached reads the changes anew on every request.
 	swarmChangesUncached bool
 	// swarmNoGrace drops the wait for an update Swarm hasn't reported yet.
-	swarmNoGrace  bool
+	swarmNoGrace bool
+	// joinPoll, when set, replaces the join wait's poll interval and
+	// shortens the wait to 30 polls.
+	joinPoll      time.Duration
 	Operations    *operations.Service
 	UpdateWatcher *updater.Watcher
 	OIDC          *oidc.Service

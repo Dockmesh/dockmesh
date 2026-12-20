@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform, parseLabels, networkRefusalText, networkOptions, labelText, netErrorText } from './cluster';
+import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform, parseLabels, networkRefusalText, networkOptions, labelText, netErrorText, joinRefusalText, joinCheckText, joinErrorText } from './cluster';
 import type { ClusterDistribution, SwarmTask, NodeAvailabilityImpact } from './api';
 
 const now = Date.parse('2026-11-20T12:00:00Z');
@@ -138,5 +138,31 @@ describe('network helpers', () => {
   it('names an old agent', () => {
     expect(netErrorText({ body: { code: 'agent_too_old' }, message: 'x' })).not.toBe('x');
     expect(netErrorText({ body: { code: 'other' }, message: 'refused' })).toBe('refused');
+  });
+});
+
+describe('worker join', () => {
+  it('has a text for every refusal', () => {
+    for (const code of ['host_offline', 'agent_too_old', 'state_unknown', 'in_swarm', 'not_linux', 'no_managers', 'ports_closed'] as const) {
+      expect(joinRefusalText(code)).not.toBe('');
+    }
+    expect(joinRefusalText(undefined)).toBe('');
+  });
+  it('names each check outcome', () => {
+    const c = { addr: '10.0.0.1', port: 2377 };
+    const texts = new Set([
+      joinCheckText({ ...c, ok: true }),
+      joinCheckText({ ...c, ok: false, error: 'timeout' }),
+      joinCheckText({ ...c, ok: false, error: 'refused' }),
+      joinCheckText({ ...c, ok: false, error: 'unreachable' }),
+      joinCheckText({ ...c, ok: false })
+    ]);
+    expect(texts.size).toBe(5);
+  });
+  it('maps error codes and keeps the server text otherwise', () => {
+    expect(joinErrorText({ body: { code: 'swarm_join_advertise_addr' }, message: 'x' })).not.toBe('x');
+    expect(joinErrorText({ body: { code: 'swarm_join_refused', refused: 'ports_closed' }, message: 'x' })).toBe(joinRefusalText('ports_closed'));
+    expect(joinErrorText({ body: { code: 'swarm_join_refused', refused: 'no_quorum' }, message: 'no quorum' })).toBe('no quorum');
+    expect(joinErrorText({ body: { code: 'swarm_join_failed' }, message: 'the host could not join' })).toBe('the host could not join');
   });
 });

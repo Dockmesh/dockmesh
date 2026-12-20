@@ -3,7 +3,7 @@ title: Docker Swarm
 description: Preview in 0.6. See a Docker Swarm's nodes, services, tasks and logs, deploy and update stacks on it, and what is not supported yet.
 ---
 
-Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks and networks and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services, can set a node to active, pause or drain ([Node availability](#node-availability)) and can create and remove overlay networks ([Overlay networks](#overlay-networks)), but does not add or remove nodes or change secrets or configs.
+Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks and networks and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services, can set a node to active, pause or drain ([Node availability](#node-availability)), can add a host as a worker ([Adding a worker](#adding-a-worker)) and can create and remove overlay networks ([Overlay networks](#overlay-networks)), but does not remove nodes, add managers or change secrets or configs.
 
 Hosts that are not Swarm nodes are unaffected. On a host that is a Swarm node, Dockmesh leaves the Swarm's task containers alone, refuses to migrate Swarm stacks and labels Swarm stack volumes and networks, even before a cluster exists. The Hosts page then offers to create one. Everything else on this page needs a cluster.
 
@@ -119,6 +119,16 @@ Refused, with the reason:
 
 Draining a manager does not touch the Raft quorum; when no manager stays active, the preview says that the managers keep the quorum but run no tasks. While a node is paused or drained, an info notice for users with Hosts: Manage on everything names it, so a node left in maintenance shows up; it ends when the node is active again, also when someone changed it with `docker node update`. The node list shows each node's platform and labels, which placement constraints match against. Every change is recorded as `cluster.node_availability` with the preview's counts.
 
+## Adding a worker
+
+**Add worker…** on the cluster's **Nodes** tab joins a host to the Swarm as a worker. The host needs a Dockmesh agent of 0.7.0 or newer (or it is the server's own host), runs Linux and is in no Swarm; the dialog lists the other hosts with the reason they can't join.
+
+**Check** runs a preflight from that host: it opens a TCP connection to every reachable manager on 2377 and 7946 (3 seconds each) and lists the result per port. Dockmesh only connects to the addresses the managers report and only to these two ports. UDP 7946 and the overlay data path port (4789 unless the Swarm was created with another one) can't be checked by connecting; the dialog names them, and they must be open between all nodes. A closed TCP port refuses the join with the address and port. A host whose Docker major version differs from a manager's gets a warning, not a refusal.
+
+**Join** repeats the checks, then reads the worker join token on a verified manager and passes it to the host's agent, which joins the Swarm. The token stays inside that one request: it is never shown, stored, logged or written to the audit log. When Docker can't choose the address the node advertises (a host with several networks), the dialog asks for the advertise address; the data path address is optional. Dockmesh waits up to a minute for the node to be ready, then links the host to the cluster and proves its node identity as for any other node. A node that isn't ready in time is reported with its state; it is linked once it is ready.
+
+Joining needs `clusters.nodes` (Hosts: Manage on everything) and Hosts: Manage on the joining host. Managers are not added here; promote a worker or join a manager with the Docker CLI. Join tokens are not rotated by Dockmesh, so joins made with the CLI keep working. Every join is recorded as `cluster.node_join` with the host, the node id, the addresses and how many checks passed.
+
 ## Overlay networks
 
 The cluster's **Networks** tab lists the Swarm's networks. **New network** creates an overlay network on the whole cluster through a verified manager whose agent is 0.7.0 or newer:
@@ -173,7 +183,7 @@ Planned for 0.7.0:
 
 - Proxy routes to Swarm services. A route can point at a published port of a node like any other upstream.
 - Swarm secrets and configs. A stack can use external ones that exist on the Swarm.
-- Adding or removing nodes.
+- Removing nodes and rotating join tokens.
 
 The auto-scaler for Swarm services comes later.
 
@@ -193,6 +203,7 @@ A role can be assigned on a cluster (scope type `cluster`). It covers the cluste
 
 - the node list and the drain preview with Hosts: View; the preview names services and volumes only with Stacks: View as well;
 - setting a node to active, pause or drain with Hosts: Manage (`hosts.update`);
+- adding a host as a worker with `clusters.nodes`, which only Hosts: Manage on everything grants, and Hosts: Manage on that host;
 - services and tasks with Stacks: View;
 - overlay networks with Networks: View, creating and removing them with Networks: Manage (`networks.create`, `networks.delete`); a role on a node's host grants neither;
 - the topology with Networks: View and Stacks: View;
