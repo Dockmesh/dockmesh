@@ -13,6 +13,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
+	"github.com/dockmesh/dockmesh/internal/clusters"
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/proxy"
 	"github.com/dockmesh/dockmesh/internal/proxyimage"
@@ -642,10 +643,19 @@ func (h *Handlers) UpdateProxySettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, after)
 }
 
-// requireProxyTarget checks a container upstream before it is saved: the
-// host must be an agent host and the caller must see that container. Other
-// upstreams pass. Writes the error and returns false otherwise.
+// requireProxyTarget checks a container or Swarm upstream before it is
+// saved: the host must be an agent host and the caller must see that
+// container, or the caller must see the Swarm service. Other upstreams
+// pass. Writes the error and returns false otherwise.
 func (h *Handlers) requireProxyTarget(w http.ResponseWriter, r *http.Request, upstream string) bool {
+	if proxy.IsSwarmUpstream(upstream) {
+		t, err := proxy.ParseSwarmUpstream(upstream)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return false
+		}
+		return h.requireSwarmTarget(w, r, t, true)
+	}
 	if !proxy.IsContainerUpstream(upstream) {
 		return true
 	}
@@ -670,9 +680,9 @@ func (h *Handlers) requireProxyTarget(w http.ResponseWriter, r *http.Request, up
 }
 
 // requireRouteTarget checks the stored upstream of route id like
-// requireProxyTarget, so a caller who can't see a route's container can't
-// change or remove the route either. A missing route passes; the action
-// reports it.
+// requireProxyTarget, so a caller who can't see a route's container or
+// service can't change or remove the route either. A missing route
+// passes; the action reports it.
 func (h *Handlers) requireRouteTarget(w http.ResponseWriter, r *http.Request, id int64) bool {
 	cur, err := h.Proxy.GetRoute(r.Context(), id)
 	if errors.Is(err, proxy.ErrRouteNotFound) {
@@ -682,8 +692,124 @@ func (h *Handlers) requireRouteTarget(w http.ResponseWriter, r *http.Request, id
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return false
 	}
+	if cur.Swarm != nil {
+		return h.requireSwarmTarget(w, r, *cur.Swarm, false)
+	}
 	if cur.Target == nil {
 		return true
 	}
 	return h.requireContainerScope(w, r, rbac.PermContainersView, cur.Target.HostID, cur.Target.Container)
+}
+
+// swarmServiceRes is the resource a caller must see a Swarm service
+// through: its stack with stacks.view, or the cluster with
+// containers.view for a service no stack owns.
+func swarmServiceRes(cluster string, svc agents.SwarmService) (rbac.Resource, rbac.Perm) {
+	if svc.Stack != "" {
+		return rbac.Resource{ClusterID: cluster, StackName: svc.Stack}, rbac.PermStacksView
+	}
+	return rbac.Resource{ClusterID: cluster}, rbac.PermContainersView
+}
+
+// requireSwarmTarget checks that the caller sees t's service. A new target
+// must name a service that exists. For a stored one whose service can't be
+// read (removed, or the cluster unreachable) the stack is unknown, so the
+// caller needs containers.view on the whole cluster.
+func (h *Handlers) requireSwarmTarget(w http.ResponseWriter, r *http.Request, t proxy.SwarmTarget, mustExist bool) bool {
+	if h.Clusters == nil || h.Hosts == nil && h.SwarmOps == nil {
+		writeError(w, http.StatusBadRequest, "Swarm targets need clusters")
+		return false
+	}
+	svc, err := h.swarmTargetService(r.Context(), t)
+	if err != nil && mustExist {
+		switch {
+		case errors.Is(err, clusters.ErrNotFound):
+			writeError(w, http.StatusBadRequest, "unknown cluster "+t.Cluster)
+		case errors.Is(err, agents.ErrSwarmServiceNotFound):
+			writeError(w, http.StatusBadRequest, "service "+t.Service+" not found in the cluster")
+		default:
+			writeClusterReadError(w, err)
+		}
+		return false
+	}
+	res, perm := rbac.Resource{ClusterID: t.Cluster}, rbac.PermContainersView
+	if err == nil {
+		res, perm = swarmServiceRes(t.Cluster, svc)
+	}
+	if !h.allowedOn(r, res, perm) {
+		h.writeScopeDenied(w, r, perm, res, "service "+t.Service)
+		return false
+	}
+	return true
+}
+
+// swarmTargetService finds t's service by its exact name in the cluster's
+// service list.
+func (h *Handlers) swarmTargetService(ctx context.Context, t proxy.SwarmTarget) (agents.SwarmService, error) {
+	if _, err := h.Clusters.Get(ctx, t.Cluster); err != nil {
+		return agents.SwarmService{}, err
+	}
+	hostID, err := h.Clusters.ReadHost(ctx, t.Cluster)
+	if err != nil {
+		return agents.SwarmService{}, err
+	}
+	list, err := h.swarm().SwarmServices(ctx, hostID)
+	if err != nil {
+		return agents.SwarmService{}, err
+	}
+	for _, s := range list.Services {
+		if s.Name == t.Service {
+			return s, nil
+		}
+	}
+	return agents.SwarmService{}, agents.ErrSwarmServiceNotFound
+}
+
+// proxySwarmService is a service a site can point at.
+type proxySwarmService struct {
+	Name         string `json:"name"`
+	Stack        string `json:"stack,omitempty"`
+	Mode         string `json:"mode"`
+	RunningTasks uint64 `json:"running_tasks"`
+	DesiredTasks uint64 `json:"desired_tasks"`
+	// Ports are the service's TCP target ports, for the port field.
+	Ports []uint32 `json:"ports"`
+}
+
+// ListProxySwarmServices lists the services of a cluster the caller may
+// point a site at: services of stacks they see with stacks.view, and
+// services without a stack when they hold containers.view on the cluster.
+//
+//	GET /api/v1/proxy/clusters/{id}/services
+func (h *Handlers) ListProxySwarmServices(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if _, err := h.Clusters.Get(r.Context(), id); err != nil {
+		writeClusterReadError(w, err)
+		return
+	}
+	hostID, ok := h.clusterReadHostOf(w, r, id)
+	if !ok {
+		return
+	}
+	list, err := h.swarm().SwarmServices(r.Context(), hostID)
+	if err != nil {
+		writeClusterReadError(w, err)
+		return
+	}
+	out := []proxySwarmService{}
+	for _, s := range list.Services {
+		if res, perm := swarmServiceRes(id, s); !h.allowedOn(r, res, perm) {
+			continue
+		}
+		ps := proxySwarmService{Name: s.Name, Stack: s.Stack, Mode: s.Mode, RunningTasks: s.RunningTasks,
+			DesiredTasks: s.DesiredTasks, Ports: []uint32{}}
+		for _, p := range s.Ports {
+			if (p.Protocol == "" || p.Protocol == "tcp") && !slices.Contains(ps.Ports, p.TargetPort) {
+				ps.Ports = append(ps.Ports, p.TargetPort)
+			}
+		}
+		out = append(out, ps)
+	}
+	slices.SortFunc(out, func(a, b proxySwarmService) int { return strings.Compare(a.Name, b.Name) })
+	writeJSON(w, http.StatusOK, map[string]any{"services": out})
 }

@@ -77,6 +77,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/system"
 	"github.com/dockmesh/dockmesh/internal/telemetry"
 	"github.com/dockmesh/dockmesh/internal/templates"
+	"github.com/dockmesh/dockmesh/internal/swarmroute"
 	"github.com/dockmesh/dockmesh/internal/tunnel"
 	"github.com/dockmesh/dockmesh/internal/updategate"
 	"github.com/dockmesh/dockmesh/internal/updater"
@@ -971,7 +972,17 @@ func main() {
 	hostRegistry.SetOnInterrupted(reportInterrupted(noticesSvc, auditSvc))
 	noticesSvc.Register("api-tokens.legacy", apiTokensSvc.SyncLegacyNotice)
 	proxySvc.SetNotices(noticesSvc)
+	clustersSvc := clusters.New(database, hostRegistry)
+	clustersSvc.SetAudit(auditSvc)
+	clustersSvc.SetServerID(agentsSvc.CAFingerprint())
+	clustersSvc.SetNotices(noticesSvc)
 	proxySvc.SetContainerDialer(agentsSvc.DialContainer)
+	// The server's own node, when it is a Swarm node, is dialled by the
+	// server process itself.
+	swarmRoutes := swarmroute.New(clustersSvc, hostRegistry, agentsSvc,
+		tunnel.NewLocalSwarm(tunnel.DockerResolver{Client: dockerCli.Raw()}))
+	proxySvc.SetSwarmDialer(swarmRoutes)
+	go swarmRoutes.Run(ctx)
 	proxySvc.SetSettings(settingsStore)
 	proxySvc.SetSecrets(secretsSvc)
 	if err := proxySvc.LoadSecrets(ctx); err != nil {
@@ -1022,10 +1033,6 @@ func main() {
 		slog.Warn("host tags load", "err", err)
 	}
 	registriesSvc.SetHostTags(hostTagsSvc.Tags)
-	clustersSvc := clusters.New(database, hostRegistry)
-	clustersSvc.SetAudit(auditSvc)
-	clustersSvc.SetServerID(agentsSvc.CAFingerprint())
-	clustersSvc.SetNotices(noticesSvc)
 	backupSvc.SetClusterFacts(backup.NewClusterFacts(clustersSvc, hostRegistry))
 	go clustersSvc.Run(ctx, time.Minute)
 	localAuth := registriesSvc.ForHost("local")

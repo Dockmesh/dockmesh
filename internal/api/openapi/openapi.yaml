@@ -7907,6 +7907,37 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /proxy/clusters/{id}/services:
+    get:
+      operationId: proxy.list_swarm_services
+      tags: [proxy]
+      summary: List the Swarm services a site can point at
+      description: |
+        The services of cluster `{id}` the caller may use as a site target:
+        services of a stack need `stacks.view` on that stack on the cluster,
+        services without a stack need `containers.view` on the cluster.
+        Others are left out. Read through the cluster's manager.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, description: Cluster ID.}
+      responses:
+        "200":
+          description: Services, by name.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxySwarmServiceList"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "502":
+          description: The manager's answer could not be read.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager of the cluster answers.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /proxy/certificates:
     get:
       operationId: proxy.list_certificates
@@ -15345,9 +15376,11 @@ components:
         host: {type: string, example: app.example.com}
         upstream:
           type: string
-          description: Dial address `host:port` the proxy forwards to, e.g. `127.0.0.1:8080`, or a container on an agent host as `container:<host id>/<container name>:<port>` (see `target`).
+          description: Dial address `host:port` the proxy forwards to, e.g. `127.0.0.1:8080`, a container on an agent host as `container:<host id>/<container name>:<port>` (see `target`), or a Swarm service as `swarm:<cluster id>/<service name>:<port>` (see `swarm_target`).
         target:
           $ref: "#/components/schemas/ProxyContainerTarget"
+        swarm_target:
+          $ref: "#/components/schemas/ProxySwarmTarget"
         tunnel:
           $ref: "#/components/schemas/ProxyTunnelStats"
         tls_mode:
@@ -15374,9 +15407,68 @@ components:
         host_id: {type: string}
         container: {type: string, description: Container name or ID on that host.}
         port: {type: integer, minimum: 1, maximum: 65535}
+    ProxySwarmTarget:
+      type: object
+      description: Set when the upstream is a Swarm service. Each connection goes through the agent tunnel of a node that runs one of the service's tasks.
+      required: [cluster_id, service, port]
+      properties:
+        cluster_id: {type: string}
+        service: {type: string, description: Service name; it survives a redeploy.}
+        port: {type: integer, minimum: 1, maximum: 65535}
+    ProxySwarmServiceList:
+      type: object
+      required: [services]
+      properties:
+        services:
+          type: array
+          items:
+            type: object
+            required: [name, mode, running_tasks, desired_tasks, ports]
+            properties:
+              name: {type: string}
+              stack: {type: string, description: The stack the service belongs to; empty for a service without a stack.}
+              mode: {type: string}
+              running_tasks: {type: integer}
+              desired_tasks: {type: integer}
+              ports:
+                type: array
+                items: {type: integer}
+                description: The service's TCP target ports.
+    ProxySwarmStatus:
+      type: object
+      description: Where a Swarm target's connections can go. The task list is read from a manager every 5 seconds while the site is enabled.
+      required: [nodes, skipped]
+      properties:
+        nodes:
+          type: array
+          description: Nodes with running tasks that connections are spread across, fewest open connections first.
+          items:
+            type: object
+            required: [node_id, host_id, tasks, active]
+            properties:
+              node_id: {type: string}
+              host_id: {type: string}
+              hostname: {type: string}
+              tasks: {type: integer}
+              active: {type: integer, format: int64, description: Connections open now through this node's host.}
+              last_error: {type: string, description: Why the last connection through this node failed.}
+        skipped:
+          type: array
+          description: Nodes with running tasks the proxy does not route to, with the reason (no agent, agent too old or offline, node identity not verified).
+          items:
+            type: object
+            required: [node_id, tasks, reason]
+            properties:
+              node_id: {type: string}
+              host_id: {type: string}
+              hostname: {type: string}
+              tasks: {type: integer}
+              reason: {type: string}
+        snapshot_at: {type: string, format: date-time, description: When the task list was last read.}
+        error: {type: string, description: Why the last read of the task list failed. The previous list is used for up to 60 seconds.}
     ProxyTunnelStats:
       type: object
-      description: Traffic of a container target since the server started.
+      description: Traffic of a container or Swarm target since the server started.
       required: [active, total, failed, bytes_in, bytes_out]
       properties:
         active: {type: integer, format: int64, description: Connections open now.}
@@ -15386,6 +15478,7 @@ components:
         bytes_out: {type: integer, format: int64, description: Bytes from the container to clients.}
         last_error: {type: string, description: Why the last failed connection failed, e.g. the agent's refusal.: ''}
         last_error_at: {type: string, format: date-time}
+        swarm: {$ref: "#/components/schemas/ProxySwarmStatus"}
     ProxyRouteInput:
       type: object
       required: [upstream]
@@ -15405,6 +15498,17 @@ components:
             on that container (403). The agent only connects to a running
             container that carries the label `dockmesh.tunnel=true` itself, on a
             TCP port it exposes, at its address on a Docker bridge network.
+            Or `swarm:<cluster id>/<service name>:<port>`: a Swarm service,
+            reached through the agent tunnel of a node that runs one of its
+            tasks. The service must exist (400 otherwise; 503 when no manager
+            answers). The caller needs `stacks.view` on the service's stack on
+            the cluster, or `containers.view` on the cluster for a service
+            without a stack (403). Such a site can't have
+            `options.routing.extra_upstreams` or `options.routing.lb_policy`
+            (400): the server picks the node per connection. Only tasks on
+            nodes with an agent, whose container carries `dockmesh.tunnel=true`
+            (the service's `labels`, not `deploy.labels`) and that are on at
+            least one non-internal overlay network are reached.
             Stored routes that fail these checks are not served, raise an admin
             notice, and can't be re-enabled until edited.
         tls_mode:

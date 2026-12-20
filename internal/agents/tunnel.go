@@ -48,6 +48,34 @@ func (s *Service) DialContainer(ctx context.Context, id, container string, port 
 	return s.tunnel.Dial(ctx, id, container, port)
 }
 
+// ErrTunnelNoSwarm is returned for a host whose agent can't dial Swarm
+// tasks.
+var ErrTunnelNoSwarm = errors.New("the agent on this host is too old for Swarm routes; update it")
+
+// DialSwarm opens a stream to port of one of t's tasks through agent id,
+// which runs on t.Node. The agent checks the tasks on its own.
+func (s *Service) DialSwarm(ctx context.Context, id string, t tunnel.SwarmTarget, port int) (net.Conn, error) {
+	if s.tunnel == nil {
+		return nil, tunnel.ErrNoSession
+	}
+	if err := s.SwarmTunnelReady(id); err != nil {
+		return nil, err
+	}
+	return s.tunnel.DialSwarm(ctx, id, t, port)
+}
+
+// SwarmTunnelReady says why agent id can't carry Swarm routes, or nil.
+func (s *Service) SwarmTunnelReady(id string) error {
+	ag := s.GetConnected(id)
+	if ag == nil {
+		return ErrAgentGone
+	}
+	if !ag.Hello.Has(CapTunnel) || !ag.Hello.Has(CapTunnelSwarm) {
+		return ErrTunnelNoSwarm
+	}
+	return nil
+}
+
 // TunnelStatus returns the tunnel pool of agent id.
 func (s *Service) TunnelStatus(id string) tunnel.Status {
 	if s.tunnel == nil {

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"regexp"
 	"strconv"
@@ -128,12 +129,78 @@ func ParseContainerUpstream(s string) (ContainerTarget, error) {
 	return ContainerTarget{HostID: hostID, Container: name, Port: port}, nil
 }
 
+// SwarmTarget is a site upstream that is a Swarm service, reached through
+// the agent tunnel of a node that runs one of its tasks. The service name
+// survives a redeploy, which replaces the service's ID.
+type SwarmTarget struct {
+	Cluster string `json:"cluster_id"`
+	Service string `json:"service"`
+	Port    int    `json:"port"`
+}
+
+// swarmPrefix marks a Swarm target in the upstream column:
+// swarm:<cluster id>/<service name>:<port>.
+const swarmPrefix = "swarm:"
+
+var (
+	ErrInvalidSwarmTarget = errors.New("swarm target must be swarm:<cluster id>/<service name>:<port>")
+	// ErrSwarmTargetOptions: a Swarm target is one upstream; the server
+	// picks the node per connection, so Caddy's balancing can't apply.
+	ErrSwarmTargetOptions = errors.New("a Swarm service target can't have extra upstreams or a load-balancing policy; connections are spread across the service's nodes")
+	clusterIDRe           = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
+)
+
+func (t SwarmTarget) Upstream() string {
+	return swarmPrefix + t.Cluster + "/" + t.Service + ":" + strconv.Itoa(t.Port)
+}
+
+// IsSwarmUpstream reports whether s uses the Swarm target form, valid or
+// not.
+func IsSwarmUpstream(s string) bool { return strings.HasPrefix(s, swarmPrefix) }
+
+// ParseSwarmUpstream reads a Swarm target.
+func ParseSwarmUpstream(s string) (SwarmTarget, error) {
+	rest, ok := strings.CutPrefix(s, swarmPrefix)
+	if !ok {
+		return SwarmTarget{}, ErrInvalidSwarmTarget
+	}
+	cluster, ref, ok := strings.Cut(rest, "/")
+	if !ok || !clusterIDRe.MatchString(cluster) {
+		return SwarmTarget{}, ErrInvalidSwarmTarget
+	}
+	i := strings.LastIndexByte(ref, ':')
+	if i < 0 {
+		return SwarmTarget{}, ErrInvalidSwarmTarget
+	}
+	name, portStr := ref[:i], ref[i+1:]
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != portStr || !containerNameRe.MatchString(name) {
+		return SwarmTarget{}, ErrInvalidSwarmTarget
+	}
+	return SwarmTarget{Cluster: cluster, Service: name, Port: port}, nil
+}
+
 // checkSiteUpstream accepts what a site's main upstream may be: a dial
-// address or a container target.
+// address, a container target or a Swarm target.
 func checkSiteUpstream(s string) error {
-	if IsContainerUpstream(s) {
+	switch {
+	case IsContainerUpstream(s):
 		_, err := ParseContainerUpstream(s)
+		return err
+	case IsSwarmUpstream(s):
+		_, err := ParseSwarmUpstream(s)
 		return err
 	}
 	return checkUpstream(s)
+}
+
+// checkTargetOptions refuses balancing options next to a Swarm target.
+func checkTargetOptions(upstream string, o SiteOptions) error {
+	if !IsSwarmUpstream(upstream) {
+		return nil
+	}
+	if len(o.Routing.ExtraUpstreams) > 0 || o.Routing.LBPolicy != "" {
+		return fmt.Errorf("%w: %w", ErrInvalidOptions, ErrSwarmTargetOptions)
+	}
+	return nil
 }

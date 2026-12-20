@@ -413,6 +413,7 @@ var routeGates = []struct {
 	{"PUT", "/api/v1/proxy/dns-providers/{id}", rbac.PermProxyDNSManage},
 	{"DELETE", "/api/v1/proxy/dns-providers/{id}", rbac.PermProxyDNSManage},
 	{"GET", "/api/v1/proxy/certificates", rbac.PermProxyView},
+	{"GET", "/api/v1/proxy/clusters/{id}/services", rbac.PermProxyView},
 	{"POST", "/api/v1/proxy/certificates", rbac.PermProxyCertsManage},
 	{"PUT", "/api/v1/proxy/certificates/{id}", rbac.PermProxyCertsManage},
 	{"DELETE", "/api/v1/proxy/certificates/{id}", rbac.PermProxyCertsManage},
