@@ -66,6 +66,7 @@
   let tagsBusy = $state(false);
 
   let showDrain = $state(false);
+  let drainAsked = false;
   let drainPlan = $state<DrainPlan | null>(null);
   let drainLoading = $state(false);
   let drainBusy = $state(false);
@@ -131,6 +132,11 @@
       if (!current()) return;
       membership = mships.find((x) => x.host_id === id) ?? null;
       clusterOpen = !!membership && clist.some((c) => c.id === membership!.cluster_id);
+      // The cluster page links here with ?drain=1 to open the host drain.
+      if (page.url.searchParams.get('drain') === '1' && !drainAsked && !isLocal && allowed('hosts.update') && status === 'online') {
+        drainAsked = true;
+        openDrain();
+      }
       // A tag edit in progress survives the 10 s refresh.
       const dirty = tagsDraft.join(',') !== tags.join(',');
       tags = t;
@@ -452,6 +458,9 @@
         <div class="infobody">
           <span><b>{#if clusterOpen}{m.hosts_member_of_prefix()} <a class="clink" href="/clusters/{membership.cluster_id}" data-testid="cluster-link">{membership.cluster_name}</a>{:else}{m.hosts_member_of({ cluster: membership.cluster_name })}{/if}</b> · {memberRoleLine(membership)} · <span class="dm-mono dm-dim" title={membership.node_id}>{membership.node_id.slice(0, 12)}</span></span>
           <span class="dm-dim">{m.hosts_member_detail()}</span>
+          {#if clusterOpen && allowed('hosts.update')}
+            <a class="clink" href="/clusters/{membership.cluster_id}?tab=nodes" data-testid="cluster-node-availability">{m.hosts_member_availability_link()}</a>
+          {/if}
         </div>
       </div>
     {/if}

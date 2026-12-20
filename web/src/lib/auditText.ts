@@ -79,6 +79,7 @@ const ACTIONS: Record<string, [Phrase, Sentence]> = {
   'cluster.node_verified': [m.audit_act_cluster_node_verified, m.audit_sen_cluster_node_verified],
   'cluster.node_unverified': [m.audit_act_cluster_node_unverified, m.audit_sen_cluster_node_unverified],
   'cluster.trust_root': [m.audit_act_cluster_trust_root, m.audit_sen_cluster_trust_root],
+  'cluster.node_availability': [m.audit_act_cluster_node_availability, m.audit_sen_cluster_node_availability],
   'cluster.service_create': [m.audit_act_cluster_service_create, m.audit_sen_cluster_service_create],
   'cluster.service_update': [m.audit_act_cluster_service_update, m.audit_sen_cluster_service_update],
   'cluster.service_remove': [m.audit_act_cluster_service_remove, m.audit_sen_cluster_service_remove],

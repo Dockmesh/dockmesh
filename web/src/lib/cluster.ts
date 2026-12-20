@@ -1,6 +1,6 @@
 import { m } from '$lib/paraglide/messages.js';
 import { fmtAgo } from '$lib/format';
-import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask } from '$lib/api';
+import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview } from '$lib/api';
 import type { Tone } from '$lib/components/ui/StatusChip.svelte';
 
 export function clusterTone(state: ClusterState | undefined): Tone {
@@ -226,4 +226,73 @@ export function serviceActions(s: SwarmService): { resume: boolean; scale: boole
     scale: own && s.mode === 'replicated',
     rollback: own && !!s.rollback && s.update_state !== 'rollback_started'
   };
+}
+
+/** The node's platform as "os/arch", or "" when it reports none. */
+export function nodePlatform(n: { os?: string; arch?: string }): string {
+  return [n.os, n.arch].filter(Boolean).join('/');
+}
+
+/** One line per cause that keeps a drained node's task off other nodes. */
+export function drainReasonText(r: NodeAvailabilityReason): string {
+  const nodes = r.nodes.join(', ');
+  const detail = r.code === 'not_active' ? availabilityLabel(r.detail) : (r.detail ?? '');
+  switch (r.code) {
+    case 'down':
+      return m.cl_drain_reason_down({ nodes });
+    case 'not_active':
+      return m.cl_drain_reason_not_active({ detail, nodes });
+    case 'constraint':
+      return m.cl_drain_reason_constraint({ detail, nodes });
+    case 'platform':
+      return m.cl_drain_reason_platform({ detail, nodes });
+    case 'max_per_node':
+      return m.cl_drain_reason_max_per_node({ detail, nodes });
+    case 'cpu':
+      return m.cl_drain_reason_cpu({ nodes });
+    case 'memory':
+      return m.cl_drain_reason_memory({ nodes });
+    case 'host_port':
+      return m.cl_drain_reason_host_port({ detail, nodes });
+  }
+  return nodes;
+}
+
+/** What a drain does to one service, as the preview predicts it. */
+export function drainOutcomeText(s: NodeAvailabilityImpact): string {
+  switch (s.outcome) {
+    case 'moves':
+      return m.cl_drain_moves();
+    case 'no_node':
+      return m.cl_drain_no_node();
+    case 'global':
+      return m.cl_drain_global();
+    case 'partial':
+      if (s.replicas != null) return m.cl_drain_partial({ k: s.replicas - (s.tasks - s.placeable), n: s.replicas });
+      return m.cl_drain_partial_tasks({ k: s.placeable, n: s.tasks });
+  }
+  return '';
+}
+
+/** The warning for data a moving task leaves on the drained node. */
+export function drainDataText(d: NodeAvailabilityPreview['data'][number]): string {
+  if (d.type === 'bind') return m.cl_drain_data_bind({ service: d.service, source: d.source ?? '' });
+  if (!d.source) return m.cl_drain_data_anon({ service: d.service, target: d.target });
+  return m.cl_drain_data_volume({ service: d.service, source: d.source });
+}
+
+/** The localized reason a node availability change was refused, from the
+ * server's `refused` code; null for any other error. */
+export function nodeRefusedText(refused: unknown, name: string): string | null {
+  switch (refused) {
+    case 'last_active':
+      return m.cl_node_refused_last_active({ name });
+    case 'unchanged':
+      return m.cl_node_refused_unchanged({ name });
+    case 'no_quorum':
+      return m.cl_node_refused_no_quorum();
+    case 'unreachable':
+      return m.cl_node_refused_unreachable();
+  }
+  return null;
 }

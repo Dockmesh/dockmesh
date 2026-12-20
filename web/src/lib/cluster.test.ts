@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS } from './cluster';
-import type { ClusterDistribution, SwarmTask } from './api';
+import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform } from './cluster';
+import type { ClusterDistribution, SwarmTask, NodeAvailabilityImpact } from './api';
 
 const now = Date.parse('2026-11-20T12:00:00Z');
 const ago = (min: number) => new Date(now - min * 60_000).toISOString();
@@ -73,5 +73,37 @@ describe('spread', () => {
     expect(spreadLine(d([false], [0]))).toBeNull();
     expect(spreadLine(d([true, false], [9, 1], true))).toBeNull();
     expect(heaviest(d([true, false], [9, 1], true))).toBeNull();
+  });
+});
+
+describe('drain preview texts', () => {
+  const svc = (o: Partial<NodeAvailabilityImpact>): NodeAvailabilityImpact => ({ id: 's', name: 'app_web', mode: 'replicated', tasks: 1, placeable: 0, outcome: 'no_node', ...o });
+
+  it('names the replicas that can still run', () => {
+    expect(drainOutcomeText(svc({ outcome: 'partial', replicas: 3, tasks: 2, placeable: 1 }))).toContain('2 of 3');
+    expect(drainOutcomeText(svc({ outcome: 'partial', mode: 'replicated-job', tasks: 2, placeable: 1 }))).toContain('1 of 2');
+  });
+
+  it('lists the reason with its nodes', () => {
+    expect(drainReasonText({ code: 'constraint', detail: 'node.hostname == w1', nodes: ['m1', 'm2'] })).toContain('node.hostname == w1');
+    expect(drainReasonText({ code: 'constraint', detail: 'node.hostname == w1', nodes: ['m1', 'm2'] })).toContain('m1, m2');
+    expect(drainReasonText({ code: 'host_port', detail: '8080/tcp', nodes: ['m3'] })).toContain('8080/tcp');
+  });
+
+  it('tells volume, anonymous volume and bind mount data apart', () => {
+    expect(drainDataText({ service: 'app_db', type: 'volume', source: 'app_data', target: '/data' })).toContain('app_data');
+    expect(drainDataText({ service: 'app_db', type: 'volume', target: '/var/lib/x' })).toContain('/var/lib/x');
+    expect(drainDataText({ service: 'app_db', type: 'bind', source: '/srv/app', target: '/srv' })).toContain('/srv/app');
+  });
+
+  it('maps refusals and leaves other errors alone', () => {
+    expect(nodeRefusedText('last_active', 'w1')).toContain('w1');
+    expect(nodeRefusedText('no_quorum', 'w1')).toBeTruthy();
+    expect(nodeRefusedText(undefined, 'w1')).toBeNull();
+  });
+
+  it('shows the platform', () => {
+    expect(nodePlatform({ os: 'linux', arch: 'x86_64' })).toBe('linux/x86_64');
+    expect(nodePlatform({})).toBe('');
   });
 });

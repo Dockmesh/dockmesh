@@ -249,6 +249,51 @@ export interface SwarmNode {
   engine_version?: string;
   nano_cpus?: number;
   memory_bytes?: number;
+  /** Node labels (node.labels.* in placement constraints). */
+  labels?: Record<string, string>;
+  /** Labels of the node's Docker daemon (engine.labels.*). */
+  engine_labels?: Record<string, string>;
+  os?: string;
+  arch?: string;
+}
+
+export type NodeAvailability = 'active' | 'pause' | 'drain';
+
+export interface NodeAvailabilityReason {
+  code: 'down' | 'not_active' | 'constraint' | 'platform' | 'max_per_node' | 'cpu' | 'memory' | 'host_port';
+  detail?: string;
+  nodes: string[];
+}
+
+export interface NodeAvailabilityImpact {
+  id: string;
+  name: string;
+  stack?: string;
+  mode: string;
+  replicas?: number;
+  tasks: number;
+  placeable: number;
+  outcome: 'moves' | 'partial' | 'no_node' | 'global';
+  reasons?: NodeAvailabilityReason[];
+}
+
+export interface NodeAvailabilityPreview {
+  cluster_id: string;
+  manager: string;
+  node_id: string;
+  hostname?: string;
+  role: 'manager' | 'worker';
+  state?: string;
+  from: NodeAvailability;
+  to: NodeAvailability;
+  refused?: 'last_active' | 'unchanged';
+  services: NodeAvailabilityImpact[];
+  data: { service: string; type: 'bind' | 'volume'; source?: string; target: string }[];
+  info: ('pending_stays' | 'managers_no_tasks' | 'pause_keeps_tasks')[];
+  truncated?: boolean;
+  hash: string;
+  hidden_services?: number;
+  outside?: { host_id: string; containers: number };
 }
 
 export interface SwarmService {
@@ -3044,6 +3089,16 @@ export const api = {
       request<{ read_host: string; networks: SwarmNetwork[]; truncated?: boolean }>(`/clusters/${encodeURIComponent(id)}/networks`),
     volumes: (id: string) =>
       request<{ volumes: { stack: string; name: string; nodes: { host_id: string; host_name: string; driver: string }[] }[] }>(`/clusters/${encodeURIComponent(id)}/volumes`),
+    nodeAvailabilityPreview: (id: string, node: string, availability: NodeAvailability) =>
+      request<NodeAvailabilityPreview>(`/clusters/${encodeURIComponent(id)}/nodes/${encodeURIComponent(node)}/availability/preview`, {
+        method: 'POST',
+        body: JSON.stringify({ availability })
+      }),
+    setNodeAvailability: (id: string, node: string, availability: NodeAvailability, confirm?: string) =>
+      request<{ cluster_id: string; node_id: string; hostname?: string; from: NodeAvailability; to: NodeAvailability; manager: string }>(
+        `/clusters/${encodeURIComponent(id)}/nodes/${encodeURIComponent(node)}/availability`,
+        { method: 'POST', body: JSON.stringify({ availability, confirm }) }
+      ),
     adoptPreview: (id: string, stack: string) =>
       request<SwarmAdoptPreview>(`/clusters/${encodeURIComponent(id)}/stacks/${encodeURIComponent(stack)}/adopt`),
     adopt: (id: string, stack: string, planHash: string) =>
