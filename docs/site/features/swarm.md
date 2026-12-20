@@ -186,8 +186,22 @@ The cluster page's **Secrets** and **Configs** tabs list the Swarm's secrets and
 - **Missing in the Swarm.** When the Swarm lacks the current version, the list marks it *missing in Swarm*. **Push to Swarm** in the row's menu (or **Push … missing to Swarm** above the list) creates it again from the stored value.
 - **Copy to cluster.** A Swarm that was rebuilt (`docker swarm init` again) has a new id and so becomes a new cluster in Dockmesh. **Copy to cluster…** copies the value to the new cluster as version 1 there; it needs Swarm secrets & configs: Manage on both clusters. When no manager of the old cluster answers, its tabs still list what Dockmesh stores, so the copy works without the old Swarm. The original stays until you delete it.
 - **Delete** removes every version from the Swarm and erases the stored value. It is refused while a service uses a version in its current or previous spec (the answer names the services if you can view the cluster's stacks) or while a Dockmesh stack on the cluster references it; remove it from those stacks first. Removing a cluster from Dockmesh keeps its secrets and configs, so they are back when the Swarm is added again.
-- **Audit.** Creating, pushing, copying and deleting are written to the audit log (`cluster.secret_create`, `cluster.config_create`, `cluster.secret_push`, `cluster.config_push`, `cluster.object_copy`, `cluster.secret_remove`, `cluster.config_remove`) with the name and version, never a value or a secret's size.
-- **Agent version.** Creating, pushing and deleting go through a manager whose agent is from this release or newer; an older one is named in the error.
+- **Missing notice.** While the current version is missing in the Swarm, users with Swarm secrets & configs: Manage get a warning notice naming the secret or config and the cluster. It goes away once the version is back.
+- **Audit.** Creating, pushing, copying, rotating and deleting are written to the audit log (`cluster.secret_create`, `cluster.config_create`, `cluster.secret_push`, `cluster.config_push`, `cluster.object_copy`, `cluster.secret_rotate`, `cluster.config_rotate`, `cluster.secret_remove`, `cluster.config_remove`) with the name and version, never a value or a secret's size.
+- **Agent version.** Creating, pushing, rotating and deleting go through a manager whose agent is from this release or newer; an older one is named in the error.
+
+### Rotating a secret or config
+
+Docker can't change the value of a secret or config, so **Rotate…** in the row's menu creates the next version (`shared_token_v2`) and moves the services to it:
+
+- **Preview.** The dialog lists every service whose current spec uses a version, with the version it uses. Services of Dockmesh stacks are always switched. Services not deployed by Dockmesh are switched only when you tick them; the ones you leave unticked keep the old version.
+- **Switch.** Each service gets the new version under the same file name, uid, gid and mode, and Swarm rolls it out by its `update_config`. A stack's next deploy mounts the same version, so the stack doesn't show a change made outside Dockmesh. The stack is locked while its service rolls out.
+- **Without downtime.** A service with more than one replica, or with `update_config.order: start-first`, keeps answering during the rotation. A service with one replica that stops first restarts once with a short gap; the preview says so.
+- **Partial rotation.** A service whose own update is still running, whose stack is busy with a deploy, or whose switch failed stays on the old version. The list then shows *v2 rolling: 2 switched, 1 not* on the current version, and **Switch the rest** in the row's menu moves the remaining services. Nothing is rolled back automatically.
+- **Old versions.** An old version is removed once no service names it in its current or previous spec, so Swarm's own rollback keeps working: the current and the previous version exist, older ones go at the next rotation or deploy. Its stored value is erased with it.
+- **Who can.** Rotating needs Swarm secrets & configs: Manage on the cluster. The service names in the preview are shown only to users who can view the cluster's stacks; for others, only the Dockmesh services are switched.
+
+To rotate a stack's own secret, change its value in the stack's environment and deploy; the new value gets a new name and the same rollout ([Stack secrets and configs](#stack-secrets-and-configs)).
 
 ### Stack secrets and configs
 
@@ -271,7 +285,7 @@ Cluster backup jobs back up a Swarm stack's volumes on every node that holds the
 Planned for 0.7.0:
 
 - Proxy routes to Swarm services. A route can point at a published port of a node like any other upstream.
-- Rotating Swarm secrets and configs. A stack can use external ones, define its own ([Stack secrets and configs](#stack-secrets-and-configs)) and use ones created on the cluster page ([Secrets and configs on the cluster page](#secrets-and-configs-on-the-cluster-page)).
+- Rotating Swarm secrets and configs ([Rotating a secret or config](#rotating-a-secret-or-config)).
 
 The auto-scaler for Swarm services comes later.
 

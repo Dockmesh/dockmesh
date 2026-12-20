@@ -108,7 +108,8 @@ func objectsWritable(w http.ResponseWriter, c clusters.Cluster) bool {
 }
 
 func objectWriteNotSent(err error) bool {
-	return placementNotSent(err) || errors.Is(err, host.ErrAgentNoSwarmObjectsWrite) || errors.Is(err, host.ErrAgentNoSwarmObjects)
+	return placementNotSent(err) || errors.Is(err, host.ErrAgentNoSwarmObjectsWrite) || errors.Is(err, host.ErrAgentNoSwarmObjects) ||
+		errors.Is(err, host.ErrAgentNoSwarmRotate)
 }
 
 // forEachObjectManager runs fn with every manager that can write secrets

@@ -127,10 +127,6 @@ const (
 	rotateHidden  = "hidden"
 )
 
-func rotateNotSent(err error) bool {
-	return objectWriteNotSent(err) || errors.Is(err, host.ErrAgentNoSwarmRotate)
-}
-
 // rotationPlan lists the services to switch, from one manager's list. For
 // a new value every consumer of any version moves; a retry moves the ones
 // not on the active version.
@@ -480,21 +476,21 @@ func (h *Handlers) createRotatedVersion(ctx context.Context, w http.ResponseWrit
 		writeSwarmObjectError(w, err)
 		return true, nil
 	}
-	if err != nil {
-		details["to_version"], details["swarm_name"], details["error"] = v.Version, v.SwarmName, err.Error()
-		h.auditDetached(r, action, stored.Name, details)
-		writeJSON(w, http.StatusOK, rotateResponse{
-			ClusterID: rot.clusterID, Kind: rot.kind, Name: stored.Name, Version: v.Version, SwarmName: v.SwarmName, Manager: rot.manager,
-			Results: []rotateResult{}, Rolling: true,
-			Error: "the manager did not answer; if the list shows the " + rot.kind + " missing in the Swarm, push it, then retry the rotation",
-		})
-		return true, nil
+	if err == nil {
+		if serr := h.SwarmObjects.SetSwarmID(context.WithoutCancel(ctx), stored, v.Version, res.ID); serr != nil {
+			slog.Warn("swarm object: record id", "cluster", rot.clusterID, "name", stored.Name, "err", serr)
+		}
+		rot.toID, rot.toName, rot.toVersion = res.ID, v.SwarmName, v.Version
+		return false, nil
 	}
-	if serr := h.SwarmObjects.SetSwarmID(context.WithoutCancel(ctx), stored, v.Version, res.ID); serr != nil {
-		slog.Warn("swarm object: record id", "cluster", rot.clusterID, "name", stored.Name, "err", serr)
-	}
-	rot.toID, rot.toName, rot.toVersion = res.ID, v.SwarmName, v.Version
-	return false, nil
+	details["to_version"], details["swarm_name"], details["error"] = v.Version, v.SwarmName, err.Error()
+	h.auditDetached(r, action, stored.Name, details)
+	writeJSON(w, http.StatusOK, rotateResponse{
+		ClusterID: rot.clusterID, Kind: rot.kind, Name: stored.Name, Version: v.Version, SwarmName: v.SwarmName, Manager: rot.manager,
+		Results: []rotateResult{}, Rolling: true,
+		Error: "the manager did not answer; if the list shows the " + rot.kind + " missing in the Swarm, push it, then retry the rotation",
+	})
+	return true, nil
 }
 
 // switchStackService switches a service of a Dockmesh stack under the

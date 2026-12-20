@@ -183,3 +183,89 @@ func TestEncryptionTurnedOffLater(t *testing.T) {
 		t.Fatalf("value with encryption off: %v", err)
 	}
 }
+
+func TestRotate(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, true)
+	o, err := s.Create(ctx, "c1", KindSecret, "tok", "alice", []byte("one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := s.Rotate(ctx, o, "bob", []byte("two"))
+	if err != nil || v2.Version != 2 || v2.SwarmName != "tok_v2" {
+		t.Fatalf("rotate %+v %v", v2, err)
+	}
+	if _, err := s.Rotate(ctx, o, "bob", []byte("stale")); !errors.Is(err, ErrChanged) {
+		t.Fatalf("rotate from a stale read: %v", err)
+	}
+	o, _ = s.Get(ctx, "c1", KindSecret, "tok")
+	if a, _ := o.Active(); a.Version != 2 || a.CreatedBy != "bob" {
+		t.Fatalf("active %+v", a)
+	}
+	if r := o.Retiring(); len(r) != 1 || r[0].Version != 1 {
+		t.Fatalf("retiring %+v", r)
+	}
+	if got, err := s.Value(ctx, o, 2); err != nil || string(got) != "two" {
+		t.Fatalf("value v2 %q %v", got, err)
+	}
+	if names, _ := s.ActiveNames(ctx, "c1", KindSecret); names["tok"] != "tok_v2" {
+		t.Fatalf("active names %v", names)
+	}
+	for _, v := range stored(t, s) {
+		if !secrets.IsSealed(v) || strings.Contains(v, "two") {
+			t.Fatalf("stored %q", v)
+		}
+	}
+
+	if err := s.Gone(ctx, o, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Value(ctx, o, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("value of a gone version: %v", err)
+	}
+	o, _ = s.Get(ctx, "c1", KindSecret, "tok")
+	if len(o.Versions) != 1 || len(o.Retiring()) != 0 {
+		t.Fatalf("versions %+v", o.Versions)
+	}
+	if n, _ := s.NextVersion(ctx, o); n != 3 {
+		t.Fatalf("next %d, want 3: a gone version's number is not reused", n)
+	}
+	v3, err := s.Rotate(ctx, o, "bob", []byte("three"))
+	if err != nil || v3.Version != 3 {
+		t.Fatalf("rotate %+v %v", v3, err)
+	}
+	if err := s.Gone(ctx, o, 3); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ = s.Get(ctx, "c1", KindSecret, "tok"); func() bool { a, ok := o.Active(); return !ok || a.Version != 3 }() {
+		t.Fatalf("Gone touched the active version: %+v", o.Versions)
+	}
+
+	if err := s.UndoRotate(ctx, o, 3, 2); err != nil {
+		t.Fatal(err)
+	}
+	o, _ = s.Get(ctx, "c1", KindSecret, "tok")
+	if a, _ := o.Active(); a.Version != 2 || len(o.Versions) != 1 {
+		t.Fatalf("after undo %+v", o.Versions)
+	}
+	if got, _ := s.Value(ctx, o, 2); string(got) != "two" {
+		t.Fatalf("value after undo %q", got)
+	}
+}
+
+func TestRotateSecretNeedsEncryption(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, false)
+	o, err := s.Create(ctx, "c1", KindConfig, "site", "alice", []byte("a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Rotate(ctx, o, "alice", []byte("b")); err != nil {
+		t.Fatalf("config rotate without encryption: %v", err)
+	}
+	sec := o
+	sec.Kind = KindSecret
+	if _, err := s.Rotate(ctx, sec, "alice", []byte("c")); !errors.Is(err, ErrEncryptionOff) {
+		t.Fatalf("secret rotate without encryption: %v", err)
+	}
+}

@@ -7693,7 +7693,6 @@
   "cl_obj_old_version": "alte Version",
   "cl_obj_rolling": "v{n} läuft: {k} umgestellt, {b} nicht",
   "cl_obj_rolling_title": "Noch auf einer älteren Version: {names}",
-  "cl_obj_rotate_result_skipped": "behält die alte Version",
   "audit_act_cluster_secret_rotate": "hat ein Swarm-Secret rotiert",
   "audit_sen_cluster_secret_rotate": "{actor} hat Swarm-Secret {target} rotiert",
   "audit_act_cluster_config_rotate": "hat eine Swarm-Config rotiert",
