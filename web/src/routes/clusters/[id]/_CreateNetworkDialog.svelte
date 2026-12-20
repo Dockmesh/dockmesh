@@ -1,11 +1,11 @@
 <script lang="ts">
   // New overlay network on the cluster. Attachable and encrypted are off by
   // default; each says what it costs when switched on.
-  import { api, ApiError } from '$lib/api';
+  import { api } from '$lib/api';
   import { Button, Input, Modal, Switch } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
   import { m } from '$lib/paraglide/messages.js';
-  import { parseLabels } from '$lib/cluster';
+  import { netErrorText, parseLabels } from '$lib/cluster';
   import { AlertTriangle, Info } from 'lucide-svelte';
 
   let { open = $bindable(false), cluster, oncreated }: { open?: boolean; cluster: string; oncreated?: () => void } = $props();
@@ -30,11 +30,6 @@
 
   const labels = $derived(parseLabels(labelText));
 
-  function errorText(err: unknown): string {
-    if (err instanceof ApiError) return err.body?.code === 'agent_too_old' ? m.cl_net_agent_too_old() : err.message;
-    return String(err);
-  }
-
   async function create(e?: Event) {
     e?.preventDefault();
     if (labels.error) return;
@@ -50,7 +45,7 @@
       open = false;
       oncreated?.();
     } catch (err) {
-      error = errorText(err);
+      error = netErrorText(err);
     } finally {
       busy = false;
     }

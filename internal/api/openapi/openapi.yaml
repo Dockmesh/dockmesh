@@ -3417,9 +3417,10 @@ paths:
       summary: One Swarm network and what uses it
       description: |
         Needs `networks.view` on the cluster. `network` is the id or the exact name.
-        `in_use` lists services (names only with `stacks.view` on the cluster), the stack
-        that created it, Dockmesh stacks that name it as external, and containers outside
-        Swarm on nodes with an agent. `delete_refused` says why a delete would be refused.
+        `in_use` lists services (names only with `stacks.view` on the cluster) and the stack
+        that created it. With `networks.delete` on the cluster it also lists Dockmesh stacks
+        that name it as external and containers outside Swarm on nodes with an agent;
+        without, `partial` is set. `delete_refused` says why a delete would be refused.
       parameters:
         - name: id
           in: path
@@ -3466,7 +3467,8 @@ paths:
         Needs `networks.delete` on the cluster; a host role on a node does not grant it.
         Refused for ingress, networks a stack created, and networks in use by services,
         named as external by a Dockmesh stack on the cluster, or used by containers
-        outside Swarm on nodes with an agent. Nodes without an agent can't be checked;
+        outside Swarm on nodes with an agent; also while a Dockmesh stack on the cluster
+        has a compose file that can't be read. Refusals are audited too. Nodes without an agent can't be checked;
         the manager refuses while containers there use it. Audited as
         `cluster.network_remove`.
       parameters:
@@ -6071,7 +6073,8 @@ paths:
         `host` picks the host (default the server's own). Agents older than
         this server answer 503 and need an update. Driver `overlay` is refused
         with 409 `network_swarm_scope`: overlay networks span a Swarm and are
-        created on the cluster (`POST /clusters/{id}/networks`).
+        created on the cluster (`POST /clusters/{id}/networks`). On a Swarm
+        node only `bridge`, `macvlan` and `ipvlan` are accepted.
       parameters:
         - $ref: "#/components/parameters/HostQuery"
       requestBody:
@@ -6097,7 +6100,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "409":
-          description: Driver `overlay` (`network_swarm_scope`).
+          description: Driver `overlay`, or a driver other than bridge, macvlan or ipvlan on a Swarm node (`network_swarm_scope`).
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -13334,6 +13337,7 @@ components:
                     type: array
                     description: Services attached to the network; only for callers with `stacks.view` on the cluster.
                     items: {$ref: "#/components/schemas/ClusterServiceRef"}
+                  created_here: {type: boolean, description: Created on the cluster page.}
         truncated: {type: boolean}
     SwarmNetwork:
       type: object
@@ -13357,6 +13361,7 @@ components:
         labels:
           type: object
           additionalProperties: {type: string}
+          description: Without the `dockmesh.network` marker; for a stack's network only with `stacks.view` on that stack.
         created_at: {type: string, format: date-time}
     ClusterServiceRef:
       type: object
@@ -13443,21 +13448,23 @@ components:
         nodes_without_agent: {type: integer, description: Nodes Dockmesh can't check; the manager still refuses a remove while their containers use the network.}
         unreadable_stacks:
           type: array
-          description: Dockmesh stacks on the cluster whose compose files couldn't be read, so their external networks are unknown.
+          description: Dockmesh stacks on the cluster whose compose files couldn't be read, so their external networks are unknown; a delete is refused while there are any.
           items: {type: string}
+        hidden_unreadable_stacks: {type: integer}
+        partial: {type: boolean, description: External references and containers were not read because the caller lacks `networks.delete` on the cluster.}
     ClusterNetworkDetail:
       type: object
-      required: [cluster_id, read_host, network, in_use, delete_refused]
+      required: [cluster_id, read_host, network, created_here, in_use, delete_refused]
       properties:
         cluster_id: {type: string}
         read_host: {type: string}
         network: {$ref: "#/components/schemas/SwarmNetwork"}
-        created_by: {type: string, description: User id in the `dockmesh.network` label of networks created on the cluster page.}
+        created_here: {type: boolean, description: The network carries the `dockmesh.network` marker of the cluster page.}
         in_use: {$ref: "#/components/schemas/ClusterNetworkUse"}
         delete_refused:
           type: array
           description: Why a delete would be refused, in the order checked.
-          items: {type: string, enum: [ingress, stack, services, external, containers]}
+          items: {type: string, enum: [ingress, stack, services, external, unreadable, containers]}
     ClusterNetworkInUse:
       type: object
       required: [error, code, refused, in_use]
@@ -13466,7 +13473,7 @@ components:
         code: {type: string, enum: [swarm_network_in_use]}
         refused:
           type: array
-          items: {type: string, enum: [ingress, stack, services, external, containers]}
+          items: {type: string, enum: [ingress, stack, services, external, unreadable, containers]}
         in_use: {$ref: "#/components/schemas/ClusterNetworkUse"}
     ClusterVolumes:
       type: object

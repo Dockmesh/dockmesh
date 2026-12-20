@@ -25,7 +25,8 @@ paths:
         `host` picks the host (default the server's own). Agents older than
         this server answer 503 and need an update. Driver `overlay` is refused
         with 409 `network_swarm_scope`: overlay networks span a Swarm and are
-        created on the cluster (`POST /clusters/{id}/networks`).
+        created on the cluster (`POST /clusters/{id}/networks`). On a Swarm
+        node only `bridge`, `macvlan` and `ipvlan` are accepted.
       parameters:
         - $ref: "#/components/parameters/HostQuery"
       requestBody:
@@ -51,7 +52,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "409":
-          description: Driver `overlay` (`network_swarm_scope`).
+          description: Driver `overlay`, or a driver other than bridge, macvlan or ipvlan on a Swarm node (`network_swarm_scope`).
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}

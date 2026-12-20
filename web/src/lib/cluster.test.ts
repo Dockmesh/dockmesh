@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform, parseLabels, networkRefusalText } from './cluster';
+import { heaviest, servicesByStack, spreadLine, taskProblems, RESTART_WINDOW_MS, drainOutcomeText, drainReasonText, drainDataText, nodeRefusedText, nodePlatform, parseLabels, networkRefusalText, networkOptions, labelText, netErrorText } from './cluster';
 import type { ClusterDistribution, SwarmTask, NodeAvailabilityImpact } from './api';
 
 const now = Date.parse('2026-11-20T12:00:00Z');
@@ -120,8 +120,23 @@ describe('parseLabels', () => {
 
 describe('networkRefusalText', () => {
   it('has a text for every refusal', () => {
-    for (const r of ['ingress', 'stack', 'services', 'external', 'containers'] as const) {
+    for (const r of ['ingress', 'stack', 'services', 'external', 'unreadable', 'containers'] as const) {
       expect(networkRefusalText(r)).not.toBe(r);
     }
+  });
+});
+
+describe('network helpers', () => {
+  it('lists the options that are set', () => {
+    expect(networkOptions({ id: 'a', name: 'x', driver: 'overlay', created_at: '', attachable: true, encrypted: true })).toBe('encrypted, attachable');
+    expect(networkOptions({ id: 'a', name: 'x', driver: 'overlay', created_at: '' })).toBe('');
+  });
+  it('writes labels as key=value', () => {
+    expect(labelText({ a: '1', b: '' })).toEqual(['a=1', 'b']);
+    expect(labelText(undefined)).toEqual([]);
+  });
+  it('names an old agent', () => {
+    expect(netErrorText({ body: { code: 'agent_too_old' }, message: 'x' })).not.toBe('x');
+    expect(netErrorText({ body: { code: 'other' }, message: 'refused' })).toBe('refused');
   });
 });

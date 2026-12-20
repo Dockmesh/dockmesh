@@ -376,6 +376,7 @@ export interface SwarmNetwork {
   labels?: Record<string, string>;
   created_at: string;
   services?: { id: string; name: string; stack?: string }[];
+  created_here?: boolean;
 }
 
 export interface ClusterNetworkCreate {
@@ -388,7 +389,7 @@ export interface ClusterNetworkCreate {
   labels?: Record<string, string>;
 }
 
-export type NetworkDeleteRefusal = 'ingress' | 'stack' | 'services' | 'external' | 'containers';
+export type NetworkDeleteRefusal = 'ingress' | 'stack' | 'services' | 'external' | 'unreadable' | 'containers';
 
 export interface ClusterNetworkUse {
   services: { id: string; name: string; stack?: string }[];
@@ -401,13 +402,15 @@ export interface ClusterNetworkUse {
   hidden_unchecked_hosts?: number;
   nodes_without_agent: number;
   unreadable_stacks: string[];
+  hidden_unreadable_stacks?: number;
+  partial?: boolean;
 }
 
 export interface ClusterNetworkDetail {
   cluster_id: string;
   read_host: string;
   network: SwarmNetwork;
-  created_by?: string;
+  created_here: boolean;
   in_use: ClusterNetworkUse;
   delete_refused: NetworkDeleteRefusal[];
 }

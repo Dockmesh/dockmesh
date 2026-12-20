@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/audit"
@@ -225,9 +226,24 @@ func (h *Handlers) CreateNetwork(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name required")
 		return
 	}
-	if strings.EqualFold(strings.TrimSpace(req.Driver), "overlay") {
+	driver := strings.ToLower(strings.TrimSpace(req.Driver))
+	if driver == "overlay" {
 		writeSwarmScopeRefused(w, "overlay networks span the whole Swarm and are created on the cluster's Networks tab")
 		return
+	}
+	if !localDrivers[driver] {
+		// On a manager the daemon hands a network of a global-scope plugin
+		// driver to the Swarm, so only Docker's local drivers are created
+		// on a Swarm node.
+		list, err := target.ListNetworks(r.Context())
+		if err != nil {
+			writeError(w, imageErrorStatus(err), err.Error())
+			return
+		}
+		if swarmNode(list) {
+			writeSwarmScopeRefused(w, "on a Swarm node only the bridge, macvlan and ipvlan drivers are created here; networks of other drivers may span the Swarm")
+			return
+		}
 	}
 	resp, err := target.CreateNetwork(r.Context(), req.Name, req.Driver, req.Labels)
 	if err != nil {
@@ -250,13 +266,16 @@ func (h *Handlers) RemoveNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if n, err := target.InspectNetwork(r.Context(), id); err == nil {
-		if n.Scope == "swarm" {
-			writeSwarmScopeRefused(w, "network "+n.Name+" spans the whole Swarm and is removed on the cluster's Networks tab")
-			return
-		}
-		id = n.ID
+	n, err := target.InspectNetwork(r.Context(), id)
+	if err != nil {
+		writeError(w, imageErrorStatus(err), err.Error())
+		return
 	}
+	if n.Scope == "swarm" {
+		writeSwarmScopeRefused(w, "network "+n.Name+" spans the whole Swarm and is removed on the cluster's Networks tab")
+		return
+	}
+	id = n.ID
 	if err := target.RemoveNetwork(r.Context(), id); err != nil {
 		writeError(w, imageErrorStatus(err), err.Error())
 		return
@@ -291,6 +310,16 @@ func writeSwarmScopeRefused(w http.ResponseWriter, msg string) {
 	writeJSON(w, http.StatusConflict, map[string]string{"error": msg, "code": "network_swarm_scope"})
 }
 
+// localDrivers are Docker's built-in drivers whose networks stay on one
+// host.
+var localDrivers = map[string]bool{"": true, "bridge": true, "macvlan": true, "ipvlan": true}
+
+// swarmNode reports a host whose network list holds Swarm networks:
+// every Swarm node lists at least ingress.
+func swarmNode(list []network.Inspect) bool {
+	return slices.ContainsFunc(list, func(n network.Inspect) bool { return n.Scope == "swarm" })
+}
+
 // hostOnlyNetworks are the networks of every Docker host that a prune
 // never removes.
 var hostOnlyNetworks = map[string]bool{"bridge": true, "host": true, "none": true, "docker_gwbridge": true}
@@ -304,14 +333,7 @@ func pruneHostNetworks(ctx context.Context, target host.Host) (network.PruneRepo
 	if err != nil {
 		return network.PruneReport{}, err
 	}
-	swarmNode := false
-	for _, n := range list {
-		if n.Scope == "swarm" {
-			swarmNode = true
-			break
-		}
-	}
-	if !swarmNode {
+	if !swarmNode(list) {
 		return target.PruneNetworks(ctx)
 	}
 	report := network.PruneReport{NetworksDeleted: []string{}}

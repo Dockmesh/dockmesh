@@ -199,3 +199,7 @@ func EncryptionSafeEngine(version string) bool {
 	}
 	return false
 }
+
+// SanitizeObjectID returns id when it looks like a Docker or Swarm object
+// id, else "".
+func SanitizeObjectID(id string) string { return token(id, 64, "") }

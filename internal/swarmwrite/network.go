@@ -57,11 +57,7 @@ func NetworkCreate(ctx context.Context, cli NetworkAPI, req agents.SwarmNetworkC
 		opts.Options = map[string]string{"encrypted": ""}
 	}
 	if subnet.IsValid() {
-		cfg := network.IPAMConfig{Subnet: subnet}
-		if gateway.IsValid() {
-			cfg.Gateway = gateway
-		}
-		opts.IPAM = &network.IPAM{Driver: "default", Config: []network.IPAMConfig{cfg}}
+		opts.IPAM = &network.IPAM{Driver: "default", Config: []network.IPAMConfig{{Subnet: subnet, Gateway: gateway}}}
 	}
 	res, err := cli.NetworkCreate(ctx, req.Name, opts)
 	if err != nil {

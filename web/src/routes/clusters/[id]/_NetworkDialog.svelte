@@ -5,7 +5,7 @@
   import { Button, Modal } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
   import { m } from '$lib/paraglide/messages.js';
-  import { networkRefusalText } from '$lib/cluster';
+  import { labelText, netErrorText, networkOptions, networkRefusalText } from '$lib/cluster';
   import { fmtAgo } from '$lib/format';
   import { AlertTriangle, Info } from 'lucide-svelte';
 
@@ -63,7 +63,7 @@
         detail = { ...detail, in_use: err.body.in_use as ClusterNetworkUse, delete_refused: err.body.refused as NetworkDeleteRefusal[] };
         confirming = false;
       }
-      error = err instanceof ApiError ? (err.body?.code === 'agent_too_old' ? m.cl_net_agent_too_old() : err.message) : String(err);
+      error = netErrorText(err);
     } finally {
       busy = false;
     }
@@ -80,14 +80,14 @@
         <dt>{m.cl_net_gateway()}</dt><dd class="dm-mono">{(n.gateways ?? []).join(', ') || '—'}</dd>
         <dt>{m.cl_col_options()}</dt>
         <dd>
-          {[n.ingress ? m.cl_net_ingress() : '', n.internal ? m.cl_net_internal() : '', n.encrypted ? m.cl_net_encrypted() : '', n.attachable ? m.cl_net_attachable() : ''].filter(Boolean).join(', ') || '—'}
+          {networkOptions(n) || '—'}
         </dd>
         <dt>{m.cl_net_origin()}</dt>
-        <dd>{detail?.created_by ? m.cl_net_origin_page() : n.stack ? m.cl_net_origin_stack({ stack: n.stack }) : m.cl_net_origin_outside()}</dd>
+        <dd>{detail?.created_here ? m.cl_net_origin_page() : n.stack ? m.cl_net_origin_stack({ stack: n.stack }) : m.cl_net_origin_outside()}</dd>
         <dt>{m.cl_net_created_at()}</dt><dd>{fmtAgo(n.created_at)}</dd>
         {#if n.labels && Object.keys(n.labels).length}
           <dt>{m.cl_net_labels()}</dt>
-          <dd class="dm-mono labels">{Object.entries(n.labels).map(([k, v]) => (v ? `${k}=${v}` : k)).join(' · ')}</dd>
+          <dd class="dm-mono labels">{labelText(n.labels).join(' · ')}</dd>
         {/if}
       </dl>
 
@@ -108,13 +108,16 @@
           {#if use.hidden_containers}<li class="dim">{m.cl_net_use_hidden_containers({ n: use.hidden_containers })}</li>{/if}
         </ul>
       {/if}
-      {#if use.unchecked_hosts.length || use.hidden_unchecked_hosts || use.nodes_without_agent || use.unreadable_stacks.length}
+      {#if use.partial}<p class="text-[var(--fg-muted)]" data-testid="network-partial">{m.cl_net_partial()}</p>{/if}
+      {#if use.unchecked_hosts.length || use.hidden_unchecked_hosts || use.nodes_without_agent || use.unreadable_stacks.length || use.hidden_unreadable_stacks}
         <div class="box">
           {#if use.unchecked_hosts.length || use.hidden_unchecked_hosts}
             <p><Info size={13} strokeWidth={1.8} /> {m.cl_net_unchecked_hosts({ n: use.unchecked_hosts.length + (use.hidden_unchecked_hosts ?? 0) })}</p>
           {/if}
           {#if use.nodes_without_agent}<p><Info size={13} strokeWidth={1.8} /> {m.cl_net_nodes_without_agent({ n: use.nodes_without_agent })}</p>{/if}
-          {#if use.unreadable_stacks.length}<p><Info size={13} strokeWidth={1.8} /> {m.cl_net_unreadable_stacks({ stacks: use.unreadable_stacks.join(', ') })}</p>{/if}
+          {#if use.unreadable_stacks.length || use.hidden_unreadable_stacks}
+            <p><Info size={13} strokeWidth={1.8} /> {m.cl_net_unreadable_stacks({ stacks: [...use.unreadable_stacks, ...(use.hidden_unreadable_stacks ? [m.cl_net_hidden_n({ n: use.hidden_unreadable_stacks })] : [])].join(', ') })}</p>
+          {/if}
         </div>
       {/if}
       {#if canDelete && refused.length}

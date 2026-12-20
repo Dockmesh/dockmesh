@@ -5,14 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/netip"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/moby/moby/api/types/container"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
@@ -46,6 +49,7 @@ const (
 	netRefuseStack      = "stack"
 	netRefuseServices   = "services"
 	netRefuseExternal   = "external"
+	netRefuseUnreadable = "unreadable"
 	netRefuseContainers = "containers"
 )
 
@@ -98,16 +102,19 @@ type networkUse struct {
 	NodesWithoutAgent    int      `json:"nodes_without_agent"`
 	// UnreadableStacks are Dockmesh stacks on the cluster whose compose
 	// file couldn't be read, so their external networks are unknown.
-	UnreadableStacks []string `json:"unreadable_stacks"`
+	UnreadableStacks       []string `json:"unreadable_stacks"`
+	HiddenUnreadableStacks int      `json:"hidden_unreadable_stacks,omitempty"`
+	// Partial: external references and containers were not read, since
+	// the caller may not remove the network.
+	Partial bool `json:"partial,omitempty"`
 }
 
 type clusterNetworkDetail struct {
 	ClusterID string              `json:"cluster_id"`
 	ReadHost  string              `json:"read_host"`
 	Network   agents.SwarmNetwork `json:"network"`
-	// CreatedBy is the user id of the marker label a network created on
-	// this page carries; "" for any other network.
-	CreatedBy     string     `json:"created_by,omitempty"`
+	// CreatedHere: the network carries the marker of the cluster page.
+	CreatedHere   bool       `json:"created_here"`
 	InUse         networkUse `json:"in_use"`
 	DeleteRefused []string   `json:"delete_refused"`
 }
@@ -192,6 +199,7 @@ func (h *Handlers) CreateClusterNetwork(w http.ResponseWriter, r *http.Request) 
 	}
 	clusterID := chi.URLParam(r, "id")
 	var body clusterNetworkCreateRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
@@ -200,9 +208,9 @@ func (h *Handlers) CreateClusterNetwork(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "label " + agents.LabelDockmeshNetwork + " is reserved", "code": "swarm_network_invalid"})
 		return
 	}
-	labels := make(map[string]string, len(body.Labels)+1)
-	for k, v := range body.Labels {
-		labels[k] = v
+	labels := maps.Clone(body.Labels)
+	if labels == nil {
+		labels = map[string]string{}
 	}
 	labels[agents.LabelDockmeshNetwork] = middleware.UserID(r.Context())
 	if labels[agents.LabelDockmeshNetwork] == "" {
@@ -226,10 +234,12 @@ func (h *Handlers) CreateClusterNetwork(w http.ResponseWriter, r *http.Request) 
 	}
 	details := map[string]any{
 		"attachable": req.Attachable, "internal": req.Internal, "encrypted": req.Encrypted,
-		"subnet": req.Subnet, "gateway": req.Gateway, "cluster": clusterID,
+		"subnet": req.Subnet, "gateway": req.Gateway, "cluster": clusterID, "labels": body.Labels,
 	}
 	err = h.forEachWriteManager(r.Context(), clusterID, func(manager string, nets agents.SwarmNetworksResp) (bool, error) {
 		if msg, code := h.createConflict(r.Context(), c, manager, nets.Networks, req); msg != "" {
+			details["manager"], details["refused"] = manager, code
+			h.auditDetached(r, audit.ActionSwarmNetworkCreate, req.Name, details)
 			writeJSON(w, http.StatusConflict, map[string]string{"error": msg, "code": code})
 			return true, nil
 		}
@@ -246,24 +256,12 @@ func (h *Handlers) CreateClusterNetwork(w http.ResponseWriter, r *http.Request) 
 		}
 		details["id"] = res.ID
 		h.auditDetached(r, audit.ActionSwarmNetworkCreate, req.Name, details)
-		writeJSON(w, http.StatusCreated, clusterNetworkCreated{ClusterID: clusterID, ID: sanitizeNetworkID(res.ID), Name: req.Name, Manager: manager})
+		writeJSON(w, http.StatusCreated, clusterNetworkCreated{ClusterID: clusterID, ID: agents.SanitizeObjectID(res.ID), Name: req.Name, Manager: manager})
 		return true, nil
 	})
 	if err != nil {
 		writeSwarmNetworkError(w, err)
 	}
-}
-
-func sanitizeNetworkID(id string) string {
-	if len(id) > 64 {
-		return ""
-	}
-	for _, r := range id {
-		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
-			return ""
-		}
-	}
-	return id
 }
 
 // createConflict checks a create against the cluster as the manager sees
@@ -343,13 +341,7 @@ func (h *Handlers) clusterStackNames(ctx context.Context, clusterID, manager str
 			}
 		}
 	}
-	return slices.Sorted(func(yield func(string) bool) {
-		for k := range seen {
-			if !yield(k) {
-				return
-			}
-		}
-	})
+	return slices.Sorted(maps.Keys(seen))
 }
 
 // dockmeshClusterStacks lists the Dockmesh stacks deployed to the cluster.
@@ -423,51 +415,47 @@ var (
 	errNetworkAmbiguous = errors.New("more than one network has this name; use its id")
 )
 
-func validNetworkRef(s string) bool {
-	return s != "" && agents.ValidObjectName(s)
-}
-
 // networkUseOf collects what holds network n on cluster c, as far as the
-// caller may see it, and the reasons a delete is refused.
-func (h *Handlers) networkUseOf(r *http.Request, c clusters.Cluster, manager string, nets []agents.SwarmNetwork, n agents.SwarmNetwork) (networkUse, []string) {
+// caller may see it, and the reasons a delete is refused. Without full only
+// services and the owning stack are read: external references and the
+// node hosts' containers cost a compose load per stack and a container list
+// per node, so they are read for callers who may remove the network.
+func (h *Handlers) networkUseOf(r *http.Request, c clusters.Cluster, manager string, nets []agents.SwarmNetwork, n agents.SwarmNetwork, full bool) (networkUse, []string) {
 	ctx := r.Context()
 	acc := middleware.AccessOf(ctx)
 	use := networkUse{
 		Services: []serviceRef{}, Stacks: []networkStackUse{}, Containers: []networkContainerUse{},
-		UncheckedHosts: []string{}, UnreadableStacks: []string{},
+		UncheckedHosts: []string{}, UnreadableStacks: []string{}, Partial: !full,
 	}
 	refused := []string{}
 	if n.Ingress {
 		refused = append(refused, netRefuseIngress)
 	}
+	if n.Stack != "" {
+		own := slices.Contains(h.dockmeshClusterStacks(ctx, c.ID), n.Stack)
+		use.Stacks = append(use.Stacks, networkStackUse{Name: n.Stack, How: "namespace", Dockmesh: own || n.Dockmesh})
+		refused = append(refused, netRefuseStack)
+	}
 
-	clusterStacksView := acc.AllowsOn(rbac.PermStacksView, rbac.Resource{ClusterID: c.ID})
 	if svcs, err := h.swarm().SwarmServices(ctx, manager); err == nil {
 		for _, cn := range attachServices(nets, svcs.Services) {
-			if cn.ID != n.ID {
+			if cn.ID != n.ID || len(cn.Services) == 0 {
 				continue
 			}
-			if clusterStacksView {
+			if acc.AllowsOn(rbac.PermStacksView, rbac.Resource{ClusterID: c.ID}) {
 				use.Services = cn.Services
 			} else {
 				use.HiddenServices = len(cn.Services)
 			}
-			if len(cn.Services) > 0 {
-				refused = append(refused, netRefuseServices)
-			}
+			refused = append(refused, netRefuseServices)
 		}
 	} else {
 		slog.Info("cluster network use: list services", "cluster", c.ID, "err", err)
 	}
+	if !full {
+		return use, refused
+	}
 
-	own := map[string]bool{}
-	for _, s := range h.dockmeshClusterStacks(ctx, c.ID) {
-		own[s] = true
-	}
-	if n.Stack != "" {
-		use.Stacks = append(use.Stacks, networkStackUse{Name: n.Stack, How: "namespace", Dockmesh: own[n.Stack] || n.Dockmesh})
-		refused = append(refused, netRefuseStack)
-	}
 	refs, unreadable := h.externalRefs(ctx, c.ID)
 	for _, s := range refs[n.Name] {
 		if acc.AllowsOn(rbac.PermStacksView, rbac.Resource{ClusterID: c.ID, StackName: s}) {
@@ -482,11 +470,15 @@ func (h *Handlers) networkUseOf(r *http.Request, c clusters.Cluster, manager str
 	for _, s := range unreadable {
 		if acc.AllowsOn(rbac.PermStacksView, rbac.Resource{ClusterID: c.ID, StackName: s}) {
 			use.UnreadableStacks = append(use.UnreadableStacks, s)
+		} else {
+			use.HiddenUnreadableStacks++
 		}
 	}
+	if len(unreadable) > 0 {
+		refused = append(refused, netRefuseUnreadable)
+	}
 
-	found := h.standaloneOn(r, c, n.ID, &use)
-	if found > 0 {
+	if h.standaloneOn(r, c, n.ID, &use) > 0 {
 		refused = append(refused, netRefuseContainers)
 	}
 	if nodes, err := h.swarmNetworkWrites().SwarmNodes(ctx, manager); err == nil {
@@ -503,49 +495,56 @@ func (h *Handlers) networkUseOf(r *http.Request, c clusters.Cluster, manager str
 	return use, refused
 }
 
+type memberList struct {
+	hostID, name string
+	list         []container.Summary
+	err          error
+}
+
 // standaloneOn lists the containers outside Swarm attached to network id
-// on the cluster's node hosts and returns how many there are. A
-// container is shown with containers.view on it, else counted.
+// on the cluster's node hosts, all hosts at once within memberListTimeout,
+// and returns how many there are. A container is shown with
+// containers.view on it, else counted.
 func (h *Handlers) standaloneOn(r *http.Request, c clusters.Cluster, id string, use *networkUse) int {
-	ctx := r.Context()
-	acc := middleware.AccessOf(ctx)
-	total := 0
-	for _, m := range c.Members {
-		if h.Hosts == nil {
-			break
-		}
-		visibleHost := acc.AllowsOn(rbac.PermHostsView, h.hostScopeReq(m.HostID))
+	if h.Hosts == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), memberListTimeout)
+	defer cancel()
+	results := make([]memberList, len(c.Members))
+	var wg sync.WaitGroup
+	for i, m := range c.Members {
+		results[i].hostID = m.HostID
 		target, err := h.Hosts.Pick(m.HostID)
 		if err != nil {
-			h.noteUnchecked(use, m.HostID, visibleHost)
+			results[i].err = err
 			continue
 		}
-		lctx, cancel := context.WithTimeout(ctx, memberListTimeout)
-		list, err := target.ListContainers(lctx, true)
-		cancel()
-		if err != nil {
-			slog.Debug("cluster network use: list containers", "host", m.HostID, "err", err)
-			h.noteUnchecked(use, m.HostID, visibleHost)
+		results[i].name = target.Name()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i].list, results[i].err = target.ListContainers(ctx, true)
+		}()
+	}
+	wg.Wait()
+
+	acc := middleware.AccessOf(r.Context())
+	total := 0
+	for _, res := range results {
+		visibleHost := acc.AllowsOn(rbac.PermHostsView, h.hostScopeReq(res.hostID))
+		if res.err != nil {
+			slog.Debug("cluster network use: list containers", "host", res.hostID, "err", res.err)
+			use.noteUnchecked(res.hostID, visibleHost)
 			continue
 		}
-		tags := h.hostTags(m.HostID)
-		for _, ct := range list {
-			if ct.Labels[labelSwarmTaskID] != "" || ct.NetworkSettings == nil {
-				continue
-			}
-			attached := false
-			for _, ep := range ct.NetworkSettings.Networks {
-				if ep != nil && ep.NetworkID == id {
-					attached = true
-					break
-				}
-			}
-			if !attached {
+		tags := h.hostTags(res.hostID)
+		for _, ct := range res.list {
+			if ct.Labels[labelSwarmTaskID] != "" || ct.NetworkSettings == nil || !attachedTo(ct, id) {
 				continue
 			}
 			total++
-			res := rbac.Resource{HostID: m.HostID, HostTags: tags, StackName: ct.Labels["com.docker.compose.project"]}
-			if !acc.AllowsOn(rbac.PermContainersView, res) {
+			if !acc.AllowsOn(rbac.PermContainersView, rbac.Resource{HostID: res.hostID, HostTags: tags, StackName: ct.Labels["com.docker.compose.project"]}) {
 				use.HiddenContainers++
 				continue
 			}
@@ -555,20 +554,45 @@ func (h *Handlers) standaloneOn(r *http.Request, c clusters.Cluster, id string, 
 			}
 			hostName := ""
 			if visibleHost {
-				hostName = target.Name()
+				hostName = res.name
 			}
-			use.Containers = append(use.Containers, networkContainerUse{HostID: m.HostID, HostName: hostName, ID: ct.ID, Name: name})
+			use.Containers = append(use.Containers, networkContainerUse{HostID: res.hostID, HostName: hostName, ID: ct.ID, Name: name})
 		}
 	}
 	return total
 }
 
-func (h *Handlers) noteUnchecked(use *networkUse, hostID string, visible bool) {
-	if visible {
-		use.UncheckedHosts = append(use.UncheckedHosts, hostID)
-	} else {
-		use.HiddenUncheckedHosts++
+func attachedTo(ct container.Summary, networkID string) bool {
+	for _, ep := range ct.NetworkSettings.Networks {
+		if ep != nil && ep.NetworkID == networkID {
+			return true
+		}
 	}
+	return false
+}
+
+func (u *networkUse) noteUnchecked(hostID string, visible bool) {
+	if visible {
+		u.UncheckedHosts = append(u.UncheckedHosts, hostID)
+	} else {
+		u.HiddenUncheckedHosts++
+	}
+}
+
+// redactNetwork drops the creator marker and, for a network of a stack the
+// caller can't view, the labels the stack's compose file set.
+func redactNetwork(acc *rbac.Access, clusterID string, n agents.SwarmNetwork) agents.SwarmNetwork {
+	if len(n.Labels) == 0 {
+		return n
+	}
+	if n.Stack != "" && !acc.AllowsOn(rbac.PermStacksView, rbac.Resource{ClusterID: clusterID, StackName: n.Stack}) {
+		n.Labels = nil
+		return n
+	}
+	labels := maps.Clone(n.Labels)
+	delete(labels, agents.LabelDockmeshNetwork)
+	n.Labels = labels
+	return n
 }
 
 // ClusterNetwork shows one Swarm network of the cluster and what uses it:
@@ -578,7 +602,7 @@ func (h *Handlers) noteUnchecked(use *networkUse, hostID string, visible bool) {
 //	GET /api/v1/clusters/{id}/networks/{network}
 func (h *Handlers) ClusterNetwork(w http.ResponseWriter, r *http.Request) {
 	ref := chi.URLParam(r, "network")
-	if !validNetworkRef(ref) {
+	if !agents.ValidObjectName(ref) {
 		writeError(w, http.StatusBadRequest, "invalid network")
 		return
 	}
@@ -605,10 +629,12 @@ func (h *Handlers) ClusterNetwork(w http.ResponseWriter, r *http.Request) {
 		writeNetworkLookupError(w, err)
 		return
 	}
-	use, refused := h.networkUseOf(r, c, reader, nets.Networks, n)
+	acc := middleware.AccessOf(r.Context())
+	full := acc.AllowsOn(rbac.PermNetworksDelete, rbac.Resource{ClusterID: clusterID})
+	use, refused := h.networkUseOf(r, c, reader, nets.Networks, n, full)
 	writeJSON(w, http.StatusOK, clusterNetworkDetail{
-		ClusterID: clusterID, ReadHost: reader, Network: n, CreatedBy: n.Labels[agents.LabelDockmeshNetwork],
-		InUse: use, DeleteRefused: refused,
+		ClusterID: clusterID, ReadHost: reader, Network: redactNetwork(acc, clusterID, n),
+		CreatedHere: n.Labels[agents.LabelDockmeshNetwork] != "", InUse: use, DeleteRefused: refused,
 	})
 }
 
@@ -628,7 +654,7 @@ func writeNetworkLookupError(w http.ResponseWriter, err error) {
 //	DELETE /api/v1/clusters/{id}/networks/{network}
 func (h *Handlers) DeleteClusterNetwork(w http.ResponseWriter, r *http.Request) {
 	ref := chi.URLParam(r, "network")
-	if !validNetworkRef(ref) {
+	if !agents.ValidObjectName(ref) {
 		writeError(w, http.StatusBadRequest, "invalid network")
 		return
 	}
@@ -650,8 +676,9 @@ func (h *Handlers) DeleteClusterNetwork(w http.ResponseWriter, r *http.Request) 
 			writeNetworkLookupError(w, err)
 			return true, nil
 		}
-		use, refused := h.networkUseOf(r, c, manager, nets.Networks, n)
+		use, refused := h.networkUseOf(r, c, manager, nets.Networks, n, true)
 		if len(refused) > 0 {
+			h.auditDetached(r, audit.ActionSwarmNetworkRemove, n.Name, map[string]any{"cluster": clusterID, "id": n.ID, "manager": manager, "refused": refused})
 			writeJSON(w, http.StatusConflict, map[string]any{
 				"error":   deleteRefusedText(n, refused, use),
 				"code":    "swarm_network_in_use",
@@ -696,6 +723,8 @@ func deleteRefusedText(n agents.SwarmNetwork, refused []string, use networkUse) 
 		return fmt.Sprintf("%s is in use by %d service(s)", n.Name, len(use.Services)+use.HiddenServices)
 	case netRefuseExternal:
 		return fmt.Sprintf("%s is named as external network by %d stack(s) on this cluster; their next deploy would fail", n.Name, countHow(use.Stacks, "external")+use.HiddenStacks)
+	case netRefuseUnreadable:
+		return fmt.Sprintf("the compose files of %d stack(s) on this cluster can't be read, so it is unknown whether they need %s; fix them first", len(use.UnreadableStacks)+use.HiddenUnreadableStacks, n.Name)
 	case netRefuseContainers:
 		return fmt.Sprintf("%s is in use by %d container(s) outside Swarm", n.Name, len(use.Containers)+use.HiddenContainers)
 	}

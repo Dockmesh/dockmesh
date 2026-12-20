@@ -12,7 +12,7 @@
   } from '$lib/api';
   import {
     clusterTone, clusterStateLabel, heaviest, taskProblems, servicesByStack,
-    nodeStateLabel, availabilityLabel, nodeLabel, nodePlatform, nodeRefusedText, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
+    nodeStateLabel, availabilityLabel, nodeLabel, labelText, networkOptions, nodePlatform, nodeRefusedText, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
   } from '$lib/cluster';
   import { fmtAgo, fmtMem } from '$lib/format';
   import { allowed } from '$lib/rbac.svelte';
@@ -251,7 +251,6 @@
   let netCreateOpen = $state(false);
   let netOf = $state('');
   let netOpen = $state(false);
-  const labelText = (l: Record<string, string> | undefined) => Object.entries(l ?? {}).map(([k, v]) => (v ? `${k}=${v}` : k));
   function openAdopt(stack: string) {
     adoptStack = stack;
     adoptOpen = true;
@@ -957,9 +956,9 @@
         <span role="columnheader">{m.cl_tab_services()}</span>
       </div>
       {#each networks as n (n.id)}
-        {@const opts = [n.ingress ? m.cl_net_ingress() : '', n.internal ? m.cl_net_internal() : '', n.encrypted ? m.cl_net_encrypted() : '', n.attachable ? m.cl_net_attachable() : ''].filter(Boolean).join(', ')}
+        {@const opts = networkOptions(n)}
         <div class="dm-tr" role="row" style="grid-template-columns: {NET_COLS}">
-          <span role="cell" class="dm-nm"><button type="button" class="nmbtn nm" title={n.id} onclick={() => { netOf = n.id; netOpen = true; }} data-testid="network-open">{n.name}</button>{#if n.labels?.['dockmesh.network']}<span class="lead">{m.cl_net_marker()}</span>{/if}</span>
+          <span role="cell" class="dm-nm"><button type="button" class="nmbtn nm" title={n.id} onclick={() => { netOf = n.id; netOpen = true; }} data-testid="network-open">{n.name}</button>{#if n.created_here}<span class="lead">{m.cl_net_marker()}</span>{/if}</span>
           <span role="cell" class="dm-dim">{n.driver}</span>
           <span role="cell" class="dm-dim">{opts || '—'}</span>
           <span role="cell" class="dm-mono dm-dim">{(n.subnets ?? []).join(', ') || '—'}</span>

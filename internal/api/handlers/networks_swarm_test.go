@@ -80,6 +80,13 @@ func TestHostNetworkRoutesLeaveSwarmNetworksAlone(t *testing.T) {
 			t.Fatalf("create %q: %d %s", driver, rr.Code, rr.Body)
 		}
 	}
+	rr := e.do(http.MethodPost, "/networks", tok, map[string]string{"name": "x", "driver": "weaveworks/net-plugin"})
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "network_swarm_scope") {
+		t.Fatalf("plugin driver on a Swarm node: %d %s", rr.Code, rr.Body)
+	}
+	if rr := e.do(http.MethodDelete, "/networks/missing", tok, nil); rr.Code < 400 {
+		t.Fatalf("remove of a network inspect can't find: %d", rr.Code)
+	}
 	for _, ref := range []string{"o1", "shared", "ingress"} {
 		rr := e.do(http.MethodDelete, "/networks/"+ref, tok, nil)
 		if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "network_swarm_scope") {
@@ -96,7 +103,7 @@ func TestHostNetworkRoutesLeaveSwarmNetworksAlone(t *testing.T) {
 	if rr := e.do(http.MethodDelete, "/networks/old_default", tok, nil); rr.Code != http.StatusNoContent {
 		t.Fatalf("local remove: %d %s", rr.Code, rr.Body)
 	}
-	rr := e.do(http.MethodPost, "/networks/prune", tok, nil)
+	rr = e.do(http.MethodPost, "/networks/prune", tok, nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("prune: %d %s", rr.Code, rr.Body)
 	}

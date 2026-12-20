@@ -7111,6 +7111,9 @@
   "cl_net_refused_services": "Services sind daran angeschlossen.",
   "cl_net_refused_external": "Ein Stack auf diesem Cluster nennt es als externes Netz; sein nächstes Deploy würde fehlschlagen.",
   "cl_net_refused_containers": "Container außerhalb von Swarm sind daran angeschlossen.",
+  "cl_net_refused_unreadable": "Ein Stack auf diesem Cluster hat eine Compose-Datei, die sich nicht lesen lässt, und braucht dieses Netz vielleicht; repariere zuerst den Stack.",
+  "cl_net_partial": "Externe Verweise von Stacks und Container außerhalb von Swarm sehen Benutzer, die das Netz entfernen dürfen.",
+  "cl_net_hidden_n": "{n}, die du nicht sehen darfst",
   "cl_net_delete": "Netz entfernen",
   "cl_net_delete_confirm": "{name} aus dem Cluster entfernen? Das lässt sich nicht rückgängig machen.",
   "cl_net_deleted": "Netz {name} entfernt",
@@ -7421,6 +7424,7 @@
   "audit_sen_cluster_node_availability": "{actor} hat die Verfügbarkeit eines Nodes in Cluster {target} geändert",
   "hosts_member_availability_link": "Swarm-Verfügbarkeit auf der Cluster-Seite ändern",
   "apierr_invalid_node_availability": "Die Verfügbarkeit muss aktiv, Pause oder Drain sein",
+  "apierr_invalid_network": "Ungültiges Netz",
   "apierr_invalid_node_id": "Ungültige Node-ID",
   "apierr_locks_unavailable": "Sperren sind nicht verfügbar",
   "cl_drain_reason_more": "{nodes} und {n} weitere"

@@ -7111,6 +7111,9 @@
   "cl_net_refused_services": "Services are attached to it.",
   "cl_net_refused_external": "A stack on this cluster names it as external network; its next deploy would fail.",
   "cl_net_refused_containers": "Containers outside Swarm are attached to it.",
+  "cl_net_refused_unreadable": "A stack on this cluster has a compose file that can't be read, so it may need this network; fix the stack first.",
+  "cl_net_partial": "External references by stacks and containers outside Swarm are shown to users who may remove the network.",
+  "cl_net_hidden_n": "{n} you can't view",
   "cl_net_delete": "Remove network",
   "cl_net_delete_confirm": "Remove {name} from the cluster? This can't be undone.",
   "cl_net_deleted": "Network {name} removed",
@@ -7421,6 +7424,7 @@
   "audit_sen_cluster_node_availability": "{actor} changed the availability of a node in cluster {target}",
   "hosts_member_availability_link": "Change its Swarm availability on the cluster page",
   "apierr_invalid_node_availability": "Availability must be active, pause or drain",
+  "apierr_invalid_network": "Invalid network",
   "apierr_invalid_node_id": "Invalid node ID",
   "apierr_locks_unavailable": "Locks are not available",
   "cl_drain_reason_more": "{nodes} and {n} more"

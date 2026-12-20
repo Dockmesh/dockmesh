@@ -125,7 +125,7 @@ The cluster's **Networks** tab lists the Swarm's networks. **New network** creat
 
 - **Name**: letters, digits, `.`, `_` and `-`. Refused: `ingress`, `docker_gwbridge`, `bridge`, `host`, `none`, `default`, names starting with `dockmesh`, the `<stack>_` prefix of a stack on the cluster (it belongs to that stack's networks) and a name another network already has.
 - **Attachable** (off by default): standalone containers on any node can join, also containers of users who only have a role on that host.
-- **Encrypted** (off by default): IPsec between the nodes. THROUGHPUT_FIGURES The firewall must allow ESP (IP protocol 50) between the nodes, and it does not work with Windows nodes. Every node needs Docker 23.0.3 or 20.10.24 or newer: older engines could send the traffic of an encrypted overlay unencrypted, so the create is refused while a node runs one and names it.
+- **Encrypted** (off by default): IPsec between the nodes. In our lab (VMs with 2 vCPUs, one TCP stream between two nodes) an encrypted overlay carried about 3.4 Gbit/s where the same overlay without encryption carried about 6.3 Gbit/s, so plan for roughly half the throughput. The firewall must allow ESP (IP protocol 50) between the nodes, and it does not work with Windows nodes. Every node needs Docker 23.0.3 or 20.10.24 or newer: older engines could send the traffic of an encrypted overlay unencrypted, so the create is refused while a node runs one and names it.
 - **Internal** (off by default): no traffic leaves the network.
 - **Subnet** and **Gateway** (optional, IPv4): the subnet must not overlap another Swarm network or hold a node's address. Empty lets Docker pick one.
 - **Labels** (optional). Dockmesh adds `dockmesh.network` with the creating user's id; it only marks where the network came from and grants nothing.
@@ -134,11 +134,12 @@ A network's name opens what it is and what uses it: services, the stack that cre
 
 - `ingress`: recreating it is a CLI task with all services stopped;
 - a network a stack created: remove it from the stack's compose file and deploy again (for a stack deployed outside Dockmesh, use the CLI);
-- a network that services use, that a Dockmesh stack on the cluster names as external (its next deploy would fail), or that standalone containers on a node with an agent use.
+- a network that services use, that a Dockmesh stack on the cluster names as external (its next deploy would fail), or that standalone containers on a node with an agent use;
+- any network while a Dockmesh stack on the cluster has a compose file that can't be read, since it might name the network.
 
-Nodes without an agent can't be checked; the manager itself still refuses while containers there use the network, and the dialog says how many nodes weren't checked. Services and stacks are named only with Stacks: View on the cluster and containers only with Containers: View on them; the rest is counted. Creating is recorded as `cluster.network_create` and removing as `cluster.network_remove`. Pruning cluster networks is not offered.
+Nodes without an agent can't be checked; the manager itself still refuses while containers there use the network, and the dialog says how many nodes weren't checked. Services and stacks are named only with Stacks: View on the cluster and containers only with Containers: View on them; the rest is counted. External references and standalone containers are listed for users who may remove the network (Networks: Manage on the cluster); others see the services and the owning stack. Labels of a stack's network show only with Stacks: View on that stack. Creating is recorded as `cluster.network_create` and removing as `cluster.network_remove`. Pruning cluster networks is not offered.
 
-The host network routes no longer act on the Swarm's networks: on a node host, **Create network** offers no `overlay` driver and links to the cluster page, deleting a network with Swarm scope is refused, and **Prune empty** removes only the host's own unused networks ([Networks](./networks.md)).
+The host network routes don't act on the Swarm's networks: on a node host, **Create network** offers no `overlay` driver and links to the cluster page, the API creates only `bridge`, `macvlan` and `ipvlan` networks there, deleting a network with Swarm scope is refused, and **Prune empty** removes only the host's own unused networks ([Networks](./networks.md)).
 
 ## Deleting a stack
 

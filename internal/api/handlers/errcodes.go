@@ -36,6 +36,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"cannot read the host's Swarm state", "swarm_state_unreadable"},
 	{"cluster can't be combined with host, host_tag or stack", "cluster_exclusive"},
 	{"cluster_id required: the preview is for cluster jobs", "backup_preview_needs_cluster"},
+	{"invalid network", "invalid_network"},
 	{"invalid node id", "invalid_node_id"},
 	{"locks are not available", "locks_unavailable"},
 	{"run is not a backup of a Swarm cluster", "backup_run_not_cluster"},

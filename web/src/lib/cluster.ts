@@ -1,6 +1,6 @@
 import { m } from '$lib/paraglide/messages.js';
 import { fmtAgo } from '$lib/format';
-import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal } from '$lib/api';
+import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal, SwarmNetwork } from '$lib/api';
 import type { Tone } from '$lib/components/ui/StatusChip.svelte';
 
 export function clusterTone(state: ClusterState | undefined): Tone {
@@ -297,7 +297,6 @@ export function nodeRefusedText(refused: unknown, name: string): string | null {
   return null;
 }
 
-// networkRefusalText says why a cluster network can't be removed.
 export function networkRefusalText(r: NetworkDeleteRefusal): string {
   switch (r) {
     case 'ingress':
@@ -308,6 +307,8 @@ export function networkRefusalText(r: NetworkDeleteRefusal): string {
       return m.cl_net_refused_services();
     case 'external':
       return m.cl_net_refused_external();
+    case 'unreadable':
+      return m.cl_net_refused_unreadable();
     case 'containers':
       return m.cl_net_refused_containers();
   }
@@ -327,4 +328,22 @@ export function parseLabels(text: string): { labels: Record<string, string>; err
     labels[key] = eq < 0 ? '' : line.slice(eq + 1).trim();
   }
   return { labels, error: null };
+}
+
+export function networkOptions(n: SwarmNetwork): string {
+  return [n.ingress ? m.cl_net_ingress() : '', n.internal ? m.cl_net_internal() : '', n.encrypted ? m.cl_net_encrypted() : '', n.attachable ? m.cl_net_attachable() : '']
+    .filter(Boolean)
+    .join(', ');
+}
+
+export function labelText(l: Record<string, string> | undefined): string[] {
+  return Object.entries(l ?? {}).map(([k, v]) => (v ? `${k}=${v}` : k));
+}
+
+// netErrorText reads a failed cluster network call; err is an ApiError or
+// anything thrown.
+export function netErrorText(err: unknown): string {
+  const e = err as { body?: { code?: string }; message?: string };
+  if (e?.body?.code === 'agent_too_old') return m.cl_net_agent_too_old();
+  return e?.message ?? String(err);
 }

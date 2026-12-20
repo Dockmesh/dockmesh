@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -256,16 +259,20 @@ func TestClusterNetworkDeleteGuards(t *testing.T) {
 }
 
 // The detail names what holds the network only to callers who may see it;
-// the rest is counted.
+// the rest is counted. External references and containers are read only
+// for callers who may remove the network.
 func TestClusterNetworkDetailRedacts(t *testing.T) {
 	e, f, mh := newNetEnv(t)
 	c1 := rbac.Scope{Type: rbac.ScopeCluster, Host: "c1"}
 	e.role("net-view", []rbac.Perm{rbac.PermNetworksView}, c1)
 	e.role("net-view-stacks", []rbac.Perm{rbac.PermNetworksView, rbac.PermStacksView}, c1)
+	e.role("net-delete", []rbac.Perm{rbac.PermNetworksView, rbac.PermNetworksDelete}, c1)
 	e.user("viewer", "net-view")
 	e.user("stacks", "net-view-stacks")
+	e.user("remover", "net-delete")
 	e.user("root2", "admin")
 	f.extra = []agents.SwarmService{{ID: "s1", Name: "secret_api", Networks: []string{netID('a')}}}
+	f.extraNets = append(f.extraNets, agents.SwarmNetwork{ID: netID('o'), Name: "ops_web", Driver: "overlay", Stack: "ops", Labels: map[string]string{"ops.secret": "x"}})
 	mh.list = []container.Summary{standalone("ct1", "debug", netID('a'), nil)}
 	f.nodes = append(f.nodes, agents.SwarmNode{ID: "n3", Hostname: "bare", Role: "worker"})
 
@@ -273,15 +280,25 @@ func TestClusterNetworkDetailRedacts(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("viewer %d: %s", code, body)
 	}
-	if d.InUse.HiddenServices != 1 || len(d.InUse.Services) != 0 || d.InUse.HiddenContainers != 1 || len(d.InUse.Containers) != 0 || strings.Contains(body, "secret_api") || strings.Contains(body, "debug") {
+	if d.InUse.HiddenServices != 1 || len(d.InUse.Services) != 0 || d.InUse.HiddenContainers != 0 || strings.Contains(body, "secret_api") || strings.Contains(body, "debug") {
 		t.Fatalf("viewer sees %s", body)
 	}
-	if d.CreatedBy != "1" || d.Network.ID != netID('a') || len(d.DeleteRefused) != 2 {
+	if !d.CreatedHere || len(d.Network.Labels) != 0 || d.Network.ID != netID('a') || !d.InUse.Partial || len(d.DeleteRefused) != 1 {
 		t.Fatalf("viewer detail %+v", d)
 	}
+	if _, d, body = e.netDetail("viewer", "ops_web"); len(d.Network.Labels) != 0 || strings.Contains(body, "ops.secret") {
+		t.Fatalf("stack labels without stacks.view: %s", body)
+	}
+	if _, d, _ = e.netDetail("stacks", "ops_web"); d.Network.Labels["ops.secret"] != "x" {
+		t.Fatalf("stack labels with stacks.view: %+v", d.Network)
+	}
 	_, d, _ = e.netDetail("stacks", netID('a'))
-	if len(d.InUse.Services) != 1 || d.InUse.Services[0].Name != "secret_api" || d.InUse.HiddenContainers != 1 {
+	if len(d.InUse.Services) != 1 || d.InUse.Services[0].Name != "secret_api" || !d.InUse.Partial {
 		t.Fatalf("stacks.view detail %+v", d.InUse)
+	}
+	_, d, body = e.netDetail("remover", "shared")
+	if d.InUse.Partial || d.InUse.HiddenContainers != 1 || len(d.InUse.Containers) != 0 || strings.Contains(body, "debug") || !slices.Equal(d.DeleteRefused, []string{"services", "containers"}) {
+		t.Fatalf("remover detail %s", body)
 	}
 	_, d, _ = e.netDetail("root2", "shared")
 	if len(d.InUse.Containers) != 1 || d.InUse.Containers[0].HostName != "local-name" || d.InUse.NodesWithoutAgent != 1 {
@@ -291,6 +308,29 @@ func TestClusterNetworkDetailRedacts(t *testing.T) {
 	_, d, _ = e.netDetail("root2", "shared")
 	if len(d.InUse.UncheckedHosts) != 1 || d.InUse.UncheckedHosts[0] != "local" {
 		t.Fatalf("offline member %+v", d.InUse)
+	}
+}
+
+// A Dockmesh stack on the cluster whose compose file can't be read may
+// name the network as external; the delete is refused until it is fixed.
+func TestClusterNetworkDeleteRefusedWithUnreadableStack(t *testing.T) {
+	e, f, _ := newNetEnv(t)
+	e.user("root2", "admin")
+	if _, err := e.mgr.Create("broken", "services:\n  web:\n    image: nginx\n    networks: [shared]\nnetworks:\n  shared:\n    external: true\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.h.Deployments.SetCluster(context.Background(), "broken", "c1", "deployed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.mgr.Root(), "broken", "compose.yaml"), []byte("services: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, body := e.deleteNet("root2", "shared")
+	if code != http.StatusConflict || !strings.Contains(body, `"unreadable"`) || !strings.Contains(body, `"unreadable_stacks":["broken"]`) {
+		t.Fatalf("delete with an unreadable stack: %d %s", code, body)
+	}
+	if len(f.removes) != 0 {
+		t.Fatalf("removes %+v", f.removes)
 	}
 }
 
