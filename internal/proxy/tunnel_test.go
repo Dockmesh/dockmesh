@@ -74,11 +74,11 @@ func TestContainerTargetConfig(t *testing.T) {
 	if len(blocked) != 0 {
 		t.Fatalf("blocked = %v", blocked)
 	}
-	want := "unix/" + adminMountDir + "/" + socketName(tgt)
+	want := "unix/" + adminMountDir + "/" + socketName(tgt.Upstream())
 	if !strings.Contains(mustJSON(t, cfg), `"dial":"`+want+`"`) || !strings.Contains(mustJSON(t, cfg), `"dial":"10.0.0.5:80"`) {
 		t.Fatalf("site does not dial its forwarder socket %s: %s", want, mustJSON(t, cfg))
 	}
-	if _, err := os.Stat(filepath.Join(s.adminSocketDir, socketName(tgt))); err != nil {
+	if _, err := os.Stat(filepath.Join(s.adminSocketDir, socketName(tgt.Upstream()))); err != nil {
 		t.Fatalf("forwarder socket: %v", err)
 	}
 	if routes[0].dial != "" {
@@ -93,7 +93,7 @@ func TestContainerTargetConfig(t *testing.T) {
 	if hosts := s.TunnelHosts(); hosts["h1"] {
 		t.Fatal("a disabled route kept its forwarder")
 	}
-	if _, err := os.Stat(filepath.Join(s.adminSocketDir, socketName(tgt))); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(s.adminSocketDir, socketName(tgt.Upstream()))); !os.IsNotExist(err) {
 		t.Fatalf("socket of a removed forwarder still there: %v", err)
 	}
 }
@@ -118,10 +118,10 @@ func TestForwarderCarriesTraffic(t *testing.T) {
 		return front, nil
 	})
 	tgt := ContainerTarget{HostID: "h1", Container: "web", Port: 8080}
-	if err := f.open(tgt); err != nil {
+	if err := f.open(f.containerTarget(tgt)); err != nil {
 		t.Fatal(err)
 	}
-	sock := filepath.Join(f.dir, socketName(tgt))
+	sock := filepath.Join(f.dir, socketName(tgt.Upstream()))
 	c, err := net.Dial("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -149,8 +149,8 @@ func TestForwarderCarriesTraffic(t *testing.T) {
 		t.Fatal("a failed dial left the connection open")
 	}
 	_ = c2.Close()
-	waitProxy(t, func() bool { return f.stats(tgt).Failed == 1 })
-	st := f.stats(tgt)
+	waitProxy(t, func() bool { return f.stats(tgt.Upstream()).Failed == 1 })
+	st := f.stats(tgt.Upstream())
 	if st.Total != 2 || st.Active != 1 || st.LastError != "agent refused the dial: container not running" || st.LastErrorAt == nil {
 		t.Fatalf("stats = %+v", st)
 	}
@@ -197,7 +197,7 @@ func mustJSON(t *testing.T, v any) string {
 
 func TestSocketNameIsFixedLength(t *testing.T) {
 	for _, tgt := range []ContainerTarget{{HostID: "h", Container: "a", Port: 1}, {HostID: strings.Repeat("h", 64), Container: strings.Repeat("c", 128), Port: 65535}} {
-		if n := socketName(tgt); len(n) != socketNameLen {
+		if n := socketName(tgt.Upstream()); len(n) != socketNameLen {
 			t.Errorf("socketName(%v) = %q, want length %d", tgt, n, socketNameLen)
 		}
 	}

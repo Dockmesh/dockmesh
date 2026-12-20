@@ -4,8 +4,8 @@
   import { Modal, Stepper } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
   import { operations, opRef } from '$lib/stores/operations.svelte';
-  import { TLS_LABEL, TUNNEL_LABEL, TUNNEL_LABEL_KEY, TUNNEL_PORTS_LABEL_KEY, containerUpstream, labelPorts, upstreamLabel, type Site, type TLSMode } from './_site';
-  import type { HostInfo, ProxyCertificate, ProxyDNSProvider } from '$lib/api';
+  import { TLS_LABEL, TUNNEL_LABEL, TUNNEL_LABEL_KEY, TUNNEL_PORTS_LABEL_KEY, containerUpstream, labelPorts, swarmUpstream, upstreamLabel, type Site, type TLSMode } from './_site';
+  import type { Cluster, HostInfo, ProxyCertificate, ProxyDNSProvider } from '$lib/api';
   import OptionsEditor from './_OptionsEditor.svelte';
   import { toForm, toPayload, changedGroups, parseFieldError, withTLSRefs, type OptionsForm } from './_options';
   import { isWildcardHost } from './_dns';
@@ -28,7 +28,7 @@
 
   let step = $state(0);
   let host = $state('');
-  let kind = $state<'container' | 'agent' | 'address'>('container');
+  let kind = $state<'container' | 'agent' | 'swarm' | 'address'>('container');
   let container = $state('');
   let port = $state('');
   let address = $state('');
@@ -43,6 +43,11 @@
   let agentTargets = $state<Target[]>([]);
   let agentUnlabelled = $state(0);
   let agentLoading = $state(false);
+  let clusterList = $state<Cluster[]>([]);
+  let cluster = $state('');
+  let service = $state('');
+  let swarmServices = $state<Array<{ name: string; stack?: string; ports: number[] }>>([]);
+  let swarmLoading = $state(false);
   let dnsProviders = $state<ProxyDNSProvider[]>([]);
   let dnsProvider = $state(0);
   let certs = $state<ProxyCertificate[]>([]);
@@ -62,7 +67,13 @@
       tls = editing.tls_mode;
       dnsProvider = editing.options?.https?.dns_provider ?? 0;
       certId = editing.options?.https?.certificate ?? 0;
-      if (editing.target) {
+      if (editing.swarm_target) {
+        kind = 'swarm';
+        cluster = editing.swarm_target.cluster_id;
+        service = editing.swarm_target.service;
+        port = String(editing.swarm_target.port);
+        address = '';
+      } else if (editing.target) {
         kind = 'agent';
         agentHost = editing.target.host_id;
         container = editing.target.container;
@@ -83,9 +94,12 @@
       dnsProvider = 0;
       certId = 0;
       agentHost = '';
+      cluster = '';
+      service = '';
     }
     void loadTargets();
     void loadAgentHosts();
+    void loadClusters();
     void loadDNSProviders();
     void loadCerts();
   });
@@ -195,22 +209,57 @@
     }
   }
 
-  const picked = $derived((kind === 'agent' ? agentTargets : targets).find((t) => t.container === container));
+  async function loadClusters() {
+    try {
+      clusterList = await api.clusters.list();
+    } catch {
+      clusterList = [];
+    }
+    if (!cluster && clusterList.length === 1) cluster = clusterList[0].id;
+  }
+
+  async function loadSwarmServices(id: string) {
+    swarmLoading = true;
+    try {
+      swarmServices = (await api.proxy.swarmServices(id)).services;
+    } catch {
+      swarmServices = [];
+    } finally {
+      swarmLoading = false;
+    }
+  }
+  $effect(() => {
+    if (open && kind === 'swarm' && cluster) void loadSwarmServices(cluster);
+  });
+
+  const picked = $derived(
+    kind === 'swarm'
+      ? swarmServices.find((s) => s.name === service)
+      : (kind === 'agent' ? agentTargets : targets).find((t) => t.container === container)
+  );
   $effect(() => {
     if (picked && picked.ports.length && !picked.ports.map(String).includes(port)) port = String(picked.ports[0]);
   });
   const upstream = $derived.by(() => {
     if (kind === 'container') return container && port ? `localhost:${port}` : '';
     if (kind === 'agent') return agentHost && container && port ? containerUpstream({ host_id: agentHost, container, port: Number(port) }) : '';
+    if (kind === 'swarm') return cluster && service && port ? swarmUpstream({ cluster_id: cluster, service, port: Number(port) }) : '';
     return address.trim();
   });
   const agentName = $derived(agentHosts.find((h) => h.id === agentHost)?.name ?? agentHost);
-  const shown = $derived(kind === 'agent' && container && port ? upstreamLabel({ upstream, target: { host_id: agentHost, container, port: Number(port) } }, agentName) : upstream);
+  const clusterName = $derived(clusterList.find((c) => c.id === cluster)?.name);
+  const shown = $derived.by(() => {
+    if (kind === 'agent' && container && port) return upstreamLabel({ upstream, target: { host_id: agentHost, container, port: Number(port) } }, agentName);
+    if (kind === 'swarm' && cluster && service && port) return upstreamLabel({ upstream, swarm_target: { cluster_id: cluster, service, port: Number(port) } }, undefined, clusterName);
+    return upstream;
+  });
 
   const HOST_RE = /^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i;
   const UPSTREAM_RE = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+):\d{1,5}$/i;
   const CONTAINER_RE = /^container:[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*:\d{1,5}$/i;
-  const valid = (u: string) => (kind === 'agent' ? CONTAINER_RE : UPSTREAM_RE).test(u);
+  const SWARM_RE = /^swarm:[a-z0-9]{1,64}\/[a-z0-9][a-z0-9_.-]*:\d{1,5}$/i;
+  const valid = (u: string) => (kind === 'agent' ? CONTAINER_RE : kind === 'swarm' ? SWARM_RE : UPSTREAM_RE).test(u);
+  const pickError = () => (kind === 'swarm' ? m.proxy_sm_err_swarm() : m.proxy_sm_err_container());
 
   function next() {
     error = '';
@@ -223,7 +272,7 @@
       host = h;
     }
     if (step === 1 && !valid(upstream)) {
-      error = kind === 'address' ? m.proxy_sm_err_address() : m.proxy_sm_err_container();
+      error = kind === 'address' ? m.proxy_sm_err_address() : pickError();
       return;
     }
     if (step === 2 && tls === 'dns' && !dnsProvider) {
@@ -241,7 +290,7 @@
     error = '';
     fieldErrors = {};
     if (editing && !valid(upstream)) {
-      error = kind === 'agent' ? m.proxy_sm_err_container() : m.proxy_sm_err_address_edit();
+      error = kind === 'address' ? m.proxy_sm_err_address_edit() : pickError();
       return;
     }
     if (tls === 'dns' && !dnsProvider) {
@@ -316,6 +365,10 @@
           <input type="radio" bind:group={kind} value="agent" disabled={!agentHosts.length && kind !== 'agent'} />
           <span><b>{m.proxy_sm_kind_agent()}</b> <span class="dm-dim">{m.proxy_sm_kind_agent_hint()}</span></span>
         </label>
+        <label class="opt" class:on={kind === 'swarm'}>
+          <input type="radio" bind:group={kind} value="swarm" disabled={!clusterList.length && kind !== 'swarm'} />
+          <span><b>{m.proxy_sm_kind_swarm()}</b> <span class="dm-dim">{m.proxy_sm_kind_swarm_hint()}</span></span>
+        </label>
         <label class="opt" class:on={kind === 'address'}>
           <input type="radio" bind:group={kind} value="address" />
           <span><b>{m.proxy_sm_kind_address()}</b> <span class="dm-dim">{m.proxy_sm_kind_address_hint()}</span></span>
@@ -347,6 +400,35 @@
           </div>
         </div>
         <span class="hint">{m.proxy_sm_agent_hint({ label: TUNNEL_LABEL })}{#if !agentLoading && agentUnlabelled > 0} {m.proxy_sm_agent_unlabelled({ n: agentUnlabelled })}{/if}</span>
+      {:else if kind === 'swarm'}
+        <div class="grid3">
+          <div class="dm-field">
+            <label for="ns-cl">{m.proxy_cluster()}</label>
+            <select id="ns-cl" class="dm-input" bind:value={cluster} onchange={() => { service = ''; port = ''; }}>
+              <option value="" disabled>{m.proxy_sm_pick_cluster()}</option>
+              {#if cluster && !clusterList.some((c) => c.id === cluster)}<option value={cluster}>{cluster}</option>{/if}
+              {#each clusterList as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+            </select>
+          </div>
+          <div class="dm-field">
+            <label for="ns-svc">{m.proxy_service()}</label>
+            <select id="ns-svc" class="dm-input" bind:value={service} disabled={swarmLoading || !cluster}>
+              <option value="" disabled>{m.proxy_sm_pick_service()}</option>
+              {#if service && !swarmServices.some((x) => x.name === service)}<option value={service}>{service}</option>{/if}
+              {#each swarmServices as x (x.name)}
+                <option value={x.name}>{x.name}{x.stack ? ` · ${x.stack}` : ''}</option>
+              {/each}
+            </select>
+          </div>
+          <div class="dm-field">
+            <label for="ns-sport">{m.common_port()}</label>
+            <input id="ns-sport" class="dm-input dm-mono" bind:value={port} inputmode="numeric" list="ns-sports" autocomplete="off" />
+            <datalist id="ns-sports">{#each picked?.ports ?? [] as p (p)}<option value={String(p)}></option>{/each}</datalist>
+          </div>
+        </div>
+        {#if cluster && !swarmLoading && !swarmServices.length}<span class="hint">{m.proxy_sm_swarm_none()}</span>{/if}
+        <span class="hint">{m.proxy_sm_swarm_hint({ label: TUNNEL_LABEL })}</span>
+        <span class="hint">{m.proxy_sm_swarm_no_sticky()}</span>
       {:else if kind === 'container' && !editing}
         <div class="grid">
           <div class="dm-field">

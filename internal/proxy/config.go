@@ -736,16 +736,17 @@ func forwardAuthHandler(f *ForwardAuth) caddyReverseProxy {
 }
 
 // siteDialable reports whether the site's main upstream can go into the
-// config: a valid address, or a container target with a forwarder.
+// config: a valid address, or a container or Swarm target with a
+// forwarder.
 func siteDialable(r Route) bool {
-	if r.Target != nil {
+	if r.Target != nil || r.Swarm != nil {
 		return r.dial != ""
 	}
 	return checkUpstream(r.Upstream) == nil
 }
 
 func mainDial(r Route) string {
-	if r.Target != nil {
+	if r.Target != nil || r.Swarm != nil {
 		return r.dial
 	}
 	return r.Upstream

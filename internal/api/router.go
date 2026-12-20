@@ -911,6 +911,7 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Get("/proxy/image-updates", h.GetProxyImageUpdates)
 				r.Get("/proxy/dns-providers", h.ListProxyDNSProviders)
 				r.Get("/proxy/certificates", h.ListProxyCertificates)
+				r.Get("/proxy/clusters/{id}/services", h.ListProxySwarmServices)
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermProxyCertsManage))

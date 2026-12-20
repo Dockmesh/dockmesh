@@ -43,11 +43,15 @@ type Route struct {
 	// values are returned empty (see publicPaths).
 	Paths []PathRoute `json:"paths"`
 	// Target is the parsed upstream when it is a container on an agent
-	// host; Tunnel is its traffic since the server started.
-	Target    *ContainerTarget `json:"target,omitempty"`
-	Tunnel    *TunnelStats     `json:"tunnel,omitempty"`
-	CreatedAt time.Time        `json:"created_at"`
-	UpdatedAt time.Time        `json:"updated_at"`
+	// host.
+	Target *ContainerTarget `json:"target,omitempty"`
+	// Swarm is the parsed upstream when it is a Swarm service.
+	Swarm *SwarmTarget `json:"swarm_target,omitempty"`
+	// Tunnel is the traffic of a container or Swarm target since the
+	// server started.
+	Tunnel    *TunnelStats `json:"tunnel,omitempty"`
+	CreatedAt time.Time    `json:"created_at"`
+	UpdatedAt time.Time    `json:"updated_at"`
 	// Cert metadata — populated by Service.EnrichWithCertInfo() for
 	// routes whose TLS is managed by Caddy. Empty for tls_mode=none.
 	CertIssuer    string     `json:"cert_issuer,omitempty"`
@@ -192,7 +196,8 @@ type Service struct {
 
 	// fwd carries container targets through the agent tunnel; nil leaves
 	// such routes out of the config.
-	fwd *forwarder
+	fwd   *forwarder
+	swarm SwarmDialer
 
 	// secrets seals DNS credentials; dns is the stored DNS providers the
 	// config is built from and dnsOn whether there is any. dnsMu
@@ -320,6 +325,9 @@ func (s *Service) CreateRoute(ctx context.Context, spec RouteSpec) (*Route, erro
 	if err != nil {
 		return nil, err
 	}
+	if err := checkTargetOptions(spec.Upstream, opts); err != nil {
+		return nil, err
+	}
 	op.AddSecrets(opts.SecretValues()...)
 	rawPaths, err := preparePaths(paths, nil, false)
 	if err != nil {
@@ -408,6 +416,9 @@ func (s *Service) UpdateRoute(ctx context.Context, id int64, upstream, tlsMode s
 	}
 	raw, err := s.prepareOptions(ctx, id, cur.Host, tlsMode, &next, prev, stored, newUpstream)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkTargetOptions(upstream, next); err != nil {
 		return nil, err
 	}
 	var nextPaths []PathRoute
@@ -638,6 +649,9 @@ func (s *Service) SetRouteEnabled(ctx context.Context, id int64, enabled bool) e
 			if err := r.Options.validate(r.Host, r.TLSMode); err != nil {
 				return err
 			}
+			if err := checkTargetOptions(r.Upstream, r.Options); err != nil {
+				return err
+			}
 			if r.pathsErr != nil {
 				return fmt.Errorf("%w: stored paths can't be read; edit the site", ErrInvalidOptions)
 			}
@@ -705,6 +719,9 @@ func scanRoute(row interface{ Scan(...any) error }) (*Route, error) {
 	r.Enabled = enabledInt != 0
 	if t, err := ParseContainerUpstream(r.Upstream); err == nil {
 		r.Target = &t
+	}
+	if t, err := ParseSwarmUpstream(r.Upstream); err == nil {
+		r.Swarm = &t
 	}
 	r.Options, r.optionsErr = decodeOptions([]byte(r.stored))
 	if r.optionsErr != nil {
