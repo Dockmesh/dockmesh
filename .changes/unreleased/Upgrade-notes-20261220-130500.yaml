@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: Roles with Hosts Manage on everything, Admin and a global Host Admin included, can now join hosts to Swarm clusters as workers (clusters.nodes); nothing changes until someone uses it
+body: 'Roles with Hosts: Manage on everything, Admin and a global Host Admin included, can now join hosts to Swarm clusters as workers (clusters.nodes); nothing changes until someone uses it'
 time: 2026-12-20T13:05:00.000000000Z
 custom:
     Audience: admins
