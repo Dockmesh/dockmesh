@@ -186,6 +186,7 @@ func (h *Handlers) storedObjects(ctx context.Context, clusterID, kind string) []
 // ones the Swarm lacks. inSwarm is false when the Swarm couldn't be read,
 // so nothing is called missing.
 func withStored(out []clusterObject, stored []swarmobjects.Object, inSwarm bool) []clusterObject {
+	added := false
 	for _, s := range stored {
 		v, ok := s.Active()
 		if !ok {
@@ -202,8 +203,11 @@ func withStored(out []clusterObject, stored []swarmobjects.Object, inSwarm bool)
 			Name: v.SwarmName, Kind: agents.ObjectKindUI, Managed: true, Key: s.Name, Version: v.Version,
 			CreatedAt: v.CreatedAt, UpdatedAt: v.CreatedAt, UsedBy: []agents.SwarmObjectUse{}, Stored: true, Missing: inSwarm,
 		})
+		added = true
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	if added {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	}
 	return out
 }
 

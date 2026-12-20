@@ -352,7 +352,7 @@ func (h *Handlers) storedObject(w http.ResponseWriter, r *http.Request, kind str
 	}
 	if err != nil {
 		slog.Error("swarm object: load", "name", name, "err", err)
-		writeError(w, http.StatusInternalServerError, "load failed")
+		writeError(w, http.StatusInternalServerError, "load secret or config failed")
 		return swarmobjects.Object{}, false
 	}
 	return o, true
@@ -374,7 +374,7 @@ func (h *Handlers) pushClusterObject(w http.ResponseWriter, r *http.Request, kin
 	}
 	v, ok := stored.Active()
 	if !ok {
-		writeError(w, http.StatusConflict, "the "+kind+" has no active version")
+		writeError(w, http.StatusConflict, "no active version is stored")
 		return
 	}
 	out := clusterObjectWritten{ClusterID: clusterID, Kind: kind, Name: stored.Name, Version: v.Version, SwarmName: v.SwarmName}
@@ -466,7 +466,7 @@ func (h *Handlers) copyClusterObject(w http.ResponseWriter, r *http.Request, kin
 	}
 	v, ok := stored.Active()
 	if !ok {
-		writeError(w, http.StatusConflict, "the "+kind+" has no active version")
+		writeError(w, http.StatusConflict, "no active version is stored")
 		return
 	}
 	value, err := h.SwarmObjects.Value(r.Context(), stored, v.Version)
@@ -591,7 +591,7 @@ func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, k
 	haveStored := err == nil
 	if err != nil && !errors.Is(err, swarmobjects.ErrNotFound) {
 		slog.Error("swarm object: load", "name", ref, "err", err)
-		writeError(w, http.StatusInternalServerError, "load failed")
+		writeError(w, http.StatusInternalServerError, "load secret or config failed")
 		return
 	}
 	acc := middleware.AccessOf(r.Context())
