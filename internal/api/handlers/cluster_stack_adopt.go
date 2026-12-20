@@ -85,7 +85,7 @@ func (h *Handlers) buildAdopt(ctx context.Context, clusterID, stack string) (*ad
 		return nil, err
 	}
 	snap := &stacks.Snapshot{Name: stack, Detail: &stacks.Detail{Name: stack, Compose: a.Compose, Env: a.Env}}
-	b, err := h.buildSwarm(ctx, stack, snap, "")
+	b, err := h.buildSwarm(ctx, stack, snap, "", clusterID)
 	if err != nil {
 		return nil, err
 	}

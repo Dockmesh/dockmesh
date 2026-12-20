@@ -64,8 +64,9 @@ type swarmBuild struct {
 // snapshot's files only, the global env merged in, every service labelled
 // with its spec hash and every network it creates with the stack. The
 // preview and the deploy share it, so a confirmed plan hash names exactly
-// what gets written.
-func (h *Handlers) buildSwarm(ctx context.Context, name string, snap *stacks.Snapshot, env string) (*swarmBuild, error) {
+// what gets written. clusterID resolves the names of the secrets and
+// configs created on that cluster's page; "" leaves them as written.
+func (h *Handlers) buildSwarm(ctx context.Context, name string, snap *stacks.Snapshot, env, clusterID string) (*swarmBuild, error) {
 	if env == "" {
 		env = snap.ActiveOverride
 	}
@@ -120,6 +121,9 @@ func (h *Handlers) buildSwarm(ctx context.Context, name string, snap *stacks.Sna
 			return b, nil
 		}
 		b.req.Objects = writes
+	}
+	if err := h.resolveUIObjects(ctx, clusterID, b); err != nil {
+		return nil, fmt.Errorf("swarm secrets and configs of the cluster: %w", err)
 	}
 	b.req.Stack, b.req.ExternalNetworks = name, b.plan.Result.ExternalNetworks
 	for _, n := range b.plan.Result.Networks {
@@ -434,7 +438,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	if h.refuseDependencyTargets(w, r, name, id) {
 		return
 	}
-	b, err := h.buildSwarm(r.Context(), name, snap, r.URL.Query().Get("environment"))
+	b, err := h.buildSwarm(r.Context(), name, snap, r.URL.Query().Get("environment"), id)
 	if err != nil {
 		writeSwarmBuildError(w, err)
 		return

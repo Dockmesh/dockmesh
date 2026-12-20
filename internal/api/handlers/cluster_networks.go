@@ -378,7 +378,7 @@ func (h *Handlers) externalRefs(ctx context.Context, clusterID string) (refs map
 			unreadable = append(unreadable, name)
 			continue
 		}
-		b, err := h.buildSwarm(ctx, name, snap, "")
+		b, err := h.buildSwarm(ctx, name, snap, "", clusterID)
 		if err != nil || b.plan == nil || b.plan.Result == nil {
 			unreadable = append(unreadable, name)
 			continue

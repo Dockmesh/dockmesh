@@ -81,6 +81,14 @@ const (
 	// (unused version, stack delete). The details never hold a value.
 	ActionClusterSecretRemove = "cluster.secret_remove" //nolint:gosec // G101: an audit action name
 	ActionClusterConfigRemove = "cluster.config_remove"
+	// Secrets and configs created on a cluster's page: created, pushed
+	// into the Swarm again, or copied to another cluster. The details
+	// never hold a value or a secret's size.
+	ActionClusterSecretCreate = "cluster.secret_create" //nolint:gosec // G101: an audit action name
+	ActionClusterConfigCreate = "cluster.config_create"
+	ActionClusterSecretPush   = "cluster.secret_push" //nolint:gosec // G101: an audit action name
+	ActionClusterConfigPush   = "cluster.config_push"
+	ActionClusterObjectCopy   = "cluster.object_copy"
 	ActionStackDeploy         = "stack.deploy"
 	ActionStackStop           = "stack.stop"
 	ActionStackAdopt          = "stack.adopt"
