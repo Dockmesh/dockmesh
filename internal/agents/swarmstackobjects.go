@@ -1,7 +1,6 @@
 package agents
 
 import (
-	"fmt"
 	"log/slog"
 	"regexp"
 )
@@ -52,15 +51,10 @@ func (o SwarmObjectWrite) String() string { return o.Kind + " " + o.Name }
 // GoString keeps %#v from printing the data.
 func (o SwarmObjectWrite) GoString() string { return o.String() }
 
-// ownedStackObject reports whether labels mark a secret or config that
+// OwnedStackObject reports whether labels mark a secret or config that
 // Dockmesh created for stack.
-func ownedStackObject(labels map[string]string, stack string) bool {
-	return labels[LabelStackNamespace] == stack && labels[LabelDockmeshObject] == ObjectKindStack && labels[LabelDockmeshKey] != ""
-}
-
-// OwnedStackObject is ownedStackObject for callers outside the package.
 func OwnedStackObject(labels map[string]string, stack string) bool {
-	return ownedStackObject(labels, stack)
+	return labels[LabelStackNamespace] == stack && labels[LabelDockmeshObject] == ObjectKindStack && labels[LabelDockmeshKey] != ""
 }
 
 func validStackObject(stack string, o SwarmObjectWrite) error {
@@ -70,7 +64,7 @@ func validStackObject(stack string, o SwarmObjectWrite) error {
 	if !ValidStackObjectName(o.Name) {
 		return refuse("invalid %s name", o.Kind)
 	}
-	if !ownedStackObject(o.Labels, stack) {
+	if !OwnedStackObject(o.Labels, stack) {
 		return refuse("%s %s lacks the stack labels", o.Kind, o.Name)
 	}
 	if reservedIn(o.Labels, LabelDockmeshObject, LabelDockmeshKey) {
@@ -155,8 +149,4 @@ func validRemoveObjects(names []string, kind string) error {
 		}
 	}
 	return nil
-}
-
-func objectsRefuse(kind, name, stack string) error {
-	return fmt.Errorf("%w: %s %s exists and was not created by Dockmesh for stack %s", ErrSwarmWriteRefused, kind, name, stack)
 }

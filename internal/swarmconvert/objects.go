@@ -50,10 +50,9 @@ type StackObject struct {
 	// Env is the variable that holds the value (environment:), File the
 	// path the loader resolved (file:), Content the inline value
 	// (content:). Exactly one is set.
-	Env        string
-	File       string
-	Content    string
-	HasContent bool
+	Env     string
+	File    string
+	Content string
 }
 
 // convertSecrets references the secrets svc uses by name: external ones by
@@ -150,7 +149,7 @@ func stackObjects(project *types.Project) ([]StackObject, error) {
 		}
 		out = append(out, StackObject{
 			Kind: agents.SwarmObjectConfig, Key: key, Name: c.Name, Labels: c.Labels,
-			Env: c.Environment, File: c.File, Content: c.Content, HasContent: c.Content != "",
+			Env: c.Environment, File: c.File, Content: c.Content,
 		})
 	}
 	return out, nil
@@ -210,10 +209,10 @@ func (r *Result) BindObjects(stack string, data map[string][]byte, namingKey []b
 			continue
 		}
 		name := ObjectName(o, stack, v, namingKey)
-		if len(name) > agents.MaxSwarmObjectName || !agents.ValidStackObjectName(name) {
+		if !agents.ValidStackObjectName(name) {
 			refusals = append(refusals, Finding{Key: o.Kind + "s." + o.Key, Code: "swarm_object_name",
 				Message: fmt.Sprintf("%s name %s would be longer than Docker allows (%d) or has characters Docker refuses. Shorten the stack or %s name, or set name:.",
-					capitalized(o.Kind), name, agents.MaxSwarmObjectName, o.Kind)})
+					Capitalize(o.Kind), name, agents.MaxSwarmObjectName, o.Kind)})
 			continue
 		}
 		labels := maps.Clone(o.Labels)
@@ -245,7 +244,8 @@ func (r *Result) BindObjects(stack string, data map[string][]byte, namingKey []b
 	return out, refusals
 }
 
-func capitalized(s string) string {
+// Capitalize upper-cases the first letter of an ASCII word.
+func Capitalize(s string) string {
 	if s == "" {
 		return s
 	}

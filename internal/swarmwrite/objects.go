@@ -82,14 +82,9 @@ func listObjects(ctx context.Context, cli API, kind string, f client.Filters) ([
 func existingObjects(ctx context.Context, cli API, stack string, objs []agents.SwarmObjectWrite) (map[string]map[string]swarmObject, error) {
 	out := map[string]map[string]swarmObject{}
 	for _, kind := range []string{agents.SwarmObjectSecret, agents.SwarmObjectConfig} {
-		have, err := objectsNamed(ctx, cli, kind, slices.Sorted(maps.Keys(agents.StackObjectNames(objs, kind))))
+		have, err := ownedObjects(ctx, cli, stack, kind, slices.Sorted(maps.Keys(agents.StackObjectNames(objs, kind))))
 		if err != nil {
 			return nil, err
-		}
-		for _, name := range slices.Sorted(maps.Keys(have)) {
-			if !agents.OwnedStackObject(have[name].labels, stack) {
-				return nil, fmt.Errorf("%w: %s %s exists and was not created by Dockmesh for stack %s", agents.ErrSwarmWriteRefused, kind, name, stack)
-			}
 		}
 		out[kind] = have
 	}
@@ -158,9 +153,9 @@ func fillObjectRefs(svcs []agents.SwarmServiceWrite, ids map[string]map[string]s
 	}
 }
 
-func removeObject(ctx context.Context, cli API, kind, id string) error {
+func removeObject(ctx context.Context, cli API, kind, id string, tries int) error {
 	var err error
-	for i := 0; i < objectRemoveTries; i++ {
+	for i := 0; i < tries; i++ {
 		if kind == agents.SwarmObjectSecret {
 			_, err = cli.SecretRemove(ctx, id, client.SecretRemoveOptions{})
 		} else {
@@ -169,7 +164,7 @@ func removeObject(ctx context.Context, cli API, kind, id string) error {
 		if err == nil || cerrdefs.IsNotFound(err) {
 			return nil
 		}
-		if i+1 < objectRemoveTries {
+		if i+1 < tries {
 			select {
 			case <-ctx.Done():
 				return errors.Join(err, ctx.Err())
@@ -189,7 +184,7 @@ func ownedObjects(ctx context.Context, cli API, stack, kind string, names []stri
 	}
 	for _, name := range slices.Sorted(maps.Keys(have)) {
 		if !agents.OwnedStackObject(have[name].labels, stack) {
-			return nil, fmt.Errorf("%w: %s %s was not created by Dockmesh for stack %s", agents.ErrSwarmWriteRefused, kind, name, stack)
+			return nil, fmt.Errorf("%w: %s %s exists and was not created by Dockmesh for stack %s", agents.ErrSwarmWriteRefused, kind, name, stack)
 		}
 	}
 	return have, nil
@@ -204,7 +199,7 @@ func removeObjects(ctx context.Context, cli API, kind string, names []string, ha
 			continue
 		}
 		r := agents.SwarmWriteResult{Name: name, ID: o.id, Action: agents.SwarmActionRemoved}
-		if err := removeObject(ctx, cli, kind, o.id); err != nil {
+		if err := removeObject(ctx, cli, kind, o.id, objectRemoveTries); err != nil {
 			r = failed(ctx, name, o.id, err)
 		}
 		out = append(out, r)
@@ -281,7 +276,8 @@ func CollectObjects(ctx context.Context, cli API, req agents.SwarmObjectsGCReq) 
 				continue
 			}
 			r := agents.SwarmWriteResult{Name: o.name, ID: o.id, Action: agents.SwarmActionRemoved}
-			if err := removeOnce(ctx, cli, kind, o.id); err != nil {
+			// No retry: what fails is tried again on the next collect.
+			if err := removeObject(ctx, cli, kind, o.id, 1); err != nil {
 				r = failed(ctx, o.name, o.id, err)
 			}
 			if kind == agents.SwarmObjectSecret {
@@ -292,19 +288,4 @@ func CollectObjects(ctx context.Context, cli API, req agents.SwarmObjectsGCReq) 
 		}
 	}
 	return out, nil
-}
-
-// removeOnce does not wait and retry: what fails is tried again on the
-// next collect.
-func removeOnce(ctx context.Context, cli API, kind, id string) error {
-	var err error
-	if kind == agents.SwarmObjectSecret {
-		_, err = cli.SecretRemove(ctx, id, client.SecretRemoveOptions{})
-	} else {
-		_, err = cli.ConfigRemove(ctx, id, client.ConfigRemoveOptions{})
-	}
-	if cerrdefs.IsNotFound(err) {
-		return nil
-	}
-	return err
 }

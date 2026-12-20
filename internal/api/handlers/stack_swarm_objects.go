@@ -62,33 +62,29 @@ func stackObjectData(snap *stacks.Snapshot, project, unresolved *composetypes.Pr
 	files := stackConfigFiles(unresolved)
 	data := map[string][]byte{}
 	var refusals []swarmconvert.Finding
+	refuse := func(k, code, msg string) {
+		refusals = append(refusals, swarmconvert.Finding{Key: k, Code: code, Message: msg})
+	}
 	for _, o := range objs {
 		key := o.Kind + "s." + o.Key
-		refuse := func(k, code, msg string) {
-			refusals = append(refusals, swarmconvert.Finding{Key: k, Code: code, Message: msg})
-		}
 		var v []byte
 		switch {
 		case o.Env != "":
 			val, ok := project.Environment[o.Env]
 			if !ok || val == "" {
-				refuse(key, "swarm_object_env_empty", fmt.Sprintf("%s %s takes its value from %s, which is empty or not set.", capitalize(o.Kind), o.Key, o.Env))
+				refuse(key, "swarm_object_env_empty", fmt.Sprintf("%s %s takes its value from %s, which is empty or not set.", swarmconvert.Capitalize(o.Kind), o.Key, o.Env))
 				continue
 			}
 			v = []byte(val)
 		case o.Kind == agents.SwarmObjectConfig && o.File != "":
-			f, ok := files[o.Key]
-			switch {
-			case !ok:
-				refuse(key+".file", "swarm_config_file_missing", "The config file doesn't exist in the stack folder.")
-				continue
-			case f.Outside:
+			f, inFile := files[o.Key]
+			if f.Outside {
 				refuse(key+".file", "swarm_config_file_outside", "The config file is outside the stack folder. Use a relative path inside it.")
 				continue
 			}
 			read, ok := snap.EnvFiles[f.Path]
 			switch {
-			case !ok || read.Missing:
+			case !inFile || !ok || read.Missing:
 				refuse(key+".file", "swarm_config_file_missing", "The config file doesn't exist in the stack folder.")
 				continue
 			case read.Err != nil:
@@ -96,7 +92,7 @@ func stackObjectData(snap *stacks.Snapshot, project, unresolved *composetypes.Pr
 				continue
 			}
 			v = read.Content
-		case o.HasContent:
+		case o.Content != "":
 			v = []byte(o.Content)
 		default:
 			refuse(key, "swarm_config_no_source", "Config "+o.Key+" has no file:, content: or environment:.")
@@ -104,23 +100,16 @@ func stackObjectData(snap *stacks.Snapshot, project, unresolved *composetypes.Pr
 		}
 		switch {
 		case len(v) == 0:
-			refuse(key, "swarm_object_empty", fmt.Sprintf("%s %s is empty; Docker needs at least one byte.", capitalize(o.Kind), o.Key))
+			refuse(key, "swarm_object_empty", fmt.Sprintf("%s %s is empty; Docker needs at least one byte.", swarmconvert.Capitalize(o.Kind), o.Key))
 			continue
 		case len(v) > agents.MaxStackObjectBytes:
 			refuse(key, "swarm_object_too_large", fmt.Sprintf("%s %s is larger than %d KB, the most Dockmesh puts into one Swarm secret or config.",
-				capitalize(o.Kind), o.Key, agents.MaxStackObjectBytes/1024))
+				swarmconvert.Capitalize(o.Kind), o.Key, agents.MaxStackObjectBytes/1024))
 			continue
 		}
 		data[o.DataKey()] = v
 	}
 	return data, refusals
-}
-
-func capitalize(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // stackObjectLabels refuses labels on the stack's secrets and configs that
