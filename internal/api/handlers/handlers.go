@@ -97,6 +97,8 @@ type Handlers struct {
 	swarmChangesUncached bool
 	// swarmNoGrace drops the wait for an update Swarm hasn't reported yet.
 	swarmNoGrace bool
+	// namingKeyMu keeps two first deploys from making two naming keys.
+	namingKeyMu sync.Mutex
 	// nodeRemovePoll, when set, replaces a node remove's poll interval
 	// and shortens its waits to 50 and 30 polls.
 	nodeRemovePoll time.Duration

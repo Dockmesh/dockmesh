@@ -21,7 +21,10 @@ import (
 type swarmStackRemoval struct {
 	ClusterID string `json:"cluster_id"`
 	swarmPrune
-	Kept []string `json:"kept"`
+	// Secrets and Configs are the ones Dockmesh created for the stack.
+	Secrets []string `json:"secrets"`
+	Configs []string `json:"configs"`
+	Kept    []string `json:"kept"`
 	// ClusterRemoved: the cluster is no longer in Dockmesh, so nothing on
 	// it is touched.
 	ClusterRemoved bool `json:"cluster_removed,omitempty"`
@@ -57,7 +60,7 @@ func (h *Handlers) stackCluster(w http.ResponseWriter, r *http.Request, name str
 func (h *Handlers) previewClusterDelete(w http.ResponseWriter, r *http.Request, name, clusterID string) {
 	managers, err := h.Clusters.WriteHosts(r.Context(), clusterID)
 	if errors.Is(err, clusters.ErrNotFound) {
-		writeJSON(w, http.StatusOK, swarmStackRemoval{ClusterID: clusterID, swarmPrune: emptyPrune(), Kept: []string{}, ClusterRemoved: true})
+		writeJSON(w, http.StatusOK, swarmStackRemoval{ClusterID: clusterID, swarmPrune: emptyPrune(), Secrets: []string{}, Configs: []string{}, Kept: []string{}, ClusterRemoved: true})
 		return
 	}
 	if err != nil {
@@ -66,7 +69,10 @@ func (h *Handlers) previewClusterDelete(w http.ResponseWriter, r *http.Request, 
 	}
 	out := swarmStackRemoval{ClusterID: clusterID}
 	for _, m := range managers {
-		if out.swarmPrune, out.Kept, err = h.clusterStackObjects(r.Context(), m, name); err == nil {
+		if out.swarmPrune, out.Kept, err = h.clusterStackObjects(r.Context(), m, name); err != nil {
+			continue
+		}
+		if out.Secrets, out.Configs, err = h.stackObjectNames(r.Context(), m, name); err == nil {
 			writeJSON(w, http.StatusOK, out)
 			return
 		}
@@ -99,7 +105,7 @@ func (h *Handlers) deleteFromCluster(w http.ResponseWriter, r *http.Request, nam
 	}
 
 	wctx := context.WithoutCancel(r.Context())
-	out := swarmStackRemoval{ClusterID: clusterID, swarmPrune: emptyPrune(), Kept: []string{}}
+	out := swarmStackRemoval{ClusterID: clusterID, swarmPrune: emptyPrune(), Secrets: []string{}, Configs: []string{}, Kept: []string{}}
 	manager := ""
 	managers, err := h.Clusters.WriteHosts(r.Context(), clusterID)
 	if errors.Is(err, clusters.ErrNotFound) {
@@ -119,20 +125,27 @@ func (h *Handlers) deleteFromCluster(w http.ResponseWriter, r *http.Request, nam
 			hostRelease()
 			continue
 		}
-		if out.empty() {
+		if out.Secrets, out.Configs, err = h.stackObjectNames(wctx, m, name); err != nil {
+			hostRelease()
+			continue
+		}
+		if out.empty() && len(out.Secrets) == 0 && len(out.Configs) == 0 {
 			hostRelease()
 			break
 		}
 		var res agents.SwarmRemoveResp
-		res, err = h.swarm().SwarmRemove(wctx, m, agents.SwarmRemoveReq{Stack: name, Services: out.Services, Networks: out.Networks})
+		res, err = h.swarm().SwarmRemove(wctx, m, agents.SwarmRemoveReq{
+			Stack: name, Services: out.Services, Networks: out.Networks, Secrets: out.Secrets, Configs: out.Configs,
+		})
 		hostRelease()
 		if writeNotSent(err) {
 			continue
 		}
 		if err != nil {
-			res = notRemoved(out.swarmPrune, err)
+			res = objectsNotRemoved(notRemoved(out.swarmPrune, err), out.Secrets, out.Configs, err)
 		}
 		h.auditSwarmRemoves(r, name, clusterID, m, res)
+		h.auditObjectRemoves(r, name, clusterID, m, "stack delete", res.Secrets, res.Configs)
 		if msg := removeError(res); msg != "" && !errors.Is(err, agents.ErrSwarmWriteRefused) {
 			writeError(w, http.StatusBadGateway, "not everything could be removed from the cluster, so the stack was kept; delete it again. "+msg)
 			return
@@ -158,6 +171,7 @@ func (h *Handlers) deleteFromCluster(w http.ResponseWriter, r *http.Request, nam
 	h.forgetSwarmChanges(name)
 	h.auditDetached(r, audit.ActionStackDelete, name, map[string]any{
 		"cluster": clusterID, "manager": manager, "services_removed": out.Services, "networks_removed": out.Networks,
+		"secrets_removed": out.Secrets, "configs_removed": out.Configs,
 		"kept": out.Kept, "cluster_removed": out.ClusterRemoved,
 	})
 	writeJSON(w, http.StatusOK, out)
@@ -191,9 +205,25 @@ func notRemoved(p swarmPrune, err error) agents.SwarmRemoveResp {
 	return res
 }
 
+// objectsNotRemoved adds the secrets and configs of a delete that failed
+// as a whole to res.
+func objectsNotRemoved(res agents.SwarmRemoveResp, secrets, configs []string, err error) agents.SwarmRemoveResp {
+	action := agents.SwarmActionFailed
+	if errors.Is(err, host.ErrSwarmWriteUnknown) {
+		action = agents.SwarmActionUnknown
+	}
+	for _, n := range secrets {
+		res.Secrets = append(res.Secrets, agents.SwarmWriteResult{Name: n, Action: action, Error: err.Error()})
+	}
+	for _, n := range configs {
+		res.Configs = append(res.Configs, agents.SwarmWriteResult{Name: n, Action: action, Error: err.Error()})
+	}
+	return res
+}
+
 // removeError names the first object a remove left or may have left.
 func removeError(res agents.SwarmRemoveResp) string {
-	for _, x := range append(slices.Clone(res.Services), res.Networks...) {
+	for _, x := range slices.Concat(res.Services, res.Networks, res.Secrets, res.Configs) {
 		if x.Action == agents.SwarmActionFailed || x.Action == agents.SwarmActionUnknown {
 			return x.Name + ": " + x.Error
 		}

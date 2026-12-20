@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,11 @@ type fakeSwarm struct {
 	exports   int
 	// replicas is the running count of services whose deploy set none.
 	replicas map[string]uint64
+	// objects are the cluster's secrets and configs; deploys add theirs.
+	objects agents.SwarmObjectsResp
+	// oldObjects lists managers whose agent predates stack objects.
+	oldObjects map[string]bool
+	collects   []agents.SwarmObjectsGCReq
 }
 
 // live is the last deploy's services as the daemon keeps them: images
@@ -124,6 +130,32 @@ func (f *fakeSwarm) SwarmTakesContainerOptions(hostID string) bool {
 	return !f.old[hostID]
 }
 
+func (f *fakeSwarm) SwarmTakesStackObjects(hostID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.oldObjects[hostID]
+}
+
+func (f *fakeSwarm) SwarmCollectObjects(_ context.Context, _ string, req agents.SwarmObjectsGCReq) (agents.SwarmObjectsGCResp, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.collects = append(f.collects, req)
+	return agents.SwarmObjectsGCResp{}, nil
+}
+
+func (f *fakeSwarm) SwarmObjects(context.Context, string) (agents.SwarmObjectsResp, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return agents.SwarmObjectsResp{
+		Secrets: append([]agents.SwarmObject{}, f.objects.Secrets...),
+		Configs: append([]agents.SwarmObject{}, f.objects.Configs...),
+	}, nil
+}
+
+func (f *fakeSwarm) SwarmConfigContent(context.Context, string, string) (agents.SwarmConfigContentResp, error) {
+	return agents.SwarmConfigContentResp{}, agents.ErrSwarmObjectNotFound
+}
+
 func (f *fakeSwarm) SwarmRemove(_ context.Context, _ string, req agents.SwarmRemoveReq) (agents.SwarmRemoveResp, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -143,6 +175,12 @@ func (f *fakeSwarm) SwarmRemove(_ context.Context, _ string, req agents.SwarmRem
 	}
 	for _, n := range req.Networks {
 		out.Networks = append(out.Networks, result(n))
+	}
+	for _, n := range req.Secrets {
+		out.Secrets = append(out.Secrets, result(n))
+	}
+	for _, n := range req.Configs {
+		out.Configs = append(out.Configs, result(n))
 	}
 	return out, nil
 }
@@ -174,6 +212,19 @@ func (f *fakeSwarm) SwarmDeploy(_ context.Context, hostID string, req agents.Swa
 	out := agents.SwarmDeployResp{}
 	for _, n := range req.Networks {
 		out.Networks = append(out.Networks, agents.SwarmWriteResult{Name: n.Name, ID: "n-" + n.Name, Action: agents.SwarmActionCreated})
+	}
+	for _, o := range req.Objects {
+		list := &f.objects.Secrets
+		res := &out.Secrets
+		if o.Kind == agents.SwarmObjectConfig {
+			list, res = &f.objects.Configs, &out.Configs
+		}
+		action := agents.SwarmActionExists
+		if !slices.ContainsFunc(*list, func(x agents.SwarmObject) bool { return x.Name == o.Name }) {
+			*list = append(*list, agents.SwarmObject{ID: "o-" + o.Name, Name: o.Name, Labels: o.Labels})
+			action = agents.SwarmActionCreated
+		}
+		*res = append(*res, agents.SwarmWriteResult{Name: o.Name, ID: "o-" + o.Name, Action: action})
 	}
 	for _, s := range req.Services {
 		out.Services = append(out.Services, agents.SwarmWriteResult{Name: s.Spec.Name, ID: "s-" + s.Spec.Name, Action: agents.SwarmActionCreated})

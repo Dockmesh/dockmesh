@@ -22,6 +22,9 @@ const (
 	// KeyImageUpdateMinAge is the days a found image update waits before
 	// it is announced; empty or "0" announces at once.
 	KeyImageUpdateMinAge = "image_update_min_age_days"
+	// KeySwarmSecretNaming holds the sealed key the names of stack secrets
+	// are hashed with. It is never shown or set through the API.
+	KeySwarmSecretNaming = "swarm_secret_naming_key" //nolint:gosec // G101: a setting name
 )
 
 // Entry is one row in the settings table.

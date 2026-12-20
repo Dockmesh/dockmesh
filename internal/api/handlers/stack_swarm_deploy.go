@@ -40,6 +40,8 @@ type swarmOps interface {
 	SwarmNetworks(ctx context.Context, hostID string) (agents.SwarmNetworksResp, error)
 	RegistryAuthFor(ctx context.Context, hostID string, images []string) (map[string]string, error)
 	SwarmTakesContainerOptions(hostID string) bool
+	SwarmTakesStackObjects(hostID string) bool
+	SwarmCollectObjects(ctx context.Context, hostID string, req agents.SwarmObjectsGCReq) (agents.SwarmObjectsGCResp, error)
 }
 
 func (h *Handlers) swarm() swarmOps {
@@ -96,10 +98,30 @@ func (h *Handlers) buildSwarm(ctx context.Context, name string, snap *stacks.Sna
 	}
 	b := &swarmBuild{env: env, plan: swarmconvert.NewPlan(project, unresolved, name)}
 	b.plan.Refusals = append(b.plan.Refusals, reservedSwarmLabels(unresolved)...)
+	b.plan.Refusals = append(b.plan.Refusals, stackObjectLabels(unresolved)...)
 	if b.plan.Result == nil || len(b.plan.Refusals) > 0 {
 		return b, nil
 	}
-	b.req = agents.SwarmDeployReq{Stack: name, ExternalNetworks: b.plan.Result.ExternalNetworks}
+	if objs := b.plan.Result.Objects; len(objs) > 0 {
+		data, refusals := stackObjectData(snap, project, unresolved, objs)
+		if len(refusals) > 0 {
+			b.plan.Refusals = append(b.plan.Refusals, refusals...)
+			return b, nil
+		}
+		var key []byte
+		if slices.ContainsFunc(objs, func(o swarmconvert.StackObject) bool { return o.Kind == agents.SwarmObjectSecret }) {
+			if key, err = h.swarmNamingKey(ctx); err != nil {
+				return nil, fmt.Errorf("swarm secret naming key: %w", err)
+			}
+		}
+		writes, refusals := b.plan.Result.BindObjects(name, data, key)
+		if len(refusals) > 0 {
+			b.plan.Refusals = append(b.plan.Refusals, refusals...)
+			return b, nil
+		}
+		b.req.Objects = writes
+	}
+	b.req.Stack, b.req.ExternalNetworks = name, b.plan.Result.ExternalNetworks
 	for _, n := range b.plan.Result.Networks {
 		if !strings.HasPrefix(n.Name, name+"_") {
 			b.plan.Refusals = append(b.plan.Refusals, swarmconvert.Finding{
@@ -250,13 +272,25 @@ var unknownPrune = swarmPrune{Services: []string{"?"}, Networks: []string{"?"}}
 // prune and which changes made outside Dockmesh it overwrites; the deploy
 // only runs when the caller confirms the hash its preview showed.
 func planHash(req agents.SwarmDeployReq, prune swarmPrune, outside []string) string {
+	// The object names end in a hash of the value, so a changed value
+	// changes the plan hash without the value going into it.
+	type object struct {
+		Kind   string            `json:"kind"`
+		Name   string            `json:"name"`
+		Labels map[string]string `json:"labels"`
+	}
+	var objects []object
+	for _, o := range req.Objects {
+		objects = append(objects, object{o.Kind, o.Name, o.Labels})
+	}
 	b, err := json.Marshal(struct {
 		Networks []network.CreateRequest    `json:"networks"`
 		External []string                   `json:"external"`
+		Objects  []object                   `json:"objects,omitempty"`
 		Services []agents.SwarmServiceWrite `json:"services"`
 		Prune    swarmPrune                 `json:"prune"`
 		Outside  []string                   `json:"outside"`
-	}{req.Networks, req.ExternalNetworks, req.Services, prune, outside})
+	}{req.Networks, req.ExternalNetworks, objects, req.Services, prune, outside})
 	if err != nil {
 		return ""
 	}
@@ -305,6 +339,8 @@ type swarmDeployResponse struct {
 	CheckedVia string                    `json:"checked_via,omitempty"`
 	Error      string                    `json:"error,omitempty"`
 	Networks   []agents.SwarmWriteResult `json:"networks"`
+	Secrets    []agents.SwarmWriteResult `json:"secrets"`
+	Configs    []agents.SwarmWriteResult `json:"configs"`
 	Services   []swarmServiceOutcome     `json:"services"`
 	Warnings   []swarmconvert.Finding    `json:"warnings"`
 	// Pruned is what was removed with prune; NotPruned what the cluster
@@ -378,7 +414,9 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	wrote := false
 	defer func(ctx context.Context) {
 		if wrote {
-			h.holdWhileRollingOut(ctx, id, name, release)
+			h.holdWhileRollingOutThen(ctx, id, name, release, func(ctx context.Context) {
+				h.collectStackObjects(ctx, r, id, name, "", nil)
+			})
 		} else {
 			release()
 		}
@@ -465,6 +503,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 		resp      agents.SwarmDeployResp
 		manager   string
 		confirmed bool
+		collected bool
 	)
 	for _, m := range managers {
 		hostRelease, lerr := h.StackLocks.TryLock(stacklock.HostKey(m, name), stacklock.OpDeploy)
@@ -486,6 +525,14 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 			}
 			h.clearGitPending(wctx, name)
 			confirmed = true
+		}
+		if !collected && h.swarm().SwarmTakesStackObjects(m) {
+			keep := make([]string, 0, len(req.Objects))
+			for _, o := range req.Objects {
+				keep = append(keep, o.Name)
+			}
+			h.collectStackObjects(wctx, r, id, name, m, keep)
+			collected = true
 		}
 		manager = m
 		wrote = true
@@ -511,7 +558,8 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 
 	out := swarmDeployResponse{
 		Stack: name, ClusterID: id, Manager: manager,
-		Networks: nonNil(resp.Networks), Warnings: nonNil(b.plan.Warnings),
+		Networks: nonNil(resp.Networks), Secrets: nonNil(resp.Secrets), Configs: nonNil(resp.Configs),
+		Warnings: nonNil(b.plan.Warnings),
 	}
 	for _, s := range resp.Services {
 		out.Services = append(out.Services, swarmServiceOutcome{SwarmWriteResult: s})
@@ -558,6 +606,7 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	h.auditDetached(r, audit.ActionStackDeploy, name, map[string]any{
 		"services": len(out.Services), "cluster": id, "manager": manager, "outcome": out.Outcome,
 		"prune_requested": body.Prune, "pruned": out.Pruned != nil, "prune_error": out.PruneError,
+		"secrets": objectOutcomes(out.Secrets), "configs": objectOutcomes(out.Configs),
 	})
 	status := http.StatusOK
 	if out.Outcome != swarmOutcomeApplied || out.PruneError != "" {
@@ -565,6 +614,16 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Services = nonNil(out.Services)
 	writeJSON(w, status, out)
+}
+
+// objectOutcomes is "<name>: <action>" per secret or config a deploy
+// wrote or reused, for its audit entry.
+func objectOutcomes(res []agents.SwarmWriteResult) []string {
+	out := make([]string, 0, len(res))
+	for _, x := range res {
+		out = append(out, x.Name+": "+x.Action)
+	}
+	return out
 }
 
 // pruneSwarm removes what the confirmed plan listed for pruning through the
@@ -606,14 +665,15 @@ func (h *Handlers) auditSwarmRemoves(r *http.Request, stack, clusterID, manager 
 }
 
 // managersFor splits managers into those whose agent takes every
-// container option req uses and those whose agent is too old for them,
-// both in the order given.
+// container option and the stack secrets and configs req uses and those
+// whose agent is too old for them, both in the order given.
 func (h *Handlers) managersFor(req agents.SwarmDeployReq, managers []string) (ok, tooOld []string) {
-	if len(req.ContainerOptions()) == 0 {
+	opts, objects := len(req.ContainerOptions()) > 0, len(req.Objects) > 0
+	if !opts && !objects {
 		return managers, nil
 	}
 	for _, m := range managers {
-		if h.swarm().SwarmTakesContainerOptions(m) {
+		if (!opts || h.swarm().SwarmTakesContainerOptions(m)) && (!objects || h.swarm().SwarmTakesStackObjects(m)) {
 			ok = append(ok, m)
 		} else {
 			tooOld = append(tooOld, m)
@@ -629,8 +689,12 @@ func (h *Handlers) tooOldMessage(ctx context.Context, req agents.SwarmDeployReq,
 	for _, m := range managers {
 		names = append(names, h.hostDisplayName(ctx, m))
 	}
+	needs := req.ContainerOptions()
+	if len(req.Objects) > 0 {
+		needs = append(slices.Clone(needs), "stack secrets and configs")
+	}
 	return fmt.Sprintf("Manager agent too old for: %s. Update the agent on %s.",
-		strings.Join(req.ContainerOptions(), ", "), strings.Join(names, ", "))
+		strings.Join(needs, ", "), strings.Join(names, ", "))
 }
 
 // writeNotSent reports whether err proves the manager never got the write:
@@ -638,7 +702,7 @@ func (h *Handlers) tooOldMessage(ctx context.Context, req agents.SwarmDeployReq,
 func writeNotSent(err error) bool {
 	var busy *stacklock.BusyError
 	return errors.Is(err, host.ErrAgentOffline) || errors.Is(err, agents.ErrNotSwarmManager) ||
-		errors.Is(err, host.ErrAgentNoSwarmWrite) || errors.Is(err, host.ErrAgentNoContainerOptions) || errors.Is(err, host.ErrAgentNoSwarmAdopt) || errors.Is(err, host.ErrAgentNoSwarmService) || errors.Is(err, host.ErrAgentNoSwarmImages) || errors.As(err, &busy)
+		errors.Is(err, host.ErrAgentNoSwarmWrite) || errors.Is(err, host.ErrAgentNoContainerOptions) || errors.Is(err, host.ErrAgentNoStackObjects) || errors.Is(err, host.ErrAgentNoSwarmAdopt) || errors.Is(err, host.ErrAgentNoSwarmService) || errors.Is(err, host.ErrAgentNoSwarmImages) || errors.As(err, &busy)
 }
 
 func writeSwarmWriteError(w http.ResponseWriter, err error) {
@@ -646,7 +710,7 @@ func writeSwarmWriteError(w http.ResponseWriter, err error) {
 	case errors.Is(err, agents.ErrSwarmWriteRefused):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "swarm_write_refused"})
 	case errors.Is(err, clusters.ErrNoWriter), errors.Is(err, host.ErrAgentOffline),
-		errors.Is(err, agents.ErrNotSwarmManager), errors.Is(err, host.ErrAgentNoSwarmWrite), errors.Is(err, host.ErrAgentNoContainerOptions), errors.Is(err, host.ErrAgentNoSwarmAdopt), errors.Is(err, host.ErrAgentNoSwarmService), errors.Is(err, host.ErrAgentNoSwarmImages),
+		errors.Is(err, agents.ErrNotSwarmManager), errors.Is(err, host.ErrAgentNoSwarmWrite), errors.Is(err, host.ErrAgentNoContainerOptions), errors.Is(err, host.ErrAgentNoStackObjects), errors.Is(err, host.ErrAgentNoSwarmAdopt), errors.Is(err, host.ErrAgentNoSwarmService), errors.Is(err, host.ErrAgentNoSwarmImages),
 		errors.Is(err, host.ErrNoDocker):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	default:
@@ -787,18 +851,22 @@ func unseenObjects(r *http.Request, clusterID string, req agents.SwarmDeployReq)
 	res := rbac.Resource{ClusterID: clusterID}
 	seeSecrets := middleware.AllowedOn(r.Context(), rbac.PermSecretsView, res)
 	seeConfigs := middleware.AllowedOn(r.Context(), rbac.PermConfigsView, res)
+	// The stack's own objects take their values from its files and
+	// environment, which deploy rights already cover.
+	ownS := agents.StackObjectNames(req.Objects, agents.SwarmObjectSecret)
+	ownC := agents.StackObjectNames(req.Objects, agents.SwarmObjectConfig)
 	for _, s := range req.Services {
 		cs := s.Spec.TaskTemplate.ContainerSpec
 		if cs == nil {
 			continue
 		}
 		for _, ref := range cs.Secrets {
-			if ref != nil && !seeSecrets && !slices.Contains(secrets, ref.SecretName) {
+			if ref != nil && !seeSecrets && !ownS[ref.SecretName] && !slices.Contains(secrets, ref.SecretName) {
 				secrets = append(secrets, ref.SecretName)
 			}
 		}
 		for _, ref := range cs.Configs {
-			if ref != nil && !seeConfigs && !slices.Contains(configs, ref.ConfigName) {
+			if ref != nil && !seeConfigs && !ownC[ref.ConfigName] && !slices.Contains(configs, ref.ConfigName) {
 				configs = append(configs, ref.ConfigName)
 			}
 		}
