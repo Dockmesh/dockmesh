@@ -6934,7 +6934,8 @@ paths:
         `proxy.certs.manage`. Like an image update the image is pulled first, the
         new container must load the config and sites that answered before must
         still answer; otherwise the previous image runs again and 502 is returned.
-        409 while `DOCKMESH_PROXY_IMAGE` is set. Audited as `proxy.custom_image_update`.
+        409 while `DOCKMESH_PROXY_IMAGE` is set, and when clearing while providers
+        of type `custom` exist. Audited as `proxy.custom_image_update`.
       requestBody:
         required: true
         content:
@@ -6954,7 +6955,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "409":
-          description: "`DOCKMESH_PROXY_IMAGE` is set, or the proxy is switched on but its container isn't running."
+          description: "`DOCKMESH_PROXY_IMAGE` is set, providers of type `custom` still need the image, or the proxy is switched on but its container isn't running."
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -7133,9 +7134,11 @@ paths:
         `DOCKMESH_PROXY_IMAGE` sets a custom image. Wildcards listed here get
         a certificate by DNS challenge; sites under them use it. Provider
         `custom` takes `config.module` (the name under `dns.providers`),
-        `config.settings` (the module's settings as a JSON object, `{secret}`
-        where `secrets.secret` goes; other placeholders are refused) and needs a
-        custom image with that module (409 otherwise).
+        `config.settings` (the module's settings as a JSON object; `{secret}`,
+        `{secret_2}` and `{secret_3}` where `secrets.secret`, `secrets.secret_2`
+        and `secrets.secret_3` go, other placeholders are refused) and needs a
+        custom image with that module (409 otherwise). Changing module or settings
+        of a custom provider needs its secrets again.
       requestBody:
         required: true
         content:

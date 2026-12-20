@@ -21,6 +21,9 @@ var (
 	// ErrCustomImageRef means the image reference is not one Dockmesh
 	// accepts.
 	ErrCustomImageRef = errors.New("the image must be a reference like registry.example.com/caddy:2.11 or …@sha256:<digest>")
+	// ErrCustomImageInUse means DNS providers without a guided form need
+	// the custom image.
+	ErrCustomImageInUse = errors.New("DNS providers of type \"Other provider\" need the custom image; delete them first")
 )
 
 // customImageRe is a Docker image reference with a registry or namespace
@@ -95,6 +98,19 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 	}
 	if s.settings == nil {
 		return VersionChange{}, errSettingsUnavailable
+	}
+	// Taken before lifecycle, in the order provider changes take them, so
+	// no custom provider is created while the image is cleared.
+	s.dnsMu.Lock()
+	defer s.dnsMu.Unlock()
+	if img == "" {
+		var n int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM proxy_dns_providers WHERE provider = ?`, customDNS).Scan(&n); err != nil {
+			return VersionChange{}, err
+		}
+		if n > 0 {
+			return VersionChange{}, ErrCustomImageInUse
+		}
 	}
 	parent := context.WithoutCancel(ctx)
 	if img != "" && s.Enabled() && (s.docker != nil || s.pullImage != nil) {

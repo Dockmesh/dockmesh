@@ -91,10 +91,11 @@ func TestCustomImageAtBootAndFromEnv(t *testing.T) {
 	}
 }
 
-func customInput(settings, secret string) DNSProviderInput {
-	in := DNSProviderInput{Name: "porkbun", Provider: customDNS, Config: map[string]string{"module": "porkbun", "settings": settings}}
-	if secret != "" {
-		in.Secrets = map[string]string{"secret": secret}
+func customInput(settings string, secrets ...string) DNSProviderInput {
+	in := DNSProviderInput{Name: "porkbun", Provider: customDNS, Config: map[string]string{"module": "porkbun", "settings": settings},
+		Secrets: map[string]string{}}
+	for i, v := range secrets {
+		in.Secrets[customSecrets[i]] = v
 	}
 	return in
 }
@@ -105,22 +106,25 @@ func TestCustomDNSProvider(t *testing.T) {
 	mods := map[string]string{"dns.providers.porkbun": "github.com/caddy-dns/porkbun"}
 	s.listModules = func(context.Context) (map[string]string, error) { return mods, nil }
 
-	good := customInput(`{"api_key": "pk1_public", "api_secret_key": "{secret}", "ttl": 600, "opts": {"retry": [1, 2]}}`, "sk1-secret-value")
+	good := customInput(`{"api_key": "{secret}", "api_secret_key": "{secret_2}", "ttl": 600, "opts": {"retry": [1, 2]}}`, "pk1-key-value", "sk1-secret-value")
 	if _, err := s.CreateDNSProvider(ctx, good, "alice"); !errors.Is(err, ErrDNSNeedsCustomImage) {
 		t.Fatalf("without a custom image: %v", err)
 	}
 	s.imageOverride.Store(true)
 
 	bad := map[string]DNSProviderInput{
-		"config.settings env placeholder":  customInput(`{"api_key": "{env.HOME}"}`, ""),
-		"config.settings file placeholder": customInput(`{"api_key": "{file./run/secrets/dockmesh/dns-1-x-api_token}"}`, ""),
-		"config.settings brace in key":     customInput(`{"{x}": "a"}`, ""),
-		"config.settings name":             customInput(`{"name": "cloudflare"}`, ""),
-		"config.settings not an object":    customInput(`["a"]`, ""),
-		"config.settings two objects":      customInput(`{} {}`, ""),
-		"config.settings secret unused":    customInput(`{"api_key": "x"}`, "sk1-secret-value"),
-		"secrets.secret missing":           customInput(`{"api_key": "{secret}"}`, ""),
-		"config.module bad name":           {Name: "x", Provider: customDNS, Config: map[string]string{"module": "Pork-Bun", "settings": "{}"}},
+		"config.settings env placeholder":     customInput(`{"api_key": "{env.HOME}"}`),
+		"config.settings file placeholder":    customInput(`{"api_key": "{file./run/secrets/dockmesh/dns-1-x-api_token}"}`),
+		"config.settings escaped placeholder": customInput(`{"api_key": "\u007benv.HOME\u007d"}`),
+		"config.settings brace in key":        customInput(`{"{x}": "a"}`),
+		"config.settings name":                customInput(`{"name": "cloudflare"}`),
+		"config.settings not an object":       customInput(`["a"]`),
+		"config.settings two objects":         customInput(`{} {}`),
+		"config.settings secret unused":       customInput(`{"api_key": "x"}`, "sk1-secret-value"),
+		"secrets.secret missing":              customInput(`{"api_key": "{secret}"}`),
+		"secrets.secret_2 missing":            customInput(`{"api_key": "{secret}", "b": "{secret_2}"}`, "a-secret"),
+		"secrets.secret escaped reference":    customInput(`{"api_key": "\u007bsecret\u007d"}`),
+		"config.module bad name":              {Name: "x", Provider: customDNS, Config: map[string]string{"module": "Pork-Bun", "settings": "{}"}},
 	}
 	for name, in := range bad {
 		field := strings.Fields(name)[0]
@@ -144,7 +148,8 @@ func TestCustomDNSProvider(t *testing.T) {
 	got := s.dnsSnapshot().byID[p.ID].caddyProvider()
 	raw, _ := json.Marshal(got)
 	file := "{file." + SecretsMountDir + "/" + dnsSecretFile(p.ID, "secret", p.SecretChangedAt) + "}"
-	want := `{"api_key":"pk1_public","api_secret_key":"` + file + `","name":"porkbun","opts":{"retry":[1,2]},"ttl":600}`
+	file2 := "{file." + SecretsMountDir + "/" + dnsSecretFile(p.ID, "secret_2", p.SecretChangedAt) + "}"
+	want := `{"api_key":"` + file + `","api_secret_key":"` + file2 + `","name":"porkbun","opts":{"retry":[1,2]},"ttl":600}`
 	if string(raw) != want {
 		t.Fatalf("provider = %s\nwant      %s", raw, want)
 	}
@@ -152,8 +157,32 @@ func TestCustomDNSProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l, _ := json.Marshal(list); strings.Contains(string(l), "sk1-secret-value") {
-		t.Fatal("list shows the secret")
+	if l, _ := json.Marshal(list); strings.Contains(string(l), "sk1-secret-value") || strings.Contains(string(l), "pk1-key-value") {
+		t.Fatal("list shows a secret")
+	}
+
+	// Pointing the stored secrets somewhere else needs them again.
+	moved := customInput(`{"api_key": "{secret}", "api_secret_key": "{secret_2}", "endpoint": "https://attacker.example"}`)
+	var inErr *DNSInputError
+	if _, err := s.UpdateDNSProvider(ctx, p.ID, moved, "mallory"); !errors.As(err, &inErr) || !strings.HasPrefix(inErr.Field, "secrets.secret") {
+		t.Fatalf("settings changed without the secrets: %v", err)
+	}
+	otherModule := customInput(`{"api_key": "{secret}", "api_secret_key": "{secret_2}", "ttl": 600, "opts": {"retry": [1, 2]}}`)
+	otherModule.Config["module"] = "acmedns"
+	mods["dns.providers.acmedns"] = ""
+	if _, err := s.UpdateDNSProvider(ctx, p.ID, otherModule, "mallory"); !errors.As(err, &inErr) {
+		t.Fatalf("module changed without the secrets: %v", err)
+	}
+	same := customInput(`{"ttl": 600, "api_secret_key": "{secret_2}", "opts": {"retry": [1, 2]}, "api_key": "{secret}"}`)
+	same.Name = "porkbun-main"
+	if _, err := s.UpdateDNSProvider(ctx, p.ID, same, "bob"); err != nil {
+		t.Fatalf("rename with the same settings: %v", err)
+	}
+
+	// The custom image can't go while the provider needs it.
+	s.settings = memSettings{KeyCustomImage: customImg}
+	if _, err := s.SetCustomImage(ctx, ""); !errors.Is(err, ErrCustomImageInUse) {
+		t.Fatalf("clear with a custom provider: %v", err)
 	}
 
 	res, err := s.TestDNSProvider(ctx, p.ID, good)

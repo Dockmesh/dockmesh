@@ -349,15 +349,17 @@ Providers without a guided form work through a Caddy image you build yourself wi
    COPY --from=build /usr/bin/caddy /usr/bin/caddy
    ```
 
-   Push it to a registry the server can pull from. Add the modules of every guided provider you also use (`github.com/caddy-dns/cloudflare`, …), because the proxy runs only this one image.
-2. Under **Reverse proxy › Caddy › Custom image** enter the image and choose **Use image**. The switch is checked like an image update: the new container must load the config and the sites must keep answering, otherwise the old image runs again. Dockmesh never updates a custom image; **Back to Dockmesh's images** returns to the image Dockmesh manages.
-3. Add a DNS provider of type **Other provider (custom image)**: the module name (`porkbun` for `dns.providers.porkbun`) and the module's settings as JSON, without `"name"`. Write `{secret}` where the credential goes and enter it under **Secret**; it is stored encrypted and reaches Caddy as a file like the guided providers' tokens:
+   Push it to a registry the server can pull without credentials, or build it on the server itself. Add the modules of every guided provider you also use (`github.com/caddy-dns/cloudflare`, …), because the proxy runs only this one image.
+2. Under **Reverse proxy › Caddy › Custom image** enter the image and choose **Use image**. The image gets the files of every DNS credential and uploaded private key, so pin it by digest (`…/caddy-porkbun@sha256:…`) when it comes from a registry: a tag can point to another image the next time the proxy container is created. The switch is checked like an image update: the new container must load the config and the sites must keep answering, otherwise the old image runs again. Dockmesh never updates a custom image; **Back to Dockmesh's images** returns to the image Dockmesh manages.
+3. Add a DNS provider of type **Other provider (custom image)**: the module name (`porkbun` for `dns.providers.porkbun`) and the module's settings as JSON, without `"name"`. Never put credentials into the settings: write `{secret}`, `{secret_2}` and `{secret_3}` where they go and enter them under **Secret**, **Second secret** and **Third secret**. They are stored encrypted and reach Caddy as files like the guided providers' tokens:
 
    ```json
-   {"api_key": "pk1_…", "api_secret_key": "{secret}"}
+   {"api_key": "{secret}", "api_secret_key": "{secret_2}"}
    ```
 
-Dockmesh checks that the running image has the module when you save and when you **Test connection**; it can't test the credential itself. Other Caddy placeholders (`{env.…}`, `{file.…}`) are refused in the settings. Setting the custom image needs both `proxy.dns.manage` and `proxy.certs.manage`, because the image gets the credential and key files mounted; it is audited as `proxy.custom_image_update`. `DOCKMESH_PROXY_IMAGE` takes precedence over the setting.
+   Changing the module or the settings later needs the secrets again, so stored credentials can't be sent somewhere else.
+
+Dockmesh checks that the running image has the module when you save and when you **Test connection**; it can't test the credential itself. Other Caddy placeholders (`{env.…}`, `{file.…}`) are refused in the settings. Setting the custom image needs both `proxy.dns.manage` and `proxy.certs.manage`, because the image gets the credential and key files mounted; it is audited as `proxy.custom_image_update`. It can't be cleared while providers of this type exist. `DOCKMESH_PROXY_IMAGE` takes precedence over the setting.
 
 ## Own certificates
 

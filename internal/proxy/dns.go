@@ -106,8 +106,10 @@ var DNSProviderKinds = []DNSProviderKind{
 		Guide: "Build a Caddy image with xcaddy and the provider's caddy-dns module, set it under Caddy › Custom image, and enter the module's settings. Give the credential only the rights on the zone the challenge needs.",
 		Fields: []DNSField{
 			{Key: "module", Label: "Module", Help: "The module's name under dns.providers, e.g. porkbun for dns.providers.porkbun.", Required: true},
-			{Key: "settings", Label: "Settings (JSON)", Help: `The module's settings as a JSON object, without "name". Write {secret} where the secret below goes, e.g. {"api_key": "{secret}"}.`, Required: true, Multiline: true},
+			{Key: "settings", Label: "Settings (JSON)", Help: `The module's settings as a JSON object, without "name" and without credentials. Write {secret} where the secret below goes, e.g. {"api_key": "{secret}", "api_secret_key": "{secret_2}"}.`, Required: true, Multiline: true},
 			{Key: "secret", Label: "Secret (optional)", Help: "Stored encrypted and handed to Caddy as a file in place of {secret}.", Secret: true},
+			{Key: "secret_2", Label: "Second secret (optional)", Help: "In place of {secret_2}.", Secret: true},
+			{Key: "secret_3", Label: "Third secret (optional)", Help: "In place of {secret_3}.", Secret: true},
 		}},
 	{Key: "duckdns", Label: "DuckDNS",
 		Guide: "Copy the token shown on duckdns.org after signing in. DuckDNS tokens always cover every subdomain of the account.",
@@ -777,6 +779,15 @@ func (s *Service) UpdateDNSProvider(ctx context.Context, id int64, in DNSProvide
 	}
 	if err := s.checkWildcardsFree(ctx, id, in.Wildcards); err != nil {
 		return nil, err
+	}
+	// The stored secrets of a custom provider go wherever its module and
+	// settings send them, so changing those needs the secrets again.
+	if in.Provider == customDNS && (in.Config["module"] != cur.Config["module"] || in.Config["settings"] != cur.Config["settings"]) {
+		for _, k := range customSecrets {
+			if have[k] && in.Secrets[k] == "" {
+				return nil, dnsErr("secrets."+k, "enter it again when the module or settings change")
+			}
+		}
 	}
 	merged := map[string]string{}
 	for k, v := range stored {

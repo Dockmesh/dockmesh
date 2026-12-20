@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/proxy"
 )
@@ -25,6 +26,7 @@ func (h *Handlers) SetProxyCustomImage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
+	req.Image = strings.TrimSpace(req.Image)
 	before, _ := h.Proxy.CustomImage()
 	ch, err := h.Proxy.SetCustomImage(r.Context(), req.Image)
 	after, _ := h.Proxy.CustomImage()
@@ -32,10 +34,12 @@ func (h *Handlers) SetProxyCustomImage(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, proxy.ErrCustomImageRef):
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
-	case errors.Is(err, proxy.ErrCustomImageEnv), errors.Is(err, proxy.ErrProxyNotRunning), errors.Is(err, proxy.ErrAdminSwitchPending):
+	case errors.Is(err, proxy.ErrCustomImageEnv), errors.Is(err, proxy.ErrProxyNotRunning), errors.Is(err, proxy.ErrAdminSwitchPending),
+		errors.Is(err, proxy.ErrCustomImageInUse):
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	case errors.Is(err, proxy.ErrImagePull):
+		h.auditDetached(r, "proxy.custom_image_update", req.Image, map[string]string{"before": before, "after": req.Image, "result": "pull failed", "error": err.Error()})
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	case errors.Is(err, proxy.ErrVersionSwitchFailed), errors.Is(err, proxy.ErrHealthCheckTimedOut):
