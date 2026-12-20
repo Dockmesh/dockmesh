@@ -116,9 +116,9 @@ func TestDrainPreviewOutcomes(t *testing.T) {
 			on:   []string{"w1"}, outcome: OutcomeNoNode, reason: ReasonPlatform, detail: "linux/arm64",
 		},
 		{
-			name: "memory reserved",
-			svc:  agents.SwarmPlacementService{ID: "a", Name: "a", Mode: "replicated", Replicas: u64(1), ReserveMemory: 3 * gib},
-			on:   []string{"w1"},
+			name:     "memory reserved",
+			svc:      agents.SwarmPlacementService{ID: "a", Name: "a", Mode: "replicated", Replicas: u64(1), ReserveMemory: 3 * gib},
+			on:       []string{"w1"},
 			extraSvc: []agents.SwarmPlacementService{{ID: "big", Name: "big", Mode: "global", ReserveMemory: 2 * gib}},
 			extra:    tasks("big", "m1", "m2", "m3"),
 			outcome:  OutcomeNoNode, reason: ReasonMemory,
