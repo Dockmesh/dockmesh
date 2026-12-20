@@ -39,6 +39,10 @@ type API interface {
 	NetworkRemove(ctx context.Context, networkID string, options client.NetworkRemoveOptions) (client.NetworkRemoveResult, error)
 	SecretList(ctx context.Context, options client.SecretListOptions) (client.SecretListResult, error)
 	ConfigList(ctx context.Context, options client.ConfigListOptions) (client.ConfigListResult, error)
+	SecretCreate(ctx context.Context, options client.SecretCreateOptions) (client.SecretCreateResult, error)
+	SecretRemove(ctx context.Context, id string, options client.SecretRemoveOptions) (client.SecretRemoveResult, error)
+	ConfigCreate(ctx context.Context, options client.ConfigCreateOptions) (client.ConfigCreateResult, error)
+	ConfigRemove(ctx context.Context, id string, options client.ConfigRemoveOptions) (client.ConfigRemoveResult, error)
 }
 
 // networkRemoveTries covers tasks that still hold the network for a few
@@ -130,17 +134,25 @@ func ownedService(s swarm.Service, stack string) bool {
 	return s.Spec.Labels[agents.LabelStackNamespace] == stack && s.Spec.Labels[agents.LabelSpecHash] != ""
 }
 
-// resolveRefs fills in the ids of the secrets and configs the services
-// reference by name. Names the Swarm doesn't know refuse the deploy.
-func resolveRefs(ctx context.Context, cli API, svcs []agents.SwarmServiceWrite) error {
+// resolveRefs fills in the ids of the external secrets and configs the
+// services reference by name; the stack's own objects come after they are
+// written. Names the Swarm doesn't know refuse the deploy.
+func resolveRefs(ctx context.Context, cli API, req agents.SwarmDeployReq) error {
+	svcs := req.Services
+	ownS := agents.StackObjectNames(req.Objects, agents.SwarmObjectSecret)
+	ownC := agents.StackObjectNames(req.Objects, agents.SwarmObjectConfig)
 	sf, cf := client.Filters{}, client.Filters{}
 	var anyS, anyC bool
 	for _, w := range svcs {
 		for _, r := range w.Spec.TaskTemplate.ContainerSpec.Secrets {
-			sf, anyS = sf.Add("name", r.SecretName), true
+			if !ownS[r.SecretName] {
+				sf, anyS = sf.Add("name", r.SecretName), true
+			}
 		}
 		for _, r := range w.Spec.TaskTemplate.ContainerSpec.Configs {
-			cf, anyC = cf.Add("name", r.ConfigName), true
+			if !ownC[r.ConfigName] {
+				cf, anyC = cf.Add("name", r.ConfigName), true
+			}
 		}
 	}
 	secrets, configs := map[string]string{}, map[string]string{}
@@ -164,11 +176,17 @@ func resolveRefs(ctx context.Context, cli API, svcs []agents.SwarmServiceWrite) 
 	}
 	for _, w := range svcs {
 		for _, r := range w.Spec.TaskTemplate.ContainerSpec.Secrets {
+			if ownS[r.SecretName] {
+				continue
+			}
 			if r.SecretID = secrets[r.SecretName]; r.SecretID == "" {
 				return fmt.Errorf("%w: external secret %s not found", agents.ErrSwarmWriteRefused, r.SecretName)
 			}
 		}
 		for _, r := range w.Spec.TaskTemplate.ContainerSpec.Configs {
+			if ownC[r.ConfigName] {
+				continue
+			}
 			if r.ConfigID = configs[r.ConfigName]; r.ConfigID == "" {
 				return fmt.Errorf("%w: external config %s not found", agents.ErrSwarmWriteRefused, r.ConfigName)
 			}
@@ -238,7 +256,11 @@ func Deploy(ctx context.Context, cli API, req agents.SwarmDeployReq) (agents.Swa
 			return agents.SwarmDeployResp{}, fmt.Errorf("%w: service %s exists and was not deployed by Dockmesh for stack %s", agents.ErrSwarmWriteRefused, name, req.Stack)
 		}
 	}
-	if err := resolveRefs(ctx, cli, req.Services); err != nil {
+	haveObjects, err := existingObjects(ctx, cli, req.Stack, req.Objects)
+	if err != nil {
+		return agents.SwarmDeployResp{}, err
+	}
+	if err := resolveRefs(ctx, cli, req); err != nil {
 		return agents.SwarmDeployResp{}, err
 	}
 
@@ -259,6 +281,12 @@ func Deploy(ctx context.Context, cli API, req agents.SwarmDeployReq) (agents.Swa
 		}
 		out.Networks = append(out.Networks, agents.SwarmWriteResult{Name: want.Name, ID: res.ID, Action: agents.SwarmActionCreated, Warnings: res.Warning})
 	}
+	ids, failedObject := writeObjects(ctx, cli, req.Objects, haveObjects, &out)
+	if failedObject != "" {
+		out.Error = "create " + failedObject
+		return out, nil
+	}
+	fillObjectRefs(req.Services, ids)
 
 	for _, w := range req.Services {
 		r := writeService(ctx, cli, w, existing)
@@ -399,6 +427,14 @@ func Remove(ctx context.Context, cli API, req agents.SwarmRemoveReq) (agents.Swa
 			return agents.SwarmRemoveResp{}, fmt.Errorf("%w: network %s was not created by Dockmesh for stack %s", agents.ErrSwarmWriteRefused, name, req.Stack)
 		}
 	}
+	secrets, err := ownedObjects(ctx, cli, req.Stack, agents.SwarmObjectSecret, req.Secrets)
+	if err != nil {
+		return agents.SwarmRemoveResp{}, err
+	}
+	configs, err := ownedObjects(ctx, cli, req.Stack, agents.SwarmObjectConfig, req.Configs)
+	if err != nil {
+		return agents.SwarmRemoveResp{}, err
+	}
 
 	out := agents.SwarmRemoveResp{Services: []agents.SwarmWriteResult{}, Networks: []agents.SwarmWriteResult{}}
 	for _, name := range req.Services {
@@ -424,6 +460,12 @@ func Remove(ctx context.Context, cli API, req agents.SwarmRemoveReq) (agents.Swa
 			r = failed(ctx, name, n.ID, err)
 		}
 		out.Networks = append(out.Networks, r)
+	}
+	if len(req.Secrets) > 0 {
+		out.Secrets = removeObjects(ctx, cli, agents.SwarmObjectSecret, req.Secrets, secrets)
+	}
+	if len(req.Configs) > 0 {
+		out.Configs = removeObjects(ctx, cli, agents.SwarmObjectConfig, req.Configs, configs)
 	}
 	return out, nil
 }

@@ -26,6 +26,10 @@ const (
 // The agent stops a minute earlier, so it reports what it did.
 const SwarmWriteWait = 10 * time.Minute
 
+// SwarmGCWait bounds one collect of unused stack secrets and configs on
+// the agent; the server waits a minute.
+const SwarmGCWait = 50 * time.Second
+
 // Bounds for one write frame.
 const (
 	MaxSwarmWriteServices = 200
@@ -54,7 +58,11 @@ type SwarmDeployReq struct {
 	Stack            string                  `json:"stack"`
 	Networks         []network.CreateRequest `json:"networks,omitempty"`
 	ExternalNetworks []string                `json:"external_networks,omitempty"`
-	Services         []SwarmServiceWrite     `json:"services"`
+	// Objects are the secrets and configs the stack owns. The agent
+	// creates the missing ones before the services; an existing name must
+	// carry the stack's labels.
+	Objects  []SwarmObjectWrite  `json:"objects,omitempty"`
+	Services []SwarmServiceWrite `json:"services"`
 }
 
 // SwarmServiceWrite is one service spec with the registry credentials for
@@ -78,16 +86,21 @@ type SwarmWriteResult struct {
 // applied.
 type SwarmDeployResp struct {
 	Networks []SwarmWriteResult `json:"networks"`
+	Secrets  []SwarmWriteResult `json:"secrets,omitempty"`
+	Configs  []SwarmWriteResult `json:"configs,omitempty"`
 	Services []SwarmWriteResult `json:"services"`
 	Error    string             `json:"error,omitempty"`
 }
 
-// SwarmRemoveReq removes services and then networks of one stack by name.
-// Only objects carrying the stack's namespace label are removed.
+// SwarmRemoveReq removes services, then networks, then secrets and configs
+// of one stack by name. Only objects carrying the stack's namespace label
+// are removed; secrets and configs also need Dockmesh's stack labels.
 type SwarmRemoveReq struct {
 	Stack    string   `json:"stack"`
 	Services []string `json:"services,omitempty"`
 	Networks []string `json:"networks,omitempty"`
+	Secrets  []string `json:"secrets,omitempty"`
+	Configs  []string `json:"configs,omitempty"`
 }
 
 // SwarmRemoveResp lists the outcome per object; a name that no longer
@@ -95,6 +108,8 @@ type SwarmRemoveReq struct {
 type SwarmRemoveResp struct {
 	Services []SwarmWriteResult `json:"services"`
 	Networks []SwarmWriteResult `json:"networks"`
+	Secrets  []SwarmWriteResult `json:"secrets,omitempty"`
+	Configs  []SwarmWriteResult `json:"configs,omitempty"`
 }
 
 // ErrSwarmWriteRefused prefixes every refusal of a write request.
@@ -151,6 +166,9 @@ func (r SwarmDeployReq) Validate() error {
 			return refuse("network %s listed twice", n)
 		}
 		known[n] = true
+	}
+	if err := validStackObjects(r.Stack, r.Objects); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, s := range r.Services {
@@ -285,8 +303,14 @@ func (r SwarmRemoveReq) Validate() error {
 	if !ValidStackName(r.Stack) {
 		return refuse("invalid stack name")
 	}
-	if len(r.Services) == 0 && len(r.Networks) == 0 {
+	if len(r.Services) == 0 && len(r.Networks) == 0 && len(r.Secrets) == 0 && len(r.Configs) == 0 {
 		return refuse("nothing to remove")
+	}
+	if err := validRemoveObjects(r.Secrets, SwarmObjectSecret); err != nil {
+		return err
+	}
+	if err := validRemoveObjects(r.Configs, SwarmObjectConfig); err != nil {
+		return err
 	}
 	if len(r.Services) > MaxSwarmWriteServices || len(r.Networks) > MaxSwarmWriteNetworks {
 		return refuse("too many objects in one remove")

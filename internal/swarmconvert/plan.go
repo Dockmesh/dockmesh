@@ -76,8 +76,11 @@ var Rules = []Rule{
 	{Key: "networks.ipv6_address", Refuse: true, Message: "Swarm assigns task addresses itself; a fixed address can't be kept."},
 	{Key: "networks.mac_address", Refuse: true, Message: "Swarm assigns task MAC addresses itself; a fixed address can't be kept."},
 	{Key: "networks host", Refuse: true, Message: "The host, bridge and none networks are local to each node; Swarm services can't attach to them. Attach the service to an overlay network instead."},
-	{Key: "secrets.*", Refuse: true, Message: "Secrets and configs owned by a Swarm stack are not supported yet. Use an external secret or config."},
-	{Key: "configs.*", Refuse: true, Message: "Secrets and configs owned by a Swarm stack are not supported yet. Use an external secret or config."},
+	{Key: "secrets.*.file", Refuse: true, Message: "A secret file would sit next to the stack in plain text. Put the value into the stack's environment and use environment: <VAR>.", Hint: "secrets.<name>.environment"},
+	{Key: "secrets.*.driver", Refuse: true, Message: "Secrets from an external secret store are not created by a stack. Create the secret outside the stack and use external: true."},
+	{Key: "secrets.*.driver_opts", Refuse: true, Message: "Secrets from an external secret store are not created by a stack. Create the secret outside the stack and use external: true."},
+	{Key: "secrets.*.template_driver", Refuse: true, Message: "Templated secrets and configs are not supported: a template can copy a secret's value into a config, which is readable."},
+	{Key: "configs.*.template_driver", Refuse: true, Message: "Templated secrets and configs are not supported: a template can copy a secret's value into a config, which is readable."},
 	{Key: "jobs.*", Refuse: true, Message: "Jobs are not deployed to a Swarm.", Hint: "deploy.mode: replicated-job"},
 	{Key: "models.*", Refuse: true, Message: "Models can't run on a Swarm."},
 
@@ -98,6 +101,8 @@ var Rules = []Rule{
 	{Key: "networks other name", Message: "The network's name: is outside this stack's names, so the stack may share or take over a network another stack or a person created."},
 	{Key: "volumes other name", Message: "The volume's name: is outside this stack's names, so tasks may mount data another stack or a person created."},
 	{Key: "volumes.*", Message: "No service mounts this volume, so it is not created."},
+	{Key: "secrets.*", Message: "No service uses this secret, so it is not created."},
+	{Key: "configs.*", Message: "No service uses this config, so it is not created."},
 }
 
 var rulesByKey = func() map[string]Rule {
