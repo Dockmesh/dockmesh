@@ -3,6 +3,7 @@ package clusters
 import (
 	"context"
 	"database/sql"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -99,7 +100,7 @@ func TestStatusSurvivesRestart(t *testing.T) {
 					t.Fatalf("start %d: times = %v %v, want %v %v", start, got.CheckedAt, got.KnownAt, want.CheckedAt, want.KnownAt)
 				}
 				nodes, known, ok := r.LastNodes(swarmID)
-				if !ok || !known.Equal(wantKnown) || !slices.Equal(nodes, wantNodes) {
+				if !ok || !known.Equal(wantKnown) || !reflect.DeepEqual(nodes, wantNodes) {
 					t.Fatalf("start %d: last nodes = %v %v %v", start, nodes, known, ok)
 				}
 				ms, err := r.Memberships(ctx)

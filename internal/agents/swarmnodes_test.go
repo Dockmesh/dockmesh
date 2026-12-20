@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -27,18 +28,35 @@ func TestSanitizeSwarmNodes(t *testing.T) {
 
 func TestSwarmNodesFrom(t *testing.T) {
 	nodes := []swarm.Node{
-		{ID: "n1", Spec: swarm.NodeSpec{Role: swarm.NodeRoleManager, Availability: swarm.NodeAvailabilityActive},
-			Description: swarm.NodeDescription{Hostname: "m1"}, Status: swarm.NodeStatus{State: swarm.NodeStateReady},
+		{ID: "n1", Spec: swarm.NodeSpec{Role: swarm.NodeRoleManager, Availability: swarm.NodeAvailabilityActive,
+			Annotations: swarm.Annotations{Labels: map[string]string{"zone": "a"}}},
+			Description: swarm.NodeDescription{Hostname: "m1", Platform: swarm.Platform{OS: "linux", Architecture: "x86_64"},
+				Engine: swarm.EngineDescription{Labels: map[string]string{"tier": "edge"}}},
+			Status: swarm.NodeStatus{State: swarm.NodeStateReady},
 			ManagerStatus: &swarm.ManagerStatus{Leader: true, Reachability: swarm.ReachabilityReachable}},
 		{ID: "n2", Spec: swarm.NodeSpec{Role: swarm.NodeRoleWorker}},
 	}
 	got := SwarmNodesFrom(nodes)
 	want := []SwarmNode{
-		{ID: "n1", Hostname: "m1", Role: "manager", State: "ready", Availability: "active", Leader: true, Reachability: "reachable"},
+		{ID: "n1", Hostname: "m1", Role: "manager", State: "ready", Availability: "active", Leader: true, Reachability: "reachable",
+			Labels: map[string]string{"zone": "a"}, EngineLabels: map[string]string{"tier": "edge"}, OS: "linux", Arch: "x86_64"},
 		{ID: "n2", Role: "worker"},
 	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestSanitizeSwarmNodePlacementFields(t *testing.T) {
+	got := SanitizeSwarmNodes([]SwarmNode{
+		{ID: "n1", Role: "worker", OS: "Linux", Arch: "aarch64", Labels: map[string]string{"zone": "a\x00b"}},
+		{ID: "n2", Role: "worker", OS: "linux; x", Arch: strings.Repeat("a", 33)},
+	})
+	if got[0].OS != "linux" || got[0].Arch != "aarch64" || got[0].Labels["zone"] != "ab" {
+		t.Fatalf("n1 %+v", got[0])
+	}
+	if got[1].OS != "" || got[1].Arch != "" {
+		t.Fatalf("n2 %+v", got[1])
 	}
 }
 

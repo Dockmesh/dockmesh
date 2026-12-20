@@ -56,6 +56,8 @@ var ErrRootChanged = errors.New("the pending root CA is not the one you confirme
 // Noticer raises and resolves action-required notices.
 type Noticer interface {
 	Set(ctx context.Context, active bool, in notices.RaiseInput) error
+	// OpenKeys lists the keys of the open notices that start with prefix.
+	OpenKeys(ctx context.Context, prefix string) ([]string, error)
 }
 
 // SetServerID sets the id bound into every proof request, so a proof made

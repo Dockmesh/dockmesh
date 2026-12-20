@@ -68,6 +68,9 @@ const (
 	OpGitDeploy   = "git auto-deploy"
 	OpAutoScale   = "auto-scaling"
 	OpMaintenance = "maintenance"
+	// OpNodeAvailability holds ClusterKey(cluster, "node:"+node id) while
+	// a Swarm node's availability changes.
+	OpNodeAvailability = "node availability change"
 	// OpServerUpdate holds every stack while the server installs a new version.
 	OpServerUpdate = "server update"
 	// OpAgentUpdate holds a host's stacks while its agent restarts into

@@ -29,18 +29,18 @@ const (
 
 // WebhookConfig is the persisted config view.
 type WebhookConfig struct {
-	URL         string   `json:"url,omitempty"`
-	HasSecret   bool     `json:"has_secret"`
+	URL           string   `json:"url,omitempty"`
+	HasSecret     bool     `json:"has_secret"`
 	FilterActions []string `json:"filter_actions,omitempty"`
 }
 
 // WebhookInput is the write-side shape. Password semantics: empty
 // secret + clear=false = keep existing; clear=true wipes.
 type WebhookInput struct {
-	URL            string   `json:"url"`
-	Secret         string   `json:"secret,omitempty"`
-	ClearSecret    bool     `json:"clear_secret,omitempty"`
-	FilterActions  []string `json:"filter_actions,omitempty"`
+	URL           string   `json:"url"`
+	Secret        string   `json:"secret,omitempty"`
+	ClearSecret   bool     `json:"clear_secret,omitempty"`
+	FilterActions []string `json:"filter_actions,omitempty"`
 }
 
 // Webhook is the dispatcher. The Service posts one entry per request,
@@ -53,10 +53,10 @@ type Webhook struct {
 	setSet   func(ctx context.Context, key, value string) error
 	client   *http.Client
 
-	mu     sync.Mutex
-	queue  chan pendingWebhook
-	stop   chan struct{}
-	wg     sync.WaitGroup
+	mu    sync.Mutex
+	queue chan pendingWebhook
+	stop  chan struct{}
+	wg    sync.WaitGroup
 	// Cached secret so we don't hit the settings store on the hot path.
 	// Refreshed on config change.
 	secret string
@@ -272,8 +272,8 @@ func (w *Webhook) postOnce(ctx context.Context, url, secret string, body []byte)
 
 func (w *Webhook) Config() WebhookConfig {
 	return WebhookConfig{
-		URL:          w.settings.Get(WebhookURLKey, ""),
-		HasSecret:    w.settings.Get(WebhookSecretKey, "") != "",
+		URL:           w.settings.Get(WebhookURLKey, ""),
+		HasSecret:     w.settings.Get(WebhookSecretKey, "") != "",
 		FilterActions: parseFilter(w.settings.Get(WebhookFilterKey, "")),
 	}
 }

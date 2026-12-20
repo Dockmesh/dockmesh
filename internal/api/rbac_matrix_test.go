@@ -214,6 +214,8 @@ var routeGates = []struct {
 	{"DELETE", "/api/v1/clusters/{id}", rbac.PermClustersCreate},
 	{"POST", "/api/v1/clusters/{id}/trust-root/confirm", rbac.PermClustersCreate},
 	{"GET", "/api/v1/clusters/{id}/nodes", rbac.PermHostsView},
+	{"POST", "/api/v1/clusters/{id}/nodes/{node}/availability/preview", rbac.PermHostsView},
+	{"POST", "/api/v1/clusters/{id}/nodes/{node}/availability", rbac.PermHostsUpdate},
 	{"GET", "/api/v1/clusters/{id}/distribution", rbac.PermHostsView},
 	{"GET", "/api/v1/clusters/{id}/services", rbac.PermStacksView},
 	{"GET", "/api/v1/clusters/{id}/services/{service}", rbac.PermStacksView},
@@ -607,15 +609,17 @@ var alsoNeeds = map[string]rbac.Perm{
 // clusterScoped are routes on a cluster's own resources: a host scope,
 // even on one of its nodes, never reaches them.
 var clusterScoped = map[string]bool{
-	"GET /api/v1/clusters/{id}/nodes":                 true,
-	"GET /api/v1/clusters/{id}/distribution":          true,
-	"GET /api/v1/clusters/{id}/services":              true,
-	"GET /api/v1/clusters/{id}/services/{service}":    true,
-	"GET /api/v1/clusters/{id}/tasks":                 true,
-	"GET /api/v1/clusters/{id}/networks":              true,
-	"GET /api/v1/clusters/{id}/volumes":               true,
-	"GET /api/v1/clusters/{id}/stacks/{stack}/adopt":  true,
-	"POST /api/v1/clusters/{id}/stacks/{stack}/adopt": true,
+	"GET /api/v1/clusters/{id}/nodes":                              true,
+	"POST /api/v1/clusters/{id}/nodes/{node}/availability/preview": true,
+	"POST /api/v1/clusters/{id}/nodes/{node}/availability":         true,
+	"GET /api/v1/clusters/{id}/distribution":                       true,
+	"GET /api/v1/clusters/{id}/services":                           true,
+	"GET /api/v1/clusters/{id}/services/{service}":                 true,
+	"GET /api/v1/clusters/{id}/tasks":                              true,
+	"GET /api/v1/clusters/{id}/networks":                           true,
+	"GET /api/v1/clusters/{id}/volumes":                            true,
+	"GET /api/v1/clusters/{id}/stacks/{stack}/adopt":               true,
+	"POST /api/v1/clusters/{id}/stacks/{stack}/adopt":              true,
 }
 
 // fleetWide are routes whose handler also needs the permission on

@@ -61,9 +61,12 @@ const (
 	ActionClusterDelete          = "cluster.delete"
 	ActionClusterLink            = "cluster.member_link"
 	ActionClusterUnlink          = "cluster.member_unlink"
-	ActionStackDeploy            = "stack.deploy"
-	ActionStackStop              = "stack.stop"
-	ActionStackAdopt             = "stack.adopt"
+	// ActionClusterNodeAvailability: someone set a Swarm node to active,
+	// pause or drain.
+	ActionClusterNodeAvailability = "cluster.node_availability"
+	ActionStackDeploy             = "stack.deploy"
+	ActionStackStop               = "stack.stop"
+	ActionStackAdopt              = "stack.adopt"
 	// ActionStackAdoptPreview: someone read a running project's files from
 	// its folder on the server's host.
 	ActionStackAdoptPreview = "stack.adopt_preview"

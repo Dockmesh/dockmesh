@@ -22,41 +22,41 @@ import (
 
 // Retention setting keys (P.11.13). Stored in the `settings` table.
 const (
-	RetentionModeKey    = "audit.retention_mode"     // forever | days | archive_local | archive_target
-	RetentionDaysKey    = "audit.retention_days"     // int — applicable for 'days' and 'archive_*'
-	RetentionTargetKey  = "audit.retention_target_id" // backup_targets.id when mode = archive_target
-	RetentionLocalDir   = "audit.retention_local_dir" // path when mode = archive_local (default: <data dir>/audit-archive)
-	ActionChainBridge   = "audit.chain_bridge"
+	RetentionModeKey   = "audit.retention_mode"      // forever | days | archive_local | archive_target
+	RetentionDaysKey   = "audit.retention_days"      // int — applicable for 'days' and 'archive_*'
+	RetentionTargetKey = "audit.retention_target_id" // backup_targets.id when mode = archive_target
+	RetentionLocalDir  = "audit.retention_local_dir" // path when mode = archive_local (default: <data dir>/audit-archive)
+	ActionChainBridge  = "audit.chain_bridge"
 )
 
 // RetentionConfig is the typed view of the settings. Zero value =
 // forever retention.
 type RetentionConfig struct {
-	Mode      string `json:"mode"`                  // forever|days|archive_local|archive_target
-	Days      int    `json:"days,omitempty"`
-	TargetID  int64  `json:"target_id,omitempty"`
-	LocalDir  string `json:"local_dir,omitempty"`
+	Mode     string `json:"mode"` // forever|days|archive_local|archive_target
+	Days     int    `json:"days,omitempty"`
+	TargetID int64  `json:"target_id,omitempty"`
+	LocalDir string `json:"local_dir,omitempty"`
 }
 
 // RetentionPreview reports how many rows would be affected by the next
 // retention job run without changing anything.
 type RetentionPreview struct {
-	Mode        string    `json:"mode"`
-	CutoffAt    time.Time `json:"cutoff_at,omitempty"`
-	WouldPrune  int       `json:"would_prune"`
-	TotalRows   int       `json:"total_rows"`
-	OldestAt    time.Time `json:"oldest_at,omitempty"`
+	Mode       string    `json:"mode"`
+	CutoffAt   time.Time `json:"cutoff_at,omitempty"`
+	WouldPrune int       `json:"would_prune"`
+	TotalRows  int       `json:"total_rows"`
+	OldestAt   time.Time `json:"oldest_at,omitempty"`
 }
 
 // RetentionResult is what RunRetentionJob returns on success.
 type RetentionResult struct {
-	Mode         string    `json:"mode"`
-	CutoffAt     time.Time `json:"cutoff_at,omitempty"`
-	Pruned       int       `json:"pruned"`
-	Archived     bool      `json:"archived"`
-	ArchivePath  string    `json:"archive_path,omitempty"`
-	BridgeRowID  int64     `json:"bridge_row_id,omitempty"`
-	DurationMS   int64     `json:"duration_ms"`
+	Mode        string    `json:"mode"`
+	CutoffAt    time.Time `json:"cutoff_at,omitempty"`
+	Pruned      int       `json:"pruned"`
+	Archived    bool      `json:"archived"`
+	ArchivePath string    `json:"archive_path,omitempty"`
+	BridgeRowID int64     `json:"bridge_row_id,omitempty"`
+	DurationMS  int64     `json:"duration_ms"`
 }
 
 // TargetWriter is the minimal interface the retention service needs to
@@ -424,10 +424,10 @@ func readArchive(ctx context.Context, snap logSnapshot, old prunable) ([]byte, e
 	written := 0
 	for rows.Next() {
 		var (
-			id                                int64
-			ts                                time.Time
+			id                                    int64
+			ts                                    time.Time
 			userID, target, details, pHash, rHash sql.NullString
-			action                            string
+			action                                string
 		)
 		if err := rows.Scan(&id, &ts, &userID, &action, &target, &details, &pHash, &rHash); err != nil {
 			return nil, err
