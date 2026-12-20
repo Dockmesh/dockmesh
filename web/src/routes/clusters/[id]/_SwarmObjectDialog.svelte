@@ -106,7 +106,7 @@
       {/if}
 
       {#if kind === 'config' && content}
-        <h3 class="sec">{m.cl_obj_show_content()}</h3>
+        <h3 class="sec">{m.cl_obj_content()}</h3>
         {#if content.encoding === 'base64'}<p class="dim">{m.cl_obj_content_binary({ size: content.size })}</p>{/if}
         <pre class="content" data-testid="swarm-config-content">{content.content}</pre>
       {:else if kind === 'config' && canRead}

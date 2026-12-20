@@ -74,7 +74,7 @@ const TEXTS = new Map<string, () => string>([
   ["Join hosts to Swarm clusters", m.rbac_join_swarm_nodes],
   ["Swarm secrets & configs", m.rbac_swarm_objects],
   ["See names, versions and consumers of Swarm secrets and configs", m.rbac_see_swarm_objects],
-  ["Reference Swarm secrets in a stack deploy", m.rbac_reference_swarm_secrets],
+  ["Use Swarm secrets and configs in a stack deploy", m.rbac_reference_swarm_secrets],
   ["Create, rotate, push and delete Swarm secrets and configs", m.rbac_manage_swarm_objects],
   ["Read Swarm config contents", m.rbac_read_swarm_configs],
   ["Configs are readable by anyone with Docker access. Use secrets for sensitive values.", m.rbac_read_swarm_configs_warning],

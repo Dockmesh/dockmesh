@@ -132,12 +132,12 @@ func usesOf(services []swarm.Service) (secrets, configs objectUses) {
 			cs := spec.TaskTemplate.ContainerSpec
 			for _, r := range cs.Secrets {
 				if r != nil {
-					secrets.add(r.SecretID, s, fileName(r.File), i == 1)
+					secrets.add(r.SecretID, s, secretTarget(r.File), i == 1)
 				}
 			}
 			for _, r := range cs.Configs {
 				if r != nil {
-					configs.add(r.ConfigID, s, configTarget(r), i == 1)
+					configs.add(r.ConfigID, s, configTarget(r.File), i == 1)
 				}
 			}
 		}
@@ -145,18 +145,18 @@ func usesOf(services []swarm.Service) (secrets, configs objectUses) {
 	return secrets, configs
 }
 
-func fileName(f *swarm.SecretReferenceFileTarget) string {
+func secretTarget(f *swarm.SecretReferenceFileTarget) string {
 	if f == nil {
 		return ""
 	}
 	return f.Name
 }
 
-func configTarget(r *swarm.ConfigReference) string {
-	if r.File == nil {
+func configTarget(f *swarm.ConfigReferenceFileTarget) string {
+	if f == nil {
 		return ""
 	}
-	return r.File.Name
+	return f.Name
 }
 
 // SwarmObjectsFrom builds the list from a daemon's secrets, configs and

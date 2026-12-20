@@ -67,7 +67,7 @@ var Areas = []Area{
 			Perms: []Perm{PermHostsCreate, PermHostsUpdate, PermHostsDelete, PermHostsTag, PermClustersCreate, PermClustersNodes}},
 	}},
 	{Key: "swarm_objects", Label: "Swarm secrets & configs", Scoped: true, Levels: []Level{none,
-		{Key: "view", Label: "View", Items: []string{"See names, versions and consumers of Swarm secrets and configs", "Reference Swarm secrets in a stack deploy"},
+		{Key: "view", Label: "View", Items: []string{"See names, versions and consumers of Swarm secrets and configs", "Use Swarm secrets and configs in a stack deploy"},
 			Perms: []Perm{PermSecretsView, PermConfigsView}},
 		{Key: "manage", Label: "Manage", Items: []string{"Create, rotate, push and delete Swarm secrets and configs"},
 			Perms: []Perm{PermSecretsManage, PermConfigsManage}},

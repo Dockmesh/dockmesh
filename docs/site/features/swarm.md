@@ -156,8 +156,8 @@ The cluster page's **Secrets** and **Configs** tabs list the Swarm's secrets and
 
 - **Values.** A secret's value is never read or shown. A config's content is shown on request with **Show content** to users with the extra **Read Swarm config contents** (`configs.read`); every read is written to the audit log (`cluster.config_read`). Configs are readable by anyone with Docker access, so put sensitive values into secrets.
 - **Created outside Dockmesh.** Secrets and configs created with `docker secret create` or `docker config create` are marked *read-only*. Dockmesh lists them and stacks can use them as `external: true`, but it never changes or removes them.
-- **Using a secret in a deploy.** A stack that references a Swarm secret deploys only for users who also have Swarm secrets & configs: View on the cluster. Otherwise someone with Stacks: Deploy on one stack could mount any secret of the cluster into a service and read it through a terminal or the logs. The preview names the secrets and refuses the deploy.
-- **Agent version.** The lists need the manager's agent from this release; with an older one the tabs say so.
+- **Using secrets and configs in a deploy.** A stack that references a Swarm secret or config deploys only for users who also have Swarm secrets & configs: View on the cluster. Otherwise someone with Stacks: Deploy on one stack could mount any secret or config of the cluster into a service and read it through a terminal or the logs. The preview names them and refuses the deploy. The same holds the other way round: Stacks: Deploy together with this View level on a cluster can read every secret and config there by mounting it, so give both only to people you would trust with the values.
+- **Agent version.** The lists need a manager whose agent is 0.7.0 or newer; with an older one the tabs say so.
 
 ## Overlay networks
 
@@ -241,7 +241,7 @@ A role can be assigned on a cluster (scope type `cluster`). It covers the cluste
 - the stack volumes per node with Volumes: View and Hosts: View;
 - deleting a stack on the cluster with `stacks.delete` (Stacks: Manage);
 - adopting an External stack with `stacks.adopt` (Stacks: Manage) and `containers.env`;
-- deploying a stack that uses Swarm secrets needs `secrets.view` on the cluster in addition to Stacks: Deploy;
+- deploying a stack that uses Swarm secrets or configs needs `secrets.view` or `configs.view` on the cluster in addition to Stacks: Deploy;
 - deploying the stacks already on the cluster with Stacks: Deploy, which also checks images, scales services, resumes a paused update and keeps the running state;
 - changes made outside Dockmesh with Stacks: View; the changed values, apart from replicas, only with Stacks: Deploy or `containers.env`;
 - rolling back a service of a stack on the cluster with Stacks: Operate;

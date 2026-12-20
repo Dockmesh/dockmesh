@@ -1,6 +1,6 @@
 import { m } from '$lib/paraglide/messages.js';
 import { fmtAgo } from '$lib/format';
-import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal, SwarmNetwork, JoinRefusal, JoinPreview, NodeRemoveRefusal, SwarmObject, SwarmObjectUse } from '$lib/api';
+import type { ClusterState, ClusterStatus, ClusterMembership, ClusterDistribution, ClusterDistNode, SwarmService, SwarmTask, NodeAvailabilityReason, NodeAvailabilityImpact, NodeAvailabilityPreview, NetworkDeleteRefusal, SwarmNetwork, JoinRefusal, JoinPreview, NodeRemoveRefusal, SwarmObject } from '$lib/api';
 import type { Tone } from '$lib/components/ui/StatusChip.svelte';
 
 export function clusterTone(state: ClusterState | undefined): Tone {
@@ -424,5 +424,5 @@ export function objectOrigin(o: SwarmObject): string {
 // only its previous spec references is marked, since a rollback needs it.
 export function objectUsers(o: SwarmObject): string {
   if (o.hidden_users) return m.cl_obj_hidden_users({ n: o.hidden_users });
-  return o.used_by.map((u: SwarmObjectUse) => (u.current ? u.service : m.cl_obj_previous_only({ service: u.service }))).join(', ');
+  return o.used_by.map((u) => (u.current ? u.service : m.cl_obj_previous_only({ service: u.service }))).join(', ');
 }

@@ -278,12 +278,35 @@ func TestSwarmDeployExternalSecretNeedsSecretsView(t *testing.T) {
 		t.Fatalf("written without secrets.view: %d deploys", len(e.fake.deploys))
 	}
 
-	e.role("stack-deployer-secrets", []rbac.Perm{rbac.PermSecretsView})
+	e.role("stack-deployer-secrets", []rbac.Perm{rbac.PermSecretsView, rbac.PermConfigsView})
 	dev := e.login("dev")
 	if _, err := e.h.Roles.AddAssignment(context.Background(), rbac.Assignment{UserID: dev.User.ID, Role: "stack-deployer-secrets", Scope: rbac.Scope{Type: rbac.ScopeCluster, Host: "c1"}}); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, body := e.deploy("dev", "sec", hash); code != http.StatusOK {
 		t.Fatalf("deploy with secrets.view on the cluster: %d %s", code, body)
+	}
+}
+
+const configStack = "services:\n  api:\n    image: registry.example/api:1\n    configs: [app_conf]\nconfigs:\n  app_conf:\n    external: true\n"
+
+// Configs are read the same way: mounting one needs configs.view on the
+// cluster, so no deployer reads a config it couldn't see.
+func TestSwarmDeployExternalConfigNeedsConfigsView(t *testing.T) {
+	e := newSwarmDeployEnv(t)
+	if _, err := e.mgr.Create("cfg", configStack, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.role("cfg-deployer", []rbac.Perm{rbac.PermStacksDeploy, rbac.PermStacksView, rbac.PermContainersEnv, rbac.PermSecretsView}, rbac.Scope{Type: rbac.ScopeStack, Value: "cfg"})
+	e.user("dev", "cfg-deployer")
+	tok := e.login("dev").AccessToken
+	rr := e.do(http.MethodGet, "/api/v1/stacks/cfg/swarm-preview?cluster=c1", tok, nil)
+	var p swarmPreviewResponse
+	_ = json.Unmarshal(rr.Body.Bytes(), &p)
+	if p.Deployable || len(p.Refusals) != 1 || p.Refusals[0].Key != "configs" || !strings.Contains(p.Refusals[0].Message, "app_conf") {
+		t.Fatalf("preview %d: %s", rr.Code, rr.Body)
+	}
+	if code, _, body := e.deploy("dev", "cfg", e.planHash(t, "cfg")); code != http.StatusForbidden || len(e.fake.deploys) != 0 {
+		t.Fatalf("deploy without configs.view: %d %s, %d deploys", code, body, len(e.fake.deploys))
 	}
 }

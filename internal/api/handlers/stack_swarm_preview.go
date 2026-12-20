@@ -110,9 +110,9 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		ConfirmToken:     snap.ChangeToken(),
 		ChangedOutside:   []swarmChangedService{},
 	}
-	if names := unseenSecrets(r, id, b.req); out.Deployable && len(names) > 0 {
+	if f := unseenFindings(unseenObjects(r, id, b.req)); out.Deployable && len(f) > 0 {
 		out.Deployable = false
-		out.Refusals = append(out.Refusals, secretsViewFinding(names))
+		out.Refusals = append(out.Refusals, f...)
 	}
 	if out.Deployable && len(b.req.ContainerOptions()) > 0 && (h.Hosts != nil || h.SwarmOps != nil) {
 		if managers, err := h.Clusters.WriteHosts(r.Context(), id); err == nil {

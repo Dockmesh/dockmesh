@@ -7520,7 +7520,6 @@
   "cl_no_secrets": "No Swarm secrets.",
   "cl_no_configs": "No Swarm configs.",
   "cl_obj_agent_too_old": "The manager's agent is too old to list secrets and configs. Update it.",
-  "cl_col_name": "Name",
   "cl_obj_col_origin": "Created",
   "cl_obj_col_used_by": "In use by",
   "cl_obj_col_age": "Age",
@@ -7552,11 +7551,12 @@
   "users_exec_swarm_hint": "Terminal access on a Swarm node can read the Swarm secrets of the services running there (/run/secrets).",
   "rbac_swarm_objects": "Swarm secrets & configs",
   "rbac_see_swarm_objects": "See names, versions and consumers of Swarm secrets and configs",
-  "rbac_reference_swarm_secrets": "Reference Swarm secrets in a stack deploy",
+  "rbac_reference_swarm_secrets": "Use Swarm secrets and configs in a stack deploy",
   "rbac_manage_swarm_objects": "Create, rotate, push and delete Swarm secrets and configs",
   "rbac_read_swarm_configs": "Read Swarm config contents",
   "rbac_read_swarm_configs_warning": "Configs are readable by anyone with Docker access. Use secrets for sensitive values.",
   "apierr_swarm_config_not_found": "Config not found",
   "apierr_swarm_secret_not_found": "Secret not found",
-  "apierr_invalid_swarm_object_name": "Invalid secret or config name"
+  "apierr_invalid_swarm_object_name": "Invalid secret or config name",
+  "cl_obj_content": "Content"
 }

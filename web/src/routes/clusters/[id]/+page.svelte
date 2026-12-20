@@ -1066,7 +1066,7 @@
   {:else}
     <div class="dm-tbl" role="table" aria-label={kind === 'secret' ? m.cl_tab_secrets() : m.cl_tab_configs()} data-testid="cluster-{kind}s">
       <div class="dm-tr dm-th" role="row" style="grid-template-columns: {OBJ_COLS}">
-        <span role="columnheader">{m.cl_col_name()}</span>
+        <span role="columnheader">{m.common_name()}</span>
         <span role="columnheader">{m.cl_obj_col_origin()}</span>
         <span role="columnheader">{m.cl_obj_col_used_by()}</span>
         <span role="columnheader">{m.cl_obj_col_age()}</span>

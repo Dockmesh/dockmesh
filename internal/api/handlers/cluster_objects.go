@@ -109,8 +109,8 @@ func showObject(acc *rbac.Access, clusterID, kind string, o agents.SwarmObject) 
 	} else {
 		out.HiddenUsers = len(o.UsedBy)
 	}
-	// Config labels are metadata like the content; a secret's labels can
-	// say more than its name, and secrets.view shows names only.
+	// Only configs show labels, and only with stacks.view: a secret's
+	// labels can say more than its name.
 	if kind == objectConfig && seeStacks {
 		out.Labels = o.Labels
 	}
@@ -279,7 +279,7 @@ func (h *Handlers) ClusterConfigContent(w http.ResponseWriter, r *http.Request) 
 	}
 	o, found := findObject(res.Configs, ref)
 	if !found {
-		writeError(w, http.StatusNotFound, "config not found")
+		writeObjectNotFound(w, objectConfig)
 		return
 	}
 	c, err := h.swarmObjectReads().SwarmConfigContent(r.Context(), reader, o.ID)
