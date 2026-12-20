@@ -118,6 +118,24 @@ func TestJoinErrorDropsTheToken(t *testing.T) {
 	}
 }
 
+// A manager token makes the host a manager; the agent reports that
+// instead of a normal join.
+func TestJoinAsManagerIsReported(t *testing.T) {
+	c := &managerJoinCli{joinCli{state: swarm.LocalNodeStateInactive, os: "linux"}}
+	_, err := Join(context.Background(), c, joinReq())
+	if !errors.Is(err, agents.ErrSwarmWriteRefused) || !strings.Contains(err.Error(), "manager") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+type managerJoinCli struct{ joinCli }
+
+func (c *managerJoinCli) Info(ctx context.Context, o client.InfoOptions) (client.SystemInfoResult, error) {
+	r, err := c.joinCli.Info(ctx, o)
+	r.Info.Swarm.ControlAvailable = c.state == swarm.LocalNodeStateActive
+	return r, err
+}
+
 func TestJoinToken(t *testing.T) {
 	c := &joinCli{state: swarm.LocalNodeStateActive, manager: true, tokens: swarm.JoinTokens{Worker: testToken, Manager: "SWMTKN-1-aaa-bbb"}}
 	res, err := JoinToken(context.Background(), c)

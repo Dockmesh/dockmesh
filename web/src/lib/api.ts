@@ -313,6 +313,7 @@ export interface JoinResult {
   node_id?: string;
   hostname?: string;
   state?: string;
+  role?: string;
   ready: boolean;
   linked: boolean;
   verified: boolean;

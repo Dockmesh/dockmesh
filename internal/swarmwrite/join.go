@@ -96,7 +96,11 @@ func Join(ctx context.Context, cli JoinAPI, req agents.SwarmJoinReq) (agents.Swa
 		return agents.SwarmJoinResp{Pending: pending}, fmt.Errorf("read swarm state after the join: %w", err)
 	}
 	sw := after.Info.Swarm
-	return agents.SwarmJoinResp{NodeID: sw.NodeID, NodeState: string(sw.LocalNodeState), Pending: pending}, nil
+	resp := agents.SwarmJoinResp{NodeID: sw.NodeID, NodeState: string(sw.LocalNodeState), Pending: pending}
+	if sw.ControlAvailable {
+		return resp, fmt.Errorf("%w: the host joined as a manager; the token was not a worker token", agents.ErrSwarmWriteRefused)
+	}
+	return resp, nil
 }
 
 // probeTimeout is the wait for one TCP connect.

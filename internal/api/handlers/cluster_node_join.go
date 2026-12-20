@@ -99,6 +99,7 @@ type joinResponse struct {
 	NodeID    string `json:"node_id,omitempty"`
 	Hostname  string `json:"hostname,omitempty"`
 	State     string `json:"state,omitempty"`
+	Role      string `json:"role,omitempty"`
 	Ready     bool   `json:"ready"`
 	Linked    bool   `json:"linked"`
 	Verified  bool   `json:"verified"`
@@ -137,6 +138,7 @@ func (h *Handlers) hostJoinState(ctx context.Context, id string) (info *agents.D
 	hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	info, err := ops.CurrentDaemonInfo(hctx, id)
+	info = info.Sanitize()
 	if err != nil || info == nil || info.Swarm == nil {
 		return info, joinRefuseUnknown, "the host's Swarm state can't be read"
 	}
@@ -188,7 +190,7 @@ func joinManagers(nodes []agents.SwarmNode) []managerTarget {
 			continue
 		}
 		ap, err := netip.ParseAddrPort(n.ManagerAddr)
-		if err != nil || ap.Addr().IsUnspecified() {
+		if err != nil || !agents.RoutableAddr(ap.Addr()) {
 			continue
 		}
 		out = append(out, managerTarget{hostname: n.Hostname, ap: ap, engine: n.EngineVersion})
@@ -314,7 +316,7 @@ func (h *Handlers) previewJoin(w http.ResponseWriter, r *http.Request, clusterID
 	}
 	res, err := ops.NetProbe(ctx, req.HostID, probe)
 	if err != nil {
-		refuseJoin(&p, joinRefuseUnknown, "the port check on the host failed: "+agents.ScrubJoinToken(err.Error()))
+		refuseJoin(&p, joinRefuseUnknown, "the port check on the host failed: "+agents.AgentText(err.Error()))
 		return p, true
 	}
 	byAddr := map[string]string{}
@@ -351,6 +353,8 @@ func (h *Handlers) ClusterJoinCandidates(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "list hosts failed")
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	member := map[string]bool{}
 	for _, m := range c.Members {
 		member[m.HostID] = true
@@ -424,6 +428,12 @@ func (h *Handlers) JoinClusterNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	hostRelease, err := h.StackLocks.TryLock(stacklock.JoinKey(req.HostID), stacklock.OpNodeJoin)
+	if err != nil {
+		writeStackBusy(w, err)
+		return
+	}
+	defer hostRelease()
 	p, ok := h.previewJoin(w, r, clusterID, req)
 	if !ok {
 		return
@@ -446,14 +456,14 @@ func (h *Handlers) JoinClusterNode(w http.ResponseWriter, r *http.Request) {
 	ops := h.swarmJoiner()
 	tok, err := ops.SwarmJoinToken(ctx, p.Manager)
 	if err != nil {
-		fail(http.StatusBadGateway, "swarm_join_token", "the join token could not be read on the manager: "+agents.ScrubJoinToken(err.Error()))
+		fail(http.StatusBadGateway, "swarm_join_token", "the join token could not be read on the manager: "+agents.AgentText(err.Error()))
 		return
 	}
 	joined, err := ops.SwarmJoin(ctx, req.HostID, agents.SwarmJoinReq{
 		Token: tok.Token, RemoteAddrs: p.remotes, AdvertiseAddr: req.AdvertiseAddr, DataPathAddr: req.DataPathAddr,
 	})
 	if err != nil {
-		msg := agents.ScrubJoinToken(err.Error())
+		msg := agents.AgentText(err.Error())
 		switch {
 		case strings.Contains(msg, agents.ErrAdvertiseAddr):
 			fail(http.StatusUnprocessableEntity, "swarm_join_advertise_addr",
@@ -484,6 +494,10 @@ func (h *Handlers) JoinClusterNode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	details["node"], details["ready"], details["linked"] = out.NodeID, out.Ready, out.Linked
+	if out.Role != "" && out.Role != clusters.RoleWorker {
+		details["role"] = out.Role
+		slog.Warn("a joined node is not a worker", "cluster", clusterID, "host", req.HostID, "role", out.Role)
+	}
 	h.auditDetached(r, audit.ActionClusterNodeJoin, clusterID, details)
 	writeJSON(w, http.StatusOK, out)
 }
@@ -501,8 +515,10 @@ func (h *Handlers) waitJoinReady(ctx context.Context, manager, hostID string, ou
 	for {
 		if out.NodeID == "" {
 			hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			if info, err := ops.CurrentDaemonInfo(hctx, hostID); err == nil && info != nil && info.Swarm != nil {
-				out.NodeID = info.Swarm.NodeID
+			if info, err := ops.CurrentDaemonInfo(hctx, hostID); err == nil {
+				if info = info.Sanitize(); info != nil && info.Swarm != nil {
+					out.NodeID = info.Swarm.NodeID
+				}
 			}
 			cancel()
 		}
@@ -513,8 +529,8 @@ func (h *Handlers) waitJoinReady(ctx context.Context, manager, hostID string, ou
 			if err == nil {
 				for _, n := range list.Nodes {
 					if n.ID == out.NodeID {
-						out.Hostname, out.State = n.Hostname, n.State
-						out.Ready = n.State == "ready"
+						out.Hostname, out.State, out.Role = n.Hostname, n.State, n.Role
+						out.Ready = n.State == "ready" && n.Role == clusters.RoleWorker
 					}
 				}
 			}

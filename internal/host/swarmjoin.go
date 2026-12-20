@@ -93,11 +93,32 @@ func (r *Registry) SwarmJoin(ctx context.Context, id string, req agents.SwarmJoi
 	}
 	resp, err := j.swarmJoin(ctx, req)
 	if err != nil {
-		return agents.SwarmJoinResp{}, errors.New(agents.ScrubJoinToken(err.Error()))
+		return agents.SwarmJoinResp{}, scrubbedJoinError(err)
 	}
 	resp.NodeID = agents.SanitizeNodeID(resp.NodeID)
+	resp.NodeState = agents.SanitizeNodeState(resp.NodeState)
 	return resp, nil
 }
+
+// scrubbedJoinError keeps the sentinel err wraps and replaces its text
+// with agents.AgentText of it.
+func scrubbedJoinError(err error) error {
+	msg := agents.AgentText(err.Error())
+	for _, sentinel := range []error{ErrJoinUnknown, agents.ErrSwarmWriteRefused, ErrAgentOffline, ErrAgentNoSwarmJoin, ErrNoDocker} {
+		if errors.Is(err, sentinel) {
+			return &joinError{msg: msg, sentinel: sentinel}
+		}
+	}
+	return errors.New(msg)
+}
+
+type joinError struct {
+	msg      string
+	sentinel error
+}
+
+func (e *joinError) Error() string { return e.msg }
+func (e *joinError) Unwrap() error { return e.sentinel }
 
 func (h *RemoteHost) joinSupport() error {
 	ag, err := h.live()

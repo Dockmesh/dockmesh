@@ -1306,6 +1306,7 @@ components:
         node_id: {type: string}
         hostname: {type: string}
         state: {type: string}
+        role: {type: string, description: The node's role in the manager's node list; anything but worker is never ready.}
         ready: {type: boolean}
         linked: {type: boolean, description: The host is linked to the cluster as a node.}
         verified: {type: boolean, description: The node's identity proof holds.}

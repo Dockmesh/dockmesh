@@ -89,3 +89,28 @@ func TestSwarmNodesManagerAddr(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+func TestJoinAddressesMustBeRoutable(t *testing.T) {
+	for _, a := range []string{"127.0.0.1", "::1", "169.254.169.254", "fe80::1", "0.0.0.0", "224.0.0.1"} {
+		if err := (NetProbeReq{Targets: []NetProbeTarget{{Addr: a, Port: SwarmManagerPort}}}).Validate(); err == nil {
+			t.Errorf("probe of %s accepted", a)
+		}
+		ap := a + ":2377"
+		if strings.Contains(a, ":") {
+			ap = "[" + a + "]:2377"
+		}
+		if err := (SwarmJoinReq{Token: "SWMTKN-1-abc-def", RemoteAddrs: []string{ap}}).Validate(); err == nil {
+			t.Errorf("join to %s accepted", ap)
+		}
+	}
+}
+
+func TestAgentText(t *testing.T) {
+	got := AgentText("bad\ntoken SWMTKN-1-abc-def " + strings.Repeat("x", 500))
+	if strings.Contains(got, "SWMTKN") || strings.Contains(got, "\n") || len(got) > maxAgentText+len("…") {
+		t.Fatalf("%q", got)
+	}
+	if SanitizeNodeState("inactive); run this (") != "" || SanitizeNodeState("active") != "active" {
+		t.Fatal("node state not sanitized")
+	}
+}

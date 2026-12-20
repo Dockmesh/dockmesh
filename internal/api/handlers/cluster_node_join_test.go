@@ -33,6 +33,7 @@ type joinHosts struct {
 	closed    map[string]bool
 	joinErr   error
 	joinReady bool
+	joinRole  string
 	probes    []agents.NetProbeReq
 	joins     []agents.SwarmJoinReq
 	tokens    int
@@ -134,7 +135,11 @@ func (j *joinHosts) SwarmJoin(_ context.Context, id string, req agents.SwarmJoin
 	if j.joinReady {
 		state = "ready"
 	}
-	j.nodes = append(j.nodes, agents.SwarmNode{ID: "n3", Hostname: "solo", Role: "worker", State: state})
+	role := "worker"
+	if j.joinRole != "" {
+		role = j.joinRole
+	}
+	j.nodes = append(j.nodes, agents.SwarmNode{ID: "n3", Hostname: "solo", Role: role, State: state})
 	return agents.SwarmJoinResp{NodeID: "n3", NodeState: "active"}, nil
 }
 
@@ -289,6 +294,15 @@ func TestJoinRefusals(t *testing.T) {
 				t.Fatalf("refused join read %d tokens, sent %d joins", j.tokens, len(j.joins))
 			}
 		})
+	}
+}
+
+func TestJoinAsManagerIsNotReady(t *testing.T) {
+	e, j := newJoinEnv(t)
+	j.joinRole = "manager"
+	code, out, body := e.join("root2", joinRequest{HostID: "a2"})
+	if code != http.StatusOK || out.Ready || out.Role != "manager" {
+		t.Fatalf("%d %+v: %s", code, out, body)
 	}
 }
 

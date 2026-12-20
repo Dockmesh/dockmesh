@@ -62,6 +62,13 @@ const (
 	ProbeErrFailed      = "failed"
 )
 
+// RoutableAddr reports an address another host can be reached at: not
+// unspecified, loopback, link-local, multicast or zoned.
+func RoutableAddr(a netip.Addr) bool {
+	return a.IsValid() && a.Zone() == "" && !a.IsUnspecified() && !a.IsLoopback() &&
+		!a.IsLinkLocalUnicast() && !a.IsMulticast() && !a.IsInterfaceLocalMulticast()
+}
+
 // ProbePortAllowed reports the TCP ports a probe may connect to.
 func ProbePortAllowed(p int) bool { return p == SwarmManagerPort || p == SwarmGossipPort }
 
@@ -73,7 +80,7 @@ func (r NetProbeReq) Validate() error {
 	}
 	for _, t := range r.Targets {
 		a, err := netip.ParseAddr(t.Addr)
-		if err != nil || a.Zone() != "" || a.IsUnspecified() || a.IsMulticast() {
+		if err != nil || !RoutableAddr(a) {
 			return refuse("probe target %q is not an IP address", t.Addr)
 		}
 		if !ProbePortAllowed(t.Port) {
@@ -184,7 +191,7 @@ func (r SwarmJoinReq) Validate() error {
 	}
 	for _, a := range r.RemoteAddrs {
 		ap, err := netip.ParseAddrPort(a)
-		if err != nil || ap.Port() == 0 || ap.Addr().Zone() != "" {
+		if err != nil || ap.Port() == 0 || !RoutableAddr(ap.Addr()) {
 			return refuse("manager address %q is not an IP address with a port", a)
 		}
 	}
@@ -197,5 +204,33 @@ func (r SwarmJoinReq) Validate() error {
 	return nil
 }
 
+// maxAgentText bounds error text an agent sends that reaches a user.
+const maxAgentText = 300
+
+// AgentText makes error text from an agent fit to show: join tokens
+// scrubbed, control characters dropped, at most maxAgentText bytes.
+func AgentText(s string) string {
+	s = ScrubJoinToken(s)
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+	if len(s) > maxAgentText {
+		s = strings.ToValidUTF8(s[:maxAgentText], "") + "…"
+	}
+	return s
+}
+
 // SanitizeNodeID returns s when it looks like a Swarm node id, else "".
 func SanitizeNodeID(s string) string { return token(s, 64, "") }
+
+// SanitizeNodeState returns s when it is one of dockerd's local node
+// states, else "".
+func SanitizeNodeState(s string) string {
+	if swarmNodeStates[s] {
+		return s
+	}
+	return ""
+}
