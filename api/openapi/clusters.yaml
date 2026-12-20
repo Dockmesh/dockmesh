@@ -583,6 +583,157 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+    post:
+      operationId: clusters.networks.create
+      tags: [clusters]
+      summary: Create an overlay network on the cluster
+      description: |
+        Needs `networks.create` on the cluster; a host role on a node does not grant it.
+        Sent to the first manager with a verified node identity whose agent takes the
+        network frames. The network gets the label `dockmesh.network` with the creator's
+        user id (a marker, not a permission). Audited as `cluster.network_create`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ClusterNetworkCreate"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterNetworkCreated"}
+        "400":
+          description: Invalid name, label, subnet or gateway (`swarm_network_invalid`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: |
+            Refused: `swarm_network_exists`, `swarm_network_stack_prefix`,
+            `swarm_network_subnet_overlap`, `swarm_network_old_engine` (encrypted with a node
+            on an old engine), `swarm_network_unchecked` (nodes unreadable),
+            `swarm_network_refused` (no quorum or no reachable manager) or
+            `swarm_write_refused` (the manager refused).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can take the write, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /clusters/{id}/networks/{network}:
+    get:
+      operationId: clusters.networks.get
+      tags: [clusters]
+      summary: One Swarm network and what uses it
+      description: |
+        Needs `networks.view` on the cluster. `network` is the id or the exact name.
+        `in_use` lists services (names only with `stacks.view` on the cluster) and the stack
+        that created it. With `networks.delete` on the cluster it also lists Dockmesh stacks
+        that name it as external and containers outside Swarm on nodes with an agent;
+        without, `partial` is set. `delete_refused` says why a delete would be refused.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: network
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: The network as the cluster's manager lists it.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClusterNetworkDetail"}
+        "400":
+          description: Invalid network reference.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: More than one network has this name (`swarm_network_ambiguous`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The cluster's manager is offline or its agent is too old for the Swarm read frames.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+    delete:
+      operationId: clusters.networks.delete
+      tags: [clusters]
+      summary: Remove an overlay network of the cluster
+      description: |
+        Needs `networks.delete` on the cluster; a host role on a node does not grant it.
+        Refused for ingress, networks a stack created, and networks in use by services,
+        named as external by a Dockmesh stack on the cluster, or used by containers
+        outside Swarm on nodes with an agent; also while a Dockmesh stack on the cluster
+        has a compose file that can't be read. Refusals are audited too. Nodes without an agent can't be checked;
+        the manager refuses while containers there use it. Audited as
+        `cluster.network_remove`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: network
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "204": {description: Removed.}
+        "400":
+          description: Invalid network reference.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Refused; `swarm_network_in_use` names what holds it. Also `swarm_network_ambiguous`, `swarm_network_refused` and `swarm_write_refused`.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: "#/components/schemas/ClusterNetworkInUse"}
+                  - {$ref: "#/components/schemas/Error"}
+        "502":
+          description: The manager answered with an error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: No manager can take the write, or its agent is too old (`agent_too_old`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /clusters/{id}/volumes:
     get:
       operationId: clusters.volumes
@@ -1195,32 +1346,152 @@ components:
         networks:
           type: array
           items:
+            allOf:
+              - {$ref: "#/components/schemas/SwarmNetwork"}
+              - type: object
+                properties:
+                  services:
+                    type: array
+                    description: Services attached to the network; only for callers with `stacks.view` on the cluster.
+                    items: {$ref: "#/components/schemas/ClusterServiceRef"}
+                  created_here: {type: boolean, description: Created on the cluster page.}
+        truncated: {type: boolean}
+    SwarmNetwork:
+      type: object
+      required: [id, name, driver, created_at]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        driver: {type: string}
+        attachable: {type: boolean}
+        ingress: {type: boolean}
+        internal: {type: boolean}
+        encrypted: {type: boolean}
+        subnets:
+          type: array
+          items: {type: string}
+        gateways:
+          type: array
+          items: {type: string}
+        stack: {type: string, description: The `com.docker.stack.namespace` label.}
+        dockmesh: {type: boolean, description: Created by Dockmesh for `stack`.}
+        labels:
+          type: object
+          additionalProperties: {type: string}
+          description: Without the `dockmesh.network` marker; for a stack's network only with `stacks.view` on that stack.
+        created_at: {type: string, format: date-time}
+    ClusterServiceRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        stack: {type: string}
+    ClusterNetworkCreate:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: |
+            Letters, digits, `.`, `_` and `-`, up to 128 characters. Refused: `ingress`,
+            `docker_gwbridge`, `bridge`, `host`, `none`, `default`, the `dockmesh` prefix,
+            the `<stack>_` prefix of a stack on the cluster, and names a network already has.
+        attachable:
+          type: boolean
+          default: false
+          description: Standalone containers on any node may join, also those of users with only a host role there.
+        internal: {type: boolean, default: false, description: No traffic leaves the network.}
+        encrypted:
+          type: boolean
+          default: false
+          description: |
+            IPsec between nodes. Refused while a node runs Docker older than 23.0.3
+            (20.10.24 on the 20.10 line). Needs ESP (IP protocol 50) between the nodes.
+        subnet:
+          type: string
+          description: IPv4 CIDR, /8 to /29. Must not overlap another Swarm network or hold a node's address. Empty uses Docker's pool.
+        gateway: {type: string, description: An address inside `subnet`.}
+        labels:
+          type: object
+          maxProperties: 31
+          additionalProperties: {type: string, maxLength: 256}
+          description: Keys starting with `dockmesh.` or `com.docker.` are refused.
+    ClusterNetworkCreated:
+      type: object
+      required: [cluster_id, id, name, manager]
+      properties:
+        cluster_id: {type: string}
+        id: {type: string}
+        name: {type: string}
+        manager: {type: string, description: Host id of the manager that created it.}
+    ClusterNetworkUse:
+      type: object
+      required: [services, stacks, containers, unchecked_hosts, nodes_without_agent, unreadable_stacks]
+      properties:
+        services:
+          type: array
+          description: Services attached; only with `stacks.view` on the cluster, otherwise counted in `hidden_services`.
+          items: {$ref: "#/components/schemas/ClusterServiceRef"}
+        hidden_services: {type: integer}
+        stacks:
+          type: array
+          description: The stack that created the network (`namespace`) and Dockmesh stacks on the cluster that name it as external (`external`, only those the caller may view).
+          items:
             type: object
-            required: [id, name, driver, created_at]
+            required: [name, how, dockmesh]
             properties:
+              name: {type: string}
+              how: {type: string, enum: [namespace, external]}
+              dockmesh: {type: boolean}
+        hidden_stacks: {type: integer}
+        containers:
+          type: array
+          description: Containers outside Swarm attached to the network on nodes with an agent; only those with `containers.view`, the rest counted in `hidden_containers`.
+          items:
+            type: object
+            required: [host_id, id, name]
+            properties:
+              host_id: {type: string}
+              host_name: {type: string, description: Only with `hosts.view` on the host.}
               id: {type: string}
               name: {type: string}
-              driver: {type: string}
-              attachable: {type: boolean}
-              ingress: {type: boolean}
-              internal: {type: boolean}
-              encrypted: {type: boolean}
-              subnets:
-                type: array
-                items: {type: string}
-              stack: {type: string}
-              created_at: {type: string, format: date-time}
-              services:
-                type: array
-                description: Services attached to the network; only for callers with `stacks.view` on the cluster.
-                items:
-                  type: object
-                  required: [id, name]
-                  properties:
-                    id: {type: string}
-                    name: {type: string}
-                    stack: {type: string}
-        truncated: {type: boolean}
+        hidden_containers: {type: integer}
+        unchecked_hosts:
+          type: array
+          description: Node hosts whose containers couldn't be listed (visible ones; the rest in `hidden_unchecked_hosts`).
+          items: {type: string}
+        hidden_unchecked_hosts: {type: integer}
+        nodes_without_agent: {type: integer, description: Nodes Dockmesh can't check; the manager still refuses a remove while their containers use the network.}
+        unreadable_stacks:
+          type: array
+          description: Dockmesh stacks on the cluster whose compose files couldn't be read, so their external networks are unknown; a delete is refused while there are any.
+          items: {type: string}
+        hidden_unreadable_stacks: {type: integer}
+        partial: {type: boolean, description: External references and containers were not read because the caller lacks `networks.delete` on the cluster.}
+    ClusterNetworkDetail:
+      type: object
+      required: [cluster_id, read_host, network, created_here, in_use, delete_refused]
+      properties:
+        cluster_id: {type: string}
+        read_host: {type: string}
+        network: {$ref: "#/components/schemas/SwarmNetwork"}
+        created_here: {type: boolean, description: The network carries the `dockmesh.network` marker of the cluster page.}
+        in_use: {$ref: "#/components/schemas/ClusterNetworkUse"}
+        delete_refused:
+          type: array
+          description: Why a delete would be refused, in the order checked.
+          items: {type: string, enum: [ingress, stack, services, external, unreadable, containers]}
+    ClusterNetworkInUse:
+      type: object
+      required: [error, code, refused, in_use]
+      properties:
+        error: {type: string}
+        code: {type: string, enum: [swarm_network_in_use]}
+        refused:
+          type: array
+          items: {type: string, enum: [ingress, stack, services, external, unreadable, containers]}
+        in_use: {$ref: "#/components/schemas/ClusterNetworkUse"}
     ClusterVolumes:
       type: object
       required: [volumes, read_hosts, unreachable_hosts]

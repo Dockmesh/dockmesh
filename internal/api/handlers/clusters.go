@@ -521,5 +521,15 @@ func (h *Handlers) ClusterNetworks(w http.ResponseWriter, r *http.Request) {
 		}
 		svcs = list.Services
 	}
-	writeJSON(w, http.StatusOK, clusterNetworksResponse{ReadHost: hostID, Networks: attachServices(res.Networks, svcs), Truncated: res.Truncated})
+	acc := middleware.AccessOf(r.Context())
+	here := make([]bool, len(res.Networks))
+	for i, n := range res.Networks {
+		here[i] = n.Labels[agents.LabelDockmeshNetwork] != ""
+		res.Networks[i] = redactNetwork(acc, chi.URLParam(r, "id"), n)
+	}
+	out := attachServices(res.Networks, svcs)
+	for i := range out {
+		out[i].CreatedHere = here[i]
+	}
+	writeJSON(w, http.StatusOK, clusterNetworksResponse{ReadHost: hostID, Networks: out, Truncated: res.Truncated})
 }

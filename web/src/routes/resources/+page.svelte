@@ -8,7 +8,7 @@
   import { page } from '$app/state';
   import {
     api, ApiError, isFanOut,
-    type ScanReport, type Severity
+    type ScanReport, type Severity, type ClusterMembership
   } from '$lib/api';
   import { allowed } from '$lib/rbac.svelte';
   import { hosts } from '$lib/stores/host.svelte';
@@ -664,6 +664,16 @@
   let newNetDriver = $state('bridge');
   let newNetHost = $state('local');
   let netCreating = $state(false);
+  // Swarm memberships of the hosts, so the dialog points overlay networks
+  // to the host's cluster.
+  let netMemberships = $state<ClusterMembership[]>([]);
+  const newNetCluster = $derived(netMemberships.find((x) => x.host_id === newNetHost));
+  $effect(() => {
+    if (!netCreateOpen) return;
+    untrack(() => {
+      api.clusters.memberships().then((l) => (netMemberships = l)).catch(() => (netMemberships = []));
+    });
+  });
   async function createNetwork(e: Event) {
     e.preventDefault();
     netCreating = true;
@@ -1464,7 +1474,6 @@
       <label for="net-driver" class="block text-xs text-[var(--fg-muted)] mb-1.5">{m.resources_col_driver()}</label>
       <select id="net-driver" bind:value={newNetDriver} class="dm-input text-sm w-full">
         <option value="bridge">bridge</option>
-        <option value="overlay">overlay</option>
         <option value="macvlan">macvlan</option>
         <option value="ipvlan">ipvlan</option>
       </select>
@@ -1478,6 +1487,12 @@
           {/each}
         </select>
       </div>
+    {/if}
+    {#if newNetCluster}
+      <p class="text-xs text-[var(--fg-muted)]" data-testid="net-overlay-hint">
+        {m.resources_overlay_on_cluster()}
+        <a class="text-[var(--accent)] underline" href="/clusters/{encodeURIComponent(newNetCluster.cluster_id)}?tab=networks">{m.resources_overlay_open_cluster({ cluster: newNetCluster.cluster_name })}</a>
+      </p>
     {/if}
   </form>
   {#snippet footer()}

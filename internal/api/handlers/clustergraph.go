@@ -110,7 +110,8 @@ func clusterGraph(nets []agents.SwarmNetwork, svcs []agents.SwarmService) topolo
 // it; Services is left out for callers without stacks.view on the cluster.
 type clusterNetwork struct {
 	agents.SwarmNetwork
-	Services []serviceRef `json:"services,omitempty"`
+	Services    []serviceRef `json:"services,omitempty"`
+	CreatedHere bool         `json:"created_here,omitempty"`
 }
 
 type serviceRef struct {

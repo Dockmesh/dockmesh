@@ -1,7 +1,7 @@
 <script lang="ts">
   // A Swarm cluster: state, resilience, how the work spreads over the nodes,
-  // and read-only lists of nodes, services, tasks, stacks and networks, all
-  // read through the cluster's managing node.
+  // and lists of nodes, services, tasks, stacks and networks, all read
+  // through the cluster's managing node.
   import { m } from '$lib/paraglide/messages.js';
   import { untrack } from 'svelte';
   import { page } from '$app/state';
@@ -12,7 +12,7 @@
   } from '$lib/api';
   import {
     clusterTone, clusterStateLabel, heaviest, taskProblems, servicesByStack,
-    nodeStateLabel, availabilityLabel, nodeLabel, nodePlatform, nodeRefusedText, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
+    nodeStateLabel, availabilityLabel, nodeLabel, labelText, networkOptions, nodePlatform, nodeRefusedText, pinningConstraint, serviceActions, serviceTone, updateLabel, updateTone, FAILED_STATES, RESTART_WINDOW_MS, type TaskProblem
   } from '$lib/cluster';
   import { fmtAgo, fmtMem } from '$lib/format';
   import { allowed } from '$lib/rbac.svelte';
@@ -30,6 +30,8 @@
   import ScaleServiceDialog from './_ScaleServiceDialog.svelte';
   import DrainNodeDialog from './_DrainNodeDialog.svelte';
   import ImageUpdateDialog from './_ImageUpdateDialog.svelte';
+  import CreateNetworkDialog from './_CreateNetworkDialog.svelte';
+  import NetworkDialog from './_NetworkDialog.svelte';
   import { changesText } from '$lib/swarmChanges';
   import type { SwarmChanges } from '$lib/api';
   import { AlertTriangle, Info, CircleSlash, CircleDashed, Network, Waypoints, ShieldCheck, ShieldAlert } from 'lucide-svelte';
@@ -244,7 +246,11 @@
     return items;
   }
   const canSetNodes = $derived(allowed('hosts.update'));
-  const labelText = (l: Record<string, string> | undefined) => Object.entries(l ?? {}).map(([k, v]) => (v ? `${k}=${v}` : k));
+  const canNetCreate = $derived(allowed('networks.create'));
+  const canNetDelete = $derived(allowed('networks.delete'));
+  let netCreateOpen = $state(false);
+  let netOf = $state('');
+  let netOpen = $state(false);
   function openAdopt(stack: string) {
     adoptStack = stack;
     adoptOpen = true;
@@ -599,6 +605,14 @@
   <DrainNodeDialog bind:open={drainOpen} cluster={id} node={drainOf.id} name={drainOf.name} ondone={loadAll} />
 {/if}
 
+{#if netCreateOpen}
+  <CreateNetworkDialog bind:open={netCreateOpen} cluster={id} oncreated={loadAll} />
+{/if}
+
+{#if netOpen && netOf}
+  <NetworkDialog bind:open={netOpen} cluster={id} network={netOf} canDelete={canNetDelete && !readOnly} ondeleted={loadAll} />
+{/if}
+
 {#if adoptOpen}
   <AdoptStackDialog bind:open={adoptOpen} cluster={id} stack={adoptStack} onadopted={loadAll} />
 {/if}
@@ -921,6 +935,12 @@
 {/snippet}
 
 {#snippet networkTable()}
+  {#if canNetCreate && networks}
+    <div class="sechead">
+      <p class="dm-sub">{m.cl_net_intro()}</p>
+      <Button variant="primary" size="sm" disabled={readOnly} onclick={() => (netCreateOpen = true)} data-testid="network-new">{m.cl_net_new()}</Button>
+    </div>
+  {/if}
   {#if !networks}
     <p class="dm-sub">{waitText}</p>
   {:else if networks.length === 0}
@@ -936,9 +956,9 @@
         <span role="columnheader">{m.cl_tab_services()}</span>
       </div>
       {#each networks as n (n.id)}
-        {@const opts = [n.ingress ? m.cl_net_ingress() : '', n.internal ? m.cl_net_internal() : '', n.encrypted ? m.cl_net_encrypted() : '', n.attachable ? m.cl_net_attachable() : ''].filter(Boolean).join(', ')}
+        {@const opts = networkOptions(n)}
         <div class="dm-tr" role="row" style="grid-template-columns: {NET_COLS}">
-          <span role="cell" class="dm-nm"><span class="nm" title={n.id}>{n.name}</span></span>
+          <span role="cell" class="dm-nm"><button type="button" class="nmbtn nm" title={n.id} onclick={() => { netOf = n.id; netOpen = true; }} data-testid="network-open">{n.name}</button>{#if n.created_here}<span class="lead">{m.cl_net_marker()}</span>{/if}</span>
           <span role="cell" class="dm-dim">{n.driver}</span>
           <span role="cell" class="dm-dim">{opts || '—'}</span>
           <span role="cell" class="dm-mono dm-dim">{(n.subnets ?? []).join(', ') || '—'}</span>
@@ -982,6 +1002,9 @@
   .probline { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--bad); font-size: var(--fs-sm); }
   .linkbtn { all: unset; cursor: pointer; color: var(--bad); text-decoration: underline; }
   .nm { font-weight: 600; }
+  .nmbtn { all: unset; cursor: pointer; }
+  .nmbtn:hover { text-decoration: underline; }
+  .nmbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .nmline { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .nlabels { display: block; font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lead { color: var(--accent); font-size: var(--fs-xs); font-weight: 600; }

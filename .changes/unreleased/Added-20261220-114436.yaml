@@ -1,0 +1,3 @@
+kind: Added
+body: Overlay networks are created, inspected and removed on a Swarm cluster's Networks tab, with attachable and encrypted off by default and a list of what uses each network
+time: 2026-12-20T11:44:36.435174119Z

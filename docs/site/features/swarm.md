@@ -3,11 +3,11 @@ title: Docker Swarm
 description: Preview in 0.6. See a Docker Swarm's nodes, services, tasks and logs, deploy and update stacks on it, and what is not supported yet.
 ---
 
-Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks and networks and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services and can set a node to active, pause or drain ([Node availability](#node-availability)), but does not add or remove nodes or change secrets or configs.
+Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks and networks and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services, can set a node to active, pause or drain ([Node availability](#node-availability)) and can create and remove overlay networks ([Overlay networks](#overlay-networks)), but does not add or remove nodes or change secrets or configs.
 
 Hosts that are not Swarm nodes are unaffected. On a host that is a Swarm node, Dockmesh leaves the Swarm's task containers alone, refuses to migrate Swarm stacks and labels Swarm stack volumes and networks, even before a cluster exists. The Hosts page then offers to create one. Everything else on this page needs a cluster.
 
-> **Preview:** Swarm support is a preview in 0.6. Managing secrets, configs and networks, and adding or removing nodes, are planned for 0.7.0; [Not in 0.6.0 yet](#not-in-060-yet) lists what is missing.
+> **Preview:** Swarm support is a preview in 0.6. Managing secrets and configs, proxy routes to services, and adding or removing nodes, are planned for 0.7.0; [Not in 0.6.0 yet](#not-in-060-yet) lists what is missing.
 
 ## What Dockmesh shows
 
@@ -119,6 +119,28 @@ Refused, with the reason:
 
 Draining a manager does not touch the Raft quorum; when no manager stays active, the preview says that the managers keep the quorum but run no tasks. While a node is paused or drained, an info notice for users with Hosts: Manage on everything names it, so a node left in maintenance shows up; it ends when the node is active again, also when someone changed it with `docker node update`. The node list shows each node's platform and labels, which placement constraints match against. Every change is recorded as `cluster.node_availability` with the preview's counts.
 
+## Overlay networks
+
+The cluster's **Networks** tab lists the Swarm's networks. **New network** creates an overlay network on the whole cluster through a verified manager whose agent is 0.7.0 or newer:
+
+- **Name**: letters, digits, `.`, `_` and `-`. Refused: `ingress`, `docker_gwbridge`, `bridge`, `host`, `none`, `default`, names starting with `dockmesh`, the `<stack>_` prefix of a stack on the cluster (it belongs to that stack's networks) and a name another network already has.
+- **Attachable** (off by default): standalone containers on any node can join, also containers of users who only have a role on that host.
+- **Encrypted** (off by default): IPsec between the nodes. In our lab (VMs with 2 vCPUs, one TCP stream between two nodes) an encrypted overlay carried about 3.4 Gbit/s where the same overlay without encryption carried about 6.3 Gbit/s, so plan for roughly half the throughput. The firewall must allow ESP (IP protocol 50) between the nodes, and it does not work with Windows nodes. Every node needs Docker 23.0.3 or 20.10.24 or newer: older engines could send the traffic of an encrypted overlay unencrypted, so the create is refused while a node runs one and names it.
+- **Internal** (off by default): no traffic leaves the network.
+- **Subnet** and **Gateway** (optional, IPv4): the subnet must not overlap another Swarm network or hold a node's address. Empty lets Docker pick one.
+- **Labels** (optional). Dockmesh adds `dockmesh.network` with the creating user's id; it only marks where the network came from and grants nothing.
+
+A network's name opens what it is and what uses it: services, the stack that created it, Dockmesh stacks on the cluster that name it as `external:`, and standalone containers attached on nodes with an agent. **Remove network** is refused, naming what holds it, for:
+
+- `ingress`: recreating it is a CLI task with all services stopped;
+- a network a stack created: remove it from the stack's compose file and deploy again (for a stack deployed outside Dockmesh, use the CLI);
+- a network that services use, that a Dockmesh stack on the cluster names as external (its next deploy would fail), or that standalone containers on a node with an agent use;
+- any network while a Dockmesh stack on the cluster has a compose file that can't be read, since it might name the network.
+
+Nodes without an agent can't be checked; the manager itself still refuses while containers there use the network, and the dialog says how many nodes weren't checked. Services and stacks are named only with Stacks: View on the cluster and containers only with Containers: View on them; the rest is counted. External references and standalone containers are listed for users who may remove the network (Networks: Manage on the cluster); others see the services and the owning stack. Labels of a stack's network show only with Stacks: View on that stack. Creating is recorded as `cluster.network_create` and removing as `cluster.network_remove`. Pruning cluster networks is not offered.
+
+The host network routes don't act on the Swarm's networks: on a node host, **Create network** offers no `overlay` driver and links to the cluster page, the API creates only `bridge`, `macvlan` and `ipvlan` networks there, deleting a network with Swarm scope is refused, and **Prune empty** removes only the host's own unused networks ([Networks](./networks.md)).
+
 ## Deleting a stack
 
 **Delete stack…** on a stack on a cluster lists what goes and asks for the stack's name. Dockmesh then removes the services it deployed or adopted and the networks it created for the stack, through a verified manager, and after that the stack's files. It also works when someone already removed the stack with `docker stack rm`.
@@ -149,7 +171,7 @@ Cluster backup jobs back up a Swarm stack's volumes on every node that holds the
 
 Planned for 0.7.0:
 
-- Managing overlay networks on the cluster page, and proxy routes to Swarm services. A deploy creates the networks its stack needs, a manager's host can create and remove plain overlay networks ([Networks](./networks.md)), and a route can point at a published port of a node like any other upstream.
+- Proxy routes to Swarm services. A route can point at a published port of a node like any other upstream.
 - Swarm secrets and configs. A stack can use external ones that exist on the Swarm.
 - Adding or removing nodes.
 
@@ -172,7 +194,7 @@ A role can be assigned on a cluster (scope type `cluster`). It covers the cluste
 - the node list and the drain preview with Hosts: View; the preview names services and volumes only with Stacks: View as well;
 - setting a node to active, pause or drain with Hosts: Manage (`hosts.update`);
 - services and tasks with Stacks: View;
-- overlay networks with Networks: View;
+- overlay networks with Networks: View, creating and removing them with Networks: Manage (`networks.create`, `networks.delete`); a role on a node's host grants neither;
 - the topology with Networks: View and Stacks: View;
 - service logs with `containers.logs` (Containers: View or Stacks: View);
 - the stack volumes per node with Volumes: View and Hosts: View;

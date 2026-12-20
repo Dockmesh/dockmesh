@@ -329,18 +329,19 @@ The cluster's name on the Hosts page, and on a node's host page, opens the clust
 - **Nodes**: role, state (Ready, Down), availability (Active, Pause, Drain), manager status, tasks, engine version, platform, node labels, the linked host and the address, and a menu to set the availability ([Node availability](./swarm.md#node-availability));
 - **Services**, grouped by stack: running against desired replicas, the nodes their tasks run on, and CPU (cores) and memory summed from the task containers on nodes with an agent, marked with `*` when some tasks run where no agent measures them;
 - **Tasks**: state, desired state, error and the failures of the task's slot in the last hour; failed and repeatedly failing tasks are marked, **Problems only** lists just those, and the overview links to them;
-- **Stacks**, those deployed with `docker stack deploy` marked External, and the overlay **Networks** with the services attached to them.
+- **Stacks**, those deployed with `docker stack deploy` marked External, and the overlay **Networks** with the services attached to them, where networks are created, inspected and removed ([Overlay networks](./swarm.md#overlay-networks)).
 
 Services, tasks and stacks need Stacks: View on the cluster, networks Networks: View. The page refreshes every 15 seconds. When no manager can be read it shows the last node list Dockmesh knows, dimmed, and keeps the lists it read earlier on the open page.
 
 ### Reading a cluster through the API
 
-The cluster's nodes, services, tasks and overlay networks are read through the manager chosen above. The API offers them read-only:
+The cluster's nodes, services, tasks and overlay networks are read through the manager chosen above. The API offers them:
 
 - `GET /api/v1/clusters/{id}/nodes` needs Hosts: View on the cluster; it lists every node, including those without an agent.
 - `GET /api/v1/clusters/{id}/distribution` needs Hosts: View on the cluster. It returns the running tasks per node, the fair share, which nodes are heavy, and the CPU and memory of each node host the caller may view; with Stacks: View on the cluster also the tasks of every service per node with the CPU and memory of its task containers. `?usage=false` leaves out CPU, memory and the services. When no manager can be read it answers with the last known node list, `stale` and `known_at`.
 - `GET /api/v1/clusters/{id}/services`, `…/services/{service}` and `…/tasks` (optionally `?service=`) need Stacks: View on the cluster.
 - `GET /api/v1/clusters/{id}/networks` needs Networks: View on the cluster. With Stacks: View on the cluster as well, each network lists the services attached to it.
+- `GET /api/v1/clusters/{id}/networks/{network}` needs Networks: View on the cluster and shows one network (by id or name) with what uses it. `POST /api/v1/clusters/{id}/networks` and `DELETE /api/v1/clusters/{id}/networks/{network}` create and remove overlay networks with `networks.create` and `networks.delete` on the cluster ([Overlay networks](./swarm.md#overlay-networks)).
 - `GET /api/v1/networks/topology?cluster={id}` is the cluster graph of the **Topology** page and needs Networks: View and Stacks: View on the cluster.
 - `GET /api/v1/clusters/{id}/volumes` needs Volumes: View and Hosts: View on the cluster. It lists the volumes of every Swarm stack (label `com.docker.stack.namespace`) per stack, with the linked hosts that hold a copy. Swarm creates a stack's `local` volumes on each node a task ran on, so one volume usually appears on several hosts. Only hosts with an agent are read; a host that doesn't answer is listed as unreachable, and volumes of a Compose project are left out even when they carry the label.
 
