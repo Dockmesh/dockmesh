@@ -83,6 +83,7 @@ func newStopTest(t *testing.T) (*Service, *fakeCluster, *fakeScaler, JobInput) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = mgr.Close() })
 	svc.stacks = mgr
 	svc.exec.stacks = mgr
 	if _, err := mgr.Create("app", "services:\n  web:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data: {}\n", ""); err != nil {
