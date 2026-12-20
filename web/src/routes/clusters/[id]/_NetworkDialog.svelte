@@ -5,7 +5,7 @@
   import { Button, Modal } from '$lib/components/ui';
   import { toast } from '$lib/stores/toast.svelte';
   import { m } from '$lib/paraglide/messages.js';
-  import { labelText, netErrorText, networkOptions, networkRefusalText } from '$lib/cluster';
+  import { labelText, netErrorText, networkOptions, networkRefusalText, unreadableStackList } from '$lib/cluster';
   import { fmtAgo } from '$lib/format';
   import { AlertTriangle, Info } from 'lucide-svelte';
 
@@ -116,13 +116,13 @@
           {/if}
           {#if use.nodes_without_agent}<p><Info size={13} strokeWidth={1.8} /> {m.cl_net_nodes_without_agent({ n: use.nodes_without_agent })}</p>{/if}
           {#if use.unreadable_stacks.length || use.hidden_unreadable_stacks}
-            <p><Info size={13} strokeWidth={1.8} /> {m.cl_net_unreadable_stacks({ stacks: [...use.unreadable_stacks, ...(use.hidden_unreadable_stacks ? [m.cl_net_hidden_n({ n: use.hidden_unreadable_stacks })] : [])].join(', ') })}</p>
+            <p><Info size={13} strokeWidth={1.8} /> {m.cl_net_unreadable_stacks({ stacks: unreadableStackList(use) })}</p>
           {/if}
         </div>
       {/if}
       {#if canDelete && refused.length}
         <div class="refused" data-testid="network-refused">
-          {#each refused as r (r)}<p><AlertTriangle size={13} strokeWidth={1.8} /> {networkRefusalText(r)}</p>{/each}
+          {#each refused as r (r)}<p><AlertTriangle size={13} strokeWidth={1.8} /> {networkRefusalText(r, use)}</p>{/each}
         </div>
       {/if}
     {/if}

@@ -329,8 +329,40 @@ func TestClusterNetworkDeleteRefusedWithUnreadableStack(t *testing.T) {
 	if code != http.StatusConflict || !strings.Contains(body, `"unreadable"`) || !strings.Contains(body, `"unreadable_stacks":["broken"]`) {
 		t.Fatalf("delete with an unreadable stack: %d %s", code, body)
 	}
+	if !strings.Contains(body, "compose file of stack broken can't be read") || !strings.Contains(body, "fix its compose file") {
+		t.Fatalf("refusal names neither the stack nor the fix: %s", body)
+	}
 	if len(f.removes) != 0 {
 		t.Fatalf("removes %+v", f.removes)
+	}
+}
+
+func TestUnreadableRefusedText(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stacks  []string
+		hidden  int
+		want    []string
+		notWant []string
+	}{
+		{"visible", []string{"broken"}, 0, []string{"stack broken", "may need shared", "fix its compose file", "delete the stack"}, []string{"can't view"}},
+		{"several", []string{"a", "b"}, 0, []string{"stack a, b"}, []string{"can't view"}},
+		{"mixed", []string{"a"}, 2, []string{"stack a", "2 stack(s) you can't view", "fix its compose file"}, nil},
+		{"hidden only", nil, 3, []string{"3 stack(s)", "can't view", "someone who can view them"}, []string{"stack ,"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := unreadableRefusedText("shared", tc.stacks, tc.hidden)
+			for _, w := range tc.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("%q lacks %q", got, w)
+				}
+			}
+			for _, w := range tc.notWant {
+				if strings.Contains(got, w) {
+					t.Errorf("%q has %q", got, w)
+				}
+			}
+		})
 	}
 }
 
