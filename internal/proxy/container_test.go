@@ -3,6 +3,7 @@ package proxy
 import (
 	"archive/tar"
 	"io"
+	"net/netip"
 	"testing"
 
 	"github.com/moby/moby/api/types/container"
@@ -44,6 +45,13 @@ func TestMatchesSpec(t *testing.T) {
 		{"no label", func(c *container.InspectResponse) { delete(c.Config.Labels, specLabel) }},
 		{"no admin id", func(c *container.InspectResponse) { delete(c.Config.Labels, adminIDLabel) }},
 		{"bad admin id", func(c *container.InspectResponse) { c.Config.Labels[adminIDLabel] = "dockmesh-admin-x" }},
+		{"extra hosts", func(c *container.InspectResponse) {
+			c.HostConfig.ExtraHosts = []string{"acme-v02.api.letsencrypt.org:192.0.2.1"}
+		}},
+		{"dns", func(c *container.InspectResponse) { c.HostConfig.DNS = []netip.Addr{netip.MustParseAddr("192.0.2.53")} }},
+		{"own CA bundle", func(c *container.InspectResponse) { c.Config.Env = []string{"SSL_CERT_FILE=/data/ca.pem"} }},
+		{"outbound proxy", func(c *container.InspectResponse) { c.Config.Env = []string{"HTTPS_PROXY=http://192.0.2.1:3128"} }},
+		{"preload", func(c *container.InspectResponse) { c.Config.Env = []string{"LD_PRELOAD=/data/x.so"} }},
 	}
 	for _, tt := range tamper {
 		c := managedContainer(s, img)

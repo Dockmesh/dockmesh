@@ -26,7 +26,6 @@ func labExtraHosts() []string {
 	return labHosts()
 }
 
-// labContainerEnv is the environment the lab CA bundle needs.
 func labContainerEnv() []string {
 	if labValue(labCAFile) == "" {
 		return nil

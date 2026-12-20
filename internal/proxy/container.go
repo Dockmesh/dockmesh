@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"path"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -97,7 +98,7 @@ func (s *Service) proxyBindsFor(img string) []string {
 		binds = append(binds, s.secretsDir()+":"+SecretsMountDir+":ro,Z")
 	}
 	if ca := labValue(labCAFile); ca != "" {
-		binds = append(binds, ca+":"+labCAMount+":ro,Z")
+		binds = append(binds, ca+":"+labCAMount+":ro,z")
 	}
 	return binds
 }
@@ -231,7 +232,25 @@ func hasProxyShape(c *container.InspectResponse, binds []string) bool {
 		len(h.Devices) == 0 &&
 		len(h.SecurityOpt) == 0 &&
 		h.PidMode == "" &&
-		len(h.VolumesFrom) == 0
+		len(h.VolumesFrom) == 0 &&
+		len(h.DNS) == 0 &&
+		slices.Equal(h.ExtraHosts, labExtraHosts()) &&
+		!slices.ContainsFunc(c.Config.Env, redirectsTraffic)
+}
+
+// redirectsTraffic reports env entries that would let a copied container
+// trust other CAs, proxy its outbound requests or preload code. The image's
+// own environment has none of them.
+func redirectsTraffic(env string) bool {
+	if slices.Contains(labContainerEnv(), env) {
+		return false
+	}
+	key, _, _ := strings.Cut(env, "=")
+	switch strings.ToUpper(key) {
+	case "SSL_CERT_FILE", "SSL_CERT_DIR", "LD_PRELOAD", "LD_LIBRARY_PATH":
+		return true
+	}
+	return strings.HasSuffix(strings.ToUpper(key), "_PROXY")
 }
 
 // ensureImage pulls img if Docker doesn't have it.

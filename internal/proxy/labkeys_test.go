@@ -20,4 +20,10 @@ func TestLabHooksFromEnv(t *testing.T) {
 	if got := labExtraHosts(); !slices.Equal(got, []string{"pebble:10.231.0.4", "www.duckdns.org:10.231.0.5"}) {
 		t.Errorf("hosts %v", got)
 	}
+	for _, bad := range []string{"ca.pem", "/etc/a:b.pem"} {
+		t.Setenv("DOCKMESH_LAB_PROXY_CA_FILE", bad)
+		if got := labValue(labCAFile); got != "" {
+			t.Errorf("CA file %q accepted as %q", bad, got)
+		}
+	}
 }
