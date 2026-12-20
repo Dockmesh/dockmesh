@@ -45,9 +45,14 @@ var (
 	googleDNSAPI  = "https://dns.googleapis.com/dns/v1"
 	googleToken   = "https://oauth2.googleapis.com/token" //nolint:gosec // G101: an endpoint URL, not a credential
 	ovhAPIs       = map[string]string{
-		"ovh-eu": "https://eu.api.ovh.com/1.0",
-		"ovh-ca": "https://ca.api.ovh.com/1.0",
+		"ovh-eu": "https://api.eu.ovhcloud.com/1.0",
+		"ovh-ca": "https://api.ca.ovhcloud.com/1.0",
 		"ovh-us": "https://api.us.ovhcloud.com/1.0",
+	}
+	ovhTokens = map[string]string{
+		"ovh-eu": "https://auth.eu.ovhcloud.com/oauth2/token",
+		"ovh-ca": "https://auth.ca.ovhcloud.com/oauth2/token",
+		"ovh-us": "https://auth.us.ovhcloud.com/oauth2/token",
 	}
 )
 
@@ -463,17 +468,77 @@ func (t *dnsTester) google(ctx context.Context) (*DNSTestResult, error) {
 	return &DNSTestResult{Message: "The project has no managed zone " + t.zone + "."}, nil
 }
 
-// ovh only checks that the endpoint answers: OVH signs requests with SHA-1
-// over the application secret, which Dockmesh doesn't compute. Caddy signs
-// its own requests when it gets the certificate.
+// ovh signs in with the service account and looks for the zone. The
+// application key method signs requests with SHA-1 over the secret, which
+// Dockmesh doesn't compute, so for it only the endpoint is checked.
 func (t *dnsTester) ovh(ctx context.Context) (*DNSTestResult, error) {
-	req, err := newGet(ctx, ovhAPIs[t.cfg["endpoint"]]+"/auth/time")
+	kind, _ := dnsKind("ovh")
+	api := ovhAPIs[t.cfg["endpoint"]]
+	if kind.method(t.cfg) != ovhOAuth2 {
+		req, err := newGet(ctx, api+"/auth/time")
+		if err != nil {
+			return nil, err
+		}
+		var ts int64
+		if _, err := t.call(req, &ts); err != nil {
+			return nil, err
+		}
+		return &DNSTestResult{Message: "The OVHcloud endpoint answers. An application key can't be tested from Dockmesh; Caddy reports a wrong key under Activity when it requests the certificate. A service account can be tested."}, nil
+	}
+	form := url.Values{"grant_type": {"client_credentials"}, "scope": {"all"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ovhTokens[t.cfg["endpoint"]], strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
-	var ts int64
-	if _, err := t.call(req, &ts); err != nil {
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth(url.QueryEscape(t.cfg["client_id"]), url.QueryEscape(t.sec["client_secret"]))
+	var tok struct {
+		AccessToken string `json:"access_token"`
+	}
+	if code, err := t.call(req, &tok); err != nil {
+		if code == http.StatusBadRequest || code == http.StatusUnauthorized {
+			return &DNSTestResult{Message: "OVHcloud refused the client ID or secret."}, nil
+		}
 		return nil, err
 	}
-	return &DNSTestResult{Message: "The OVHcloud endpoint answers. The credentials themselves can't be tested from Dockmesh; Caddy reports a wrong key under Activity when it requests the certificate."}, nil
+	if tok.AccessToken == "" {
+		return nil, errors.New("OVHcloud returned no access token")
+	}
+	bearer := func(u string) (*http.Request, error) {
+		req, err := newGet(ctx, u)
+		if err == nil {
+			req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+		}
+		return req, err
+	}
+	res := &DNSTestResult{OK: true, Message: "The service account works."}
+	if t.zone != "" {
+		req, err := bearer(api + "/domain/zone/" + url.PathEscape(t.zone))
+		if err != nil {
+			return nil, err
+		}
+		if code, err := t.call(req, nil); err != nil {
+			if code == http.StatusForbidden || code == http.StatusNotFound {
+				return &DNSTestResult{Message: "The service account can't see the zone " + t.zone + "; check that its IAM policy names the zone."}, nil
+			}
+			return nil, err
+		}
+		res.Message = "The service account works and can see " + t.zone + "."
+		req, err = bearer(api + "/domain/zone")
+		if err != nil {
+			return nil, err
+		}
+		var zones []string
+		if _, err := t.call(req, &zones); err == nil && len(zones) > 1 {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("The service account reaches %d zones. Limit its IAM policy to %s.", len(zones), t.zone))
+		}
+	}
+	req, err = bearer(api + "/me")
+	if err != nil {
+		return nil, err
+	}
+	if code, err := t.call(req, nil); err == nil && code == http.StatusOK {
+		res.Warnings = append(res.Warnings, "The service account can read your OVHcloud account, so it has more rights than DNS editing. Limit its IAM policy to the zone's DNS actions.")
+	}
+	return res, nil
 }

@@ -1,0 +1,3 @@
+kind: Added
+body: 'Reverse proxy: OVHcloud DNS providers sign in with a service account (OAuth2) that an IAM policy limits to the DNS zone, and Test connection checks it; application keys stay available for existing accounts'
+time: 2026-12-19T23:56:14.973365921Z

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProxyDNSProvider, ProxyDNSProviderKind } from '$lib/api';
-import { expiryState, isWildcardHost, markedOptional, toDNSForm, toDNSInput } from './_dns';
+import { expiryState, formFields, isWildcardHost, markedOptional, toDNSForm, toDNSInput } from './_dns';
 
 const cloudflare: ProxyDNSProviderKind = {
   key: 'cloudflare',
@@ -69,6 +69,33 @@ describe('dns provider form', () => {
     expect(in_.secrets).toEqual({ api_token: 'tok' });
     expect(in_.wildcards).toEqual(['*.a.example', '*.b.example']);
     expect(in_.expires_at).toBeNull();
+  });
+
+  it('sends only the fields of the sign-in method', () => {
+    const ovh: ProxyDNSProviderKind = {
+      key: 'ovh',
+      label: 'OVHcloud',
+      token_help: '',
+      methods: [
+        { key: 'oauth2', label: 'Service account', token_help: '' },
+        { key: 'application_key', label: 'Application key', token_help: '' }
+      ],
+      fields: [
+        { key: 'endpoint', label: 'Endpoint', help: '', secret: false, required: true },
+        { key: 'client_id', label: 'Client ID', help: '', secret: false, required: true, method: 'oauth2' },
+        { key: 'client_secret', label: 'Client secret', help: '', secret: true, required: true, method: 'oauth2' },
+        { key: 'application_key', label: 'Application key', help: '', secret: false, required: true, method: 'application_key' },
+        { key: 'consumer_key', label: 'Consumer key', help: '', secret: true, required: true, method: 'application_key' }
+      ]
+    };
+    const f = toDNSForm(null, 'ovh');
+    expect(formFields(f, ovh).map((x) => x.key)).toEqual(['endpoint', 'client_id', 'client_secret']);
+    f.name = 'ovh';
+    f.config = { endpoint: 'ovh-eu', client_id: 'id', application_key: 'ak' };
+    f.secrets = { client_secret: 's', consumer_key: 'ck' };
+    expect(toDNSInput(f, ovh)).toMatchObject({ config: { endpoint: 'ovh-eu', client_id: 'id' }, secrets: { client_secret: 's' } });
+    f.method = 'application_key';
+    expect(toDNSInput(f, ovh)).toMatchObject({ config: { endpoint: 'ovh-eu', application_key: 'ak' }, secrets: { consumer_key: 'ck' } });
   });
 });
 

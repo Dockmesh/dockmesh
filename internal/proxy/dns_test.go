@@ -285,6 +285,16 @@ func TestDNSProviderInputValidation(t *testing.T) {
 		{"bad name", base(func(in *DNSProviderInput) { in.Name = "" }), "name"},
 		{"ovh endpoint", DNSProviderInput{Name: "o", Provider: "ovh", Config: map[string]string{"endpoint": "evil.example.com", "application_key": "k"},
 			Secrets: map[string]string{"application_secret": "s", "consumer_key": "c"}}, "config.endpoint"},
+		{"ovh service account without secret", DNSProviderInput{Name: "o", Provider: "ovh", Config: map[string]string{"endpoint": "ovh-eu", "client_id": "id"}},
+			"secrets.client_secret"},
+		{"ovh without client id", DNSProviderInput{Name: "o", Provider: "ovh", Config: map[string]string{"endpoint": "ovh-eu"},
+			Secrets: map[string]string{"client_secret": "secret"}}, "config.client_id"},
+		{"ovh both methods", DNSProviderInput{Name: "o", Provider: "ovh", Config: map[string]string{"endpoint": "ovh-eu", "client_id": "id", "application_key": "k"},
+			Secrets: map[string]string{"client_secret": "secret"}}, "config.application_key"},
+		{"ovh service account with consumer key", DNSProviderInput{Name: "o", Provider: "ovh", Config: map[string]string{"endpoint": "ovh-eu", "client_id": "id"},
+			Secrets: map[string]string{"client_secret": "secret", "consumer_key": "c"}}, "secrets.consumer_key"},
+		{"ovh application key incomplete", DNSProviderInput{Name: "o", Provider: "ovh", Config: map[string]string{"endpoint": "ovh-eu", "application_key": "k"},
+			Secrets: map[string]string{"application_secret": "s"}}, "secrets.consumer_key"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -518,6 +528,107 @@ func TestDNSExpiryNotice(t *testing.T) {
 	}
 	if len(n.open) != 0 {
 		t.Fatalf("notices after delete = %v", n.open)
+	}
+}
+
+func ovhInput(cfg, sec map[string]string) DNSProviderInput {
+	cfg["endpoint"] = "ovh-eu"
+	return DNSProviderInput{Name: "ovh", Provider: "ovh", Config: cfg, Secrets: sec, Zone: "example.com"}
+}
+
+func TestOVHSignInMethods(t *testing.T) {
+	ctx := context.Background()
+	s, _ := dnsService(t)
+	mods := map[string]string{"dns.providers.ovh": ""}
+	s.listModules = func(context.Context) (map[string]string, error) { return mods, nil }
+
+	p, err := s.CreateDNSProvider(ctx, ovhInput(map[string]string{"application_key": "ak"},
+		map[string]string{"application_secret": "as-secret", "consumer_key": "ck-secret"}), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Method != ovhAppKey {
+		t.Fatalf("method = %q, want the application key", p.Method)
+	}
+	set := s.dnsSnapshot()
+	got := set.byID[p.ID].caddyProvider()
+	if got["application_key"] != "ak" || !strings.HasPrefix(got["consumer_key"], "{file.") || got["client_id"] != "" {
+		t.Fatalf("caddy provider = %v", got)
+	}
+
+	// Moving to a service account drops the application secret and key.
+	p, err = s.UpdateDNSProvider(ctx, p.ID, ovhInput(map[string]string{"client_id": "sa-id"},
+		map[string]string{"client_secret": "sa-secret"}), "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Method != ovhOAuth2 || !slices.Equal(p.SecretsSet, []string{"client_secret"}) || p.SecretChangedBy != "bob" {
+		t.Fatalf("after the switch: %+v", p)
+	}
+	got = s.dnsSnapshot().byID[p.ID].caddyProvider()
+	want := map[string]string{"name": "ovh", "endpoint": "ovh-eu", "client_id": "sa-id",
+		"client_secret": "{file." + SecretsMountDir + "/" + dnsSecretFile(p.ID, "client_secret", p.SecretChangedAt) + "}"}
+	if !mapsEqual(got, want) {
+		t.Fatalf("caddy provider = %v, want %v", got, want)
+	}
+	files, err := os.ReadDir(s.secretsDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if strings.Contains(f.Name(), "consumer_key") || strings.Contains(f.Name(), "application_secret") {
+			t.Fatalf("file of the old method left: %s", f.Name())
+		}
+	}
+
+	// A change without the secret keeps it.
+	if _, err := s.UpdateDNSProvider(ctx, p.ID, ovhInput(map[string]string{"client_id": "sa-id"}, nil), "carol"); err != nil {
+		t.Fatal(err)
+	}
+	// Going back needs the application key's secrets again.
+	var inErr *DNSInputError
+	if _, err := s.UpdateDNSProvider(ctx, p.ID, ovhInput(map[string]string{"application_key": "ak"}, nil), "bob"); !errors.As(err, &inErr) {
+		t.Fatalf("back to the application key without secrets: %v", err)
+	}
+}
+
+func TestOVHServiceAccountNeedsTheModule(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name    string
+		mods    map[string]string
+		listErr error
+		method  string
+		wantErr bool
+	}{
+		{"Dockmesh module", map[string]string{"dns.providers.ovh": ""}, nil, ovhOAuth2, false},
+		{"community module", map[string]string{"dns.providers.ovh": communityOVH}, nil, ovhOAuth2, true},
+		{"no module", map[string]string{"dns.providers.cloudflare": "github.com/caddy-dns/cloudflare"}, nil, ovhOAuth2, true},
+		{"community module, application key", map[string]string{"dns.providers.ovh": communityOVH}, nil, ovhAppKey, false},
+		{"proxy stopped", nil, errModulesUnknown, ovhOAuth2, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := dnsService(t)
+			s.listModules = func(context.Context) (map[string]string, error) { return tt.mods, tt.listErr }
+			in := ovhInput(map[string]string{"client_id": "sa-id"}, map[string]string{"client_secret": "sa-secret"})
+			if tt.method == ovhAppKey {
+				in = ovhInput(map[string]string{"application_key": "ak"}, map[string]string{"application_secret": "as", "consumer_key": "ck"})
+			}
+			_, err := s.CreateDNSProvider(ctx, in, "alice")
+			if tt.wantErr != errors.Is(err, ErrDNSModuleMissing) {
+				t.Fatalf("err = %v, want module error %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestParseModules(t *testing.T) {
+	out := []byte("admin.api.load\ndns.providers.cloudflare github.com/caddy-dns/cloudflare\ndns.providers.ovh\n\n  Standard modules: 120\n\n  Non-standard modules: 6\n\n  Unknown modules: 0\n")
+	got := parseModules(out)
+	want := map[string]string{"admin.api.load": "", "dns.providers.cloudflare": "github.com/caddy-dns/cloudflare", "dns.providers.ovh": ""}
+	if !mapsEqual(got, want) {
+		t.Fatalf("modules = %v, want %v", got, want)
 	}
 }
 

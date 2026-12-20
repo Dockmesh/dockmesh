@@ -30,9 +30,20 @@ type DNSField struct {
 	// Multiline marks a value pasted as a whole file (a service account
 	// key).
 	Multiline bool `json:"multiline,omitempty"`
+	// Method is the sign-in method the field belongs to, for providers
+	// with more than one; empty means every method.
+	Method string `json:"method,omitempty"`
 	// path makes Caddy get the secret file's path instead of its
 	// contents, for modules that read a file themselves.
 	path bool
+}
+
+// DNSMethod is one way to sign in to a provider.
+type DNSMethod struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	// Guide says which least-privilege credential to create.
+	Guide string `json:"token_help"`
 }
 
 // DNSProviderKind is a DNS provider Dockmesh's Caddy image has a module
@@ -43,6 +54,9 @@ type DNSProviderKind struct {
 	Fields []DNSField `json:"fields"`
 	// Guide says which least-privilege credential to create.
 	Guide string `json:"token_help"`
+	// Methods lists the sign-in methods, the default first; each has a
+	// required setting that tells a stored provider's method apart.
+	Methods []DNSMethod `json:"methods,omitempty"`
 }
 
 // DNSProviderKinds is the catalog of guided providers, in display order.
@@ -73,12 +87,20 @@ var DNSProviderKinds = []DNSProviderKind{
 			{Key: "api_token", Label: "API token", Help: "Hetzner Console API token of the project with the zone.", Secret: true, Required: true},
 		}},
 	{Key: "ovh", Label: "OVHcloud",
-		Guide: "Create an application and a consumer key whose access rules allow GET, POST, PUT and DELETE on /domain/zone/<your zone>/* only.",
+		Guide: "Create a service account and an IAM policy that allows it only the DNS zone (see the reverse proxy docs).",
+		Methods: []DNSMethod{
+			{Key: ovhOAuth2, Label: "Service account (OAuth2)",
+				Guide: "Create a service account (Identity and Access Management › Service accounts) and an IAM policy for it with the resource domain/zone of your zone and the actions dnsZone:apiovh:record/get, dnsZone:apiovh:record/create, dnsZone:apiovh:record/delete and dnsZone:apiovh:refresh."},
+			{Key: ovhAppKey, Label: "Application key (existing accounts)",
+				Guide: "For an existing application: a consumer key whose access rules allow GET, POST and DELETE on /domain/zone/<your zone>/* only. New setups should use a service account."},
+		},
 		Fields: []DNSField{
 			{Key: "endpoint", Label: "Endpoint", Help: "ovh-eu, ovh-ca or ovh-us.", Required: true},
-			{Key: "application_key", Label: "Application key", Help: "The application key of your OVH application.", Required: true},
-			{Key: "application_secret", Label: "Application secret", Help: "The application secret.", Secret: true, Required: true},
-			{Key: "consumer_key", Label: "Consumer key", Help: "The consumer key limited to the zone.", Secret: true, Required: true},
+			{Key: "client_id", Label: "Client ID", Help: "The service account's client ID.", Required: true, Method: ovhOAuth2},
+			{Key: "client_secret", Label: "Client secret", Help: "The service account's client secret.", Secret: true, Required: true, Method: ovhOAuth2},
+			{Key: "application_key", Label: "Application key", Help: "The application key of your OVH application.", Required: true, Method: ovhAppKey},
+			{Key: "application_secret", Label: "Application secret", Help: "The application secret.", Secret: true, Required: true, Method: ovhAppKey},
+			{Key: "consumer_key", Label: "Consumer key", Help: "The consumer key limited to the zone.", Secret: true, Required: true, Method: ovhAppKey},
 		}},
 	{Key: "duckdns", Label: "DuckDNS",
 		Guide: "Copy the token shown on duckdns.org after signing in. DuckDNS tokens always cover every subdomain of the account.",
@@ -87,6 +109,28 @@ var DNSProviderKinds = []DNSProviderKind{
 			{Key: "override_domain", Label: "Override domain (optional)", Help: "Only when the challenge must go to another DuckDNS name (CNAME delegation)."},
 		}},
 }
+
+const (
+	ovhOAuth2 = "oauth2"
+	ovhAppKey = "application_key"
+)
+
+// method returns the sign-in method of a provider with these settings:
+// the one whose non-secret field is set, else the default.
+func (k DNSProviderKind) method(cfg map[string]string) string {
+	if len(k.Methods) == 0 {
+		return ""
+	}
+	for _, f := range k.Fields {
+		if f.Method != "" && !f.Secret && cfg[f.Key] != "" {
+			return f.Method
+		}
+	}
+	return k.Methods[0].Key
+}
+
+// inMethod reports whether field f is used by the sign-in method m.
+func (f DNSField) inMethod(m string) bool { return f.Method == "" || f.Method == m }
 
 func dnsKind(key string) (DNSProviderKind, bool) {
 	for _, k := range DNSProviderKinds {
@@ -99,10 +143,12 @@ func dnsKind(key string) (DNSProviderKind, bool) {
 
 // DNSProvider is a stored DNS account, without its secret values.
 type DNSProvider struct {
-	ID       int64             `json:"id"`
-	Name     string            `json:"name"`
-	Provider string            `json:"provider"`
-	Config   map[string]string `json:"config"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Provider string `json:"provider"`
+	// Method is the sign-in method, for providers with more than one.
+	Method string            `json:"method,omitempty"`
+	Config map[string]string `json:"config"`
 	// SecretsSet lists the secret fields that have a stored value.
 	SecretsSet []string `json:"secrets_set"`
 	// Zone is the DNS zone the account is meant for; Test connection
@@ -210,6 +256,7 @@ func (in *DNSProviderInput) validate(stored map[string]bool) error {
 	if !ok {
 		return dnsErr("provider", "unknown provider %q", in.Provider)
 	}
+	method := kind.method(in.Config)
 	known := map[string]DNSField{}
 	for _, f := range kind.Fields {
 		known[f.Key] = f
@@ -218,6 +265,9 @@ func (in *DNSProviderInput) validate(stored map[string]bool) error {
 		f, ok := known[k]
 		if !ok || f.Secret {
 			return dnsErr("config."+k, "not a setting of %s", kind.Label)
+		}
+		if v != "" && !f.inMethod(method) {
+			return dnsErr("config."+k, "not used by the sign-in method %s", method)
 		}
 		// Placeholders would let the field read files or the environment
 		// of the proxy container.
@@ -229,6 +279,9 @@ func (in *DNSProviderInput) validate(stored map[string]bool) error {
 		f, ok := known[k]
 		if !ok || !f.Secret {
 			return dnsErr("secrets."+k, "not a secret of %s", kind.Label)
+		}
+		if v != "" && !f.inMethod(method) {
+			return dnsErr("secrets."+k, "not used by the sign-in method %s", method)
 		}
 		if len(v) > maxDNSSecret {
 			return dnsErr("secrets."+k, "too long")
@@ -251,7 +304,7 @@ func (in *DNSProviderInput) validate(stored map[string]bool) error {
 		return dnsErr("config.endpoint", "must be ovh-eu, ovh-ca or ovh-us")
 	}
 	for _, f := range kind.Fields {
-		if !f.Required {
+		if !f.Required || !f.inMethod(method) {
 			continue
 		}
 		if f.Secret {
@@ -490,6 +543,9 @@ func (r *dnsRow) public(secretKeys map[string]string, used []string) DNSProvider
 	}
 	sort.Strings(p.SecretsSet)
 	p.UsedBy = orEmpty(used)
+	if kind, ok := dnsKind(p.Provider); ok {
+		p.Method = kind.method(p.Config)
+	}
 	return p
 }
 
@@ -636,10 +692,14 @@ func (s *Service) CreateDNSProvider(ctx context.Context, in DNSProviderInput, ac
 	if err != nil {
 		return nil, err
 	}
-	// Last, so nothing that can still be refused leaves the proxy on
-	// another image.
+	// After the input checks, so a refused input leaves the proxy on its
+	// image. The module check needs the switched image.
 	switched, err := s.ensureDNSImage(ctx)
 	if err != nil {
+		return nil, err
+	}
+	kind, _ := dnsKind(in.Provider)
+	if err := s.checkDNSModules(ctx, kind, in.Config); err != nil {
 		return nil, err
 	}
 	cfg, wild, res := dnsJSON(in)
@@ -714,10 +774,17 @@ func (s *Service) UpdateDNSProvider(ctx context.Context, id int64, in DNSProvide
 		}
 	}
 	kind, _ := dnsKind(in.Provider)
+	method := kind.method(in.Config)
 	for k := range merged {
-		if f, ok := kindField(kind, k); !ok || !f.Secret {
+		if f, ok := kindField(kind, k); !ok || !f.Secret || !f.inMethod(method) {
+			if merged[k] != "" {
+				changed = true
+			}
 			delete(merged, k)
 		}
+	}
+	if err := s.checkDNSModules(ctx, kind, in.Config); err != nil {
+		return nil, err
 	}
 	sealed, err := s.sealSecrets(nonEmpty(merged))
 	if err != nil {

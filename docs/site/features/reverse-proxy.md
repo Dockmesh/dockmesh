@@ -304,10 +304,10 @@ Add a provider under **Reverse proxy › DNS providers**, then choose **DNS chal
 | **Google Cloud DNS** | A service account with a custom role on the project that holds only `dns.changes.create`, `dns.changes.get`, `dns.managedZones.list`, `dns.resourceRecordSets.create`, `dns.resourceRecordSets.delete`, `dns.resourceRecordSets.list` and `dns.resourceRecordSets.update`, instead of `roles/dns.admin`. Paste its JSON key. |
 | **Amazon Route 53** | An IAM user whose policy allows `route53:ChangeResourceRecordSets` and `route53:ListResourceRecordSets` on `arn:aws:route53:::hostedzone/<zone id>`, `route53:GetChange` on `arn:aws:route53:::change/*` and `route53:ListHostedZonesByName` on `*`. Set the hosted zone ID when the policy can't list zones. |
 | **Hetzner** | An API token with *Read & Write* of the Hetzner Console project that holds the zone. Hetzner tokens can manage everything in their project, so keep the DNS zone in a project of its own. |
-| **OVHcloud** | An application plus a consumer key whose access rules allow `GET`, `POST`, `PUT` and `DELETE` on `/domain/zone/<your zone>/*` only. |
+| **OVHcloud** | A service account (OAuth2 client ID and secret) whose IAM policy allows only the DNS zone; see [OVHcloud service account](#ovhcloud-service-account). An existing application key with a consumer key limited to `/domain/zone/<your zone>/*` still works. |
 | **DuckDNS** | The account token from duckdns.org. DuckDNS has no narrower token: it can change every name of the account. |
 
-**Test connection** calls the provider's API with the credential and, when you enter the zone, checks that the zone is reachable. For Cloudflare the test warns in yellow when the token can do more than DNS on that zone, for example when it reaches other zones or can read API tokens. For DuckDNS the test clears the TXT record of the name, which only the challenge uses. For OVHcloud the test only checks that the endpoint answers; a wrong key shows up under **Activity** when Caddy requests the certificate.
+**Test connection** calls the provider's API with the credential and, when you enter the zone, checks that the zone is reachable. For Cloudflare the test warns in yellow when the token can do more than DNS on that zone, for example when it reaches other zones or can read API tokens. For DuckDNS the test clears the TXT record of the name, which only the challenge uses. For an OVHcloud service account the test signs in, checks the zone and warns when the account reaches other zones or can read your OVHcloud account. For an OVHcloud application key the test only checks that the endpoint answers; a wrong key shows up under **Activity** when Caddy requests the certificate.
 
 **How credentials are kept**
 
@@ -325,6 +325,16 @@ Add a provider under **Reverse proxy › DNS providers**, then choose **DNS chal
 Keep the `dockmesh-caddy-data` volume: it holds the certificates and the ACME account, and losing it means new certificates for every site, which runs into the certificate authority's rate limits quickly.
 
 The API is `GET` and `POST /api/v1/proxy/dns-providers`, `PUT` and `DELETE /api/v1/proxy/dns-providers/{id}` and `POST /api/v1/proxy/dns-providers/test`. Secret fields go in `secrets`; on `PUT` an empty value keeps the stored one. A site uses a provider with `"tls_mode": "dns"` and `"options": {"https": {"dns_provider": <id>}}`.
+
+### OVHcloud service account
+
+Sign-in method **Service account (OAuth2)** is the default for OVHcloud:
+
+1. In the OVHcloud Control Panel open **Identity and Access Management › Service accounts** (or call `POST /me/api/oauth2/client` with `"flow": "CLIENT_CREDENTIALS"`) and create a service account. Copy the client secret right away; OVHcloud doesn't show it again.
+2. Under **Identity and Access Management › Policies** create a policy with the service account as identity, the DNS zone (`domain/zone` resource of your zone) as the only resource, and only the actions `dnsZone:apiovh:record/get`, `dnsZone:apiovh:record/create`, `dnsZone:apiovh:record/delete` and `dnsZone:apiovh:refresh`.
+3. In Dockmesh enter the endpoint (`ovh-eu`, `ovh-ca` or `ovh-us`), the client ID and the client secret, and the zone for **Test connection**.
+
+Sign-in method **Application key (existing accounts)** keeps working for an application key, application secret and consumer key you already have. OVHcloud signs those requests with SHA-1 over the secret, and Dockmesh can't test them; new setups should use a service account. Service accounts need a current `ghcr.io/dockmesh/caddy` image; with an older one saving is refused and the message says so.
 
 ## Own certificates
 
