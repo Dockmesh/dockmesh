@@ -3932,6 +3932,11 @@ export const api = {
   },
 
   proxy: {
+    // Services of a cluster the caller may point a site at.
+    swarmServices: (clusterId: string) =>
+      request<{ services: Array<{ name: string; stack?: string; mode: string; running_tasks: number; desired_tasks: number; ports: number[] }> }>(
+        `/proxy/clusters/${encodeURIComponent(clusterId)}/services`
+      ),
     status: () =>
       request<{ enabled: boolean; running: boolean; admin_ok: boolean; version?: string; container?: string; foreign_ports?: number[] }>('/proxy/status'),
     enable: () => request<any>('/proxy/enable', { method: 'POST' }),

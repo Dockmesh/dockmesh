@@ -79,12 +79,24 @@ export interface Site {
   cert_valid_to?: string;
   cert_days_left?: number;
   target?: ContainerTarget;
+  swarm_target?: SwarmTarget;
   tunnel?: TunnelStats;
 }
 
 // ContainerTarget is a site upstream that is a container on an agent host,
 // reached through the agent tunnel.
 export interface ContainerTarget { host_id: string; container: string; port: number }
+
+// SwarmTarget is a site upstream that is a Swarm service; each connection
+// goes through the agent of a node that runs one of its tasks.
+export interface SwarmTarget { cluster_id: string; service: string; port: number }
+
+export interface SwarmStatus {
+  nodes: Array<{ node_id: string; host_id: string; hostname?: string; tasks: number; active: number; last_error?: string }>;
+  skipped: Array<{ node_id: string; host_id?: string; hostname?: string; tasks: number; reason: string }>;
+  snapshot_at?: string;
+  error?: string;
+}
 
 export interface TunnelStats {
   active: number;
@@ -94,6 +106,7 @@ export interface TunnelStats {
   bytes_out: number;
   last_error?: string;
   last_error_at?: string;
+  swarm?: SwarmStatus;
 }
 
 export const TUNNEL_LABEL_KEY = 'dockmesh.tunnel';
@@ -121,8 +134,15 @@ export function containerUpstream(t: ContainerTarget): string {
   return `container:${t.host_id}/${t.container}:${t.port}`;
 }
 
-// upstreamLabel shows a container target as "container:port on host".
-export function upstreamLabel(s: Pick<Site, 'upstream' | 'target'>, hostName?: string): string {
+export function swarmUpstream(t: SwarmTarget): string {
+  return `swarm:${t.cluster_id}/${t.service}:${t.port}`;
+}
+
+// upstreamLabel shows a container target as "container:port on host" and a
+// Swarm target as "service:port in cluster".
+export function upstreamLabel(s: Pick<Site, 'upstream' | 'target' | 'swarm_target'>, hostName?: string, clusterName?: string): string {
+  const sw = s.swarm_target;
+  if (sw) return m.proxy_target_in_cluster({ target: `${sw.service}:${sw.port}`, cluster: clusterName ?? sw.cluster_id.slice(0, 12) });
   const t = s.target;
   if (!t) return s.upstream;
   const name = hostName ?? hosts.available.find((h) => h.id === t.host_id)?.name ?? t.host_id;

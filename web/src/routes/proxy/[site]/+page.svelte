@@ -282,12 +282,35 @@
         <h2 class="dm-h2">{m.common_details()}</h2>
         <dl class="dm-kv">
           <dt>{m.proxy_sm_goes_to()}</dt><dd class="dm-mono">{upstreamLabel(site)}</dd>
-          {#if site.target && site.tunnel}
+          {#if (site.target || site.swarm_target) && site.tunnel}
             <dt>{m.proxy_tunnel()}</dt>
             <dd>
               {m.proxy_tunnel_stats({ active: fmtNumber(site.tunnel.active), total: fmtNumber(site.tunnel.total), failed: fmtNumber(site.tunnel.failed) })}
               <span class="dm-dim">· {m.proxy_tunnel_traffic({ in: fmtBytes(site.tunnel.bytes_in), out: fmtBytes(site.tunnel.bytes_out) })}</span>
             </dd>
+            {#if site.tunnel.swarm}
+              {@const sw = site.tunnel.swarm}
+              <dt>{m.proxy_swarm_nodes()}</dt>
+              <dd>
+                {#each sw.nodes as n (n.node_id)}
+                  <div>
+                    {m.proxy_swarm_node_line({ node: n.hostname || n.node_id.slice(0, 12), tasks: fmtNumber(n.tasks), active: fmtNumber(n.active) })}
+                    {#if n.last_error}<span class="tun-err"> · {n.last_error}</span>{/if}
+                  </div>
+                {:else}
+                  <span class="tun-err">{m.proxy_swarm_no_nodes()}</span>
+                {/each}
+                {#if sw.error}<div class="tun-err" title={sw.snapshot_at ? fmtDateTime(sw.snapshot_at) : undefined}>{m.proxy_swarm_read_error({ error: sw.error })}</div>{/if}
+              </dd>
+              {#if sw.skipped.length}
+                <dt>{m.proxy_swarm_skipped()}</dt>
+                <dd>
+                  {#each sw.skipped as n (n.node_id)}
+                    <div class="dm-dim">{m.proxy_swarm_skipped_line({ node: n.hostname || n.node_id.slice(0, 12), tasks: fmtNumber(n.tasks), reason: n.reason })}</div>
+                  {/each}
+                </dd>
+              {/if}
+            {/if}
             {#if site.tunnel.last_error}
               <dt>{m.proxy_tunnel_last_error()}</dt>
               <dd class="tun-err" title={site.tunnel.last_error_at ? fmtDateTime(site.tunnel.last_error_at) : undefined}>

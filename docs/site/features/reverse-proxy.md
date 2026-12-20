@@ -41,6 +41,7 @@ Click **New site** and enter the hostname. The dialog then asks where the site s
 |---|---|
 | **A container** | A container on the server and one of its published ports; the upstream becomes `localhost:<port>` |
 | **A container on another host** | A host with an agent, one of its containers and a port; traffic goes through the agent's tunnel, no published port needed (see [Containers on agent hosts](#containers-on-agent-hosts)) |
+| **A Swarm service** | A cluster, one of its services and a port; each connection goes through the agent of a node that runs one of the service's tasks (see [Swarm services](#swarm-services)) |
 | **Another address** | Any `host:port`, such as a NAS, a router or a service on another machine (`192.168.10.40:5001`) |
 
 Caddy runs on the server's host network, so it reaches containers on the server through their published ports. Docker container names don't resolve there. Containers on agent hosts can be reached through the agent tunnel, or like any other machine by the host's address and a published port.
@@ -50,7 +51,7 @@ Then choose the certificate (see [TLS modes](#tls-modes)) and, optionally, open 
 Rules Dockmesh checks:
 
 - One hostname per site. It can't be `localhost`, a loopback address or a bare `*`.
-- The upstream must be a plain `host:port`: no scheme, path, placeholder or socket, and it can't point at the proxy's admin API. A container on an agent host is stored as `container:<host id>/<container name>:<port>`.
+- The upstream must be a plain `host:port`: no scheme, path, placeholder or socket, and it can't point at the proxy's admin API. A container on an agent host is stored as `container:<host id>/<container name>:<port>`, a Swarm service as `swarm:<cluster id>/<service name>:<port>`.
 
 A site that breaks these rules (for example one saved by an older version) isn't served, and admins get a notice listing it.
 
@@ -65,7 +66,7 @@ Every change sends the whole config to Caddy's `/load` endpoint, without restart
 | Edit sites and options, switch them on or off, change the Caddy version and proxy settings, change the image update mode, **Check now**, **Update now** | `proxy.update` |
 | Delete sites, stop the proxy | `proxy.delete` |
 
-The proxy is server-wide: these permissions only count from an assignment on everything. See [Permissions](../concepts/permissions.md). A site whose upstream is a container on an agent host also needs `containers.view` on that container to be created, edited, switched on or off, or deleted.
+The proxy is server-wide: these permissions only count from an assignment on everything. See [Permissions](../concepts/permissions.md). A site whose upstream is a container on an agent host also needs `containers.view` on that container to be created, edited, switched on or off, or deleted. A site whose upstream is a Swarm service needs `stacks.view` on the service's stack on that cluster, or `containers.view` on the cluster for a service that belongs to no stack. When the service no longer exists, its stack is unknown, so only `containers.view` on the cluster allows changing or deleting the site.
 
 ### Containers on agent hosts
 
@@ -101,6 +102,36 @@ How it works and what to expect:
 - On a link with about 100 ms round trip whose upload is saturated by a large download, small requests in parallel can take several hundred milliseconds. This is the uplink's queue and happens on a direct connection too.
 - The tunnel uses BBR congestion control when the kernel of the host already has it loaded, which keeps throughput up on links with packet loss. Dockmesh never loads kernel modules or changes sysctls; when a host with container sites runs without BBR, admins get a notice with the command to load it.
 - Connections that carried no data in either direction for an hour are closed, as are a site's open connections when it is switched off, deleted or pointed elsewhere. One site carries at most 1024 connections at a time.
+
+### Swarm services
+
+A site can point at a service of a [Swarm cluster](./swarm.md). Caddy sees one upstream; for every new connection the server picks a node that runs a task of the service and opens the connection through that node's agent tunnel, as for [containers on agent hosts](#containers-on-agent-hosts). The service needs no published port, and nodes behind NAT work.
+
+- **Node choice.** The node with the fewest open connections, among the nodes that run a task and have an agent that supports Swarm routes. When the node refuses or can't be reached, the next one is tried before the request fails. On a node with several tasks, the agent takes them in turn.
+- **Task list.** Dockmesh reads the service's tasks from a manager every 5 seconds while the site is on, and again right after a failed connection, so a task that moves to another node is followed. When no manager answers (a manager failover), the last list is used for up to 60 seconds; then requests answer 502 and the site page shows "cluster unreachable".
+- **No sticky sessions.** Connections are spread across nodes per connection, as with the Swarm VIP. Extra upstreams and load-balancing policies (`round_robin`, `client_ip_hash`, …) are refused for a Swarm site.
+- **The server's own node.** When the server's host is a node of the cluster, the server connects to its tasks itself, with the same checks as an agent. It can't bind the connection to the bridge as an agent does (that needs root), so it checks that the address lies inside the `docker_gwbridge` subnet and is none of the host's own addresses.
+
+Each task container must allow it, as for container sites:
+
+- the label `dockmesh.tunnel=true` on the container, which in a Swarm stack is the service's `labels:` (not `deploy.labels`, which label the service, not its containers),
+- the port exposed by the image, or listed in `dockmesh.tunnel.ports`,
+- at least one network that is not `internal`. The agent connects to the task's address on `docker_gwbridge`, which Docker gives every task on a non-internal overlay. **Services only on internal overlay networks can't be proxied yet.**
+
+```yaml
+services:
+  web:
+    image: ghcr.io/example/app:1.4
+    labels:
+      dockmesh.tunnel: "true"
+      dockmesh.tunnel.ports: "8080"
+    deploy:
+      replicas: 3
+```
+
+The site page lists the nodes connections go to, with their tasks and open connections, and the nodes it can't reach with the reason: no Dockmesh agent on the node, the agent is offline or too old, or the node's identity is not verified. A refusal by a node's agent (for example a missing label) shows on that node's line.
+
+Only the tasks the manager lists as running for the service are ever connected to: a standalone container that copies the service's labels is never a target.
 
 ## Site options
 
