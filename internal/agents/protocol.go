@@ -93,7 +93,7 @@ const (
 	FrameReqSwarmNodeUpdate = "req.swarm.node.update" // SwarmNodeUpdateReq → SwarmNodeUpdateResp
 	// Only sent to agents advertising CapSwarmJoin: the token frame to a
 	// manager, the join frame to the host that joins.
-	FrameReqSwarmJoinToken = "req.swarm.join.token" // → SwarmJoinTokenResp
+	FrameReqSwarmJoinToken = "req.swarm.join.token" //nolint:gosec // G101: a frame name, not a credential; → SwarmJoinTokenResp
 	FrameReqSwarmJoin      = "req.swarm.join"       // SwarmJoinReq → SwarmJoinResp
 	// Only sent to agents advertising CapNetProbe.
 	FrameReqNetProbe = "req.net.probe" // NetProbeReq → NetProbeResp
