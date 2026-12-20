@@ -496,14 +496,13 @@ func TestClusterObjectMissingNotice(t *testing.T) {
 	if code, body := e.objAction("root", http.MethodPost, "secrets/tok/push", nil); code != http.StatusOK {
 		t.Fatalf("push %d: %s", code, body)
 	}
-	var objs clusterObjectsResponse
-	e.getJSON("root", "/api/v1/clusters/c1/secrets", &objs)
 	if open() {
 		t.Fatal("notice still open after the push")
 	}
 	f.omu.Lock()
 	f.dropLocked(agents.SwarmObjectSecret, "tok_v1")
 	f.omu.Unlock()
+	var objs clusterObjectsResponse
 	e.getJSON("root", "/api/v1/clusters/c1/secrets", &objs)
 	if !open() {
 		t.Fatal("the list read did not raise the notice")
@@ -511,7 +510,6 @@ func TestClusterObjectMissingNotice(t *testing.T) {
 	if code, body := e.objAction("root", http.MethodDelete, "secrets/tok", nil); code != http.StatusNoContent {
 		t.Fatalf("delete %d: %s", code, body)
 	}
-	e.h.RefreshSwarmObjectNotices(context.Background(), "c1", "local")
 	if open() {
 		t.Fatal("notice open for a deleted secret")
 	}

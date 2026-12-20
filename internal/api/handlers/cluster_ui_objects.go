@@ -427,6 +427,7 @@ func (h *Handlers) pushClusterObject(w http.ResponseWriter, r *http.Request, kin
 			slog.Warn("swarm object: record id", "cluster", clusterID, "name", stored.Name, "err", serr)
 		}
 		h.auditDetached(r, action, stored.Name, details)
+		h.refreshObjectNoticesFrom(context.WithoutCancel(ctx), clusterID, manager)
 		out.ID, out.InSwarm = res.ID, true
 		writeJSON(w, http.StatusOK, out)
 		return true, nil
@@ -709,6 +710,7 @@ func (h *Handlers) deleteClusterObject(w http.ResponseWriter, r *http.Request, k
 		}
 		details["removed"] = nonNil(removed)
 		h.auditDetached(r, action, name, details)
+		h.refreshObjectNoticesFrom(context.WithoutCancel(ctx), clusterID, manager)
 		w.WriteHeader(http.StatusNoContent)
 		return true, nil
 	})
