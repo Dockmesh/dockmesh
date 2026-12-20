@@ -3,11 +3,11 @@ title: Docker Swarm
 description: Preview in 0.6. See a Docker Swarm's nodes, services, tasks and logs, deploy and update stacks on it, and what is not supported yet.
 ---
 
-Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks, networks, secrets and configs and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services, can set a node to active, pause or drain ([Node availability](#node-availability)), can add a host as a worker ([Adding a worker](#adding-a-worker)), remove a worker and rotate the join tokens ([Removing a worker](#removing-a-worker)) and can create and remove overlay networks ([Overlay networks](#overlay-networks)). It lists secrets and configs with the services that use them and deploys the secrets and configs a stack defines itself ([Secrets and configs](#secrets-and-configs)), but does not add or remove managers or create, change or remove other secrets or configs.
+Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks, networks, secrets and configs and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services, can set a node to active, pause or drain ([Node availability](#node-availability)), can add a host as a worker ([Adding a worker](#adding-a-worker)), remove a worker and rotate the join tokens ([Removing a worker](#removing-a-worker)) and can create and remove overlay networks ([Overlay networks](#overlay-networks)). It lists secrets and configs with the services that use them, deploys the secrets and configs a stack defines itself and creates, pushes, copies and deletes secrets and configs on the cluster page ([Secrets and configs](#secrets-and-configs)), but does not add or remove managers, rotate secrets and configs or change ones created outside Dockmesh.
 
 Hosts that are not Swarm nodes are unaffected. On a host that is a Swarm node, Dockmesh leaves the Swarm's task containers alone, refuses to migrate Swarm stacks and labels Swarm stack volumes and networks, even before a cluster exists. The Hosts page then offers to create one. Everything else on this page needs a cluster.
 
-> **Preview:** Swarm support is a preview in 0.6. Managing secrets and configs, proxy routes to services, and adding or removing nodes, are planned for 0.7.0; [Not in 0.6.0 yet](#not-in-060-yet) lists what is missing.
+> **Preview:** Swarm support is a preview in 0.6. Rotating secrets and configs, proxy routes to services, and adding or removing nodes, are planned for 0.7.0; [Not in 0.6.0 yet](#not-in-060-yet) lists what is missing.
 
 ## What Dockmesh shows
 
@@ -158,8 +158,36 @@ The cluster page's **Secrets** and **Configs** tabs list the Swarm's secrets and
 - **Values.** A secret's value is never read or shown. A config's content is shown on request with **Show content** to users with the extra **Read Swarm config contents** (`configs.read`); every read is written to the audit log (`cluster.config_read`). Configs are readable by anyone with Docker access, so put sensitive values into secrets.
 - **Created outside Dockmesh.** Secrets and configs created with `docker secret create` or `docker config create` are marked *read-only*. Dockmesh lists them and stacks can use them as `external: true`, but it never changes or removes them.
 - **Created by a stack.** Secrets and configs a stack defines itself are listed with the stack's name and can't be removed by hand; remove them from the compose file and deploy ([Stack secrets and configs](#stack-secrets-and-configs)).
+- **Created on the cluster page.** Secrets and configs created with **New secret** or **New config** are listed as created in Dockmesh, with their Swarm name `<name>_v<version>` ([Secrets and configs on the cluster page](#secrets-and-configs-on-the-cluster-page)).
 - **Using secrets and configs in a deploy.** A stack that references an external Swarm secret or config deploys only for users who also have Swarm secrets & configs: View on the cluster. Otherwise someone with Stacks: Deploy on one stack could mount any secret or config of the cluster into a service and read it through a terminal or the logs. The preview names them and refuses the deploy. The same holds the other way round: Stacks: Deploy together with this View level on a cluster can read every secret and config there by mounting it, so give both only to people you would trust with the values.
 - **Agent version.** The lists need a manager whose agent is 0.7.0 or newer; with an older one the tabs say so.
+
+### Secrets and configs on the cluster page
+
+**New secret** and **New config** on the cluster page's tabs create a secret or config for every stack on the cluster to use. Type the value or load it from a file (binary files work). Docker takes at most 500 KB per secret and 1000 KB per config.
+
+- **Stored by Dockmesh.** Dockmesh keeps the value sealed with the secrets key, so it can create it again: after it was removed with the CLI, or on a rebuilt Swarm. A secret's value is never shown again, also not in the API, the logs or the audit log. Configs are readable by anyone with Docker access anyway.
+- **Secrets need encryption.** While secrets encryption is off (`DOCKMESH_SECRETS_ENCRYPT_ENV=false`), **New secret** is disabled and the API refuses it, so no secret value is ever stored as plain text. Configs work either way; they are stored as plain text then.
+- **Names.** A name has at most 56 letters, digits, `.`, `-` or `_` and doesn't end in `_v<number>`. The Swarm gets it as `<name>_v1`, labelled `dockmesh.object=ui`. A name the Swarm already has, as `<name>` or `<name>_v<number>`, is refused, whoever created it.
+- **Using it in a stack.** Reference it as external with its name:
+
+  ```yaml
+  services:
+    api:
+      image: registry.example/api:1
+      secrets: [shared_token]
+  secrets:
+    shared_token:
+      external: true
+      name: shared_token
+  ```
+
+  A deploy to this cluster mounts the current version (`shared_token_v1`) as `/run/secrets/shared_token`; the file name inside the container is the compose key and doesn't change with the version. A name that matches nothing created on the cluster page stays a plain external reference, as before. Referencing it needs Swarm secrets & configs: View on the cluster, as for every external secret.
+- **Missing in the Swarm.** When the Swarm lacks the current version, the list marks it *missing in Swarm*. **Push to Swarm** in the row's menu (or **Push … missing to Swarm** above the list) creates it again from the stored value.
+- **Copy to cluster.** A Swarm that was rebuilt (`docker swarm init` again) has a new id and so becomes a new cluster in Dockmesh. **Copy to cluster…** copies the value to the new cluster as version 1 there; it needs Swarm secrets & configs: Manage on both clusters. When no manager of the old cluster answers, its tabs still list what Dockmesh stores, so the copy works without the old Swarm. The original stays until you delete it.
+- **Delete** removes every version from the Swarm and erases the stored value. It is refused while a service uses a version in its current or previous spec (the answer names the services if you can view the cluster's stacks) or while a Dockmesh stack on the cluster references it; remove it from those stacks first. Removing a cluster from Dockmesh keeps its secrets and configs, so they are back when the Swarm is added again.
+- **Audit.** Creating, pushing, copying and deleting are written to the audit log (`cluster.secret_create`, `cluster.config_create`, `cluster.secret_push`, `cluster.config_push`, `cluster.object_copy`, `cluster.secret_remove`, `cluster.config_remove`) with the name and version, never a value or a secret's size.
+- **Agent version.** Creating, pushing and deleting go through a manager whose agent is from this release or newer; an older one is named in the error.
 
 ### Stack secrets and configs
 
@@ -243,7 +271,7 @@ Cluster backup jobs back up a Swarm stack's volumes on every node that holds the
 Planned for 0.7.0:
 
 - Proxy routes to Swarm services. A route can point at a published port of a node like any other upstream.
-- Creating, rotating and removing Swarm secrets and configs on the cluster page. A stack can use external ones that exist on the Swarm and define its own ([Stack secrets and configs](#stack-secrets-and-configs)).
+- Rotating Swarm secrets and configs. A stack can use external ones, define its own ([Stack secrets and configs](#stack-secrets-and-configs)) and use ones created on the cluster page ([Secrets and configs on the cluster page](#secrets-and-configs-on-the-cluster-page)).
 
 The auto-scaler for Swarm services comes later.
 
@@ -266,6 +294,7 @@ A role can be assigned on a cluster (scope type `cluster`). It covers the cluste
 - adding a host as a worker with `clusters.nodes`, which only Hosts: Manage on everything grants, and Hosts: Manage on that host; removing a worker and rotating the join tokens with `clusters.nodes`; the remove preview with Hosts: View;
 - services and tasks with Stacks: View;
 - secrets and configs with Swarm secrets & configs: View (`secrets.view`, `configs.view`), the services that use them with Stacks: View as well, and a config's content with the extra **Read Swarm config contents** (`configs.read`); a role on a node's host grants none of them;
+- creating, pushing, copying and deleting secrets and configs on the cluster page with Swarm secrets & configs: Manage (`secrets.manage`, `configs.manage`); copying needs it on the target cluster as well;
 - overlay networks with Networks: View, creating and removing them with Networks: Manage (`networks.create`, `networks.delete`); a role on a node's host grants neither;
 - the topology with Networks: View and Stacks: View;
 - service logs with `containers.logs` (Containers: View or Stacks: View);
