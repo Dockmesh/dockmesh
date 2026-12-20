@@ -280,7 +280,7 @@ components:
           example: {stacks: deploy, containers: operate, proxy: none}
         extras:
           type: array
-          items: {type: string, enum: [terminal, files, env, backup_download, key_export]}
+          items: {type: string, enum: [terminal, files, env, backup_download, key_export, proxy_credentials]}
         permissions:
           type: array
           description: The permissions the levels and extras grant, for clients that gate on them.

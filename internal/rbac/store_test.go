@@ -9,7 +9,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func TestLoadRolesRenamesExtras(t *testing.T) {
+// A role keeps the merged extra only if it had both old ones; one alone
+// would gain the other's permission.
+func TestLoadRolesMergesExtras(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -30,14 +32,14 @@ func TestLoadRolesRenamesExtras(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]string{"dns-only": {"proxy_credentials"}, "both": {"proxy_credentials", "terminal"}}
+	want := map[string][]string{"dns-only": {}, "both": {"proxy_credentials", "terminal"}}
 	for _, r := range roles {
 		if !slices.Equal(r.Extras, want[r.Name]) {
 			t.Errorf("%s extras = %v, want %v", r.Name, r.Extras, want[r.Name])
 		}
 		perms := PermsFor(r.Levels, r.Extras)
-		if !perms[PermProxyDNSManage] || !perms[PermProxyCertsManage] {
-			t.Errorf("%s lost the proxy credential permissions", r.Name)
+		if both := r.Name == "both"; perms[PermProxyDNSManage] != both || perms[PermProxyCertsManage] != both {
+			t.Errorf("%s: proxy.dns.manage %v, proxy.certs.manage %v, want %v", r.Name, perms[PermProxyDNSManage], perms[PermProxyCertsManage], both)
 		}
 	}
 }

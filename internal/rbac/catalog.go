@@ -119,9 +119,20 @@ var Extras = []Extra{
 		Perms: []Perm{PermProxyDNSManage, PermProxyCertsManage}},
 }
 
-// renamedExtras maps replaced extra keys to their replacement, so stored
-// custom roles keep their rights.
-var renamedExtras = map[string]string{"proxy_dns": "proxy_credentials", "proxy_certs": "proxy_credentials"}
+// mergedExtras maps replaced extra keys to the extra that holds their
+// permissions now. A stored custom role gets it only when it had every
+// key merged into it, so no role gains a permission.
+var mergedExtras = map[string]string{"proxy_dns": "proxy_credentials", "proxy_certs": "proxy_credentials"}
+
+func mergedFrom(extra string) []string {
+	var out []string
+	for k, v := range mergedExtras {
+		if v == extra {
+			out = append(out, k)
+		}
+	}
+	return out
+}
 
 // Levels maps an area key to a level key. Missing areas are "none".
 type Levels map[string]string

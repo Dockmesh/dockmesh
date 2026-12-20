@@ -83,8 +83,7 @@ Other pages, API error messages and `dmctl whoami -o json` name single permissio
 | `containers.env` | extra **See environment values (inspect, .env)** |
 | `backups.download` | extra **Download backup archives** |
 | `backups.key_export` | extra **Export the backup encryption key** |
-| `proxy.dns.manage` | extra **Manage DNS credentials and certificate keys of the proxy** ([DNS challenge](../features/reverse-proxy.md#dns-challenge-dns-01)) |
-| `proxy.certs.manage` | extra **Manage DNS credentials and certificate keys of the proxy** ([own certificates](../features/reverse-proxy.md#own-certificates)) |
+| `proxy.dns.manage`, `proxy.certs.manage` | extra **Manage DNS credentials and certificate keys of the proxy** ([DNS challenge](../features/reverse-proxy.md#dns-challenge-dns-01), [own certificates](../features/reverse-proxy.md#own-certificates)) |
 | `tokens.view`, `tokens.create`, `tokens.delete`, `system.view` | every signed-in user and API tokens without a restriction (own tokens, server status); a token restricted to a role gets them only when that role is Admin on everything |
 
 ## Scopes
