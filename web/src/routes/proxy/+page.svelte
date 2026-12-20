@@ -402,6 +402,7 @@
             <span role="cell">
               {#if !r.enabled}<StatusChip tone="off" label={m.proxy_chip_site_off()} />
               {:else if r.cert_days_left == null}<StatusChip tone="warn" label={m.proxy_chip_not_served()} title={m.proxy_chip_not_served_hint()} />
+              {:else if soon && r.tls_mode === 'own'}<StatusChip tone="warn" label={m.proxy_chip_replace_soon()} title={m.proxy_chip_replace_soon_hint()} />
               {:else}<StatusChip tone={soon ? 'warn' : 'ok'} label={soon ? m.proxy_chip_renew_soon() : m.proxy_chip_valid()} />{/if}
             </span>
           </div>
