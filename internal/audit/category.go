@@ -171,6 +171,7 @@ var categories = map[string]string{
 	"proxy.import":                  CategoryChanges,
 	"operation.cancel":              CategoryChanges,
 	"proxy.version_update":          CategoryChanges,
+	"proxy.custom_image_update":     CategoryChanges,
 	"proxy.version_rollback":        CategoryChanges,
 	"proxy.settings_update":         CategoryChanges,
 	"proxy.dns_provider_create":     CategoryChanges,

@@ -218,13 +218,13 @@ func TestDNSConfigNeverHoldsSecrets(t *testing.T) {
 	wantCF := map[string]string{"name": "cloudflare", "api_token": "{file./run/secrets/dockmesh/" + dnsSecretFile(cf.ID, "api_token", cf.SecretChangedAt) + "}"}
 	for _, subj := range []string{"*.example.com", "*.example.org"} {
 		iss := issuers[subj]
-		if iss.Module != "acme" || iss.Challenges == nil || !mapsEqual(iss.Challenges.DNS.Provider, wantCF) ||
+		if iss.Module != "acme" || iss.Challenges == nil || !mapsEqual(stringMap(iss.Challenges.DNS.Provider), wantCF) ||
 			!slices.Equal(iss.Challenges.DNS.Resolvers, []string{"1.1.1.1", "[2606:4700:4700::1111]:53"}) {
 			t.Fatalf("%s issuer = %+v", subj, iss)
 		}
 	}
 	wantGCP := map[string]string{"name": "googleclouddns", "gcp_project": "proj-1", "gcp_application_default": "/run/secrets/dockmesh/" + dnsSecretFile(gcp.ID, "gcp_application_default", gcp.SecretChangedAt)}
-	if iss := issuers["app.example.net"]; iss.Challenges == nil || !mapsEqual(iss.Challenges.DNS.Provider, wantGCP) {
+	if iss := issuers["app.example.net"]; iss.Challenges == nil || !mapsEqual(stringMap(iss.Challenges.DNS.Provider), wantGCP) {
 		t.Fatalf("gcp issuer = %+v", iss)
 	}
 	if iss := issuers["app.example.com"]; iss.Challenges != nil {
@@ -237,6 +237,15 @@ func TestDNSConfigNeverHoldsSecrets(t *testing.T) {
 	if _, blocked := s.configFor(routes); !slices.Contains(blocked, "app.example.net") {
 		t.Fatalf("blocked without provider = %v", blocked)
 	}
+}
+
+// stringMap is a provider object whose values are all strings.
+func stringMap(m map[string]any) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		out[k], _ = v.(string)
+	}
+	return out
 }
 
 func mapsEqual(a, b map[string]string) bool {
@@ -357,7 +366,7 @@ func TestProxySpecWithoutDNSUnchanged(t *testing.T) {
 		t.Error("the secrets directory was created without DNS-01")
 	}
 	// A custom image gets the mount only while DNS-01 is on.
-	s.imageOverride = true
+	s.imageOverride.Store(true)
 	if got := s.proxyBindsFor("registry.example.com/caddy:custom"); len(got) != 3 {
 		t.Errorf("custom image without DNS-01: %v", got)
 	}
@@ -551,7 +560,7 @@ func TestOVHSignInMethods(t *testing.T) {
 		t.Fatalf("method = %q, want the application key", p.Method)
 	}
 	set := s.dnsSnapshot()
-	got := set.byID[p.ID].caddyProvider()
+	got := stringMap(set.byID[p.ID].caddyProvider())
 	if got["application_key"] != "ak" || !strings.HasPrefix(got["consumer_key"], "{file.") || got["client_id"] != "" {
 		t.Fatalf("caddy provider = %v", got)
 	}
@@ -565,7 +574,7 @@ func TestOVHSignInMethods(t *testing.T) {
 	if p.Method != ovhOAuth2 || !slices.Equal(p.SecretsSet, []string{"client_secret"}) || p.SecretChangedBy != "bob" {
 		t.Fatalf("after the switch: %+v", p)
 	}
-	got = s.dnsSnapshot().byID[p.ID].caddyProvider()
+	got = stringMap(s.dnsSnapshot().byID[p.ID].caddyProvider())
 	want := map[string]string{"name": "ovh", "endpoint": "ovh-eu", "client_id": "sa-id",
 		"client_secret": "{file." + SecretsMountDir + "/" + dnsSecretFile(p.ID, "client_secret", p.SecretChangedAt) + "}"}
 	if !mapsEqual(got, want) {

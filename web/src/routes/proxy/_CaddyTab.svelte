@@ -11,6 +11,9 @@
   let { running, onchanged }: { running: boolean; onchanged?: () => void } = $props();
 
   const canEdit = $derived(allowed('proxy.update'));
+  const canCustom = $derived(allowed('proxy.dns.manage') && allowed('proxy.certs.manage'));
+  let customImage = $state('');
+  let customBusy = $state(false);
   let info = $state<ProxyVersionInfo | null>(null);
   let settings = $state<ProxySettings | null>(null);
   let form = $state<ProxySettings>({ acme_email: '', acme_ca: '', trusted_proxies: '' });
@@ -31,6 +34,7 @@
     upd = u;
     if (s) form = { ...s };
     if (v && !pick) pick = v.current || v.default;
+    if (v && !customBusy) customImage = v.custom_image ?? '';
   }
   $effect(() => {
     void load();
@@ -57,6 +61,29 @@
       await load();
     } finally {
       switching = false;
+    }
+  }
+
+  async function setCustom(image: string) {
+    const ok = await confirm.ask({
+      title: image ? m.proxy_custom_set_title() : m.proxy_custom_clear_title(),
+      message: image ? m.proxy_custom_set_message({ image }) : m.proxy_custom_clear_message(),
+      body: m.proxy_caddy_switch_body(),
+      confirmLabel: image ? m.proxy_custom_use() : m.proxy_custom_clear()
+    });
+    if (!ok) return;
+    customBusy = true;
+    try {
+      info = await api.proxy.setCustomImage(image);
+      customImage = info.custom_image ?? '';
+      toast.success(image ? m.proxy_custom_set_done() : m.proxy_custom_cleared());
+      upd = await api.proxy.imageUpdates().catch(() => upd);
+      onchanged?.();
+    } catch (e) {
+      toast.error(m.proxy_caddy_switch_failed(), e instanceof ApiError ? e.message : undefined);
+      await load();
+    } finally {
+      customBusy = false;
     }
   }
 
@@ -161,6 +188,27 @@
     </div>
   </div>
 
+  {#if info && (canCustom || info.custom_image || info.custom_from_env)}
+    <div class="dm-form-sec">
+      <div><h4>{m.proxy_custom_title()}</h4><p>{m.proxy_custom_hint()}</p></div>
+      <div>
+        {#if info.custom_from_env}
+          <span class="dm-sub">{m.proxy_custom_from_env()}</span>
+        {:else if canCustom}
+          <div class="row">
+            <input class="dm-input dm-mono img" bind:value={customImage} placeholder="registry.example.com/caddy-dns:2.11.9" autocomplete="off" spellcheck="false" aria-label={m.proxy_custom_title()} />
+            <button type="button" class="dm-btn" disabled={customBusy || !customImage.trim() || customImage.trim() === info.custom_image} onclick={() => setCustom(customImage.trim())}>{m.proxy_custom_use()}</button>
+            {#if info.custom_image}
+              <button type="button" class="dm-btn dm-btn-ghost" disabled={customBusy} onclick={() => setCustom('')}>{m.proxy_custom_clear()}</button>
+            {/if}
+          </div>
+        {:else}
+          <span class="dm-mono">{info.custom_image}</span>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
   {#if upd}
     <div class="dm-form-sec">
       <div><h4>{m.proxy_imgupd_title()}</h4><p>{m.proxy_imgupd_hint({ track: upd.track })}</p></div>
@@ -259,6 +307,7 @@
 <style>
   .cad { display: flex; flex-direction: column; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .img { flex: 1 1 28rem; max-width: 40rem; }
   .upd { display: flex; flex-direction: column; gap: 6px; }
   .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 4px 0 0; font-size: 13px; }
   .kv dt { opacity: 0.7; }

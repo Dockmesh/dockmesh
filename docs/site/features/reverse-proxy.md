@@ -320,7 +320,7 @@ Add a provider under **Reverse proxy › DNS providers**, then choose **DNS chal
 
 **Split-horizon DNS.** Caddy waits until it sees the TXT record before it asks the certificate authority. If the server's own DNS answers with internal records for your zone, enter public resolvers (for example `1.1.1.1` and `8.8.8.8`) under **Resolvers**.
 
-**The proxy image.** The official Caddy image has no DNS provider modules. Adding the first DNS provider moves the proxy to Dockmesh's build `ghcr.io/dockmesh/caddy` (Caddy plus the six provider modules) through the same checked switch as an [image update](#automatic-image-updates): the container is replaced once, and the switch is rolled back if Caddy doesn't take the config or a site stops answering. From then on the proxy follows the update channel of that image. Version switches to the official image are refused while DNS providers exist. Installs that never add a DNS provider keep the official image. With `DOCKMESH_PROXY_IMAGE` set, Dockmesh doesn't change the image: your image must contain the modules of the providers you use, and the credential files are mounted into it.
+**The proxy image.** The official Caddy image has no DNS provider modules. Adding the first DNS provider moves the proxy to Dockmesh's build `ghcr.io/dockmesh/caddy` (Caddy plus the six provider modules) through the same checked switch as an [image update](#automatic-image-updates): the container is replaced once, and the switch is rolled back if Caddy doesn't take the config or a site stops answering. From then on the proxy follows the update channel of that image. Version switches to the official image are refused while DNS providers exist. Installs that never add a DNS provider keep the official image. With a [custom image](#other-dns-providers) (the setting or `DOCKMESH_PROXY_IMAGE`), Dockmesh doesn't change the image: it must contain the modules of the providers you use, and the credential files are mounted into it.
 
 Keep the `dockmesh-caddy-data` volume: it holds the certificates and the ACME account, and losing it means new certificates for every site, which runs into the certificate authority's rate limits quickly.
 
@@ -335,6 +335,31 @@ Sign-in method **Service account (OAuth2)** is the default for OVHcloud:
 3. In Dockmesh enter the endpoint (`ovh-eu`, `ovh-ca` or `ovh-us`), the client ID and the client secret, and the zone for **Test connection**.
 
 Sign-in method **Application key (existing accounts)** keeps working for an application key, application secret and consumer key you already have. OVHcloud signs those requests with SHA-1 over the secret, and Dockmesh can't test them; new setups should use a service account. Service accounts need a current `ghcr.io/dockmesh/caddy` image; with an older one saving is refused and the message says so.
+
+### Other DNS providers
+
+Providers without a guided form work through a Caddy image you build yourself with their [caddy-dns](https://github.com/caddy-dns) module:
+
+1. Build the image with xcaddy, starting from the official Caddy builder, for example for Porkbun:
+
+   ```dockerfile
+   FROM caddy:2.11-builder AS build
+   RUN xcaddy build --with github.com/caddy-dns/porkbun
+   FROM caddy:2.11
+   COPY --from=build /usr/bin/caddy /usr/bin/caddy
+   ```
+
+   Push it to a registry the server can pull without credentials, or build it on the server itself. Add the modules of every guided provider you also use (`github.com/caddy-dns/cloudflare`, …), because the proxy runs only this one image.
+2. Under **Reverse proxy › Caddy › Custom image** enter the image and choose **Use image**. The image gets the files of every DNS credential and uploaded private key, so pin it by digest (`…/caddy-porkbun@sha256:…`) when it comes from a registry: a tag can point to another image the next time the proxy container is created. The switch is checked like an image update: the new container must load the config and the sites must keep answering, otherwise the old image runs again. Dockmesh never updates a custom image; **Back to Dockmesh's images** returns to the image Dockmesh manages.
+3. Add a DNS provider of type **Other provider (custom image)**: the module name (`porkbun` for `dns.providers.porkbun`) and the module's settings as JSON, without `"name"`. Never put credentials into the settings: write `{secret}`, `{secret_2}` and `{secret_3}` where they go and enter them under **Secret**, **Second secret** and **Third secret**. They are stored encrypted and reach Caddy as files like the guided providers' tokens:
+
+   ```json
+   {"api_key": "{secret}", "api_secret_key": "{secret_2}"}
+   ```
+
+   Changing the module or the settings later needs the secrets again, so stored credentials can't be sent somewhere else.
+
+Dockmesh checks that the running image has the module when you save and when you **Test connection**; it can't test the credential itself. Other Caddy placeholders (`{env.…}`, `{file.…}`) are refused in the settings. Setting the custom image needs both `proxy.dns.manage` and `proxy.certs.manage`, because the image gets the credential and key files mounted; it is audited as `proxy.custom_image_update`. It can't be cleared while providers of this type exist. `DOCKMESH_PROXY_IMAGE` takes precedence over the setting.
 
 ## Own certificates
 

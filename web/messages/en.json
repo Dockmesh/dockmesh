@@ -898,6 +898,7 @@
   "audit_act_proxy_route_update": "updated proxy site",
   "audit_act_proxy_settings_update": "updated the proxy settings",
   "audit_act_proxy_version_rollback": "rolled the proxy back to version",
+  "audit_act_proxy_custom_image_update": "set the custom proxy image",
   "audit_act_proxy_version_update": "switched the proxy to version",
   "audit_act_proxy_image_update": "updated the proxy image to",
   "audit_act_proxy_image_rollback": "rolled the proxy image back from",
@@ -1226,6 +1227,7 @@
   "audit_sen_proxy_route_update": "{actor} updated proxy site {target}",
   "audit_sen_proxy_settings_update": "{actor} updated the proxy settings",
   "audit_sen_proxy_version_rollback": "{actor} rolled the proxy back to version {target}",
+  "audit_sen_proxy_custom_image_update": "{actor} set the custom proxy image {target}",
   "audit_sen_proxy_version_update": "{actor} switched the proxy to version {target}",
   "audit_sen_proxy_image_update": "{actor} updated the proxy image to {target}",
   "audit_sen_proxy_image_rollback": "{actor} rolled the proxy image back from {target}",
@@ -3707,6 +3709,17 @@
   "proxy_config_hint": "What Dockmesh sends to Caddy for this site, as saved (read-only). Secrets and password hashes are hidden.",
   "proxy_custom_image": "custom image",
   "proxy_custom_image_hint": "A custom image is set, so the version is managed outside Dockmesh.",
+  "proxy_custom_title": "Custom image",
+  "proxy_custom_hint": "A Caddy image you built, for example with xcaddy and the DNS module of a provider without a guided form. Dockmesh never updates it, and it gets the DNS credential and certificate key files mounted.",
+  "proxy_custom_from_env": "Set with DOCKMESH_PROXY_IMAGE; change it there.",
+  "proxy_custom_use": "Use image",
+  "proxy_custom_clear": "Back to Dockmesh's images",
+  "proxy_custom_set_title": "Run a custom image?",
+  "proxy_custom_set_message": "The proxy will run {image} and is no longer updated by Dockmesh.",
+  "proxy_custom_clear_title": "Go back to Dockmesh's images?",
+  "proxy_custom_clear_message": "The proxy will run the Caddy image Dockmesh manages again.",
+  "proxy_custom_set_done": "The proxy runs the custom image",
+  "proxy_custom_cleared": "The proxy runs Dockmesh's image again",
   "proxy_days": [
     {
       "declarations": [

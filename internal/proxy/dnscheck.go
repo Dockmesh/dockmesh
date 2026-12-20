@@ -119,6 +119,8 @@ func (s *Service) TestDNSProvider(ctx context.Context, id int64, in DNSProviderI
 		res, err = t.google(ctx)
 	case "ovh":
 		res, err = t.ovh(ctx)
+	case customDNS:
+		res = s.testCustom(ctx, in)
 	default:
 		return nil, dnsErr("provider", "unknown provider %q", in.Provider)
 	}
@@ -541,4 +543,23 @@ func (t *dnsTester) ovh(ctx context.Context) (*DNSTestResult, error) {
 		res.Warnings = append(res.Warnings, "The service account can read your OVHcloud account, so it has more rights than DNS editing. Limit its IAM policy to the zone's DNS actions.")
 	}
 	return res, nil
+}
+
+// testCustom can't talk to an unknown provider's API; it checks that the
+// running proxy has the module.
+func (s *Service) testCustom(ctx context.Context, in DNSProviderInput) *DNSTestResult {
+	if !s.imageOverride.Load() {
+		return &DNSTestResult{Message: ErrDNSNeedsCustomImage.Error()}
+	}
+	mods, err := s.proxyModules(ctx)
+	switch {
+	case errors.Is(err, errModulesUnknown):
+		return &DNSTestResult{Message: "The proxy isn't running, so its modules can't be checked. Credentials of other providers can't be tested from Dockmesh."}
+	case err != nil:
+		return &DNSTestResult{Message: err.Error()}
+	}
+	if _, ok := mods["dns.providers."+in.Config["module"]]; !ok {
+		return &DNSTestResult{Message: "The proxy image has no module dns.providers." + in.Config["module"] + "; build the image with it."}
+	}
+	return &DNSTestResult{OK: true, Message: "The proxy image has dns.providers." + in.Config["module"] + ". Credentials of other providers can't be tested from Dockmesh; Caddy reports a wrong one under Activity when it requests the certificate."}
 }

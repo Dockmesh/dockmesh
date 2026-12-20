@@ -411,6 +411,7 @@ var routeGates = []struct {
 	{"PUT", "/api/v1/proxy/routes/{id}", rbac.PermProxyUpdate},
 	{"PATCH", "/api/v1/proxy/routes/{id}/enabled", rbac.PermProxyUpdate},
 	{"PUT", "/api/v1/proxy/version", rbac.PermProxyUpdate},
+	{"PUT", "/api/v1/proxy/custom-image", rbac.PermProxyDNSManage},
 	{"POST", "/api/v1/proxy/version/rollback", rbac.PermProxyUpdate},
 	{"PUT", "/api/v1/proxy/settings", rbac.PermProxyUpdate},
 	{"PUT", "/api/v1/proxy/image-updates", rbac.PermProxyUpdate},
@@ -600,6 +601,7 @@ var alsoNeeds = map[string]rbac.Perm{
 	"POST /api/v1/images/update-checks":               rbac.PermContainersUpdate,
 	"GET /api/v1/clusters/{id}/stacks/{stack}/adopt":  rbac.PermContainersEnv,
 	"POST /api/v1/clusters/{id}/stacks/{stack}/adopt": rbac.PermContainersEnv,
+	"PUT /api/v1/proxy/custom-image":                  rbac.PermProxyCertsManage,
 }
 
 // clusterScoped are routes on a cluster's own resources: a host scope,

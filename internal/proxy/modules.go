@@ -62,14 +62,22 @@ func parseModules(out []byte) map[string]string {
 // provider needs.
 var ErrDNSModuleMissing = errors.New("the proxy image lacks a module this DNS provider needs")
 
+// ErrDNSNeedsCustomImage means a provider without a guided form needs a
+// custom Caddy image that carries its module.
+var ErrDNSNeedsCustomImage = errors.New("set a custom Caddy image with the provider's module under Caddy first")
+
 // communityOVH is the OVHcloud module that only knows application keys.
 const communityOVH = "github.com/caddy-dns/ovh"
 
 // checkDNSModules refuses a provider the running proxy can't load. A
 // stopped proxy is not checked.
 func (s *Service) checkDNSModules(ctx context.Context, kind DNSProviderKind, cfg map[string]string) error {
-	if kind.Key != "ovh" || kind.method(cfg) != ovhOAuth2 {
+	custom := kind.Key == customDNS
+	if !custom && (kind.Key != "ovh" || kind.method(cfg) != ovhOAuth2) {
 		return nil
+	}
+	if custom && !s.imageOverride.Load() {
+		return ErrDNSNeedsCustomImage
 	}
 	mods, err := s.proxyModules(ctx)
 	if errors.Is(err, errModulesUnknown) {
@@ -77,6 +85,12 @@ func (s *Service) checkDNSModules(ctx context.Context, kind DNSProviderKind, cfg
 	}
 	if err != nil {
 		return err
+	}
+	if custom {
+		if _, ok := mods["dns.providers."+cfg["module"]]; !ok {
+			return fmt.Errorf("%w: the proxy image has no module dns.providers.%s; build the image with it", ErrDNSModuleMissing, cfg["module"])
+		}
+		return nil
 	}
 	pkg, ok := mods["dns.providers.ovh"]
 	if !ok || pkg == communityOVH {
