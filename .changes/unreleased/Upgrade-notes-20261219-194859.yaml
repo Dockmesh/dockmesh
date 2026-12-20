@@ -1,7 +1,7 @@
 kind: Upgrade notes
-body: The built-in Admin role gains the extra Upload certificates and private keys for the proxy (permission proxy.certs.manage); other roles get it only when you add it. Uploading the first certificate replaces the proxy container once to mount the certificate files; its image doesn't change.
+body: Uploading the first certificate replaces the proxy container once to mount the certificate files; its image doesn't change.
 time: 2026-12-19T19:48:59.716316183Z
 custom:
     Audience: admins
-    Gate: proxy-dns-admin-permission proxy-dns-admin-extra proxy-certs-catalog-extra proxy-certs-access-admin proxy-certs-access-others
+    Gate: none - the permission change is in the proxy-dns-permission note; the container is only replaced on a first upload, which the upgrade test does not do
     Id: proxy-certs-permission

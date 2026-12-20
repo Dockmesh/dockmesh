@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -191,7 +192,10 @@ func LoadRoles(ctx context.Context, q querier) ([]Role, error) {
 		if err := erows.Scan(&name, &extra); err != nil {
 			return nil, err
 		}
-		if r, ok := byName[name]; ok {
+		if renamed, ok := renamedExtras[extra]; ok {
+			extra = renamed
+		}
+		if r, ok := byName[name]; ok && !slices.Contains(r.Extras, extra) {
 			r.Extras = append(r.Extras, extra)
 		}
 	}

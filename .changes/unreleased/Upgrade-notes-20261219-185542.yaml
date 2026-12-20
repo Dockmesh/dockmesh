@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: The built-in Admin role gains the extra Manage DNS provider credentials of the proxy (permission proxy.dns.manage); other roles get it only when you add it. The proxy keeps its image until you add the first DNS provider, which moves it to Dockmesh's Caddy build with the DNS modules.
+body: The built-in Admin role gains the extra Manage DNS credentials and certificate keys of the proxy (permissions proxy.dns.manage and proxy.certs.manage); other roles get it only when you add it. The proxy keeps its image until you add the first DNS provider, which moves it to Dockmesh's Caddy build with the DNS modules.
 time: 2026-12-19T18:55:42.073107668Z
 custom:
     Audience: admins

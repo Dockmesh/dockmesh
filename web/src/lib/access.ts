@@ -90,8 +90,7 @@ const EXTRA_SHORT: Record<string, string> = {
   env: m.lib_can_env(),
   backup_download: m.lib_can_backup_download(),
   key_export: m.lib_can_key_export(),
-  proxy_dns: m.lib_can_proxy_dns(),
-  proxy_certs: m.lib_can_proxy_certs()
+  proxy_credentials: m.lib_can_proxy_credentials()
 };
 
 function list(xs: string[], n: number): string {

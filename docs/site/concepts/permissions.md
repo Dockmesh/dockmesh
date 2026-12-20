@@ -32,7 +32,7 @@ On top of the levels, a role can hold **extras**. No level includes them:
 | **See environment values (inspect, .env)** | Environment values in container inspect and a stack's `.env`. Stacks: Deploy shows a stack's `.env` too |
 | **Download backup archives** | Download decrypted backup archives |
 | **Export the backup encryption key** | Export the key that decrypts every backup. Only on an assignment on everything |
-| **Manage DNS provider credentials of the proxy** | Add, change, test and remove the DNS provider credentials of the [DNS challenge](../features/reverse-proxy.md#dns-challenge-dns-01). Only on an assignment on everything |
+| **Manage DNS credentials and certificate keys of the proxy** | Add, change, test and remove the DNS provider credentials of the [DNS challenge](../features/reverse-proxy.md#dns-challenge-dns-01), and upload, replace and delete [own certificates](../features/reverse-proxy.md#own-certificates) with their private keys. Only on an assignment on everything |
 
 ### Built-in roles
 
@@ -83,8 +83,8 @@ Other pages, API error messages and `dmctl whoami -o json` name single permissio
 | `containers.env` | extra **See environment values (inspect, .env)** |
 | `backups.download` | extra **Download backup archives** |
 | `backups.key_export` | extra **Export the backup encryption key** |
-| `proxy.dns.manage` | extra **Manage DNS provider credentials of the proxy** ([DNS challenge](../features/reverse-proxy.md#dns-challenge-dns-01)) |
-| `proxy.certs.manage` | extra **Upload certificates and private keys for the proxy** ([own certificates](../features/reverse-proxy.md#own-certificates)) |
+| `proxy.dns.manage` | extra **Manage DNS credentials and certificate keys of the proxy** ([DNS challenge](../features/reverse-proxy.md#dns-challenge-dns-01)) |
+| `proxy.certs.manage` | extra **Manage DNS credentials and certificate keys of the proxy** ([own certificates](../features/reverse-proxy.md#own-certificates)) |
 | `tokens.view`, `tokens.create`, `tokens.delete`, `system.view` | every signed-in user and API tokens without a restriction (own tokens, server status); a token restricted to a role gets them only when that role is Admin on everything |
 
 ## Scopes
