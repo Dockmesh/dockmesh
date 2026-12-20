@@ -83,6 +83,14 @@ func (f *recordingHost) RemoveNetwork(_ context.Context, id string) error {
 	return nil
 }
 
+func (f *recordingHost) InspectNetwork(_ context.Context, id string) (network.Inspect, error) {
+	return network.Inspect{Network: network.Network{ID: id, Name: id, Scope: "local"}}, nil
+}
+
+func (f *recordingHost) ListNetworks(context.Context) ([]network.Inspect, error) {
+	return nil, nil
+}
+
 func (f *recordingHost) PruneNetworks(context.Context) (network.PruneReport, error) {
 	f.record("network.prune")
 	return network.PruneReport{}, nil
