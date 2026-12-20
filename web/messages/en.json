@@ -3694,6 +3694,8 @@
   "proxy_chip_not_served_hint": "The name may not point to this server yet, or Caddy is still getting the certificate",
   "proxy_chip_ok": "ok",
   "proxy_chip_renew_soon": "renew soon",
+  "proxy_chip_replace_soon": "replace soon",
+  "proxy_chip_replace_soon_hint": "Uploaded certificates are not renewed by Caddy. Upload a new one under Uploaded certificates below.",
   "proxy_chip_site_off": "site off",
   "proxy_chip_valid": "valid",
   "proxy_chip_warning": "warning",

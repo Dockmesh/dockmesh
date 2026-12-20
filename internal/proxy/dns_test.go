@@ -520,3 +520,52 @@ func TestDNSExpiryNotice(t *testing.T) {
 		t.Fatalf("notices after delete = %v", n.open)
 	}
 }
+
+// A config built from the snapshot before a token was replaced still
+// names the old file; it must exist until that config was pushed.
+func TestReplacedSecretFileOutlivesOldSnapshot(t *testing.T) {
+	ctx := context.Background()
+	s, _ := dnsService(t)
+	p, err := s.CreateDNSProvider(ctx, cloudflareInput("cf-token-1"), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldFile := filepath.Join(s.secretsDir(), dnsSecretFile(p.ID, "api_token", p.SecretChangedAt))
+	if _, err := os.Stat(oldFile); err != nil {
+		t.Fatal(err)
+	}
+
+	// A config builder holds mu from reading the snapshot until Caddy
+	// loaded its config.
+	s.mu.Lock()
+	old := s.dnsSnapshot()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.UpdateDNSProvider(ctx, p.ID, cloudflareInput("cf-token-2"), "bob")
+		done <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		entries, _ := os.ReadDir(s.secretsDir())
+		if len(entries) >= 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	_, statErr := os.Stat(oldFile)
+	same := s.dnsSnapshot() == old
+	s.mu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if statErr != nil {
+		t.Fatalf("file of the old token removed while a config built from the old snapshot was pending: %v", statErr)
+	}
+	if !same {
+		t.Fatal("snapshot replaced while a config builder held mu")
+	}
+	if _, err := os.Stat(oldFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old file still there after the update: %v", err)
+	}
+}

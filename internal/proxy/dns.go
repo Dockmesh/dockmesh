@@ -544,7 +544,7 @@ func (s *Service) loadDNSSet(ctx context.Context) (*dnsSet, error) {
 }
 
 // refreshSecrets reloads the DNS providers and certificates the config is
-// built from and writes their secret files.
+// built from, writes their secret files and removes stale ones.
 func (s *Service) refreshSecrets(ctx context.Context) error {
 	rows, err := s.dnsRows(ctx)
 	if err != nil {
@@ -582,7 +582,8 @@ func (s *Service) refreshSecrets(ctx context.Context) error {
 		files[certFile], files[keyFile] = []byte(r.certPEM), key
 		certs[r.ID] = &loadedCert{leaf: r.leaf, certPEM: []byte(r.certPEM)}
 	}
-	if len(files) > 0 || s.secretsDirExists() {
+	dirUsed := len(files) > 0 || s.secretsDirExists()
+	if dirUsed {
 		if err := s.writeSecretFiles(files); err != nil {
 			return err
 		}
@@ -591,11 +592,19 @@ func (s *Service) refreshSecrets(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The files of replaced values go only once no config can be built
+	// from the old snapshot: builders hold mu from reading the snapshot
+	// until Caddy loaded their config.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.dns.Store(set)
 	s.dnsValues.Store(&values)
 	s.dnsOn.Store(len(rows) > 0)
 	s.certs.Store(&certs)
 	s.certsOn.Store(len(certs) > 0)
+	if dirUsed {
+		return s.pruneSecretFiles(files)
+	}
 	return nil
 }
 
