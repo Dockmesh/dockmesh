@@ -4031,7 +4031,6 @@
   "proxy_preview_blocked": "The stored options fail validation, so Caddy does not serve this site.",
   "proxy_reload": "Reload",
   "proxy_renew_note": "Caddy renews certificates about 30 days before they expire.",
-  "proxy_renew_note_own": "Uploaded certificates are never renewed; replace them before they expire.",
   "proxy_renew_tip": "“Renew soon” means a renewal has not worked yet. The Activity tab shows why.",
   "proxy_responses": "Responses",
   "proxy_running": "running",

@@ -408,10 +408,7 @@
           </div>
         {/each}
       </div>
-      <p class="dm-sub px-foot">
-        {m.proxy_renew_note()} <InfoTip text={m.proxy_renew_tip()} />
-        {#if certSites.some((r) => r.tls_mode === 'own')}{m.proxy_renew_note_own()}{/if}
-      </p>
+      <p class="dm-sub px-foot">{m.proxy_renew_note()} <InfoTip text={m.proxy_renew_tip()} /></p>
     {/if}
     <OwnCertsSection onchanged={load} />
   {:else if tab === 'dns'}

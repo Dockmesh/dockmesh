@@ -4031,7 +4031,6 @@
   "proxy_preview_blocked": "Die gespeicherten Optionen sind ungültig, daher liefert Caddy diese Site nicht aus.",
   "proxy_reload": "Neu laden",
   "proxy_renew_note": "Caddy erneuert Zertifikate etwa 30 Tage vor Ablauf.",
-  "proxy_renew_note_own": "Hochgeladene Zertifikate werden nie erneuert; ersetze sie vor dem Ablauf.",
   "proxy_renew_tip": "„Bald erneuern“ heißt, dass eine Erneuerung noch nicht geklappt hat. Der Tab Aktivität zeigt den Grund.",
   "proxy_responses": "Antworten",
   "proxy_running": "läuft",
