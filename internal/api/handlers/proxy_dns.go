@@ -171,7 +171,8 @@ func writeDNSProviderError(w http.ResponseWriter, err error) {
 	case errors.Is(err, proxy.ErrDNSProviderNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, proxy.ErrDNSProviderInUse), errors.Is(err, proxy.ErrDNSProviderName),
-		errors.Is(err, proxy.ErrVersionReadOnly), errors.Is(err, proxy.ErrProxyNotRunning), errors.Is(err, proxy.ErrDNSModuleMissing):
+		errors.Is(err, proxy.ErrVersionReadOnly), errors.Is(err, proxy.ErrProxyNotRunning), errors.Is(err, proxy.ErrDNSModuleMissing),
+		errors.Is(err, proxy.ErrDNSNeedsCustomImage):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, proxy.ErrVersionSwitchFailed), errors.Is(err, proxy.ErrImagePull), errors.Is(err, proxy.ErrApplyRejected):
 		writeError(w, http.StatusBadGateway, err.Error())

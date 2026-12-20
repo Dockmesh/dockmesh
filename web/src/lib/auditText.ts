@@ -117,6 +117,7 @@ const ACTIONS: Record<string, [Phrase, Sentence]> = {
   'proxy.route_disabled': [m.audit_act_proxy_route_disabled, m.audit_sen_proxy_route_disabled],
   'proxy.settings_update': [m.audit_act_proxy_settings_update, m.audit_sen_proxy_settings_update],
   'proxy.version_update': [m.audit_act_proxy_version_update, m.audit_sen_proxy_version_update],
+  'proxy.custom_image_update': [m.audit_act_proxy_custom_image_update, m.audit_sen_proxy_custom_image_update],
   'proxy.version_rollback': [m.audit_act_proxy_version_rollback, m.audit_sen_proxy_version_rollback],
   'proxy.image_update': [m.audit_act_proxy_image_update, m.audit_sen_proxy_image_update],
   'proxy.image_rollback': [m.audit_act_proxy_image_rollback, m.audit_sen_proxy_image_rollback],

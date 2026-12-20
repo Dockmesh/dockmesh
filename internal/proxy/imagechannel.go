@@ -42,7 +42,7 @@ var (
 // CurrentImage returns the image the proxy runs and whether it is a
 // custom image set with DOCKMESH_PROXY_IMAGE.
 func (s *Service) CurrentImage() (img string, custom bool) {
-	return s.currentImage(), s.imageOverride
+	return s.currentImage(), s.imageOverride.Load()
 }
 
 // SwitchChannelImage moves the proxy from the image from to img, an image
@@ -54,7 +54,7 @@ func (s *Service) CurrentImage() (img string, custom bool) {
 // detached from ctx, so a client that disconnects while the container is
 // replaced doesn't turn it into a rollback.
 func (s *Service) SwitchChannelImage(ctx context.Context, from, img string) (VersionChange, error) {
-	if s.imageOverride {
+	if s.imageOverride.Load() {
 		return VersionChange{}, ErrVersionReadOnly
 	}
 	if !ValidChannelImage(img) {

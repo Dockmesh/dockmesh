@@ -2302,6 +2302,8 @@ export interface ProxyVersionInfo {
   available: Array<{ version: string; image: string }>;
   managed: boolean;
   read_only_reason?: string;
+  custom_image?: string;
+  custom_from_env?: boolean;
 }
 export type ProxyImageUpdateMode = 'automatic' | 'notify' | 'pinned';
 export interface ProxyImageUpdates {
@@ -3821,6 +3823,9 @@ export const api = {
     setVersion: (version: string) =>
       request<ProxyVersionInfo>('/proxy/version', { method: 'PUT', body: JSON.stringify({ version }) }),
     rollbackVersion: () => request<ProxyVersionInfo>('/proxy/version/rollback', { method: 'POST' }),
+    // Empty clears the custom image.
+    setCustomImage: (image: string) =>
+      request<ProxyVersionInfo>('/proxy/custom-image', { method: 'PUT', body: JSON.stringify({ image }) }),
     imageUpdates: () => request<ProxyImageUpdates>('/proxy/image-updates'),
     setImageUpdateMode: (mode: ProxyImageUpdateMode) =>
       request<ProxyImageUpdates>('/proxy/image-updates', { method: 'PUT', body: JSON.stringify({ mode }) }),

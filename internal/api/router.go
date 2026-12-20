@@ -901,6 +901,11 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Delete("/proxy/dns-providers/{id}", h.DeleteProxyDNSProvider)
 			})
 			r.Group(func(r chi.Router) {
+				r.Use(middleware.RequirePerm(rbac.PermProxyDNSManage))
+				r.Use(middleware.RequirePerm(rbac.PermProxyCertsManage))
+				r.Put("/proxy/custom-image", h.SetProxyCustomImage)
+			})
+			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermProxyCreate))
 				r.Post("/proxy/routes", h.CreateProxyRoute)
 				r.Post("/proxy/import", h.ImportProxyCaddyfile)

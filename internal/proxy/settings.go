@@ -29,7 +29,7 @@ const (
 // ManagedSettingKeys are the settings the generic settings API must not
 // write, because they need validation or a container switch.
 var ManagedSettingKeys = []string{KeyACMEEmail, KeyACMECA, KeyTrustedProxies, KeyCaddyVersion, KeyCaddyPrevious,
-	KeyCaddyImage, KeyCaddyImagePrevious, KeyImageUpdates, KeyImageState}
+	KeyCaddyImage, KeyCaddyImagePrevious, KeyImageUpdates, KeyImageState, KeyCustomImage}
 
 // WrittenInBackground reports the keys image updates change on their
 // own. The settings page sends back every key it read, so listing them
@@ -130,6 +130,7 @@ func (g Settings) clientIPHeaders() []string {
 func (s *Service) SetSettings(st SettingsStore) {
 	s.settings = st
 	s.applyStoredVersion()
+	s.applyStoredCustomImage()
 }
 
 // ProxySettings returns the stored proxy-wide options.
