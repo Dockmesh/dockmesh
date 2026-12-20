@@ -31,6 +31,7 @@
   import DrainNodeDialog from './_DrainNodeDialog.svelte';
   import ImageUpdateDialog from './_ImageUpdateDialog.svelte';
   import CreateNetworkDialog from './_CreateNetworkDialog.svelte';
+  import JoinNodeDialog from './_JoinNodeDialog.svelte';
   import NetworkDialog from './_NetworkDialog.svelte';
   import { changesText } from '$lib/swarmChanges';
   import type { SwarmChanges } from '$lib/api';
@@ -249,6 +250,8 @@
   const canNetCreate = $derived(allowed('networks.create'));
   const canNetDelete = $derived(allowed('networks.delete'));
   let netCreateOpen = $state(false);
+  let joinOpen = $state(false);
+  const canJoin = $derived(allowed('clusters.nodes'));
   let netOf = $state('');
   let netOpen = $state(false);
   function openAdopt(stack: string) {
@@ -575,6 +578,12 @@
           {@render nodeTable()}
         </div>
       {:else if tab === 'nodes'}
+        {#if canJoin}
+          <div class="sechead">
+            <p class="dm-sub">{m.cl_join_intro()}</p>
+            <Button variant="primary" size="sm" disabled={readOnly} onclick={() => (joinOpen = true)} data-testid="node-join">{m.cl_join_new()}</Button>
+          </div>
+        {/if}
         {@render nodeTable()}
         <p class="dm-sub foot">{m.cl_nodes_foot()}</p>
         {#if cluster?.trust.pinned_fingerprint}
@@ -603,6 +612,10 @@
 
 {#if drainOpen && drainOf}
   <DrainNodeDialog bind:open={drainOpen} cluster={id} node={drainOf.id} name={drainOf.name} ondone={loadAll} />
+{/if}
+
+{#if joinOpen}
+  <JoinNodeDialog bind:open={joinOpen} cluster={id} ondone={loadAll} />
 {/if}
 
 {#if netCreateOpen}
