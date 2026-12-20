@@ -580,7 +580,7 @@
       {:else if tab === 'nodes'}
         {#if canJoin}
           <div class="sechead">
-            <p class="dm-sub">{m.cl_join_intro()}</p>
+            <span></span>
             <Button variant="primary" size="sm" disabled={readOnly} onclick={() => (joinOpen = true)} data-testid="node-join">{m.cl_join_new()}</Button>
           </div>
         {/if}

@@ -53,6 +53,8 @@ const (
 	joinRefusePorts      = "ports_closed"
 )
 
+const msgAgentOffline = "the agent of this host is offline"
+
 // joinReadyWait bounds the wait for a joined node to be ready.
 const joinReadyWait = 60 * time.Second
 
@@ -130,7 +132,7 @@ func (h *Handlers) hostJoinState(ctx context.Context, id string) (info *agents.D
 		case errors.Is(err, host.ErrNoDocker):
 			return nil, joinRefuseOffline, "Docker on this host can't be reached"
 		}
-		return nil, joinRefuseOffline, "the agent of this host is offline"
+		return nil, joinRefuseOffline, msgAgentOffline
 	}
 	hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -288,6 +290,10 @@ func (h *Handlers) previewJoin(w http.ResponseWriter, r *http.Request, clusterID
 		refuseJoin(&p, joinRefuseNoManagers, "no reachable manager reports an address to join")
 	}
 	var probe agents.NetProbeReq
+	hostMajor := ""
+	if info != nil {
+		hostMajor = engineMajor(info.EngineVersion)
+	}
 	for _, m := range targets {
 		p.remotes = append(p.remotes, m.ap.String())
 		addr := m.ap.Addr().String()
@@ -298,7 +304,7 @@ func (h *Handlers) previewJoin(w http.ResponseWriter, r *http.Request, clusterID
 				Text: fmt.Sprintf("manager %s listens on port %d; Dockmesh only checks 2377, so make sure that port is open", m.hostname, m.ap.Port())})
 		}
 		probe.Targets = append(probe.Targets, agents.NetProbeTarget{Addr: addr, Port: agents.SwarmGossipPort})
-		if info != nil && engineMajor(info.EngineVersion) != "" && engineMajor(m.engine) != "" && engineMajor(info.EngineVersion) != engineMajor(m.engine) {
+		if mgrMajor := engineMajor(m.engine); hostMajor != "" && mgrMajor != "" && hostMajor != mgrMajor {
 			p.Warnings = append(p.Warnings, joinWarning{Code: "engine_version",
 				Text: fmt.Sprintf("Docker %s on this host, %s on manager %s; Swarm nodes should run the same major version", info.EngineVersion, m.engine, m.hostname)})
 		}
@@ -365,7 +371,7 @@ func (h *Handlers) ClusterJoinCandidates(w http.ResponseWriter, r *http.Request)
 			defer func() { <-sem; wg.Done() }()
 			cand := joinCandidate{HostID: hi.ID, HostName: hi.Name, Kind: hi.Kind}
 			if hi.Status == "offline" {
-				cand.Refused, cand.Reason = joinRefuseOffline, "the agent of this host is offline"
+				cand.Refused, cand.Reason = joinRefuseOffline, msgAgentOffline
 			} else {
 				_, cand.Refused, cand.Reason = h.hostJoinState(ctx, hi.ID)
 			}
@@ -418,12 +424,6 @@ func (h *Handlers) JoinClusterNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	hostRelease, err := h.StackLocks.TryLock(stacklock.ClusterKey(clusterID, "join:"+req.HostID), stacklock.OpNodeJoin)
-	if err != nil {
-		writeStackBusy(w, err)
-		return
-	}
-	defer hostRelease()
 	p, ok := h.previewJoin(w, r, clusterID, req)
 	if !ok {
 		return
@@ -452,7 +452,6 @@ func (h *Handlers) JoinClusterNode(w http.ResponseWriter, r *http.Request) {
 	joined, err := ops.SwarmJoin(ctx, req.HostID, agents.SwarmJoinReq{
 		Token: tok.Token, RemoteAddrs: p.remotes, AdvertiseAddr: req.AdvertiseAddr, DataPathAddr: req.DataPathAddr,
 	})
-	tok = agents.SwarmJoinTokenResp{}
 	if err != nil {
 		msg := agents.ScrubJoinToken(err.Error())
 		switch {
