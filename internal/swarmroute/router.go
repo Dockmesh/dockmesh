@@ -373,6 +373,9 @@ func (r *Router) DialSwarm(ctx context.Context, t proxy.SwarmTarget) (net.Conn, 
 	var last error
 	for _, n := range nodes {
 		st := tunnel.SwarmTarget{Cluster: t.Cluster, Node: n.id, Service: t.Service, Tasks: n.tasks}
+		// Counted from the start of the dial, so connections opened at the
+		// same moment don't all pick the same node.
+		done := r.open(n.host)
 		var c net.Conn
 		if n.host == localHost {
 			c, err = r.local.Dial(ctx, st, t.Port)
@@ -381,8 +384,9 @@ func (r *Router) DialSwarm(ctx context.Context, t proxy.SwarmTarget) (net.Conn, 
 		}
 		if err == nil {
 			r.nodeOK(k, n.id)
-			return r.track(c, n.host), nil
+			return &trackedConn{Conn: c, done: done}, nil
 		}
+		done()
 		last = err
 		r.nodeFailed(k, n.id, err)
 		if ctx.Err() != nil {
@@ -467,19 +471,19 @@ func (r *Router) Status(t proxy.SwarmTarget) *proxy.SwarmStatus {
 	return st
 }
 
-// track counts c as open on host until it is closed.
-func (r *Router) track(c net.Conn, host string) net.Conn {
+// open counts a connection on host; the returned func ends it.
+func (r *Router) open(host string) func() {
 	r.mu.Lock()
 	r.active[host]++
 	r.mu.Unlock()
-	return &trackedConn{Conn: c, done: func() {
+	return func() {
 		r.mu.Lock()
 		r.active[host]--
 		if r.active[host] <= 0 {
 			delete(r.active, host)
 		}
 		r.mu.Unlock()
-	}}
+	}
 }
 
 type trackedConn struct {

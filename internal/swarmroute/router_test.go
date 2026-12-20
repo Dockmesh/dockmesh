@@ -421,3 +421,57 @@ func (c *countingClusters) ReadHost(ctx context.Context, id string) (string, err
 	*c.reads++
 	return c.fakeClusters.ReadHost(ctx, id)
 }
+
+// Dials that run at the same time see each other: a slow first dial
+// already counts on its node, so the next connection picks the other one.
+func TestConcurrentDialsSpread(t *testing.T) {
+	r, _, ag, _ := newRouter([]clusters.Member{member("n1", "a1"), member("n2", "a2")},
+		[]agents.SwarmTask{task("n1", 'a'), task("n2", 'b')})
+	slow := &slowAgents{fakeAgents: ag, release: make(chan struct{}), started: make(chan string, 1)}
+	r.agents = slow
+	errc := make(chan error, 1)
+	go func() {
+		c, err := r.DialSwarm(context.Background(), target)
+		if err == nil {
+			_ = c.Close()
+		}
+		errc <- err
+	}()
+	first := <-slow.started
+	slow.mu.Lock()
+	slow.fast = true
+	slow.mu.Unlock()
+	c, err := r.DialSwarm(context.Background(), target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	close(slow.release)
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	if h := ag.hosts(); len(h) != 1 || h[0] == first {
+		t.Fatalf("second dial went to %v while the first was still dialling %s", h, first)
+	}
+}
+
+type slowAgents struct {
+	*fakeAgents
+	mu      sync.Mutex
+	fast    bool
+	release chan struct{}
+	started chan string
+}
+
+func (s *slowAgents) DialSwarm(ctx context.Context, host string, t tunnel.SwarmTarget, port int) (net.Conn, error) {
+	s.mu.Lock()
+	fast := s.fast
+	s.mu.Unlock()
+	if fast {
+		return s.fakeAgents.DialSwarm(ctx, host, t, port)
+	}
+	s.started <- host
+	<-s.release
+	a, _ := net.Pipe()
+	return a, nil
+}
