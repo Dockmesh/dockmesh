@@ -34,7 +34,7 @@ The **Topology** page in the sidebar draws the networks and containers of one ho
 
 ## Creating a network
 
-**Create network** asks for a **Name** and a **Driver** (`bridge`, `overlay`, `macvlan` or `ipvlan`). `overlay` only works on a Docker engine in Swarm mode. When more than one host exists, the dialog also asks for the **Host**. The network is created with default IPAM settings; subnet, gateway and the internal flag can't be set here. If you need the internal or attachable flag, declare the network in a stack's `compose.yaml`:
+**Create network** asks for a **Name** and a **Driver** (`bridge`, `macvlan` or `ipvlan`). Overlay networks span a whole Swarm and are created on the cluster page ([Overlay networks](./swarm.md#overlay-networks)); on a host that is a Swarm node the dialog links there, and the API refuses `overlay` here. When more than one host exists, the dialog also asks for the **Host**. The network is created with default IPAM settings; subnet, gateway and the internal flag can't be set here. If you need the internal or attachable flag, declare the network in a stack's `compose.yaml`:
 
 ```yaml
 networks:
@@ -49,10 +49,10 @@ Dockmesh ignores the top-level `ipam` key in compose files (see [Compose fields 
 | Action | Effect |
 |---|---|
 | Delete (row, or **Delete network** on the detail page) | Removes the network. Docker refuses while containers are attached. Not offered for `bridge`, `host` and `none`. |
-| **Prune empty** | Removes all networks without attached containers. `bridge`, `host` and `none` are kept. |
+| **Prune empty** | Removes all networks without attached containers. `bridge`, `host` and `none` are kept. On a Swarm node only the host's own networks are removed (also `docker_gwbridge` stays); the Swarm's overlay networks are left alone. |
 | **System cleanup…** | Prunes dangling images, unused anonymous volumes and unused networks together. |
 
-Deleting acts on the network's host. **Prune empty** and **System cleanup…** act on the selected host; under **All hosts** they run on every reachable host in view, one after the other. Each action needs the permission on the host it acts on. An agent that is older than the server refuses these actions until you update it from the **Hosts** page.
+Deleting acts on the network's host; a network with Swarm scope is refused here and removed on the cluster page. **Prune empty** and **System cleanup…** act on the selected host; under **All hosts** they run on every reachable host in view, one after the other. Each action needs the permission on the host it acts on. An agent that is older than the server refuses these actions until you update it from the **Hosts** page.
 
 Stopping a stack leaves its networks in place, so a stopped stack whose containers were removed has an empty network that **Prune empty** removes. That is harmless: the next deploy creates it again.
 

@@ -1,0 +1,3 @@
+kind: Fixed
+body: On a Swarm manager the host network routes no longer create, remove or prune overlay networks of the whole cluster; that needs a role on the cluster
+time: 2026-12-20T11:44:36.921919699Z
