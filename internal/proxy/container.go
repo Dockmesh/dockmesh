@@ -96,6 +96,9 @@ func (s *Service) proxyBindsFor(img string) []string {
 	if s.mountsSecrets(img) {
 		binds = append(binds, s.secretsDir()+":"+SecretsMountDir+":ro,Z")
 	}
+	if ca := labValue(labCAFile); ca != "" {
+		binds = append(binds, ca+":"+labCAMount+":ro,Z")
+	}
 	return binds
 }
 
@@ -105,7 +108,13 @@ func (s *Service) specHash() string {
 
 func (s *Service) specHashFor(img string) string {
 	h := sha256.New()
-	for _, part := range [][]string{{img}, proxyCmd, s.proxyBindsFor(img), {proxyNetworkMode, proxyRestartPolicy}} {
+	parts := [][]string{{img}, proxyCmd, s.proxyBindsFor(img), {proxyNetworkMode, proxyRestartPolicy}}
+	// Only lab builds add parts, so the hash of every other build stays
+	// the same and its container is kept.
+	if env, hosts := labContainerEnv(), labExtraHosts(); len(env)+len(hosts) > 0 {
+		parts = append(parts, env, hosts)
+	}
+	for _, part := range parts {
 		for _, p := range part {
 			h.Write([]byte(p))
 			h.Write([]byte{0})
@@ -298,6 +307,7 @@ func (s *Service) createContainer(ctx context.Context, cli containerAPI, img, na
 	cfg := &container.Config{
 		Image: img,
 		Cmd:   proxyCmd,
+		Env:   labContainerEnv(),
 		Labels: map[string]string{
 			"dockmesh.managed":   "true",
 			"dockmesh.component": "proxy",
@@ -309,6 +319,7 @@ func (s *Service) createContainer(ctx context.Context, cli containerAPI, img, na
 		NetworkMode:   proxyNetworkMode,
 		RestartPolicy: container.RestartPolicy{Name: proxyRestartPolicy},
 		Binds:         s.proxyBindsFor(img),
+		ExtraHosts:    labExtraHosts(),
 	}
 	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: &dnetwork.NetworkingConfig{}, Name: name})
 	if err != nil {
