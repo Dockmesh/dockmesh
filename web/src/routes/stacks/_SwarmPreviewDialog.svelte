@@ -82,6 +82,13 @@
     }
   }
 
+  const objectStatus: Record<string, () => string> = {
+    new: m.stacks_swp_obj_new,
+    unchanged: m.stacks_swp_obj_unchanged,
+    new_version: m.stacks_swp_obj_new_version,
+  };
+  const objectsWritten = $derived(result ? [...(result.secrets ?? []), ...(result.configs ?? [])] : []);
+
   const outcomeText = (o: SwarmDeployResult['outcome']) =>
     o === 'applied' ? m.stacks_swd_applied() : o === 'partial' ? m.stacks_swd_partial() : m.stacks_swd_unknown();
 </script>
@@ -196,6 +203,12 @@
           </p>
           {#if result.error}<p class="text-xs text-[var(--color-danger-400)]">{result.error}</p>{/if}
           {#if result.prune_error}<p class="text-xs text-[var(--color-danger-400)]">{m.stacks_swd_prune_failed({ reason: result.prune_error })}</p>{/if}
+          {#if objectsWritten.length > 0}
+            <p class="text-xs">
+              {m.stacks_swd_objects()}
+              <span class="dm-mono">{objectsWritten.map((x) => `${x.name} (${x.action})`).join(', ')}</span>
+            </p>
+          {/if}
           {#if result.pruned}
             <p class="text-xs">
               {m.stacks_swd_pruned()}
@@ -256,6 +269,35 @@
           <p class="text-xs text-[var(--fg-muted)]">{m.stacks_swp_none()}</p>
         {/if}
       </section>
+
+      {#if preview.objects?.length > 0}
+        <section data-testid="swarm-objects">
+          <h3 class="text-xs font-semibold mb-1">{m.stacks_swp_objects({ count: preview.objects.length })}</h3>
+          <p class="text-xs text-[var(--fg-muted)] mb-1">{m.stacks_swp_objects_note()}</p>
+          <table class="w-full text-xs border-collapse">
+            <thead>
+              <tr class="text-left text-[var(--fg-muted)] border-b border-[var(--border)]">
+                <th class="py-1 pr-3 font-medium w-16">{m.stacks_swp_obj_col_kind()}</th>
+                <th class="py-1 pr-3 font-medium">{m.stacks_swp_obj_col_name()}</th>
+                <th class="py-1 pr-3 font-medium w-28">{m.stacks_swp_obj_col_status()}</th>
+                <th class="py-1 pr-3 font-medium w-20 text-right">{m.stacks_swp_obj_col_size()}</th>
+                <th class="py-1 font-medium">{m.stacks_swp_col_service()}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each preview.objects as o (o.kind + '/' + o.name)}
+                <tr class="border-b border-[var(--border)] align-top">
+                  <td class="py-1 pr-3">{o.kind === 'secret' ? m.stacks_swp_obj_secret() : m.stacks_swp_obj_config()}</td>
+                  <td class="py-1 pr-3 dm-mono break-all" title={o.key}>{o.name}</td>
+                  <td class="py-1 pr-3 {o.status === 'new_version' ? 'text-[var(--color-warning-400)]' : ''}">{o.status ? objectStatus[o.status]?.() ?? o.status : '—'}</td>
+                  <td class="py-1 pr-3 text-right tabular-nums">{o.size !== undefined ? o.size.toLocaleString() : '—'}</td>
+                  <td class="py-1 dm-mono break-all">{o.services.join(', ')}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </section>
+      {/if}
 
       {#if preview.external_networks.length > 0}
         <p class="text-xs">{m.stacks_swp_external({ names: preview.external_networks.join(', ') })}</p>

@@ -3,7 +3,7 @@ title: Docker Swarm
 description: Preview in 0.6. See a Docker Swarm's nodes, services, tasks and logs, deploy and update stacks on it, and what is not supported yet.
 ---
 
-Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks, networks, secrets and configs and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services, can set a node to active, pause or drain ([Node availability](#node-availability)), can add a host as a worker ([Adding a worker](#adding-a-worker)), remove a worker and rotate the join tokens ([Removing a worker](#removing-a-worker)) and can create and remove overlay networks ([Overlay networks](#overlay-networks)). It lists secrets and configs with the services that use them ([Secrets and configs](#secrets-and-configs)), but does not add or remove managers or create, change or remove secrets or configs.
+Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks, networks, secrets and configs and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services, can set a node to active, pause or drain ([Node availability](#node-availability)), can add a host as a worker ([Adding a worker](#adding-a-worker)), remove a worker and rotate the join tokens ([Removing a worker](#removing-a-worker)) and can create and remove overlay networks ([Overlay networks](#overlay-networks)). It lists secrets and configs with the services that use them and deploys the secrets and configs a stack defines itself ([Secrets and configs](#secrets-and-configs)), but does not add or remove managers or create, change or remove other secrets or configs.
 
 Hosts that are not Swarm nodes are unaffected. On a host that is a Swarm node, Dockmesh leaves the Swarm's task containers alone, refuses to migrate Swarm stacks and labels Swarm stack volumes and networks, even before a cluster exists. The Hosts page then offers to create one. Everything else on this page needs a cluster.
 
@@ -31,7 +31,7 @@ The page of a stack on a cluster shows the cluster, its services with their runn
 On a stack's page, **Preview Swarm deploy…** converts its compose file for a cluster and lists what Dockmesh refuses and warns about. When the stack is deployable, **Deploy to …** deploys exactly the plan the preview showed; if the files, the active environment or the global environment changed since, the deploy asks for a new preview.
 
 - **Through a verified manager.** The deploy goes through a manager whose agent proved its node identity ([Node identity](./multi-host.md#node-identity)), or the server's own host when it is a manager. A manager that is offline is skipped before anything is written.
-- **Like `docker stack deploy`.** Services are named `<stack>_<service>` and networks `<stack>_<network>`. Images are pinned to their digest. Registry credentials Dockmesh holds for the manager are sent along and stored in the service, as with `--with-registry-auth`, so every node that runs a task can pull. External networks, secrets and configs must exist on the Swarm.
+- **Like `docker stack deploy`.** Services are named `<stack>_<service>` and networks `<stack>_<network>`. Images are pinned to their digest. Registry credentials Dockmesh holds for the manager are sent along and stored in the service, as with `--with-registry-auth`, so every node that runs a task can pull. External networks, secrets and configs must exist on the Swarm; secrets and configs the stack defines itself are created by the deploy ([Stack secrets and configs](#stack-secrets-and-configs)).
 - **Only its own objects.** Dockmesh updates only services and networks it created for the stack. A service or network with the same name created by `docker stack deploy` or by hand refuses the deploy, and so does an existing network that is less isolated than the file asks for (not internal or not encrypted). Other differences leave the network as it is; the API's deploy answer lists them, the UI doesn't show them.
 - **The outcome as it is.** A write that fails stops the deploy; the writes before it stay. When the manager does not answer, Dockmesh does not send the write again to another manager: it reads the services back from the cluster and shows per service whether it runs the new spec.
 - **Leftovers.** Services Dockmesh deployed for the stack and networks it created that the file no longer has are listed in the preview. A deploy leaves them running unless **Remove these … after the deploy has applied** is ticked; they are removed only after every write of the deploy was applied, and only objects Dockmesh created for this stack. A new leftover after the preview asks for a new preview.
@@ -56,7 +56,8 @@ The preview lists every refusal and warning that comes from the compose file, wi
 | `security_opt`, `shm_size` | Not converted |
 | A network with `driver: bridge`, an IPAM `gateway`, or a `name:` that doesn't start with `<stack>_` | An overlay network with the default name, or an external one |
 | Fixed IP or MAC addresses | Service names |
-| Secrets and configs the stack defines itself | External ones, created with `docker secret create` or `docker config create` |
+| A secret with `file:` | `environment: <VAR>` with the value in the stack's environment |
+| `driver`, `driver_opts` or `template_driver` on a secret or config | An external secret or config |
 
 Warnings don't stop a deploy. They name ignored keys (`container_name`, `expose`, plain `depends_on`), how `restart` is translated, and storage that stays on one node: a `local` volume or a bind mount doesn't follow a task to another node. Use shared storage or pin the service with a placement constraint. Set `deploy.replicas` instead of `scale`, which only takes effect when the service has a `deploy` section.
 
@@ -156,8 +157,38 @@ The cluster page's **Secrets** and **Configs** tabs list the Swarm's secrets and
 
 - **Values.** A secret's value is never read or shown. A config's content is shown on request with **Show content** to users with the extra **Read Swarm config contents** (`configs.read`); every read is written to the audit log (`cluster.config_read`). Configs are readable by anyone with Docker access, so put sensitive values into secrets.
 - **Created outside Dockmesh.** Secrets and configs created with `docker secret create` or `docker config create` are marked *read-only*. Dockmesh lists them and stacks can use them as `external: true`, but it never changes or removes them.
-- **Using secrets and configs in a deploy.** A stack that references a Swarm secret or config deploys only for users who also have Swarm secrets & configs: View on the cluster. Otherwise someone with Stacks: Deploy on one stack could mount any secret or config of the cluster into a service and read it through a terminal or the logs. The preview names them and refuses the deploy. The same holds the other way round: Stacks: Deploy together with this View level on a cluster can read every secret and config there by mounting it, so give both only to people you would trust with the values.
+- **Created by a stack.** Secrets and configs a stack defines itself are listed with the stack's name and can't be removed by hand; remove them from the compose file and deploy ([Stack secrets and configs](#stack-secrets-and-configs)).
+- **Using secrets and configs in a deploy.** A stack that references an external Swarm secret or config deploys only for users who also have Swarm secrets & configs: View on the cluster. Otherwise someone with Stacks: Deploy on one stack could mount any secret or config of the cluster into a service and read it through a terminal or the logs. The preview names them and refuses the deploy. The same holds the other way round: Stacks: Deploy together with this View level on a cluster can read every secret and config there by mounting it, so give both only to people you would trust with the values.
 - **Agent version.** The lists need a manager whose agent is 0.7.0 or newer; with an older one the tabs say so.
+
+### Stack secrets and configs
+
+A stack can define its own secrets and configs; the deploy creates them on the Swarm:
+
+```yaml
+services:
+  api:
+    image: registry.example.com/api:1
+    secrets: [db_pw]
+    configs:
+      - source: app_conf
+        target: /etc/app.conf
+secrets:
+  db_pw:
+    environment: DB_PW      # the value comes from the stack's environment
+configs:
+  app_conf:
+    file: ./app.conf        # a file in the stack folder, at most 500 KB
+```
+
+- **Where the value comes from.** A secret takes it from a variable of the stack's environment (`environment:`), never from a file, so it is stored encrypted with the stack's environment. A config takes it from `environment:`, from inline `content:` or from a `file:` inside the stack folder. `docker stack deploy` supports neither `environment:` nor `content:`; Dockmesh does. A missing or empty variable, a file outside the stack folder and a value over 500 KB are refused in the preview.
+- **Names.** Each object is named `<stack>_<key>_<hash>` (or `<name>_<hash>` with `name:`), where the hash comes from the value; for secrets it is a keyed hash, so the name gives nothing away about the value. The file inside the container keeps the name the compose file gives it (`target`, by default the key). A name longer than 64 characters is refused; shorten the stack or key name or set `name:`.
+- **Changing a value.** Change the variable or the file and deploy. The new value is a new object; Swarm rolls the services over to it as their `update_config` says, so with `order: start-first` or more than one replica there is no gap. The preview shows each object as *new*, *unchanged* or *new version*, the services that use it and, for configs, the size, but never a value.
+- **Old versions.** Before a deploy and once its rollout has finished, Dockmesh removes the stack's secrets and configs that no service uses in its current or previous spec, so the current and the previous version stay and `docker service rollback` keeps working. Nothing is removed while a service of the stack is updating, rolling back or paused. Each removal is audited (`cluster.secret_remove`, `cluster.config_remove`).
+- **Config files.** A config's `file:` is tracked like the stack's other files: a change made outside Dockmesh is listed in the preview and needs a confirmation before the deploy.
+- **Permissions.** The stack's own secrets and configs need only Stacks: Deploy, since their values are in the stack's files and environment. External ones need Swarm secrets & configs: View on the cluster as well.
+- **Deleting the stack** removes the secrets and configs Dockmesh created for it, after its services. Ones created with the CLI stay.
+- **Agent version.** The managers' agents need 0.7.0 or newer; with an older one the preview names the hosts to update.
 
 ## Overlay networks
 
@@ -212,7 +243,7 @@ Cluster backup jobs back up a Swarm stack's volumes on every node that holds the
 Planned for 0.7.0:
 
 - Proxy routes to Swarm services. A route can point at a published port of a node like any other upstream.
-- Creating, rotating and removing Swarm secrets and configs, and secrets and configs a stack defines itself. A stack can use external ones that exist on the Swarm; the cluster page lists them ([Secrets and configs](#secrets-and-configs)).
+- Creating, rotating and removing Swarm secrets and configs on the cluster page. A stack can use external ones that exist on the Swarm and define its own ([Stack secrets and configs](#stack-secrets-and-configs)).
 
 The auto-scaler for Swarm services comes later.
 

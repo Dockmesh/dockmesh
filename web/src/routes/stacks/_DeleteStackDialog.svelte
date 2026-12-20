@@ -124,7 +124,9 @@
       <div class="p-2.5 rounded-md border border-[var(--border)] bg-[var(--surface)] text-xs space-y-1" data-testid="cluster-removal">
         {#if removal.services.length}<div>{m.stacks_d_n_services({ count: removal.services.length })}: <span class="dm-mono break-all">{removal.services.join(', ')}</span></div>{/if}
         {#if removal.networks.length}<div>{m.stacks_n_networks({ count: removal.networks.length })}: <span class="dm-mono break-all">{removal.networks.join(', ')}</span></div>{/if}
-        {#if !removal.services.length && !removal.networks.length}<div>{m.stacks_del_cluster_none()}</div>{/if}
+        {#if removal.secrets?.length}<div>{m.stacks_del_cluster_secrets({ count: removal.secrets.length })}: <span class="dm-mono break-all">{removal.secrets.join(', ')}</span></div>{/if}
+        {#if removal.configs?.length}<div>{m.stacks_del_cluster_configs({ count: removal.configs.length })}: <span class="dm-mono break-all">{removal.configs.join(', ')}</span></div>{/if}
+        {#if !removal.services.length && !removal.networks.length && !removal.secrets?.length && !removal.configs?.length}<div>{m.stacks_del_cluster_none()}</div>{/if}
       </div>
       {#if removal.kept.length}
         <p class="text-xs text-[var(--color-warning-400)]">{m.stacks_del_cluster_kept()} <span class="dm-mono break-all">{removal.kept.join(', ')}</span></p>
