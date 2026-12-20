@@ -226,6 +226,7 @@ func (h *Handlers) createUIObject(w http.ResponseWriter, r *http.Request, cluste
 		writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("a %s named %s exists on this cluster", kind, name), "code": "swarm_object_exists"})
 		return
 	}
+	actor := middleware.UserID(r.Context())
 	details := map[string]any{"cluster": clusterID, "kind": kind}
 	for k, v := range extra {
 		details[k] = v
@@ -237,7 +238,7 @@ func (h *Handlers) createUIObject(w http.ResponseWriter, r *http.Request, cluste
 			})
 			return true, nil
 		}
-		stored, err := h.SwarmObjects.Create(ctx, clusterID, kind, name, middleware.UserID(r.Context()), value)
+		stored, err := h.SwarmObjects.Create(ctx, clusterID, kind, name, actor, value)
 		if errors.Is(err, swarmobjects.ErrExists) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("a %s named %s exists on this cluster", kind, name), "code": "swarm_object_exists"})
 			return true, nil

@@ -66,10 +66,15 @@
       {#if !o.managed}
         <p class="note"><Info size={13} strokeWidth={1.8} /> {m.cl_obj_external_note()}</p>
       {/if}
+      {#if o.missing}
+        <p class="note" data-testid="swarm-object-missing"><Info size={13} strokeWidth={1.8} /> {m.cl_obj_missing_note()}</p>
+      {/if}
       <dl class="props">
         <dt>{m.cl_obj_col_origin()}</dt><dd>{objectOrigin(o)}</dd>
         <dt>{m.cl_obj_col_age()}</dt><dd>{fmtAgo(o.created_at)}</dd>
-        <dt>ID</dt><dd class="dm-mono">{o.id}</dd>
+        {#if o.stored}<dt>{m.cl_obj_swarm_name()}</dt><dd class="dm-mono">{o.name}</dd>{/if}
+        {#if o.stored}<dt>{m.cl_obj_stored()}</dt><dd>{m.cl_obj_stored_yes()}</dd>{/if}
+        <dt>ID</dt><dd class="dm-mono">{o.id || '—'}</dd>
         {#if o.driver}<dt>{m.cl_obj_driver()}</dt><dd>{o.driver}</dd>{/if}
         {#if o.templated}<dt>{m.cl_obj_templated()}</dt><dd>{m.cl_obj_templated_yes()}</dd>{/if}
         {#if o.labels && Object.keys(o.labels).length}
@@ -91,6 +96,13 @@
             </li>
           {/each}
         </ul>
+      {/if}
+
+      {#if detail.referenced_by?.length || detail.hidden_references}
+        <h3 class="sec">{m.cl_obj_referenced_by()}</h3>
+        <p data-testid="swarm-object-refs">
+          {(detail.referenced_by ?? []).join(', ')}{#if detail.hidden_references}<span class="dim">{detail.referenced_by?.length ? ' · ' : ''}{m.cl_obj_refs_hidden({ n: detail.hidden_references })}</span>{/if}
+        </p>
       {/if}
 
       {#if detail.versions.length > 1}

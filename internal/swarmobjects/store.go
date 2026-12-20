@@ -35,7 +35,7 @@ var (
 	ErrExists   = errors.New("a secret or config with this name exists on the cluster")
 	// ErrEncryptionOff refuses a secret while values would be stored as
 	// plaintext.
-	ErrEncryptionOff = errors.New("Swarm secrets need secrets encryption (DOCKMESH_SECRETS_ENCRYPT_ENV)")
+	ErrEncryptionOff = errors.New("secrets on the cluster page need secrets encryption (DOCKMESH_SECRETS_ENCRYPT_ENV)")
 	ErrBadKind       = errors.New("kind must be secret or config")
 )
 

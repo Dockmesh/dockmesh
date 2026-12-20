@@ -372,6 +372,18 @@ export function netErrorText(err: unknown): string {
   return e?.message ?? String(err);
 }
 
+// objectErrorText is the message of a failed secret or config write.
+export function objectErrorText(err: unknown): string {
+  const e = err as { body?: { code?: string }; message?: string };
+  switch (e?.body?.code) {
+    case 'agent_too_old':
+      return m.cl_obj_write_agent_too_old();
+    case 'encryption_off':
+      return m.cl_obj_encryption_off();
+  }
+  return e?.message ?? String(err);
+}
+
 export function joinRefusalText(code: JoinRefusal | undefined): string {
   switch (code) {
     case 'host_offline':

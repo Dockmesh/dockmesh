@@ -101,8 +101,8 @@ func newUIEnv(t *testing.T, encrypt bool) (*swarmDeployEnv, *uiSwarm) {
 	return e, u
 }
 
-func (e *swarmDeployEnv) createObj(user, kind string, body clusterObjectCreateRequest) (int, string) {
-	rr := e.do(http.MethodPost, "/api/v1/clusters/c1/"+kind+"s", e.login(user).AccessToken, body)
+func (e *swarmDeployEnv) createObj(kind string, body clusterObjectCreateRequest) (int, string) {
+	rr := e.do(http.MethodPost, "/api/v1/clusters/c1/"+kind+"s", e.login("root").AccessToken, body)
 	return rr.Code, rr.Body.String()
 }
 
@@ -132,7 +132,7 @@ func (e *swarmDeployEnv) auditText(t *testing.T) string {
 
 func TestClusterSecretCreate(t *testing.T) {
 	e, f := newUIEnv(t, true)
-	code, body := e.createObj("root", "secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue})
+	code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue})
 	if code != http.StatusCreated {
 		t.Fatalf("create %d: %s", code, body)
 	}
@@ -192,7 +192,7 @@ func TestClusterObjectCreateRefusals(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			e, f := newUIEnv(t, tc.encrypt)
-			code, body := e.createObj("root", tc.kind, tc.body)
+			code, body := e.createObj(tc.kind, tc.body)
 			if code != tc.code || !strings.Contains(body, tc.errCode) {
 				t.Fatalf("%d: %s", code, body)
 			}
@@ -208,7 +208,7 @@ func TestClusterObjectCreateRefusals(t *testing.T) {
 // Configs are readable by design, so they don't need encryption.
 func TestClusterConfigCreateWithoutEncryption(t *testing.T) {
 	e, f := newUIEnv(t, false)
-	if code, body := e.createObj("root", "config", clusterObjectCreateRequest{Name: "site.conf", Value: "AAEC", Encoding: "base64"}); code != http.StatusCreated {
+	if code, body := e.createObj("config", clusterObjectCreateRequest{Name: "site.conf", Value: "AAEC", Encoding: "base64"}); code != http.StatusCreated {
 		t.Fatalf("%d: %s", code, body)
 	}
 	if len(f.creates) != 1 || string(f.creates[0].Data) != "\x00\x01\x02" || f.creates[0].Name != "site.conf_v1" {
@@ -223,7 +223,7 @@ func TestClusterConfigCreateWithoutEncryption(t *testing.T) {
 func TestClusterObjectCreateFailureForgetsValue(t *testing.T) {
 	e, f := newUIEnv(t, true)
 	f.writeErr = fmt.Errorf("%w: a secret named tok_v1 exists", agents.ErrSwarmWriteRefused)
-	if code, body := e.createObj("root", "secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusConflict {
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusConflict {
 		t.Fatalf("%d: %s", code, body)
 	}
 	var n int
@@ -232,7 +232,7 @@ func TestClusterObjectCreateFailureForgetsValue(t *testing.T) {
 		t.Fatalf("%d versions stored after a refused create", n)
 	}
 	f.writeErr = nil
-	if code, body := e.createObj("root", "secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusCreated {
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusCreated {
 		t.Fatalf("retry %d: %s", code, body)
 	}
 }
@@ -241,7 +241,7 @@ func TestClusterObjectCreateFailureForgetsValue(t *testing.T) {
 // stored value.
 func TestClusterSecretPush(t *testing.T) {
 	e, f := newUIEnv(t, true)
-	if code, body := e.createObj("root", "secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusCreated {
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusCreated {
 		t.Fatalf("%d: %s", code, body)
 	}
 	if code, body := e.objAction("root", http.MethodPost, "secrets/tok/push", nil); code != http.StatusOK || len(f.creates) != 1 {
@@ -274,7 +274,7 @@ func TestClusterSecretPush(t *testing.T) {
 
 func TestClusterSecretDelete(t *testing.T) {
 	e, f := newUIEnv(t, true)
-	if code, body := e.createObj("root", "secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusCreated {
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusCreated {
 		t.Fatalf("%d: %s", code, body)
 	}
 	f.setUsers("tok_v1", agents.SwarmObjectUse{ServiceID: "svc1", Service: "sec_api", Stack: "sec", Previous: true})
@@ -316,7 +316,7 @@ func TestClusterSecretDelete(t *testing.T) {
 // A consumer's name is shown only with stacks.view on the cluster.
 func TestClusterSecretDeleteHidesServices(t *testing.T) {
 	e, f := newUIEnv(t, true)
-	if code, body := e.createObj("root", "secret", clusterObjectCreateRequest{Name: "tok", Value: "v"}); code != http.StatusCreated {
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: "v"}); code != http.StatusCreated {
 		t.Fatalf("%d: %s", code, body)
 	}
 	f.setUsers("tok_v1", agents.SwarmObjectUse{ServiceID: "svc1", Service: "sec_api", Stack: "sec", Current: true})
@@ -335,7 +335,7 @@ const uiSecretStack = "services:\n  api:\n    image: registry.example/api:1\n   
 // while the stack references it.
 func TestSwarmDeployResolvesClusterSecrets(t *testing.T) {
 	e, f := newUIEnv(t, true)
-	if code, body := e.createObj("root", "secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusCreated {
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: testSecretValue}); code != http.StatusCreated {
 		t.Fatalf("%d: %s", code, body)
 	}
 	if _, err := e.mgr.Create("sec", uiSecretStack, ""); err != nil {
@@ -370,7 +370,7 @@ func TestSwarmDeployResolvesClusterSecrets(t *testing.T) {
 
 func TestClusterSecretCopyRefusals(t *testing.T) {
 	e, f := newUIEnv(t, true)
-	if code, body := e.createObj("root", "secret", clusterObjectCreateRequest{Name: "tok", Value: "v"}); code != http.StatusCreated {
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: "v"}); code != http.StatusCreated {
 		t.Fatalf("%d: %s", code, body)
 	}
 	e.role("c1-secrets", []rbac.Perm{rbac.PermSecretsManage, rbac.PermSecretsView}, rbac.Scope{Type: rbac.ScopeCluster, Host: "c1"})
@@ -401,7 +401,7 @@ func TestClusterSecretCopyRefusals(t *testing.T) {
 // so a rebuilt Swarm's objects can be copied.
 func TestClusterObjectsListWithoutManager(t *testing.T) {
 	e, f := newUIEnv(t, true)
-	if code, body := e.createObj("root", "secret", clusterObjectCreateRequest{Name: "tok", Value: "v"}); code != http.StatusCreated {
+	if code, body := e.createObj("secret", clusterObjectCreateRequest{Name: "tok", Value: "v"}); code != http.StatusCreated {
 		t.Fatalf("%d: %s", code, body)
 	}
 	f.err = errors.New("manager gone")
