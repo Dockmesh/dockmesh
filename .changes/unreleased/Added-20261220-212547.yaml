@@ -1,3 +1,3 @@
 kind: Added
-body: '**Swarm:** The cluster page creates Swarm secrets and configs that every stack on the cluster can use as external by name; a deploy mounts the current version. Dockmesh keeps the value sealed, so it can push one the Swarm lost and copy it to a rebuilt Swarm; delete is refused while a service or stack uses it. Secrets need secrets encryption.'
+body: '**Swarm:** The cluster page creates Swarm secrets and configs that every stack on the cluster can use as external by name; a deploy mounts the current version. Dockmesh keeps the value (sealed while secrets encryption is on), so it can push one the Swarm lost and copy it to a rebuilt Swarm; delete is refused while a service or stack uses it. Secrets need secrets encryption.'
 time: 2026-12-20T21:25:47.731004051Z
