@@ -588,6 +588,20 @@ func (m *Manager) Update(name, compose, env string) (*Detail, error) {
 	return m.update(name, compose, &env)
 }
 
+// UpdateCompose writes compose.yaml and leaves the stack's environment as
+// it is on disk.
+func (m *Manager) UpdateCompose(name, compose string) (*Detail, error) {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	return m.update(name, compose, nil)
+}
+
+// OpenEnv decrypts the content of an .env.age. It fails when no key of
+// this server opens it, or secrets encryption is off.
+func (m *Manager) OpenEnv(sealed []byte) (string, error) {
+	return m.envFrom(sealed, nil)
+}
+
 // update writes the stack files; a nil env leaves .env as it is. The
 // caller holds writeMu.
 func (m *Manager) update(name, compose string, env *string) (*Detail, error) {
