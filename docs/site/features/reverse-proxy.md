@@ -81,7 +81,9 @@ The agent decides on its own which containers it connects to. It only connects t
 
 For an image that doesn't expose the port your site needs, set the label `dockmesh.tunnel.ports` on the container with a comma-separated list, for example `8080,9000`. As with `dockmesh.tunnel`, a value inherited from the image doesn't count. A list with a malformed entry counts as empty.
 
-The two `dockmesh.tunnel` labels are the only `dockmesh.` labels a compose file may set, and only under a service's `labels:`. To deploy a stack that uses them, the agent of the host or of the Swarm manager must be 0.7.0 or newer; an older one refuses the deploy with "reserved for Dockmesh".
+A site follows the container's name: once a stack is gone, another stack on that host that uses the name and the label gets the site's traffic. Delete the site or switch it off together with its stack.
+
+The two `dockmesh.tunnel` labels are the only `dockmesh.` labels a compose file may set, and only under a service's `labels:`. To deploy a stack that uses them, the agent of the host or of the Swarm manager must be 0.7.0 or newer; an older one refuses the deploy with "reserved for Dockmesh" or ignores the labels.
 
 The agent looks up the container's address for every new connection, so a recreated container with a new address keeps working. The dialog lists only containers with the label on the chosen host; until a container has it, every request answers 502 and the site page shows the agent's reason under **Last error**.
 
