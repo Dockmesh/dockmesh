@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'Restoring a stack from a backup keeps its environment when secrets encryption is on: the restored `.env.age` was deleted right after it was written, so the stack lost its variables. The backup archives are complete; restore the run again to get the environment back'
+time: 2026-12-21T01:31:08.811901995Z

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -562,13 +563,26 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 		return errors.New("archive does not contain stack/compose.yaml")
 	}
 	// Update rewrites the same bytes but refreshes the manager's cache
-	// and the recorded checksums.
-	if _, err := s.stacks.Update(stackName, composeContent, envContent); err != nil {
+	// and the recorded checksums. It would drop a restored .env.age, whose
+	// content is not in envContent.
+	encryptedEnv := slices.Contains(restored, ".env.age")
+	if encryptedEnv {
+		_, err = s.stacks.UpdateCompose(stackName, composeContent)
+	} else {
+		_, err = s.stacks.Update(stackName, composeContent, envContent)
+	}
+	if err != nil {
 		return fmt.Errorf("register restored stack with manager: %w", err)
 	}
 	for _, rel := range restored {
 		if err := s.stacks.RecordFile(stackName, rel); err != nil {
 			return fmt.Errorf("record restored %s: %w", rel, err)
+		}
+	}
+	if encryptedEnv {
+		if _, err := s.stacks.Get(stackName); err != nil {
+			slog.Warn("restored stack environment can't be read", "stack", stackName, "err", err)
+			report.Warnings = append(report.Warnings, "The stack's environment (.env.age) was restored, but this server's encryption key can't open it. Enter the environment again on the stack page.")
 		}
 	}
 	slog.Info("stack restored from backup", "stack", stackName, "files", len(report.FilesRestored),
@@ -667,7 +681,11 @@ func restoreStackEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, rel strin
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", rel, err)
 		}
-		if err := root.WriteFile(dst, buf, 0o644); err != nil {
+		perm := os.FileMode(0o644)
+		if rel == ".env" || rel == ".env.age" {
+			perm = 0o600
+		}
+		if err := root.WriteFile(dst, buf, perm); err != nil {
 			return nil, fmt.Errorf("write %s: %w", rel, err)
 		}
 		report.FilesRestored = append(report.FilesRestored, rel)
