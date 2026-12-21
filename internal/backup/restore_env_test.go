@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dockmesh/dockmesh/internal/db/dbtest"
 	"github.com/dockmesh/dockmesh/internal/secrets"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
@@ -80,26 +81,62 @@ func TestRestoreStackEnv(t *testing.T) {
 	}
 }
 
-// An environment sealed by another server's key is kept as it is and the
-// restore says that it can't be read.
-func TestRestoreStackEnvOtherKey(t *testing.T) {
+// Exactly one environment file is left: a plaintext .env from before
+// encryption was on goes when the archive's sealed one is restored, and the
+// restored files don't count as changed outside Dockmesh.
+func TestRestoreStackEnvReplacesPlain(t *testing.T) {
+	ctx := context.Background()
+	m, root := envStacks(t, true)
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	m.SetSumStore(stacks.NewSumStore(database))
+	if _, err := m.Create("web", "services: {}\n", "PW=old\n"); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(root, "web", ".env")
+	if err := os.WriteFile(plain, []byte("PW=stale\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	both := archiveOf(t, root)
+	if err := (&Service{stacks: m}).restoreStackInto(ctx, "web", both, nil, nil, false, &RestoreReport{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(plain); !os.IsNotExist(err) {
+		t.Fatalf("plaintext .env still there: %v", err)
+	}
+	if d, err := m.Get("web"); err != nil || d.Env != "PW=old\n" {
+		t.Fatalf("env = %+v, %v", d, err)
+	}
+	if files, err := m.ModifiedOutside("web"); err != nil || len(files) != 0 {
+		t.Fatalf("modified outside: %v, %v", files, err)
+	}
+}
+
+// An environment this server can't decrypt never replaces one it can read.
+func TestRestoreStackEnvUnreadable(t *testing.T) {
 	src, srcRoot := envStacks(t, true)
 	if _, err := src.Create("web", "services: {}\n", "PW=old\n"); err != nil {
 		t.Fatal(err)
 	}
-	want, err := os.ReadFile(filepath.Join(srcRoot, "web", ".env.age"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, root := envStacks(t, true)
-	report := &RestoreReport{}
-	if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archiveOf(t, srcRoot), nil, nil, false, report); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(filepath.Join(root, "web", ".env.age")); err != nil || !bytes.Equal(got, want) {
-		t.Fatalf(".env.age changed: %v", err)
-	}
-	if len(report.Warnings) != 1 || !strings.Contains(report.Warnings[0], "encryption key can't open it") {
-		t.Fatalf("warnings %v", report.Warnings)
+	for name, encrypt := range map[string]bool{"other key": true, "encryption off": false} {
+		t.Run(name, func(t *testing.T) {
+			m, _ := envStacks(t, encrypt)
+			if _, err := m.Create("web", "services: {}\n", "PW=mine\n"); err != nil {
+				t.Fatal(err)
+			}
+			report := &RestoreReport{}
+			if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archiveOf(t, srcRoot), nil, nil, false, report); err != nil {
+				t.Fatal(err)
+			}
+			if d, err := m.Get("web"); err != nil || d.Env != "PW=mine\n" {
+				t.Fatalf("env = %+v, %v", d, err)
+			}
+			if len(report.Warnings) != 1 || !strings.Contains(report.Warnings[0], "can't decrypt the environment") {
+				t.Fatalf("warnings %v", report.Warnings)
+			}
+		})
 	}
 }

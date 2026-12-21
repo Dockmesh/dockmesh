@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -459,6 +458,7 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	tr := tar.NewReader(gz)
 
 	var composeContent, envContent string
+	var sealedEnv []byte
 	var restored []string
 	var manifest *stackManifest
 	owned := &ownedRestore{}
@@ -510,19 +510,28 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 			if owned.unavailable(manifest, hdr, rel) {
 				owned.lostOwners++
 			}
+			if (rel == ".env" || rel == ".env.age") && hdr.Typeflag == tar.TypeReg && hdr.Size <= stackRestoreFileSizeCap {
+				// The manager writes the environment below, sealed or plain
+				// as this server keeps it.
+				buf, err := io.ReadAll(tr)
+				if err != nil {
+					return fmt.Errorf("read %s: %w", rel, err)
+				}
+				if rel == ".env" {
+					envContent = string(buf)
+				} else {
+					sealedEnv = buf
+				}
+				continue
+			}
 			buf, err := restoreStackEntry(root, tr, hdr, rel, report)
 			if err != nil {
 				return err
 			}
-			switch rel {
-			case "compose.yaml":
+			if rel == "compose.yaml" {
 				composeContent = string(buf)
-			case ".env":
-				envContent = string(buf)
-			default:
-				if hdr.Typeflag == tar.TypeReg && buf != nil {
-					restored = append(restored, rel)
-				}
+			} else if hdr.Typeflag == tar.TypeReg && buf != nil {
+				restored = append(restored, rel)
 			}
 		case strings.HasPrefix(name, "volumes/") && strings.HasSuffix(name, ".tar.gz"):
 			volName := strings.TrimSuffix(strings.TrimPrefix(name, "volumes/"), ".tar.gz")
@@ -562,27 +571,36 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	if composeContent == "" {
 		return errors.New("archive does not contain stack/compose.yaml")
 	}
-	// Update rewrites the same bytes but refreshes the manager's cache
-	// and the recorded checksums. It would drop a restored .env.age, whose
-	// content is not in envContent.
-	encryptedEnv := slices.Contains(restored, ".env.age")
-	if encryptedEnv {
-		_, err = s.stacks.UpdateCompose(stackName, composeContent)
-	} else {
+	envReadable := true
+	if len(sealedEnv) > 0 {
+		if envContent, err = s.stacks.OpenEnv(sealedEnv); err != nil {
+			slog.Warn("restore: stack environment can't be decrypted", "stack", stackName, "err", err)
+			envReadable = false
+			report.Warnings = append(report.Warnings,
+				"This server can't decrypt the environment in the backup (.env.age), so the stack keeps the one it has. Check the stack's environment before you deploy it.")
+		}
+	}
+	// This rewrites the same compose bytes but refreshes the manager's
+	// cache and the recorded checksums.
+	if envReadable {
 		_, err = s.stacks.Update(stackName, composeContent, envContent)
+	} else {
+		_, err = s.stacks.UpdateCompose(stackName, composeContent)
 	}
 	if err != nil {
 		return fmt.Errorf("register restored stack with manager: %w", err)
 	}
+	if envReadable && envContent != "" {
+		// Named as the archive names it, whichever form is on disk now.
+		file := ".env"
+		if len(sealedEnv) > 0 {
+			file = ".env.age"
+		}
+		report.FilesRestored = append(report.FilesRestored, file)
+	}
 	for _, rel := range restored {
 		if err := s.stacks.RecordFile(stackName, rel); err != nil {
 			return fmt.Errorf("record restored %s: %w", rel, err)
-		}
-	}
-	if encryptedEnv {
-		if _, err := s.stacks.Get(stackName); err != nil {
-			slog.Warn("restored stack environment can't be read", "stack", stackName, "err", err)
-			report.Warnings = append(report.Warnings, "The stack's environment (.env.age) was restored, but this server's encryption key can't open it. Enter the environment again on the stack page.")
 		}
 	}
 	slog.Info("stack restored from backup", "stack", stackName, "files", len(report.FilesRestored),
@@ -681,11 +699,7 @@ func restoreStackEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, rel strin
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", rel, err)
 		}
-		perm := os.FileMode(0o644)
-		if rel == ".env" || rel == ".env.age" {
-			perm = 0o600
-		}
-		if err := root.WriteFile(dst, buf, perm); err != nil {
+		if err := root.WriteFile(dst, buf, 0o644); err != nil {
 			return nil, fmt.Errorf("write %s: %w", rel, err)
 		}
 		report.FilesRestored = append(report.FilesRestored, rel)
