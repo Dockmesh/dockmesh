@@ -140,3 +140,72 @@ func TestRestoreStackEnvUnreadable(t *testing.T) {
 		})
 	}
 }
+
+// A link in place of the environment file is replaced, never written
+// through, and a file others can read ends up private.
+func TestRestoreStackEnvLooseTarget(t *testing.T) {
+	for _, encrypt := range []bool{true, false} {
+		file := map[bool]string{true: ".env.age", false: ".env"}[encrypt]
+		for _, kind := range []string{"symlink", "readable by others"} {
+			t.Run(file+" "+kind, func(t *testing.T) {
+				m, root := envStacks(t, encrypt)
+				if _, err := m.Create("web", "services: {}\n", "PW=old\n"); err != nil {
+					t.Fatal(err)
+				}
+				archive := archiveOf(t, root)
+				path, outside := filepath.Join(root, "web", file), filepath.Join(t.TempDir(), "host-file")
+				if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if kind == "symlink" {
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(outside, path); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.Chmod(path, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archive, nil, nil, false, &RestoreReport{}); err != nil {
+					t.Fatal(err)
+				}
+				if b, err := os.ReadFile(outside); err != nil || string(b) != "keep" {
+					t.Fatalf("file outside the stack = %q, %v", b, err)
+				}
+				if st, err := os.Lstat(path); err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0o600 {
+					t.Fatalf("%s: %v, %v", file, st, err)
+				}
+				if d, err := m.Get("web"); err != nil || d.Env != "PW=old\n" {
+					t.Fatalf("env = %+v, %v", d, err)
+				}
+			})
+		}
+	}
+}
+
+func TestRestoreStackEnvEmptySealed(t *testing.T) {
+	m, root := envStacks(t, true)
+	if _, err := m.Create("web", "services: {}\n", "PW=mine\n"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "web", ".env.age")
+	sealed, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive := archiveOf(t, root)
+	if err := os.WriteFile(path, sealed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := &RestoreReport{}
+	if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archive, nil, nil, false, report); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := m.Get("web"); err != nil || d.Env != "PW=mine\n" || len(report.Warnings) != 1 {
+		t.Fatalf("env = %+v, %v, warnings %v", d, err, report.Warnings)
+	}
+}

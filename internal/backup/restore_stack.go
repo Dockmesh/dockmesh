@@ -459,6 +459,7 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 
 	var composeContent, envContent string
 	var sealedEnv []byte
+	hasSealedEnv := false
 	var restored []string
 	var manifest *stackManifest
 	owned := &ownedRestore{}
@@ -510,6 +511,7 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 			if owned.unavailable(manifest, hdr, rel) {
 				owned.lostOwners++
 			}
+			hasSealedEnv = hasSealedEnv || rel == ".env.age"
 			if (rel == ".env" || rel == ".env.age") && hdr.Typeflag == tar.TypeReg && hdr.Size <= stackRestoreFileSizeCap {
 				// The manager writes the environment below, sealed or plain
 				// as this server keeps it.
@@ -572,8 +574,12 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 		return errors.New("archive does not contain stack/compose.yaml")
 	}
 	envReadable := true
-	if len(sealedEnv) > 0 {
-		if envContent, err = s.stacks.OpenEnv(sealedEnv); err != nil {
+	if hasSealedEnv {
+		envContent, err = "", errors.New("empty or skipped")
+		if len(sealedEnv) > 0 {
+			envContent, err = s.stacks.OpenEnv(sealedEnv)
+		}
+		if err != nil {
 			slog.Warn("restore: stack environment can't be decrypted", "stack", stackName, "err", err)
 			envReadable = false
 			report.Warnings = append(report.Warnings,
@@ -583,6 +589,9 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	// This rewrites the same compose bytes but refreshes the manager's
 	// cache and the recorded checksums.
 	if envReadable {
+		if err := dropLooseEnv(root); err != nil {
+			return fmt.Errorf("replace the stack's environment: %w", err)
+		}
 		_, err = s.stacks.Update(stackName, composeContent, envContent)
 	} else {
 		_, err = s.stacks.UpdateCompose(stackName, composeContent)
@@ -593,7 +602,7 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	if envReadable && envContent != "" {
 		// Named as the archive names it, whichever form is on disk now.
 		file := ".env"
-		if len(sealedEnv) > 0 {
+		if hasSealedEnv {
 			file = ".env.age"
 		}
 		report.FilesRestored = append(report.FilesRestored, file)
@@ -605,6 +614,27 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	}
 	slog.Info("stack restored from backup", "stack", stackName, "files", len(report.FilesRestored),
 		"volumes", len(report.VolumesRestored), "warnings", len(report.Warnings))
+	return nil
+}
+
+// dropLooseEnv removes environment files the manager's write would follow
+// out of the stack directory (links a container with the directory mounted
+// can plant) or leave readable for others.
+func dropLooseEnv(root *os.Root) error {
+	for _, name := range []string{".env", ".env.age"} {
+		st, err := root.Lstat(name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 {
+			if err := root.Remove(name); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
