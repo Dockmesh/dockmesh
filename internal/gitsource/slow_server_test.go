@@ -41,18 +41,14 @@ const (
 // trusts its host key.
 func startSSH(t *testing.T, stage sshStage) (string, *sshauth.PublicKeys) {
 	t.Helper()
-	signer := func() ssh.Signer {
-		_, k, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s, err := ssh.NewSignerFromKey(k)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
+	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
-	hostKey := signer()
+	hostKey, err := ssh.NewSignerFromKey(hostPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := &ssh.ServerConfig{NoClientAuth: true}
 	cfg.AddHostKey(hostKey)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -151,15 +147,17 @@ func authOf(pk *sshauth.PublicKeys) transportAuth {
 	return func() (transport.AuthMethod, error) { return pk, nil }
 }
 
-// within fails the test when fn takes longer than a stalled fetch may.
-func within(t *testing.T, d time.Duration, fn func()) {
+const stuckAfter = 10 * time.Second
+
+// within fails the test when fn takes longer than stuckAfter.
+func within(t *testing.T, fn func()) {
 	t.Helper()
 	done := make(chan struct{})
 	go func() { defer close(done); fn() }()
 	select {
 	case <-done:
-	case <-time.After(d):
-		t.Fatalf("still running after %s", d)
+	case <-time.After(stuckAfter):
+		t.Fatalf("still running after %s", stuckAfter)
 	}
 }
 
@@ -173,7 +171,7 @@ func TestSSHFetchEndsWithItsContext(t *testing.T) {
 			src := &Source{StackName: "web", RepoURL: "ssh://git@" + addr + "/repo.git", Branch: "main"}
 			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
-			within(t, 10*time.Second, func() {
+			within(t, func() {
 				if _, err := s.cloneOrPull(ctx, src, s.cloneDir("web"), authOf(pk)); err == nil {
 					t.Error("clone from a stalled server succeeded")
 				}
@@ -240,7 +238,7 @@ func TestSyncStopsWaitingForAStalledServer(t *testing.T) {
 		"sync":       func() error { _, err := s.Sync(ctx, "web"); return err },
 		"first sync": func() error { _, err := s.FirstSync(ctx, "web", func(bool) { undone = true }); return err },
 	} {
-		within(t, 10*time.Second, func() {
+		within(t, func() {
 			if err := run(); !errors.Is(err, ErrFetchTimeout) {
 				t.Errorf("%s: err = %v, want ErrFetchTimeout", name, err)
 			}
@@ -283,7 +281,7 @@ func TestPollPassesOverASlowStack(t *testing.T) {
 		}
 		return &SyncResult{}, nil
 	}
-	within(t, 10*time.Second, func() {
+	within(t, func() {
 		s.pollDue(ctx)
 		s.pollDue(ctx)
 	})
@@ -293,7 +291,7 @@ func TestPollPassesOverASlowStack(t *testing.T) {
 		t.Errorf("synced %v, want %v", runs, want)
 	}
 	mu.Unlock()
-	within(t, 10*time.Second, s.Stop)
+	within(t, s.Stop)
 }
 
 // A first sync or webhook sync in progress doesn't hold the poller up.
@@ -307,5 +305,5 @@ func TestPollSkipsAStackBeingSynced(t *testing.T) {
 	mu := s.stackLock("web")
 	mu.Lock()
 	defer mu.Unlock()
-	within(t, 10*time.Second, func() { s.pollDue(ctx) })
+	within(t, func() { s.pollDue(ctx) })
 }

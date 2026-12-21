@@ -43,8 +43,7 @@ type gitDeployer struct {
 
 // gitDeployLockWait is how long a git deploy waits for another operation on
 // the stack to finish before its commit is stored as pending. The wait stays
-// short because it delays the polling of other git stacks and eats into the
-// webhook sync's time budget.
+// short because it eats into the webhook sync's time budget.
 const gitDeployLockWait = 2 * time.Minute
 
 // deploy runs on the stack's deployment host, or the host it was created

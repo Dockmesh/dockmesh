@@ -55,10 +55,10 @@ func (d sshDialer) Dial(network, addr string) (net.Conn, error) {
 
 // DialContext ignores the context go-git passes: it never ends.
 func (d sshDialer) DialContext(_ context.Context, network, addr string) (net.Conn, error) {
-	conn, err := proxy.Dial(d.fetch, network, addr)
+	conn, err := proxy.Dial(d.fetch, network, addr) //nolint:contextcheck // see above
 	if err != nil {
 		return nil, err
 	}
-	context.AfterFunc(d.fetch, func() { _ = conn.Close() })
+	context.AfterFunc(d.fetch, func() { _ = conn.Close() }) //nolint:contextcheck // see above
 	return conn, nil
 }

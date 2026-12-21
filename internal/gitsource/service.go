@@ -431,6 +431,9 @@ const gitFetchTimeout = 10 * time.Minute
 // request that queued it. It leaves room to record a fetch that timed out.
 const webhookSyncTimeout = gitFetchTimeout + 5*time.Minute
 
+// pendingDeployTimeout bounds the deploy of a pending commit.
+const pendingDeployTimeout = 10 * time.Minute
+
 // ErrFetchTimeout ends a sync whose git server didn't finish in time.
 var ErrFetchTimeout = errors.New("the git server took too long to answer")
 
@@ -706,7 +709,7 @@ func (s *Service) stackReleased(ctx context.Context, stackName string, onTarget 
 // still busy. A failed deploy is reported like any other and drops the
 // pending commit, so it is not retried on every lock release.
 func (s *Service) DeployPending(ctx context.Context, stackName string) {
-	ctx, cancel := context.WithTimeout(ctx, webhookSyncTimeout)
+	ctx, cancel := context.WithTimeout(ctx, pendingDeployTimeout)
 	defer cancel()
 	mu := s.stackLock(stackName)
 	mu.Lock()
