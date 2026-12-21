@@ -26,7 +26,8 @@ import (
 // memManager is a Swarm manager's daemon in memory. Like the real one it
 // moves a service's spec to its previous spec on every update, refuses to
 // remove a secret or config that a current spec uses, and reports a changed
-// service as updating until settle.
+// service as updating until settle. It reports the update at once, without the
+// moment a real manager needs to start it.
 type memManager struct {
 	client.APIClient
 
@@ -178,7 +179,11 @@ func (d *memManager) ConfigList(_ context.Context, o client.ConfigListOptions) (
 func (d *memManager) SecretCreate(_ context.Context, o client.SecretCreateOptions) (client.SecretCreateResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if slices.ContainsFunc(d.secrets, func(s swarm.Secret) bool { return s.Spec.Name == o.Spec.Name }) {
+		return client.SecretCreateResult{}, fmt.Errorf("secret %s already exists", o.Spec.Name)
+	}
 	s := swarm.Secret{ID: d.nextID(), Spec: o.Spec}
+	s.Spec.Data = nil
 	d.secrets = append(d.secrets, s)
 	return client.SecretCreateResult{ID: s.ID}, nil
 }
@@ -186,6 +191,9 @@ func (d *memManager) SecretCreate(_ context.Context, o client.SecretCreateOption
 func (d *memManager) ConfigCreate(_ context.Context, o client.ConfigCreateOptions) (client.ConfigCreateResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if slices.ContainsFunc(d.configs, func(c swarm.Config) bool { return c.Spec.Name == o.Spec.Name }) {
+		return client.ConfigCreateResult{}, fmt.Errorf("config %s already exists", o.Spec.Name)
+	}
 	c := swarm.Config{ID: d.nextID(), Spec: o.Spec}
 	d.configs = append(d.configs, c)
 	return client.ConfigCreateResult{ID: c.ID}, nil
@@ -445,8 +453,9 @@ func TestSwarmStackOldVersionsDoNotPileUp(t *testing.T) {
 	d.settle(swarm.UpdateStateCompleted)
 	waitHolds(t, e)
 	wantUsedOnly(t, d, "after an unchanged deploy", "sec_db_pw_", 1)
-	if got := strings.Count(e.auditText(t), "unused version"); got != 10 {
-		t.Fatalf("%d removals audited, want 5 secrets and 5 configs", got)
+	secrets, configs := e.auditCount("cluster.secret_remove"), e.auditCount("cluster.config_remove")
+	if secrets != 5 || configs != 5 || strings.Count(e.auditText(t), "unused version") != 10 {
+		t.Fatalf("%d secret and %d config removals audited, want 5 each as unused versions", secrets, configs)
 	}
 }
 
