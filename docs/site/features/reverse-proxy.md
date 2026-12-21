@@ -129,6 +129,8 @@ services:
       replicas: 3
 ```
 
+The two `dockmesh.tunnel` labels are the only `dockmesh.` labels a compose file may set, and only under a service's `labels:`. To deploy a stack that uses them, the agent of the host or of the Swarm manager must be 0.7.0 or newer; an older one refuses the deploy with "reserved for Dockmesh".
+
 The site page lists the nodes connections go to, with their tasks and open connections, and the nodes it can't reach with the reason: no Dockmesh agent on the node, the agent is offline or too old, or the node's identity is not verified. A refusal by a node's agent (for example a missing label) shows on that node's line.
 
 Only the tasks the manager lists as running for the service are ever connected to: a standalone container that copies the service's labels is never a target.

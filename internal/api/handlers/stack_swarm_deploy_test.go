@@ -24,6 +24,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
+	"github.com/dockmesh/dockmesh/internal/swarmconvert"
 )
 
 // fakeSwarm records writes. With applied set, the service list shows the
@@ -411,6 +412,37 @@ func TestSwarmDeployRefusals(t *testing.T) {
 	}
 	if len(e.fake.deploys) != 0 {
 		t.Fatalf("a refused deploy wrote: %+v", e.fake.deploys)
+	}
+}
+
+// The proxy reaches a service only when its task containers carry the
+// opt-in label, so a stack must be able to set it; as a service label it
+// would do nothing.
+func TestSwarmDeployTunnelLabel(t *testing.T) {
+	e := newSwarmDeployEnv(t)
+	const svc = "services:\n  web:\n    image: nginx\n"
+	const opt = "labels:\n        dockmesh.tunnel: \"true\"\n        dockmesh.tunnel.ports: \"8080\"\n"
+	for name, src := range map[string]string{
+		"routed": svc + "    " + opt,
+		"svclab": svc + "    deploy:\n      " + opt,
+		"netlab": svc + "    networks: [n]\nnetworks:\n  n:\n    " + opt,
+	} {
+		if _, err := e.mgr.Create(name, src, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, _, body := e.deploy("root", "routed", e.planHash(t, "routed"))
+	if code != http.StatusOK || len(e.fake.deploys) != 1 {
+		t.Fatalf("%d: %s", code, body)
+	}
+	spec := e.fake.deploys[0].Services[0].Spec
+	if l := spec.TaskTemplate.ContainerSpec.Labels; l["dockmesh.tunnel"] != "true" || l["dockmesh.tunnel.ports"] != "8080" {
+		t.Fatalf("container labels %v", l)
+	}
+	for stack, key := range map[string]string{"svclab": "deploy.labels dockmesh.tunnel", "netlab": "networks n labels dockmesh.tunnel"} {
+		if p := e.preview(t, stack); p.Deployable || !slices.ContainsFunc(p.Refusals, func(f swarmconvert.Finding) bool { return f.Key == key }) {
+			t.Fatalf("%s: refusals %+v", stack, p.Refusals)
+		}
 	}
 }
 

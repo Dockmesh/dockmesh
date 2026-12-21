@@ -30,6 +30,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/dockmesh/dockmesh/internal/swarmconvert"
+	"github.com/dockmesh/dockmesh/internal/tunnel"
 )
 
 // swarmOps is the part of the host registry the Swarm executor uses.
@@ -161,11 +162,16 @@ func (h *Handlers) buildSwarm(ctx context.Context, name string, snap *stacks.Sna
 
 // reservedSwarmLabels refuses labels only Dockmesh and compose set. On a
 // task container they would make it count as one of Dockmesh's own or as
-// part of a host stack on every node it runs on.
+// part of a host stack on every node it runs on. A service's labels may
+// open its tasks to the proxy (tunnel.OptInLabel); on deploy.labels that
+// has no effect, so it stays refused there.
 func reservedSwarmLabels(p *composetypes.Project) []swarmconvert.Finding {
 	var out []swarmconvert.Finding
 	check := func(service, key string, labels map[string]string) {
 		for _, k := range slices.Sorted(maps.Keys(labels)) {
+			if key == "labels" && tunnel.OptInLabel(k) {
+				continue
+			}
 			if strings.HasPrefix(k, "dockmesh.") || strings.HasPrefix(k, "com.docker.compose.") {
 				out = append(out, swarmconvert.Finding{Service: service, Key: key + " " + k, Message: "This label is reserved for Dockmesh; remove it from the compose file."})
 			}
