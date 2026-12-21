@@ -480,6 +480,14 @@ func TestValidateDeploy(t *testing.T) {
 		{"reserved container label", func(r *agents.SwarmDeployReq) {
 			r.Services[0].Spec.TaskTemplate.ContainerSpec.Labels["com.docker.compose.project"] = "victim"
 		}, "reserved for Dockmesh"},
+		{"tunnel opt-in", func(r *agents.SwarmDeployReq) {
+			r.Services[0].Spec.TaskTemplate.ContainerSpec.Labels["dockmesh.tunnel"] = "true"
+			r.Services[0].Spec.TaskTemplate.ContainerSpec.Labels["dockmesh.tunnel.ports"] = "8080"
+		}, ""},
+		{"tunnel opt-in as a service label", func(r *agents.SwarmDeployReq) { r.Services[0].Spec.Labels["dockmesh.tunnel"] = "true" }, "reserved for Dockmesh"},
+		{"component label on a container", func(r *agents.SwarmDeployReq) {
+			r.Services[0].Spec.TaskTemplate.ContainerSpec.Labels["dockmesh.component"] = "proxy"
+		}, "reserved for Dockmesh"},
 		{"reserved service label", func(r *agents.SwarmDeployReq) { r.Services[0].Spec.Labels["dockmesh.component"] = "x" }, "reserved for Dockmesh"},
 		{"reserved network label", func(r *agents.SwarmDeployReq) { r.Networks[0].Labels["dockmesh.component"] = "x" }, "reserved for Dockmesh"},
 		{"duplicate service", func(r *agents.SwarmDeployReq) { r.Services = append(r.Services, r.Services[0]) }, "listed twice"},

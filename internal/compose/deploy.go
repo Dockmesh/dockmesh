@@ -893,7 +893,7 @@ func serviceToContainerConfig(proj *composetypes.Project, svc composetypes.Servi
 		}
 	}
 
-	labels, err := withTrackingLabels("service", svc.Name, serviceTrackingLabels(proj, svc.Name), svc.Labels)
+	labels, err := withTrackingLabels(kindService, svc.Name, serviceTrackingLabels(proj, svc.Name), svc.Labels)
 	if err != nil {
 		return nil, nil, nil, err
 	}

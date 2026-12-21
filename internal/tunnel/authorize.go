@@ -63,6 +63,11 @@ const TargetLabel = "dockmesh.tunnel"
 // when set on the container.
 const PortsLabel = "dockmesh.tunnel.ports"
 
+// OptInLabel reports whether key is one of the labels a user sets on a
+// container to allow sites to reach it, unlike the other dockmesh. labels,
+// which only Dockmesh sets.
+func OptInLabel(key string) bool { return key == TargetLabel || key == PortsLabel }
+
 const maxLabelPorts = 64
 
 // ContainerResolver looks a container up on the agent's own Docker daemon.
