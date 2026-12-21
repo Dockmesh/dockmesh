@@ -199,18 +199,20 @@ func (s *Service) Stop() {
 	s.wg.Wait()
 }
 
-// goBackground runs fn in a goroutine that Stop cancels and waits for.
-func (s *Service) goBackground(fn func(ctx context.Context)) {
+// goBackground runs fn in a goroutine that Stop cancels and waits for. It
+// reports false, without running fn, once the service stops.
+func (s *Service) goBackground(fn func(ctx context.Context)) bool {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	if s.stopped {
-		return
+		return false
 	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		fn(s.runCtx)
 	}()
+	return true
 }
 
 // slowStackPatience is how long work on one stack holds up the next one.
@@ -1269,11 +1271,16 @@ func (s *Service) pollAside(ctx context.Context, stackName string) {
 		mu.Unlock()
 		return
 	}
-	s.goBackground(func(context.Context) {
-		defer func() { <-s.slowSlots }()
-		defer mu.Unlock()
+	release := func() {
+		mu.Unlock()
+		<-s.slowSlots
+	}
+	if !s.goBackground(func(context.Context) {
+		defer release()
 		s.pollSyncLocked(ctx, stackName)
-	})
+	}) {
+		release()
+	}
 }
 
 func (s *Service) isSlow(stackName string) bool {

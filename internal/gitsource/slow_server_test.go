@@ -358,6 +358,18 @@ func TestPollRunsSlowStacksAside(t *testing.T) {
 	}
 }
 
+func TestPollAsideAfterStopReleasesTheStack(t *testing.T) {
+	s, _ := newWebhookTestService(t, false)
+	s.Stop()
+	s.pollAside(context.Background(), "web")
+	if !s.stackLock("web").TryLock() {
+		t.Error("the stack stayed locked")
+	}
+	if n := len(s.slowSlots); n != 0 {
+		t.Errorf("%d slots still taken", n)
+	}
+}
+
 // Stop ends a stalled fetch, and the sync error is not blamed on it.
 func TestStopEndsAPolledFetch(t *testing.T) {
 	reached := make(chan struct{}, 1)
