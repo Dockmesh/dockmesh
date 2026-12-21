@@ -3,7 +3,6 @@
   import { Button, Modal } from '$lib/components/ui';
   import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-svelte';
   import { m } from '$lib/paraglide/messages.js';
-  import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import SwarmChangeList from '$lib/components/SwarmChangeList.svelte';
 
   const findingText: Record<string, (() => string) | undefined> = {
@@ -134,7 +133,6 @@
           </select>
         </label>
         <Button onclick={run} disabled={busy || !cluster}>{m.stacks_swp_run()}</Button>
-        <span class="ml-auto"><SwarmPreviewBadge /></span>
       </div>
     {/if}
 
