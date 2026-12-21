@@ -66,7 +66,7 @@ When a sync added keys, the stack page shows **Env drift from the last sync** wi
 
 Every 30 seconds Dockmesh checks which sources are due and syncs them. A source is due when its poll interval has passed since the last sync attempt. Sources with poll interval `0` are never polled; they sync only through the webhook or **Sync now**.
 
-A clone or fetch that takes longer than 10 minutes is stopped, and the stack shows `the git server took too long to answer` as its last sync error. Stacks are synced one after another, but one that takes longer than 30 seconds, for example because its git server does not answer, does not hold up the others.
+A clone or fetch that takes longer than 10 minutes is stopped, and the stack shows `the git server took too long to answer` as its last sync error. Stacks are synced one after another, but one that takes longer than 10 seconds, for example because its git server does not answer, does not hold up the others.
 
 > **Note:** Up to v0.4, a poll interval of `0` was saved as 300 seconds. If you meant to turn polling off on an existing source, edit it and set `0` again.
 

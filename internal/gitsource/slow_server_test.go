@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,9 @@ import (
 	sshauth "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/dockmesh/dockmesh/internal/db/dbtest"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 // sshStage is where a test SSH server stops answering.
@@ -256,8 +260,8 @@ func TestSyncStopsWaitingForAStalledServer(t *testing.T) {
 	}
 }
 
-// A stack whose sync hangs is passed over: the others are synced, it is
-// not started a second time, and Stop still ends it.
+// A stack whose sync hangs is passed over: the others are synced and it is
+// not started a second time.
 func TestPollPassesOverASlowStack(t *testing.T) {
 	s, _ := newWebhookTestService(t, false)
 	s.patience = 50 * time.Millisecond
@@ -271,13 +275,13 @@ func TestPollPassesOverASlowStack(t *testing.T) {
 		mu   sync.Mutex
 		runs []string
 	)
-	s.syncFn = func(ctx context.Context, stack string) (*SyncResult, error) {
+	release := make(chan struct{})
+	s.syncFn = func(_ context.Context, stack string) (*SyncResult, error) {
 		mu.Lock()
 		runs = append(runs, stack)
 		mu.Unlock()
 		if stack == "a-slow" {
-			<-ctx.Done()
-			return nil, ctx.Err()
+			<-release
 		}
 		return &SyncResult{}, nil
 	}
@@ -291,7 +295,157 @@ func TestPollPassesOverASlowStack(t *testing.T) {
 		t.Errorf("synced %v, want %v", runs, want)
 	}
 	mu.Unlock()
+	close(release)
 	within(t, s.Stop)
+}
+
+// Stacks known to be slow don't hold the poller up again, and only a few
+// of them sync at a time.
+func TestPollRunsSlowStacksAside(t *testing.T) {
+	s, _ := newWebhookTestService(t, false)
+	s.patience = time.Hour
+	ctx := context.Background()
+	const slow = 3 * maxSlowSyncs
+	for i := range slow {
+		name := fmt.Sprintf("slow%d", i)
+		if _, err := s.Configure(ctx, name, Input{RepoURL: "https://example.com/x.git"}); err != nil {
+			t.Fatal(err)
+		}
+		s.setSlow(name, true)
+	}
+	if _, err := s.Configure(ctx, "web", Input{RepoURL: "https://example.com/web.git"}); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	started := make(chan string, slow+1)
+	s.syncFn = func(_ context.Context, stack string) (*SyncResult, error) {
+		started <- stack
+		if stack != "web" {
+			<-release
+		}
+		return &SyncResult{}, nil
+	}
+	within(t, func() { s.pollDue(ctx) })
+	seen := map[string]bool{}
+	within(t, func() {
+		for len(seen) < maxSlowSyncs+1 {
+			seen[<-started] = true
+		}
+	})
+	if !seen["web"] {
+		t.Error("the fast stack was not synced")
+	}
+	select {
+	case name := <-started:
+		t.Errorf("%s started beyond the limit of %d", name, maxSlowSyncs)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	within(t, s.Stop)
+	for name := range seen {
+		if s.isSlow(name) {
+			t.Errorf("%s still counts as slow after a quick sync", name)
+		}
+	}
+}
+
+// Stop ends a stalled fetch, and the sync error is not blamed on it.
+func TestStopEndsAPolledFetch(t *testing.T) {
+	reached := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		reached <- struct{}{}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	s, _ := newWebhookTestService(t, false)
+	ctx := context.Background()
+	if _, err := s.Configure(ctx, "web", Input{RepoURL: srv.URL + "/web.git"}); err != nil {
+		t.Fatal(err)
+	}
+	go s.pollDue(ctx)
+	within(t, func() { <-reached })
+	within(t, s.Stop)
+	src, err := s.Get(ctx, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.LastSyncError != "" {
+		t.Errorf("last sync error = %q", src.LastSyncError)
+	}
+}
+
+// The synced commit is recorded before its deploy, so a deploy cut off by
+// a restart would never be made up for.
+func TestStopWaitsForAPolledDeploy(t *testing.T) {
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	mgr, err := stacks.NewManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	repoDir := t.TempDir()
+	repo, err := git.PlainInitWithOptions(repoDir, &git.PlainInitOptions{
+		InitOptions: git.InitOptions{DefaultBranch: plumbing.NewBranchReferenceName("main")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitCompose(t, repo, repoDir, "1")
+
+	deploying, finish := make(chan struct{}), make(chan struct{})
+	deployed := make(chan error, 1)
+	s := New(database, nil, mgr, t.TempDir(), func(ctx context.Context, _ string) (any, error) {
+		close(deploying)
+		<-finish
+		deployed <- ctx.Err()
+		return nil, ctx.Err()
+	})
+	ctx := context.Background()
+	if _, err := s.Configure(ctx, "web", Input{RepoURL: repoDir, AutoDeploy: true}); err != nil {
+		t.Fatal(err)
+	}
+	go s.pollDue(ctx)
+	within(t, func() { <-deploying })
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); s.Stop() }()
+	<-s.runCtx.Done()
+	close(finish)
+	within(t, func() { <-stopped })
+	if err := <-deployed; err != nil {
+		t.Errorf("the deploy was cut off: %v", err)
+	}
+}
+
+func TestStopKeepsAPendingDeploy(t *testing.T) {
+	s, _ := newWebhookTestService(t, false)
+	ctx := context.Background()
+	if _, err := s.Configure(ctx, "web", Input{RepoURL: "https://example.com/web.git", AutoDeploy: true}); err != nil {
+		t.Fatal(err)
+	}
+	s.setPending(ctx, "web", "abc", "deploy")
+	deploying := make(chan struct{})
+	s.SetDeployNow(func(ctx context.Context, stack string) (any, error) {
+		if err := s.ClearPending(ctx, stack); err != nil {
+			return nil, err
+		}
+		close(deploying)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	s.StackReleased("web", nil)
+	within(t, func() { <-deploying })
+	within(t, s.Stop)
+	src, err := s.Get(ctx, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.PendingDeploy == nil || src.PendingDeploy.SHA != "abc" {
+		t.Errorf("pending = %+v, want abc", src.PendingDeploy)
+	}
 }
 
 // A first sync or webhook sync in progress doesn't hold the poller up.
