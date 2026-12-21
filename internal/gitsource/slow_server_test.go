@@ -370,7 +370,7 @@ func TestPollAsideAfterStopReleasesTheStack(t *testing.T) {
 	}
 }
 
-// Stop ends a stalled fetch, and the sync error is not blamed on it.
+// Stop ends a stalled fetch without recording a sync error.
 func TestStopEndsAPolledFetch(t *testing.T) {
 	reached := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

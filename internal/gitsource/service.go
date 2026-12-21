@@ -733,7 +733,8 @@ func (s *Service) stackReleased(ctx context.Context, stackName string, onTarget 
 
 // DeployPending deploys the stack's pending commit unless the stack is
 // still busy. A failed deploy is reported like any other and drops the
-// pending commit, so it is not retried on every lock release.
+// pending commit, so it is not retried on every lock release; one cut off
+// by Stop keeps it.
 func (s *Service) DeployPending(ctx context.Context, stackName string) {
 	mu := s.stackLock(stackName)
 	mu.Lock()
