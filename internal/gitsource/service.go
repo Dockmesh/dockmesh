@@ -146,7 +146,8 @@ type Service struct {
 	triggered map[string]bool // stack -> another sync was requested while one ran
 	slow      map[string]bool // stacks whose last polled sync outlasted patience
 
-	slowSlots chan struct{}
+	slowSlots    chan struct{}
+	pendingSlots chan struct{}
 
 	// syncFn replaces the clone/copy/deploy body in tests.
 	syncFn func(ctx context.Context, stackName string) (*SyncResult, error)
@@ -169,6 +170,7 @@ func New(db *sql.DB, secretsSvc *secrets.Service, stacksMgr *stacks.Manager, cac
 		triggered:    make(map[string]bool),
 		slow:         make(map[string]bool),
 		slowSlots:    make(chan struct{}, maxSlowSyncs),
+		pendingSlots: make(chan struct{}, maxPendingDeploys),
 	}
 }
 
@@ -217,6 +219,14 @@ const slowStackPatience = 10 * time.Second
 // maxSlowSyncs is how many polled syncs of stacks known to be slow run at
 // a time.
 const maxSlowSyncs = 4
+
+// maxPendingDeploys is how many pending commits deploy at a time when
+// several stacks become free at once.
+const maxPendingDeploys = 4
+
+// pollSyncTimeout bounds a polled sync with its deploy, so a stalled image
+// registry can't hold a slot or a shutdown forever.
+const pollSyncTimeout = time.Hour
 
 // runInTurn runs fn in the background and waits for it, but no longer than
 // s.patience: stacks normally go one after another, and one with a stalled
@@ -772,7 +782,15 @@ func (s *Service) deployAllPending(ctx context.Context, onTarget func(context.Co
 		if onTarget != nil && !onTarget(ctx, name) {
 			continue
 		}
-		if !s.runInTurn(func(ctx context.Context) { s.DeployPending(ctx, name) }) {
+		select {
+		case s.pendingSlots <- struct{}{}:
+		case <-s.runCtx.Done():
+			return
+		}
+		if !s.runInTurn(func(ctx context.Context) {
+			defer func() { <-s.pendingSlots }()
+			s.DeployPending(ctx, name)
+		}) {
 			return
 		}
 	}
@@ -1226,14 +1244,7 @@ func (s *Service) pollDue(ctx context.Context) {
 	}
 	for _, name := range due {
 		if s.isSlow(name) {
-			s.goBackground(func(context.Context) {
-				select {
-				case s.slowSlots <- struct{}{}:
-					defer func() { <-s.slowSlots }()
-					s.pollSync(ctx, name)
-				default:
-				}
-			})
+			s.pollAside(ctx, name)
 			continue
 		}
 		// ctx and not the one of the background run: Stop waits for a
@@ -1242,6 +1253,27 @@ func (s *Service) pollDue(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// pollAside syncs a slow stack without waiting for it. The slot is taken
+// here and not in the background, so slots go out in the order of the poll:
+// the stack that has waited longest comes first.
+func (s *Service) pollAside(ctx context.Context, stackName string) {
+	mu := s.stackLock(stackName)
+	if !mu.TryLock() {
+		return
+	}
+	select {
+	case s.slowSlots <- struct{}{}:
+	default:
+		mu.Unlock()
+		return
+	}
+	s.goBackground(func(context.Context) {
+		defer func() { <-s.slowSlots }()
+		defer mu.Unlock()
+		s.pollSyncLocked(ctx, stackName)
+	})
 }
 
 func (s *Service) isSlow(stackName string) bool {
@@ -1268,6 +1300,12 @@ func (s *Service) pollSync(ctx context.Context, stackName string) {
 		return
 	}
 	defer mu.Unlock()
+	s.pollSyncLocked(ctx, stackName)
+}
+
+func (s *Service) pollSyncLocked(ctx context.Context, stackName string) {
+	ctx, cancel := context.WithTimeout(ctx, pollSyncTimeout)
+	defer cancel()
 	overran := time.AfterFunc(s.patience, func() { s.setSlow(stackName, true) })
 	defer func() {
 		if overran.Stop() {

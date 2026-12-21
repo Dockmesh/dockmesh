@@ -312,6 +312,10 @@ func TestPollRunsSlowStacksAside(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.setSlow(name, true)
+		if _, err := s.db.ExecContext(ctx, `UPDATE stack_git_sources SET last_sync_at = ? WHERE stack_name = ?`,
+			time.Now().Add(-24*time.Hour+time.Duration(i)*time.Minute), name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := s.Configure(ctx, "web", Input{RepoURL: "https://example.com/web.git"}); err != nil {
 		t.Fatal(err)
@@ -334,6 +338,11 @@ func TestPollRunsSlowStacksAside(t *testing.T) {
 	})
 	if !seen["web"] {
 		t.Error("the fast stack was not synced")
+	}
+	for i := range maxSlowSyncs {
+		if name := fmt.Sprintf("slow%d", i); !seen[name] {
+			t.Errorf("%s waited longest and got no slot", name)
+		}
 	}
 	select {
 	case name := <-started:

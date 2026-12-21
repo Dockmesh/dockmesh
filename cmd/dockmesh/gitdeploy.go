@@ -148,6 +148,8 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 		return err
 	}()
 	durationMS := time.Since(start).Milliseconds()
+	// A deploy that ran out of time is still recorded and reported.
+	ctx = context.WithoutCancel(ctx)
 	// A delete while the deploy ran must not leave a deployment row behind.
 	if _, gerr := g.stacks.Get(stackName); deployErr == nil && gerr != nil {
 		slog.Warn("git auto-deploy: stack deleted during the deploy", "stack", stackName)
