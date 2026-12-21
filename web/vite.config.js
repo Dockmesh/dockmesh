@@ -28,13 +28,15 @@ function messageKeys() {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [
     messageKeys(),
     paraglideVitePlugin({
       project: './project.inlang',
       outdir: './src/lib/paraglide',
-      strategy: ['cookie', 'preferredLanguage', 'baseLocale']
+      strategy: ['cookie', 'preferredLanguage', 'baseLocale'],
+      // Must match i18n:compile outside builds: both write to the same folder.
+      outputStructure: command === 'build' ? 'virtual-modules' : 'locale-modules'
     }),
     tailwindcss(),
     sveltekit({
@@ -62,4 +64,4 @@ export default defineConfig({
       }
     }
   }
-});
+}));
