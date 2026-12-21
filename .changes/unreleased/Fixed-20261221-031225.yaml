@@ -1,0 +1,3 @@
+kind: Fixed
+body: A git server that stops answering no longer blocks git polling and auto-deploys of the other stacks. A clone or fetch, also over SSH, ends after 10 minutes with a sync error
+time: 2026-12-21T03:12:25.123444414Z

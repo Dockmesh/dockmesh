@@ -137,6 +137,54 @@ func TestGitDeployTargetsStackHost(t *testing.T) {
 	}
 }
 
+type timedOutHost struct {
+	host.Host
+	expire context.CancelFunc
+}
+
+func (h *timedOutHost) ID() string { return "local" }
+func (h *timedOutHost) DeployStack(ctx context.Context, _, _, _ string) (*compose.DeployResult, error) {
+	h.expire()
+	return nil, ctx.Err()
+}
+
+type oneHost struct{ host.Host }
+
+func (o oneHost) Pick(string) (host.Host, error) { return o.Host, nil }
+
+func TestGitDeployThatRanOutOfTimeIsRecorded(t *testing.T) {
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	mgr, err := stacks.NewManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	if _, err := mgr.Create("web", "services:\n  web:\n    image: nginx\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	history := stacks.NewHistoryStore(database)
+	g := &gitDeployer{
+		stacks: mgr, deployments: createdForServer(t, database), history: history,
+		hosts: oneHost{&timedOutHost{expire: cancel}},
+	}
+	if _, err := g.deploy(ctx, "web"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the deploy's", err)
+	}
+	entries, err := history.List(t.Context(), "web", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("history = %+v, want the failed deploy", entries)
+	}
+}
+
 // A stack that lost its host, or never had one, must not land on the
 // server by itself.
 func TestGitDeployNeedsARecordedHost(t *testing.T) {

@@ -43,8 +43,7 @@ type gitDeployer struct {
 
 // gitDeployLockWait is how long a git deploy waits for another operation on
 // the stack to finish before its commit is stored as pending. The wait stays
-// short because it delays the polling of every other git stack and eats into
-// the webhook sync's time budget.
+// short because it eats into the webhook sync's time budget.
 const gitDeployLockWait = 2 * time.Minute
 
 // deploy runs on the stack's deployment host, or the host it was created
@@ -149,6 +148,8 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 		return err
 	}()
 	durationMS := time.Since(start).Milliseconds()
+	// A deploy that ran out of time is still recorded and reported.
+	ctx = context.WithoutCancel(ctx)
 	// A delete while the deploy ran must not leave a deployment row behind.
 	if _, gerr := g.stacks.Get(stackName); deployErr == nil && gerr != nil {
 		slog.Warn("git auto-deploy: stack deleted during the deploy", "stack", stackName)

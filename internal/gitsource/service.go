@@ -132,15 +132,22 @@ type Service struct {
 
 	stop chan struct{}
 	wg   sync.WaitGroup
-	// runCtx bounds pending deploys started from lock releases; Stop
-	// cancels it and waits for them.
+	// runCtx bounds fetches and pending deploys. Stop cancels it, and waits
+	// for polled syncs and pending deploys to end.
 	runCtx    context.Context
 	cancelRun context.CancelFunc
 	stopped   bool // under syncMu
 
+	fetchTimeout time.Duration
+	patience     time.Duration
+
 	syncMu    sync.Mutex
 	stackMu   map[string]*sync.Mutex
 	triggered map[string]bool // stack -> another sync was requested while one ran
+	slow      map[string]bool // stacks whose last polled sync outlasted patience
+
+	slowSlots    chan struct{}
+	pendingSlots chan struct{}
 
 	// syncFn replaces the clone/copy/deploy body in tests.
 	syncFn func(ctx context.Context, stackName string) (*SyncResult, error)
@@ -149,16 +156,21 @@ type Service struct {
 func New(db *sql.DB, secretsSvc *secrets.Service, stacksMgr *stacks.Manager, cacheDir string, deploy DeployFunc) *Service {
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	return &Service{
-		runCtx:    runCtx,
-		cancelRun: cancelRun,
-		db:        db,
-		secrets:   secretsSvc,
-		stacks:    stacksMgr,
-		cacheDir:  cacheDir,
-		deploy:    deploy,
-		stop:      make(chan struct{}),
-		stackMu:   make(map[string]*sync.Mutex),
-		triggered: make(map[string]bool),
+		runCtx:       runCtx,
+		cancelRun:    cancelRun,
+		db:           db,
+		secrets:      secretsSvc,
+		stacks:       stacksMgr,
+		cacheDir:     cacheDir,
+		deploy:       deploy,
+		fetchTimeout: gitFetchTimeout,
+		patience:     slowStackPatience,
+		stop:         make(chan struct{}),
+		stackMu:      make(map[string]*sync.Mutex),
+		triggered:    make(map[string]bool),
+		slow:         make(map[string]bool),
+		slowSlots:    make(chan struct{}, maxSlowSyncs),
+		pendingSlots: make(chan struct{}, maxPendingDeploys),
 	}
 }
 
@@ -175,7 +187,7 @@ func (s *Service) Start(ctx context.Context) {
 	}
 	s.wg.Add(1)
 	go s.pollLoop(ctx)
-	s.goPending(func(runCtx context.Context) { s.deployAllPending(runCtx, nil) })
+	s.goBackground(func(runCtx context.Context) { s.deployAllPending(runCtx, nil) })
 }
 
 func (s *Service) Stop() {
@@ -187,18 +199,57 @@ func (s *Service) Stop() {
 	s.wg.Wait()
 }
 
-// goPending runs fn in a goroutine that Stop cancels and waits for.
-func (s *Service) goPending(fn func(ctx context.Context)) {
+// goBackground runs fn in a goroutine that Stop cancels and waits for. It
+// reports false, without running fn, once the service stops.
+func (s *Service) goBackground(fn func(ctx context.Context)) bool {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	if s.stopped {
-		return
+		return false
 	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		fn(s.runCtx)
 	}()
+	return true
+}
+
+// slowStackPatience is how long work on one stack holds up the next one.
+const slowStackPatience = 10 * time.Second
+
+// maxSlowSyncs is how many polled syncs of stacks known to be slow run at
+// a time.
+const maxSlowSyncs = 4
+
+// maxPendingDeploys is how many pending commits deploy at a time when
+// several stacks become free at once.
+const maxPendingDeploys = 4
+
+// pollSyncTimeout bounds a polled sync with its deploy, so a stalled image
+// registry can't hold a slot or a shutdown forever.
+const pollSyncTimeout = time.Hour
+
+// runInTurn runs fn in the background and waits for it, but no longer than
+// s.patience: stacks normally go one after another, and one with a stalled
+// git server or a long deploy doesn't stop the others. It reports false
+// when the service stops.
+func (s *Service) runInTurn(fn func(ctx context.Context)) bool {
+	done := make(chan struct{})
+	s.goBackground(func(ctx context.Context) {
+		defer close(done)
+		fn(ctx)
+	})
+	patience := time.NewTimer(s.patience)
+	defer patience.Stop()
+	select {
+	case <-done:
+		return s.runCtx.Err() == nil
+	case <-patience.C:
+		return true
+	case <-s.runCtx.Done():
+		return false
+	}
 }
 
 // -----------------------------------------------------------------------------
@@ -366,6 +417,7 @@ func (s *Service) Delete(ctx context.Context, stackName string) error {
 	// Best-effort: remove the clone so a future re-configure with a
 	// different repo URL doesn't fight a stale .git dir.
 	_ = os.RemoveAll(s.cloneDir(stackName))
+	s.setSlow(stackName, false)
 	return nil
 }
 
@@ -393,9 +445,19 @@ func (s *Service) WebhookSecret(ctx context.Context, stackName string) (string, 
 // Sync — clone/pull + copy into the stack's FS location
 // -----------------------------------------------------------------------------
 
+// gitFetchTimeout bounds the clone or fetch of a sync. The deploy after it
+// is not covered: pulling images may take longer.
+const gitFetchTimeout = 10 * time.Minute
+
 // webhookSyncTimeout bounds a webhook-triggered sync, which outlives the
-// request that queued it.
-const webhookSyncTimeout = 10 * time.Minute
+// request that queued it. It leaves room to record a fetch that timed out.
+const webhookSyncTimeout = gitFetchTimeout + 5*time.Minute
+
+// pendingDeployTimeout bounds the deploy of a pending commit.
+const pendingDeployTimeout = 10 * time.Minute
+
+// ErrFetchTimeout ends a sync whose git server didn't finish in time.
+var ErrFetchTimeout = errors.New("the git server took too long to answer")
 
 // Sync pulls the stack's repo and copies it into the stack. Syncs of the
 // same stack (poller, manual, webhook) run one at a time, since they share
@@ -404,6 +466,10 @@ func (s *Service) Sync(ctx context.Context, stackName string) (*SyncResult, erro
 	mu := s.stackLock(stackName)
 	mu.Lock()
 	defer mu.Unlock()
+	return s.syncLocked(ctx, stackName)
+}
+
+func (s *Service) syncLocked(ctx context.Context, stackName string) (*SyncResult, error) {
 	if s.syncFn != nil {
 		return s.syncFn(ctx, stackName)
 	}
@@ -520,9 +586,18 @@ func (s *Service) sync(ctx context.Context, stackName string, firstSync bool) (*
 	}
 
 	cloneDir := s.cloneDir(stackName)
-	newSHA, err := s.cloneOrPull(ctx, src, cloneDir, auth)
+	fetchCtx, cancel := context.WithTimeout(ctx, s.fetchTimeout)
+	unbind := context.AfterFunc(s.runCtx, cancel) //nolint:contextcheck // Stop ends every fetch
+	newSHA, err := s.cloneOrPull(fetchCtx, src, cloneDir, auth)
+	if err != nil && errors.Is(fetchCtx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("%w: %w", ErrFetchTimeout, err)
+	}
+	unbind()
+	cancel()
 	if err != nil {
-		s.recordSyncError(ctx, stackName, err)
+		if s.runCtx.Err() == nil {
+			s.recordSyncError(ctx, stackName, err)
+		}
 		return nil, err
 	}
 	// Fetching can take minutes. A source removed meanwhile, usually with
@@ -600,7 +675,7 @@ func (s *Service) sync(ctx context.Context, stackName string, firstSync bool) (*
 			s.setPending(ctx, stackName, newSHA, op)
 			slog.Info("git auto-deploy pending: stack busy", "stack", stackName, "sha", newSHA, "operation", op)
 			// The stack may have become free before the commit was stored.
-			s.goPending(func(runCtx context.Context) { s.DeployPending(runCtx, stackName) })
+			s.goBackground(func(runCtx context.Context) { s.DeployPending(runCtx, stackName) })
 		case derr != nil:
 			slog.Warn("git auto-deploy failed", "stack", stackName, "err", derr)
 		default:
@@ -633,7 +708,7 @@ func (s *Service) SetDeployNow(fn DeployFunc) { s.deployNow = fn }
 // StackReleased deploys the stack's pending commit, if any, now that its
 // lock was released; an empty stack name stands for every stack.
 func (s *Service) StackReleased(stackName string, onTarget func(context.Context, string) bool) {
-	s.goPending(func(ctx context.Context) { s.stackReleased(ctx, stackName, onTarget) })
+	s.goBackground(func(ctx context.Context) { s.stackReleased(ctx, stackName, onTarget) })
 }
 
 // stackReleased deploys the pending commit of stackName. An empty name
@@ -658,13 +733,14 @@ func (s *Service) stackReleased(ctx context.Context, stackName string, onTarget 
 
 // DeployPending deploys the stack's pending commit unless the stack is
 // still busy. A failed deploy is reported like any other and drops the
-// pending commit, so it is not retried on every lock release.
+// pending commit, so it is not retried on every lock release; one cut off
+// by Stop keeps it.
 func (s *Service) DeployPending(ctx context.Context, stackName string) {
-	ctx, cancel := context.WithTimeout(ctx, webhookSyncTimeout)
-	defer cancel()
 	mu := s.stackLock(stackName)
 	mu.Lock()
 	defer mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, pendingDeployTimeout)
+	defer cancel()
 	src, err := s.Get(ctx, stackName)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
@@ -690,6 +766,9 @@ func (s *Service) deployPendingLocked(ctx context.Context, src *Source) {
 	case errors.Is(err, migration.ErrMigrationActive):
 		// Kept for the release of the migration's locks or the next poll.
 		s.setPending(ctx, src.StackName, src.PendingDeploy.SHA, stacklock.OpMigration)
+	case err != nil && s.runCtx.Err() != nil:
+		// Cut off by the shutdown: the next start deploys it.
+		s.setPending(ctx, src.StackName, src.PendingDeploy.SHA, src.PendingDeploy.Operation)
 	case err != nil:
 		_ = s.ClearPending(ctx, src.StackName)
 		slog.Warn("git pending deploy failed", "stack", src.StackName, "sha", src.PendingDeploy.SHA, "err", err)
@@ -706,7 +785,17 @@ func (s *Service) deployAllPending(ctx context.Context, onTarget func(context.Co
 		if onTarget != nil && !onTarget(ctx, name) {
 			continue
 		}
-		s.DeployPending(ctx, name)
+		select {
+		case s.pendingSlots <- struct{}{}:
+		case <-s.runCtx.Done():
+			return
+		}
+		if !s.runInTurn(func(ctx context.Context) {
+			defer func() { <-s.pendingSlots }()
+			s.DeployPending(ctx, name)
+		}) {
+			return
+		}
 	}
 }
 
@@ -769,6 +858,9 @@ func syncFailure(err error, created bool) error {
 }
 
 func (s *Service) recordSyncError(ctx context.Context, stackName string, err error) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		ctx = context.WithoutCancel(ctx)
+	}
 	_, _ = s.db.ExecContext(ctx, `
 		UPDATE stack_git_sources
 		   SET last_sync_at = CURRENT_TIMESTAMP,
@@ -782,6 +874,8 @@ func (s *Service) cloneOrPull(ctx context.Context, src *Source, dir string, auth
 	if err != nil {
 		return "", fmt.Errorf("build auth: %w", err)
 	}
+	proxyOpts, release := sshProxy(ctx, src.RepoURL)
+	defer release()
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		// Existing clone — fetch + reset to remote branch.
 		repo, err := git.PlainOpen(dir)
@@ -794,9 +888,10 @@ func (s *Service) cloneOrPull(ctx context.Context, src *Source, dir string, auth
 			return "", err
 		}
 		fetchOpts := &git.FetchOptions{
-			RemoteName: "origin",
-			Force:      true,
-			Auth:       authMethod,
+			RemoteName:   "origin",
+			Force:        true,
+			Auth:         authMethod,
+			ProxyOptions: proxyOpts,
 		}
 		if err := repo.FetchContext(ctx, fetchOpts); err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 			return "", fmt.Errorf("fetch: %w", err)
@@ -826,6 +921,7 @@ func (s *Service) cloneOrPull(ctx context.Context, src *Source, dir string, auth
 		SingleBranch:  true,
 		Depth:         1,
 		Auth:          authMethod,
+		ProxyOptions:  proxyOpts,
 	})
 	if err != nil {
 		return "", fmt.Errorf("clone: %w", err)
@@ -1129,7 +1225,8 @@ func (s *Service) pollDue(ctx context.Context) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT stack_name, poll_interval_sec, last_sync_at
 		  FROM stack_git_sources
-		 WHERE poll_interval_sec > 0`)
+		 WHERE poll_interval_sec > 0
+		 ORDER BY last_sync_at`)
 	if err != nil {
 		slog.Warn("gitsource poll list", "err", err)
 		return
@@ -1149,9 +1246,82 @@ func (s *Service) pollDue(ctx context.Context) {
 		}
 	}
 	for _, name := range due {
-		if _, err := s.Sync(ctx, name); err != nil {
-			slog.Warn("gitsource poll sync", "stack", name, "err", err)
+		if s.isSlow(name) {
+			s.pollAside(ctx, name)
+			continue
 		}
+		// ctx and not the one of the background run: Stop waits for a
+		// deploy that has started instead of cutting it off.
+		if !s.runInTurn(func(context.Context) { s.pollSync(ctx, name) }) {
+			return
+		}
+	}
+}
+
+// pollAside syncs a slow stack without waiting for it. The slot is taken
+// here and not in the background, so slots go out in the order of the poll:
+// the stack that has waited longest comes first.
+func (s *Service) pollAside(ctx context.Context, stackName string) {
+	mu := s.stackLock(stackName)
+	if !mu.TryLock() {
+		return
+	}
+	select {
+	case s.slowSlots <- struct{}{}:
+	default:
+		mu.Unlock()
+		return
+	}
+	release := func() {
+		mu.Unlock()
+		<-s.slowSlots
+	}
+	if !s.goBackground(func(context.Context) {
+		defer release()
+		s.pollSyncLocked(ctx, stackName)
+	}) {
+		release()
+	}
+}
+
+func (s *Service) isSlow(stackName string) bool {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	return s.slow[stackName]
+}
+
+func (s *Service) setSlow(stackName string, slow bool) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	if slow {
+		s.slow[stackName] = true
+	} else {
+		delete(s.slow, stackName)
+	}
+}
+
+// pollSync syncs a due stack unless a sync of it is still running; the next
+// tick finds it due again.
+func (s *Service) pollSync(ctx context.Context, stackName string) {
+	mu := s.stackLock(stackName)
+	if !mu.TryLock() {
+		return
+	}
+	defer mu.Unlock()
+	s.pollSyncLocked(ctx, stackName)
+}
+
+func (s *Service) pollSyncLocked(ctx context.Context, stackName string) {
+	ctx, cancel := context.WithTimeout(ctx, pollSyncTimeout)
+	defer cancel()
+	overran := time.AfterFunc(s.patience, func() { s.setSlow(stackName, true) })
+	defer func() {
+		if overran.Stop() {
+			s.setSlow(stackName, false)
+		}
+	}()
+	if _, err := s.syncLocked(ctx, stackName); err != nil {
+		slog.Warn("gitsource poll sync", "stack", stackName, "err", err)
 	}
 }
 
