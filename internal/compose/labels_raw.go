@@ -187,10 +187,10 @@ func isExternal(v any) bool {
 }
 
 // checkRawLabels refuses every label under com.docker.compose. and
-// dockmesh., whatever its value: compose may turn a value into other
-// text (an unquoted 1e2 becomes 100), so a value that matches here may
-// not match on the agent. A key with a variable in it is refused too. A
-// service may set the tunnel's opt-in labels.
+// dockmesh. except a service's tunnel opt-in, whatever its value: compose
+// may turn a value into other text (an unquoted 1e2 becomes 100), so a
+// value that matches here may not match on the agent. A key with a
+// variable in it is refused too.
 func checkRawLabels(kind, name string, raw yaml.Node) error {
 	labels := map[string]string{}
 	switch raw.Kind {

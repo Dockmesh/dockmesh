@@ -89,7 +89,9 @@ func TestCheckReservedLabelsTextMatchesLoader(t *testing.T) {
 				return
 			}
 			specs := map[string]types.ContainerSpec{}
+			services := map[string]bool{}
 			for n, s := range proj.Services {
+				services["service "+n] = true
 				specs["service "+n] = s.ContainerSpec
 				for i, h := range s.PreStart {
 					specs["service "+n+" hook "+string(rune('0'+i))] = h.ContainerSpec
@@ -103,7 +105,7 @@ func TestCheckReservedLabelsTextMatchesLoader(t *testing.T) {
 					t.Errorf("accepted, but %s read a file outside the stack", n)
 				}
 				for k := range s.Labels {
-					if tunnel.OptInLabel(k) && !strings.Contains(n, " hook ") && !strings.HasPrefix(n, "job ") {
+					if services[n] && tunnel.OptInLabel(k) {
 						continue
 					}
 					if strings.HasPrefix(k, reservedLabelPrefix) || strings.HasPrefix(k, "com.docker.compose.") {

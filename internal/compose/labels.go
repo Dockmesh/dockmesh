@@ -16,8 +16,7 @@ import (
 const kindService = "service"
 
 // reservedLabelPrefix marks Dockmesh's own resources (helpers, the proxy);
-// the server treats a container carrying one as its own. The tunnel's
-// opt-in labels are the user's.
+// the server treats a container carrying one as its own.
 const reservedLabelPrefix = "dockmesh."
 
 // withTrackingLabels returns the user's labels plus Dockmesh's tracking
