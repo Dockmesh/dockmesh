@@ -425,6 +425,8 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	tr := tar.NewReader(gz)
 
 	var composeContent, envContent string
+	var sealedEnv []byte
+	hasSealedEnv := false
 	var restored []string
 	var manifest *stackManifest
 	owned := newOwnedRestore(ctx, stackFiles(s.docker), stackDir)
@@ -473,19 +475,29 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 			if owned.unavailable(manifest, hdr, rel) {
 				owned.lostOwners++
 			}
+			hasSealedEnv = hasSealedEnv || rel == ".env.age"
+			if (rel == ".env" || rel == ".env.age") && hdr.Typeflag == tar.TypeReg && hdr.Size <= stackRestoreFileSizeCap {
+				// The manager writes the environment below, sealed or plain
+				// as this server keeps it.
+				buf, err := io.ReadAll(tr)
+				if err != nil {
+					return fmt.Errorf("read %s: %w", rel, err)
+				}
+				if rel == ".env" {
+					envContent = string(buf)
+				} else {
+					sealedEnv = buf
+				}
+				continue
+			}
 			buf, err := restoreStackEntry(root, tr, hdr, rel, report)
 			if err != nil {
 				return err
 			}
-			switch rel {
-			case "compose.yaml":
+			if rel == "compose.yaml" {
 				composeContent = string(buf)
-			case ".env":
-				envContent = string(buf)
-			default:
-				if hdr.Typeflag == tar.TypeReg && buf != nil {
-					restored = append(restored, rel)
-				}
+			} else if hdr.Typeflag == tar.TypeReg && buf != nil {
+				restored = append(restored, rel)
 			}
 		case strings.HasPrefix(name, "volumes/") && strings.HasSuffix(name, ".tar.gz"):
 			volName := strings.TrimSuffix(strings.TrimPrefix(name, "volumes/"), ".tar.gz")
@@ -518,10 +530,39 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	if composeContent == "" {
 		return errors.New("archive does not contain stack/compose.yaml")
 	}
-	// Update rewrites the same bytes but refreshes the manager's cache
-	// and the recorded checksums.
-	if _, err := s.stacks.Update(stackName, composeContent, envContent); err != nil {
+	envReadable := true
+	if hasSealedEnv {
+		envContent, err = "", errors.New("empty or skipped")
+		if len(sealedEnv) > 0 {
+			envContent, err = s.stacks.OpenEnv(sealedEnv)
+		}
+		if err != nil {
+			slog.Warn("restore: stack environment can't be decrypted", "stack", stackName, "err", err)
+			envReadable = false
+			report.Warnings = append(report.Warnings,
+				"This server can't decrypt the environment in the backup (.env.age), so the stack keeps the one it has. Check the stack's environment before you deploy it.")
+		}
+	}
+	// This rewrites the same compose bytes but refreshes the manager's
+	// cache and the recorded checksums.
+	if envReadable {
+		if err := dropLooseEnv(root); err != nil {
+			return fmt.Errorf("replace the stack's environment: %w", err)
+		}
+		_, err = s.stacks.Update(stackName, composeContent, envContent)
+	} else {
+		_, err = s.stacks.UpdateCompose(stackName, composeContent)
+	}
+	if err != nil {
 		return fmt.Errorf("register restored stack with manager: %w", err)
+	}
+	if envReadable && envContent != "" {
+		// Named as the archive names it, whichever form is on disk now.
+		file := ".env"
+		if hasSealedEnv {
+			file = ".env.age"
+		}
+		report.FilesRestored = append(report.FilesRestored, file)
 	}
 	for _, rel := range restored {
 		if err := s.stacks.RecordFile(stackName, rel); err != nil {
@@ -530,6 +571,27 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	}
 	slog.Info("stack restored from backup", "stack", stackName, "files", len(report.FilesRestored),
 		"volumes", len(report.VolumesRestored), "warnings", len(report.Warnings))
+	return nil
+}
+
+// dropLooseEnv removes environment files the manager's write would follow
+// out of the stack directory (links a container with the directory mounted
+// can plant) or leave readable for others.
+func dropLooseEnv(root *os.Root) error {
+	for _, name := range []string{".env", ".env.age"} {
+		st, err := root.Lstat(name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 {
+			if err := root.Remove(name); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
