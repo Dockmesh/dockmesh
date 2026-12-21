@@ -29,6 +29,11 @@ func TestCheckReservedLabels(t *testing.T) {
 			wantErr: `label "dockmesh.managed"`},
 		{name: "service poses as a Dockmesh component", service: composetypes.Labels{"dockmesh.component": "proxy"},
 			wantErr: `service "web": label "dockmesh.component"`},
+		{name: "service opts in to the tunnel", service: composetypes.Labels{"dockmesh.tunnel": "true", "dockmesh.tunnel.ports": "8080"}},
+		{name: "other label below the tunnel's", service: composetypes.Labels{"dockmesh.tunnel.x": "y"},
+			wantErr: `service "web": label "dockmesh.tunnel.x"`},
+		{name: "network with the tunnel label", network: composetypes.Labels{"dockmesh.tunnel": "true"},
+			wantErr: `network "back": label "dockmesh.tunnel"`},
 		{name: "network claims another project", network: composetypes.Labels{LabelProject: "billing"},
 			wantErr: `network "back": label "com.docker.compose.project"`},
 		{name: "volume claims another project", volume: composetypes.Labels{LabelProject: "billing"},
@@ -63,12 +68,12 @@ func TestCheckReservedLabels(t *testing.T) {
 // labels are, and keeps the user's own ones.
 func TestServiceLabelsKeepTracking(t *testing.T) {
 	proj := &composetypes.Project{Name: "shop"}
-	svc := composetypes.ServiceConfig{Name: "web", Image: "nginx", Labels: composetypes.Labels{"traefik.enable": "true", LabelProject: "shop"}}
+	svc := composetypes.ServiceConfig{Name: "web", Image: "nginx", Labels: composetypes.Labels{"traefik.enable": "true", "dockmesh.tunnel": "true", LabelProject: "shop"}}
 	cfg, _, _, err := serviceToContainerConfig(proj, svc, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{LabelProject: "shop", LabelService: "web", LabelManaged: "true", "traefik.enable": "true"}
+	want := map[string]string{LabelProject: "shop", LabelService: "web", LabelManaged: "true", "traefik.enable": "true", "dockmesh.tunnel": "true"}
 	for k, v := range want {
 		if cfg.Labels[k] != v {
 			t.Errorf("label %s = %q, want %q", k, cfg.Labels[k], v)

@@ -7,10 +7,16 @@ import (
 	"strings"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
+
+	"github.com/dockmesh/dockmesh/internal/tunnel"
 )
 
+// kindService is the kind of a service's own containers, the only place
+// the tunnel's opt-in labels are taken.
+const kindService = "service"
+
 // reservedLabelPrefix marks Dockmesh's own resources (helpers, the proxy);
-// the server treats any container carrying such a label as its own.
+// the server treats a container carrying one as its own.
 const reservedLabelPrefix = "dockmesh."
 
 // withTrackingLabels returns the user's labels plus Dockmesh's tracking
@@ -22,6 +28,10 @@ func withTrackingLabels(kind, name string, tracking map[string]string, user comp
 	out := make(map[string]string, len(tracking)+len(user))
 	for _, k := range slices.Sorted(maps.Keys(user)) {
 		v := user[k]
+		if kind == kindService && tunnel.OptInLabel(k) {
+			out[k] = v
+			continue
+		}
 		want, tracked := tracking[k]
 		if (tracked && v != want) || (!tracked && strings.HasPrefix(k, reservedLabelPrefix)) {
 			return nil, fmt.Errorf("%s %q: label %q is reserved for Dockmesh; remove it from the compose file", kind, name, k)
@@ -50,7 +60,7 @@ func serviceTrackingLabels(proj *composetypes.Project, svc string) map[string]st
 func CheckReservedLabels(proj *composetypes.Project) error {
 	for _, name := range slices.Sorted(maps.Keys(proj.Services)) {
 		svc := proj.Services[name]
-		if _, err := withTrackingLabels("service", name, serviceTrackingLabels(proj, name), svc.Labels); err != nil {
+		if _, err := withTrackingLabels(kindService, name, serviceTrackingLabels(proj, name), svc.Labels); err != nil {
 			return err
 		}
 		for i := range svc.PreStart {

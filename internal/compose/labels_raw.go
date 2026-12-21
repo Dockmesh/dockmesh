@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/dockmesh/dockmesh/internal/tunnel"
 )
 
 // ErrLabelsNeedAgent refuses a compose file whose labels the server can't
@@ -77,7 +79,7 @@ func CheckReservedLabelsText(composeYAML string) error {
 		if !sameFileExtends(svc.Extends) {
 			return fmt.Errorf("service %q: extends from another file: %w", name, ErrLabelsNeedAgent)
 		}
-		if err := checkRawLabels("service", name, svc.Labels); err != nil {
+		if err := checkRawLabels(kindService, name, svc.Labels); err != nil {
 			return err
 		}
 	}
@@ -185,9 +187,10 @@ func isExternal(v any) bool {
 }
 
 // checkRawLabels refuses every label under com.docker.compose. and
-// dockmesh., whatever its value: compose may turn a value into other
-// text (an unquoted 1e2 becomes 100), so a value that matches here may
-// not match on the agent. A key with a variable in it is refused too.
+// dockmesh. except a service's tunnel opt-in, whatever its value: compose
+// may turn a value into other text (an unquoted 1e2 becomes 100), so a
+// value that matches here may not match on the agent. A key with a
+// variable in it is refused too.
 func checkRawLabels(kind, name string, raw yaml.Node) error {
 	labels := map[string]string{}
 	switch raw.Kind {
@@ -213,6 +216,7 @@ func checkRawLabels(kind, name string, raw yaml.Node) error {
 		switch {
 		case strings.Contains(k, "$"):
 			return fmt.Errorf("%s %q: label %q uses a variable: %w", kind, name, k, ErrLabelsNeedAgent)
+		case kind == kindService && tunnel.OptInLabel(k):
 		case strings.HasPrefix(k, "com.docker.compose.") || strings.HasPrefix(k, reservedLabelPrefix):
 			return fmt.Errorf("%s %q: label %q is reserved for Dockmesh; remove it from the compose file", kind, name, k)
 		}
