@@ -10,6 +10,8 @@ import (
 
 	"github.com/compose-spec/compose-go/v2/cli"
 	"github.com/compose-spec/compose-go/v2/types"
+
+	"github.com/dockmesh/dockmesh/internal/tunnel"
 )
 
 // Whatever the text check accepts must, loaded by compose-go the way an
@@ -87,7 +89,9 @@ func TestCheckReservedLabelsTextMatchesLoader(t *testing.T) {
 				return
 			}
 			specs := map[string]types.ContainerSpec{}
+			services := map[string]bool{}
 			for n, s := range proj.Services {
+				services["service "+n] = true
 				specs["service "+n] = s.ContainerSpec
 				for i, h := range s.PreStart {
 					specs["service "+n+" hook "+string(rune('0'+i))] = h.ContainerSpec
@@ -101,6 +105,9 @@ func TestCheckReservedLabelsTextMatchesLoader(t *testing.T) {
 					t.Errorf("accepted, but %s read a file outside the stack", n)
 				}
 				for k := range s.Labels {
+					if services[n] && tunnel.OptInLabel(k) {
+						continue
+					}
 					if strings.HasPrefix(k, reservedLabelPrefix) || strings.HasPrefix(k, "com.docker.compose.") {
 						t.Errorf("accepted, but %s has label %s", n, k)
 					}

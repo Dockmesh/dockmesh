@@ -11,6 +11,8 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/swarm"
+
+	"github.com/dockmesh/dockmesh/internal/tunnel"
 )
 
 // Labels that mark Swarm objects Dockmesh created: services carry the hash
@@ -258,7 +260,7 @@ func validService(stack string, spec swarm.ServiceSpec, networks map[string]bool
 	if c.Labels[LabelStackNamespace] != stack {
 		return refuse("service %s: container labels lack the stack label", spec.Name)
 	}
-	if reservedIn(c.Labels) {
+	if reservedIn(c.Labels, tunnel.TargetLabel, tunnel.PortsLabel) {
 		return refuse("service %s: container labels carry a label reserved for Dockmesh", spec.Name)
 	}
 	if err := validContainerSpec(spec.Name, *c); err != nil {
