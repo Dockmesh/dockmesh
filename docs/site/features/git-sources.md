@@ -66,6 +66,8 @@ When a sync added keys, the stack page shows **Env drift from the last sync** wi
 
 Every 30 seconds Dockmesh checks which sources are due and syncs them. A source is due when its poll interval has passed since the last sync attempt. Sources with poll interval `0` are never polled; they sync only through the webhook or **Sync now**.
 
+A clone or fetch that takes longer than 10 minutes is stopped, and the stack shows `the git server took too long to answer` as its last sync error. Stacks are synced one after another, but one that takes longer than 30 seconds, for example because its git server does not answer, does not hold up the others.
+
 > **Note:** Up to v0.4, a poll interval of `0` was saved as 300 seconds. If you meant to turn polling off on an existing source, edit it and set `0` again.
 
 ## Auto-deploy
@@ -77,7 +79,7 @@ With **Auto-deploy on new commits** on, every sync that pulls a new commit deplo
 - It runs on the host the stack is deployed on. A stack that was never deployed is deployed on the host it was created for. If it has none, the auto-deploy fails with `the stack has no host yet`; deploy it once by hand. A stack created from Git with auto-deploy on and no host chosen gets the server host. See [Stacks without a recorded host](../concepts/stacks.md#stacks-without-a-recorded-host) for stacks from before 0.7.0.
 - Every image is pulled again, also on agent hosts, so a new image pushed under the same tag is picked up.
 - Global environment variables and the stack's default environment override are applied. If the override file was added or changed since the last manual deploy, the auto-deploy fails with `environment override changed since the last manual deploy`; deploy once by hand after you add or change an override.
-- If another operation (a deploy, scaling, a rolling update or an image update) is changing the stack, the auto-deploy waits up to 10 minutes for it to finish, then fails with `stack <name> is busy`.
+- If another operation (a deploy, scaling, a rolling update or an image update) is changing the stack, the auto-deploy waits up to 2 minutes for it to finish. After that the commit stays pending, and it is deployed as soon as the stack is free.
 - The deployment record and the stack's **History** are updated (marked as a git deploy, with the commit SHA), and the result is sent to the notification bell.
 
 A failed auto-deploy does not fail the sync: the new files are in place, and the error is in the notification and in **History**.
@@ -100,7 +102,7 @@ It needs no Dockmesh sign-in. Add it as a push webhook in your Git host with the
 
 The webhook only works when the source has a webhook secret. Without one, and for an unknown stack or a wrong signature, the endpoint answers `401` with `webhook rejected`, so it does not reveal which stacks exist. While any source has no secret, admins see the notice **Git webhooks disabled: no webhook secret**, and the stack page shows **Git webhook disabled**. Polling and **Sync now** keep working without a secret.
 
-A valid request returns `202` (`{"status":"sync queued"}`) and the sync runs in the background, for up to 10 minutes. Deliveries that arrive while a webhook sync of the same stack runs are combined into one more sync afterwards, so replayed deliveries can't pile up syncs or deploys. The request body is read up to 1 MiB. If pushes do not show up, check the last sync error on the stack page and in the server log.
+A valid request returns `202` (`{"status":"sync queued"}`) and the sync runs in the background, for up to 15 minutes. Deliveries that arrive while a webhook sync of the same stack runs are combined into one more sync afterwards, so replayed deliveries can't pile up syncs or deploys. The request body is read up to 1 MiB. If pushes do not show up, check the last sync error on the stack page and in the server log.
 
 ## Deleting a stack
 
