@@ -4819,6 +4819,8 @@
   "stacks_d_env_cleared": "Environment cleared",
   "stacks_d_env_drift_last": "Env drift from the last sync",
   "stacks_d_env_hidden": ".env is hidden: reading it needs Deploy on this stack or the “See environment values” extra.",
+  "stacks_d_env_stray": "These lines are no variables and a deploy skips them, for example the rest of a value written over several lines.",
+  "stacks_d_env_stray_delete": "Delete line",
   "stacks_d_ext_body": "Something other than Dockmesh changed these files, for example a container that mounts the stack directory. Review them in the editor before you deploy them as they are.",
   "stacks_d_ext_modified": "{file} was modified outside Dockmesh",
   "stacks_d_ext_removed": "{file} was removed outside Dockmesh",
