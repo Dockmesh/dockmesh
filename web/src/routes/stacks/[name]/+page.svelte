@@ -36,6 +36,7 @@
   import { parseEndpoints } from '$lib/composePorts';
   import { clusterStackState, taskTotals } from '$lib/cluster';
   import { isSecretKey } from '$lib/envSecrets';
+  import { type EnvLine, addEnvLine, parseEnvLines, serializeEnvLines, setEnvLine } from '$lib/envLines';
   import { confirmOverride, confirmWritableMounts, formatMounts } from '$lib/deployOverride';
   import { summarizeKeyWarnings } from '$lib/composeWarnings';
   import { m } from '$lib/paraglide/messages.js';
@@ -506,35 +507,15 @@
     };
   });
 
-  // ── Environment-tab table state. Parses .env into rows the operator
-  // can edit individually, with auto-detected secret masking and per-key
+  // ── Environment-tab table state: auto-detected secret masking and per-key
   // scope (which compose service references the variable).
-  type EnvRow = { key: string; value: string };
-  let envRows = $state<EnvRow[]>([]);
+  let envLines = $state<EnvLine[]>([]);
+  const envRows = $derived(
+    envLines.flatMap((l, idx) => (l.key === undefined ? [] : [{ key: l.key, value: l.value ?? '', idx }]))
+  );
   let envLastSerialized = $state('');
   let envEditingIdx = $state<number | null>(null);
   let envShowSecrets = $state(false);
-
-  function parseEnvFile(text: string): EnvRow[] {
-    const out: EnvRow[] = [];
-    for (const raw of text.split('\n')) {
-      const line = raw.replace(/\r$/, '').trim();
-      if (!line || line.startsWith('#')) continue;
-      const eq = line.indexOf('=');
-      if (eq <= 0) continue;
-      const k = line.slice(0, eq).trim();
-      let v = line.slice(eq + 1).trim();
-      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-        v = v.slice(1, -1);
-      }
-      out.push({ key: k, value: v });
-    }
-    return out;
-  }
-
-  function serializeEnvRows(rows: EnvRow[]): string {
-    return rows.map((r) => `${r.key}=${r.value}`).join('\n') + (rows.length > 0 ? '\n' : '');
-  }
 
   // Map .env keys to the services that actually reference them via
   // ${KEY} or $KEY in compose.yaml. Walks the compose service blocks
@@ -567,33 +548,38 @@
     return [...out];
   }
 
-  // Re-parse env into rows whenever it changes externally (server load,
-  // textarea swap on tab switch). Skip if our own serializeEnvRows
+  // Re-parse env into lines whenever it changes externally (server load,
+  // textarea swap on tab switch). Skip if our own serializeEnvLines
   // produced this string — otherwise we'd thrash on each row edit.
   $effect(() => {
     if (env === envLastSerialized) return;
-    envRows = parseEnvFile(env);
+    envLines = parseEnvLines(env);
     envLastSerialized = env;
   });
 
-  function commitEnvRows() {
-    const s = serializeEnvRows(envRows);
+  function commitEnvLines() {
+    const s = serializeEnvLines(envLines);
     env = s;
     envLastSerialized = s;
     dirty = true;
   }
 
+  // idx is the row's line in envLines.
+  function envSetLine(idx: number, key: string, value: string) {
+    envLines[idx] = setEnvLine(envLines[idx], key, value);
+    commitEnvLines();
+  }
   function envAddRow() {
-    envRows = [...envRows, { key: 'NEW_KEY', value: '' }];
-    envEditingIdx = envRows.length - 1;
-    commitEnvRows();
+    const added = addEnvLine(envLines, 'NEW_KEY', '');
+    envLines = added.lines;
+    envEditingIdx = added.index;
+    commitEnvLines();
   }
-  function envDeleteRow(i: number) {
-    envRows = envRows.filter((_, x) => x !== i);
-    if (envEditingIdx === i) envEditingIdx = null;
-    commitEnvRows();
+  function envDeleteRow(idx: number) {
+    envLines = envLines.filter((_, x) => x !== idx);
+    envEditingIdx = null;
+    commitEnvLines();
   }
-  function envSaveEdit() { envEditingIdx = null; commitEnvRows(); }
 
   // Deploy history
   let historyEntries = $state<DeployHistoryEntry[]>([]);
@@ -2112,19 +2098,19 @@
         {@const ecols = 'minmax(160px, 0.9fr) minmax(200px, 1.6fr) minmax(120px, 0.8fr) 64px'}
         <div class="dm-tbl">
           <div class="dm-tr dm-th" style="grid-template-columns: {ecols}"><span>{m.common_key()}</span><span>{m.common_value()}</span><span>{m.stacks_d_used_by()}</span><span></span></div>
-          {#each envRows as row, i (i)}
+          {#each envRows as row (row.idx)}
             {@const isSec = isSecretKey(row.key)}
             {@const scopes = envScopeFor(compose, row.key)}
-            {@const editing = envEditingIdx === i}
+            {@const editing = envEditingIdx === row.idx}
             <div class="dm-tr" style="grid-template-columns: {ecols}">
               <span class="dm-mono">
                 {#if editing}
-                  <input class="dm-input stk-cell-input" aria-label={m.common_key()} bind:value={envRows[i].key} oninput={commitEnvRows} onkeydown={(e) => e.key === 'Enter' && envSaveEdit()} />
+                  <input class="dm-input stk-cell-input" aria-label={m.common_key()} value={row.key} oninput={(e) => envSetLine(row.idx, e.currentTarget.value, row.value)} onkeydown={(e) => e.key === 'Enter' && (envEditingIdx = null)} />
                 {:else}{row.key}{/if}
               </span>
               <span class="dm-mono stk-val">
                 {#if editing}
-                  <input class="dm-input stk-cell-input" aria-label={m.common_value()} bind:value={envRows[i].value} oninput={commitEnvRows} onkeydown={(e) => e.key === 'Enter' && envSaveEdit()} />
+                  <input class="dm-input stk-cell-input" aria-label={m.common_value()} value={row.value} oninput={(e) => envSetLine(row.idx, row.key, e.currentTarget.value)} onkeydown={(e) => e.key === 'Enter' && (envEditingIdx = null)} />
                 {:else if isSec && !envShowSecrets}
                   ••••••••••
                 {:else if row.value}
@@ -2138,11 +2124,11 @@
               <span class="dm-tr-menu stk-row-btns">
                 {#if canWrite}
                   {#if editing}
-                    <button type="button" class="stk-ibtn" onclick={envSaveEdit} title={m.common_done()} aria-label={m.stacks_d_done_editing()}><CheckCircle2 size={13} /></button>
+                    <button type="button" class="stk-ibtn" onclick={() => (envEditingIdx = null)} title={m.common_done()} aria-label={m.stacks_d_done_editing()}><CheckCircle2 size={13} /></button>
                   {:else}
-                    <button type="button" class="stk-ibtn" onclick={() => (envEditingIdx = i)} title={m.stacks_d_edit_key({ key: row.key })} aria-label={m.stacks_d_edit_key({ key: row.key })}><Pencil size={12} /></button>
+                    <button type="button" class="stk-ibtn" onclick={() => (envEditingIdx = row.idx)} title={m.stacks_d_edit_key({ key: row.key })} aria-label={m.stacks_d_edit_key({ key: row.key })}><Pencil size={12} /></button>
                   {/if}
-                  <button type="button" class="stk-ibtn danger" onclick={() => envDeleteRow(i)} title={m.stacks_d_delete_key({ key: row.key })} aria-label={m.stacks_d_delete_key({ key: row.key })}><Trash2 size={12} /></button>
+                  <button type="button" class="stk-ibtn danger" onclick={() => envDeleteRow(row.idx)} title={m.stacks_d_delete_key({ key: row.key })} aria-label={m.stacks_d_delete_key({ key: row.key })}><Trash2 size={12} /></button>
                 {/if}
               </span>
             </div>
