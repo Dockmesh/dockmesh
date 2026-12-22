@@ -82,7 +82,7 @@ type TargetStatus struct {
 	Offline bool   `json:"offline,omitempty"`
 	Error   string `json:"error,omitempty"`
 
-	// noReader: no manager answered that the cluster could be read through.
+	// noReader: the cluster had no usable manager to read it through.
 	noReader bool
 }
 
@@ -303,11 +303,10 @@ func (w *Watcher) HostConnected(id string) {
 	}
 }
 
-// recheckConnected checks the hosts that connected since the last call and
-// the clusters they manage, if the last check found no agent to read them
-// through. One that was connected but failed to answer waits for the next
-// scheduled check, so a broken host isn't read on every reconnect. took is
-// how long the recheck ran, without the wait for another check.
+// recheckConnected checks the hosts that connected since the last call if
+// they were offline at the last check, and the clusters they manage if no
+// manager could be used to read them. Other failures wait for the next
+// scheduled check. took excludes the wait for a running check.
 func (w *Watcher) recheckConnected(ctx context.Context) (took time.Duration) {
 	w.running.Lock()
 	defer w.running.Unlock()

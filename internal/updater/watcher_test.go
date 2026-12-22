@@ -36,8 +36,9 @@ type fakeHost struct {
 	id         string
 	containers []container.Summary
 	images     []image.Summary
-	// listErr answers ListContainers when set; lists counts the calls.
-	mu      sync.Mutex
+	mu         sync.Mutex
+	// listErr answers ListContainers when set; lists counts the calls and
+	// onList runs during each.
 	listErr error
 	lists   int
 	onList  func()
