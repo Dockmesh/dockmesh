@@ -40,6 +40,7 @@ type fakeHost struct {
 	mu      sync.Mutex
 	listErr error
 	lists   int
+	onList  func()
 }
 
 func (h *fakeHost) ID() string { return h.id }
@@ -47,6 +48,9 @@ func (h *fakeHost) ListContainers(context.Context, bool) ([]container.Summary, e
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.lists++
+	if h.onList != nil {
+		h.onList()
+	}
 	return h.containers, h.listErr
 }
 func (h *fakeHost) ListImages(context.Context, bool) ([]image.Summary, error) { return h.images, nil }
@@ -792,6 +796,45 @@ func TestWatcherPausesAfterASlowRecheck(t *testing.T) {
 			t.Errorf("busy for %s of %s", busy, span)
 		}
 	})
+}
+
+// A slow recheck delays only a reconnect right after it.
+func TestWatcherRechecksSoonAfterALongPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hosts := newFakeHosts(&fakeHost{id: "a1"}, &fakeHost{id: "a2"})
+		hosts.setOffline("a2", true)
+		clusters := &lateCluster{hosts: hosts, id: "c1", manager: "a1", hang: 5 * time.Minute}
+		w := NewWatcher(nil, 0)
+		w.SetHosts(hosts)
+		w.SetClusters(clusters)
+		w.SetRegistry(newFakeRegistry())
+		w.Start(context.Background())
+		defer w.Stop()
+		w.HostConnected("a1")
+		time.Sleep(20 * time.Minute)
+		hosts.setOffline("a2", false)
+		w.HostConnected("a2")
+		time.Sleep(connectDelay + time.Second)
+		synctest.Wait()
+		_, targets := w.Results(func(_, id string) bool { return id == "a2" })
+		if len(targets) != 1 || targets[0].Offline {
+			t.Errorf("a2 after %s = %+v, want it checked", connectDelay, targets)
+		}
+	})
+}
+
+// An agent that drops while its host is read counts as offline, so its next
+// connect causes a check. The stored status is not asked: it can lag behind.
+func TestWatcherTreatsADropDuringTheReadAsOffline(t *testing.T) {
+	a1 := &fakeHost{id: "a1", listErr: errors.New("connection closed")}
+	hosts := newFakeHosts(a1)
+	a1.onList = func() { hosts.setOffline("a1", true) }
+	w, _ := newTestWatcher(t, hosts, newFakeRegistry())
+	w.poll(context.Background(), nil)
+	_, targets := w.Results(func(_, _ string) bool { return true })
+	if len(targets) != 1 || !targets[0].Offline || targets[0].Error != "" {
+		t.Errorf("target = %+v, want offline", targets)
+	}
 }
 
 // lateCluster is readable only while its manager's agent is connected.

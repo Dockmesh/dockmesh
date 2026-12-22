@@ -111,16 +111,18 @@ func (w *Watcher) scanHosts(ctx context.Context, only *Targets) []*scan {
 		}
 		s := &scan{kind: KindHost, id: info.ID, authHost: info.ID, images: map[string]*scanImage{}}
 		s.status = TargetStatus{Kind: KindHost, ID: info.ID, CheckedAt: time.Now()}
-		if info.Status != "online" {
-			s.status.Offline = true
-		} else {
-			hctx, cancel := context.WithTimeout(ctx, hostTimeout)
-			if err := w.readHost(hctx, s); err != nil {
-				slog.Warn("image-update watcher: read host failed", "host", info.ID, "err", err)
+		// The live connection decides whether the host is offline: the
+		// stored agent status can lag behind it.
+		hctx, cancel := context.WithTimeout(ctx, hostTimeout)
+		if err := w.readHost(hctx, s); err != nil {
+			slog.Warn("image-update watcher: read host failed", "host", info.ID, "err", err)
+			if _, perr := w.hosts.Pick(s.id); errors.Is(perr, host.ErrAgentOffline) {
+				s.status.Offline = true
+			} else {
 				s.status.Error = "the host's containers and images could not be read"
 			}
-			cancel()
 		}
+		cancel()
 		out = append(out, s)
 	}
 	return out

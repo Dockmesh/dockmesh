@@ -249,9 +249,7 @@ func (w *Watcher) Start(ctx context.Context) {
 		next := time.NewTimer(w.nextWait())
 		defer next.Stop()
 		var recheck <-chan time.Time
-		// After a slow recheck the next one waits as long as it took, so
-		// agents that keep reconnecting can't occupy the watcher.
-		idle := connectDelay
+		var notBefore time.Time
 		for {
 			select {
 			case <-ctx.Done():
@@ -265,13 +263,14 @@ func (w *Watcher) Start(ctx context.Context) {
 				next.Reset(w.nextWait())
 			case <-w.wake:
 				if recheck == nil {
-					recheck = time.After(idle)
+					recheck = time.After(max(connectDelay, time.Until(notBefore)))
 				}
 			case <-recheck:
 				recheck = nil
-				start := time.Now()
-				w.recheckConnected(ctx)
-				idle = max(connectDelay, time.Since(start))
+				// After a slow recheck the next one waits as long as it took,
+				// so agents that keep reconnecting can't occupy the watcher.
+				took := w.recheckConnected(ctx)
+				notBefore = time.Now().Add(took)
 			}
 		}
 	}()
@@ -307,10 +306,12 @@ func (w *Watcher) HostConnected(id string) {
 // recheckConnected checks the hosts that connected since the last call and
 // the clusters they manage, if the last check found no agent to read them
 // through. One that was connected but failed to answer waits for the next
-// scheduled check, so a broken host isn't read on every reconnect.
-func (w *Watcher) recheckConnected(ctx context.Context) {
+// scheduled check, so a broken host isn't read on every reconnect. took is
+// how long the recheck ran, without the wait for another check.
+func (w *Watcher) recheckConnected(ctx context.Context) (took time.Duration) {
 	w.running.Lock()
 	defer w.running.Unlock()
+	start := time.Now()
 	w.mu.Lock()
 	connected := w.connected
 	w.connected = make(map[string]struct{})
@@ -344,6 +345,7 @@ func (w *Watcher) recheckConnected(ctx context.Context) {
 	if len(only.Hosts)+len(only.Clusters) > 0 {
 		w.pollLocked(ctx, only)
 	}
+	return time.Since(start)
 }
 
 // Stop blocks until the poll goroutine and any manual check have exited.
