@@ -115,8 +115,8 @@ func transientPull(err error) bool {
 		}
 	}
 	for _, s := range []string{"unexpected eof", "short read", "connection reset", "connection refused", "broken pipe",
-		"timeout", "toomanyrequests", "429 too many requests", "500 internal server error", "502 bad gateway",
-		"503 service unavailable", "504 gateway timeout"} {
+		"timeout", "toomanyrequests", "429 too many requests", "retry-after", "500 internal server error",
+		"502 bad gateway", "503 service unavailable", "504 gateway timeout"} {
 		if strings.Contains(msg, s) {
 			return true
 		}
