@@ -1,3 +1,5 @@
 kind: Fixed
 body: 'Restoring a stack from a backup keeps its environment when secrets encryption is on: the restore reported success but dropped the variables. The archives are complete, so restoring the run again brings a lost environment back. An environment this server can not decrypt no longer replaces the current one; the restore warns instead'
 time: 2026-12-21T01:31:08.811901995Z
+custom:
+  Gate: none - only a restore writes different files
