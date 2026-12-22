@@ -25,7 +25,7 @@ Compose defaults work as usual, for example `${LOG_LEVEL:-info}`.
 
 Open a stack and go to the **Environment** tab. Each row is a `KEY=value` line; **Add variable** adds one, **Save** writes the file. The **Used by** column shows which services reference the key. Keys whose name contains `password`, `secret`, `token`, `api_key`, `credential` or `access_key` are masked until you click **Show secrets**.
 
-Values are shown as they are written in the file, and `${VAR}` gets them like that: quotes around a value are part of it. Editing a row changes only its line; comments and the other lines stay as they are.
+Values are shown as they are written in the file, and `${VAR}` gets them like that: quotes around a value are part of it. Editing a row changes only its line; comments and the other lines stay as they are. A value can't span several lines: the lines after the first are listed below the table, where you can delete them.
 
 You can also edit the file on the server, as long as encryption is off (see [Storage and encryption](#storage-and-encryption)). Dockmesh notices the change and asks you to confirm it at the next deploy.
 

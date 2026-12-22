@@ -3,18 +3,22 @@
 
 export interface EnvLine {
   text: string;
-  // Unset for lines that set no variable. key and value are what a deploy
-  // reads: the line is trimmed and everything after the first = is the
-  // value, quotes included (parseEnvContent in internal/compose/loader.go).
+  // Unset for lines that set no variable. The value is what ${VAR} gets:
+  // everything after the first =, quotes included (parseEnvContent in
+  // internal/compose/loader.go).
   key?: string;
   value?: string;
+  // A line that is no variable, comment or blank line, such as the rest of
+  // a value quoted over several lines. A deploy skips it.
+  stray?: boolean;
 }
 
 export function parseEnvLines(text: string): EnvLine[] {
   return text.split('\n').map((line) => {
     const body = line.trim();
     const eq = body.indexOf('=');
-    if (eq <= 0 || body.startsWith('#')) return { text: line };
+    if (!body || body.startsWith('#')) return { text: line };
+    if (eq <= 0) return { text: line, stray: true };
     return { text: line, key: body.slice(0, eq).trim(), value: body.slice(eq + 1) };
   });
 }
@@ -32,8 +36,8 @@ export function setEnvLine(line: EnvLine, key: string, value: string): EnvLine {
 // Adds a variable as the last line, before the file's final newline.
 export function addEnvLine(lines: EnvLine[], key: string, value: string): { lines: EnvLine[]; index: number } {
   const added = setEnvLine({ text: '' }, key, value);
-  const ended = lines.length > 0 && lines[lines.length - 1].text === '';
-  if (!ended && lines.length > 0) return { lines: [...lines, added], index: lines.length };
+  const last = lines.at(-1);
+  if (last && last.text !== '') return { lines: [...lines, added], index: lines.length };
   const before = lines.slice(0, -1);
   return { lines: [...before, added, { text: '' }], index: before.length };
 }

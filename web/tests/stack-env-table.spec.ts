@@ -35,4 +35,13 @@ test('saving the Environment table keeps quotes, comments and the other lines', 
   await save.click();
   await expect(save).toBeHidden();
   expect(await saved()).toBe(env.replace('TZ=UTC', 'TZ=CET') + 'EXTRA="1"\n');
+
+  const rest = page.getByTestId('env-stray');
+  await expect(rest).toHaveCount(1);
+  await expect(rest).not.toContainText('line2');
+  await page.getByRole('button', { name: /^(Delete CERT|CERT löschen)$/ }).click();
+  await rest.getByRole('button').click();
+  await save.click();
+  await expect(save).toBeHidden();
+  expect(await saved()).toBe(env.replace('TZ=UTC', 'TZ=CET').replace('CERT="line1\nline2"\n', '') + 'EXTRA="1"\n');
 });

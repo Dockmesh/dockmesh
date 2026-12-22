@@ -4819,6 +4819,8 @@
   "stacks_d_env_cleared": "Umgebung zurückgesetzt",
   "stacks_d_env_drift_last": "Env-Abweichung seit der letzten Synchronisierung",
   "stacks_d_env_hidden": ".env ist verborgen: Lesen erfordert Deploy auf diesem Stack oder das Extra „See environment values“.",
+  "stacks_d_env_stray": "Diese Zeilen sind keine Variablen und werden beim Deployen übersprungen, zum Beispiel der Rest eines Werts über mehrere Zeilen.",
+  "stacks_d_env_stray_delete": "Zeile löschen",
   "stacks_d_ext_body": "Etwas anderes als Dockmesh hat diese Dateien geändert, zum Beispiel ein Container, der das Stack-Verzeichnis mountet. Vor dem Deployen im Editor prüfen.",
   "stacks_d_ext_modified": "{file} wurde außerhalb von Dockmesh geändert",
   "stacks_d_ext_removed": "{file} wurde außerhalb von Dockmesh entfernt",

@@ -20,7 +20,7 @@ const file = [
   ''
 ].join('\n');
 
-// What a 0.6 deploy reads, as parseEnvContent in internal/compose/loader.go.
+// Mirrors parseEnvContent in internal/compose/loader.go.
 const deployed = (text: string) =>
   text
     .split('\n')
@@ -44,6 +44,11 @@ describe('envLines', () => {
     const vars = parseEnvLines(file).filter((l) => l.key !== undefined);
     expect(vars.map((l) => `${l.key}=${l.value}`)).toEqual(deployed(file).filter((l) => !l.startsWith('=')));
     expect(vars.find((l) => l.key === 'PW')?.value).toBe('"s3cr3t pw"');
+  });
+
+  it('names the lines a deploy skips', () => {
+    const stray = parseEnvLines(file).filter((l) => l.stray);
+    expect(stray.map((l) => l.text)).toEqual(['line2"', 'no variable', '=x']);
   });
 
   it('editing one variable changes no other line', () => {

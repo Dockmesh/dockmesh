@@ -513,6 +513,7 @@
   const envRows = $derived(
     envLines.flatMap((l, idx) => (l.key === undefined ? [] : [{ key: l.key, value: l.value ?? '', idx }]))
   );
+  const envStray = $derived(envLines.flatMap((l, idx) => (l.stray ? [{ text: l.text, idx }] : [])));
   let envLastSerialized = $state('');
   let envEditingIdx = $state<number | null>(null);
   let envShowSecrets = $state(false);
@@ -554,6 +555,7 @@
   $effect(() => {
     if (env === envLastSerialized) return;
     envLines = parseEnvLines(env);
+    envEditingIdx = null;
     envLastSerialized = env;
   });
 
@@ -2130,6 +2132,19 @@
                   {/if}
                   <button type="button" class="stk-ibtn danger" onclick={() => envDeleteRow(row.idx)} title={m.stacks_d_delete_key({ key: row.key })} aria-label={m.stacks_d_delete_key({ key: row.key })}><Trash2 size={12} /></button>
                 {/if}
+              </span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+      {#if envStray.length}
+        <p class="stk-line">{m.stacks_d_env_stray()}</p>
+        <div class="dm-tbl">
+          {#each envStray as line (line.idx)}
+            <div class="dm-tr" style="grid-template-columns: minmax(200px, 1fr) 64px" data-testid="env-stray">
+              <span class="dm-mono dm-trunc">{envShowSecrets ? line.text : '••••••••••'}</span>
+              <span class="dm-tr-menu stk-row-btns">
+                {#if canWrite}<button type="button" class="stk-ibtn danger" onclick={() => envDeleteRow(line.idx)} title={m.stacks_d_env_stray_delete()} aria-label={m.stacks_d_env_stray_delete()}><Trash2 size={12} /></button>{/if}
               </span>
             </div>
           {/each}
