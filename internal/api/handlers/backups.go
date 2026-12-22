@@ -576,6 +576,9 @@ func (h *Handlers) restoreRun(w http.ResponseWriter, r *http.Request, stackOnly 
 		if !h.requireStackRestoreTarget(w, r, opts.Target, opts.HostID) {
 			return
 		}
+		if source := run.Sources[0].Name; opts.Target != source && !h.requireSourceEnv(w, r, source, h.stackScopeReq(origin, source)) {
+			return
+		}
 	}
 
 	// Refused before an operation is recorded: the caller is only asked.
@@ -684,6 +687,17 @@ func (h *Handlers) requireStackRestoreTarget(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	return true
+}
+
+// requireSourceEnv guards restoring a stack's run as another stack: the
+// target's readers then see the source's .env, so the caller must be
+// allowed to read it (canReadStackEnv) where the run was taken.
+func (h *Handlers) requireSourceEnv(w http.ResponseWriter, r *http.Request, source string, res rbac.Resource) bool {
+	if middleware.AllowedOn(r.Context(), rbac.PermStacksDeploy, res) || middleware.AllowedOn(r.Context(), rbac.PermContainersEnv, res) {
+		return true
+	}
+	h.denyPerm(w, r, rbac.PermContainersEnv, "restoring stack "+source+" under another name needs the right to read its environment")
+	return false
 }
 
 // syncBackupNameNotice re-evaluates the shared-archive-folder notice after

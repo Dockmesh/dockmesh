@@ -126,6 +126,9 @@ func (h *Handlers) restoreClusterRun(w http.ResponseWriter, r *http.Request, run
 	if kind == "stack" && !h.requireClusterStackRestoreTarget(w, r, run.ClusterID, target) {
 		return
 	}
+	if source := run.Sources[0].Name; target != source && !h.requireSourceEnv(w, r, source, rbac.Resource{ClusterID: run.ClusterID, StackName: source}) {
+		return
+	}
 	opts := backup.RestoreOptions{
 		Target: target, Replace: req.Mode == "replace", AcceptUnverified: req.AcceptUnverified, Cluster: req.Volumes,
 		LockStack: func(clusterID, stack string) (func(), error) {

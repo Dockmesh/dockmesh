@@ -2045,7 +2045,9 @@ paths:
         host (403). Stack runs write the target stack's files, so
         they also need `stacks.update` (`stacks.create` for a new name), the
         stack in the caller's assignments, and the host the stack is deployed
-        on in scope (403). Runs whose job was deleted are admin-only
+        on in scope (403). Restoring under another stack name also needs the
+        right to read the source stack's `.env` (`stacks.deploy` or
+        `containers.env`, 403). Runs whose job was deleted are admin-only
         (Settings & audit: Manage on everything). System runs are never
         restored here (409); they are restored with `POST /restore/system`,
         the setup wizard or `dockmesh restore`.
@@ -2103,7 +2105,9 @@ paths:
         host (403). Stack runs write the target stack's files, so
         they also need `stacks.update` (`stacks.create` for a new name), the
         stack in the caller's assignments, and the host the stack is deployed
-        on in scope (403). Runs whose job was deleted are admin-only
+        on in scope (403). Restoring under another stack name also needs the
+        right to read the source stack's `.env` (`stacks.deploy` or
+        `containers.env`, 403). Runs whose job was deleted are admin-only
         (Settings & audit: Manage on everything). System runs are never
         restored here (409); they are restored with `POST /restore/system`,
         the setup wizard or `dockmesh restore`.
