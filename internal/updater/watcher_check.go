@@ -86,6 +86,11 @@ func (w *Watcher) poll(ctx context.Context, only *Targets) {
 	}
 	w.running.Lock()
 	defer w.running.Unlock()
+	w.pollLocked(ctx, only)
+}
+
+// pollLocked is poll for callers that hold w.running.
+func (w *Watcher) pollLocked(ctx context.Context, only *Targets) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	scans := w.scanHosts(ctx, only)

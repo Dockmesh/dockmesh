@@ -35,11 +35,18 @@ type fakeHost struct {
 	id         string
 	containers []container.Summary
 	images     []image.Summary
+	// listErr answers ListContainers when set; lists counts the calls.
+	mu      sync.Mutex
+	listErr error
+	lists   int
 }
 
 func (h *fakeHost) ID() string { return h.id }
 func (h *fakeHost) ListContainers(context.Context, bool) ([]container.Summary, error) {
-	return h.containers, nil
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lists++
+	return h.containers, h.listErr
 }
 func (h *fakeHost) ListImages(context.Context, bool) ([]image.Summary, error) { return h.images, nil }
 
@@ -709,6 +716,41 @@ func TestWatcherRechecksHostsWhenAgentsConnect(t *testing.T) {
 		synctest.Wait()
 		if got := stale(); len(got) != 0 {
 			t.Errorf("stale after every agent connected = %v", got)
+		}
+	})
+}
+
+// An agent that keeps reconnecting while its host can't be read causes at
+// most one recheck per recheckEvery, and the last reconnect isn't lost.
+func TestWatcherLimitsRechecksOfAFlappingAgent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a1 := (&fakeHost{id: "a1", listErr: errors.New("no answer")}).run("nginx:1.27", d("n"), nil)
+		hosts := newFakeHosts(a1)
+		reg := newFakeRegistry()
+		reg.tags["nginx:1.27"] = imagecheck.Manifest{Digest: d("n")}
+		w := NewWatcher(nil, 0)
+		w.SetHosts(hosts)
+		w.SetRegistry(reg)
+		w.Start(context.Background())
+		defer w.Stop()
+		synctest.Wait()
+		start := time.Now()
+		for time.Since(start) < 3*recheckEvery {
+			w.HostConnected("a1")
+			time.Sleep(time.Second)
+		}
+		synctest.Wait()
+		a1.mu.Lock()
+		lists := a1.lists
+		a1.listErr = nil
+		a1.mu.Unlock()
+		if lists < 2 || lists > 4 {
+			t.Errorf("host read %d times in %s, want the first check and at most one recheck a minute", lists, 3*recheckEvery)
+		}
+		time.Sleep(recheckEvery + 2*connectDelay)
+		synctest.Wait()
+		if mustGet(t, w, "a1", "nginx:1.27").Stale {
+			t.Error("the last reconnect was not rechecked")
 		}
 	})
 }
