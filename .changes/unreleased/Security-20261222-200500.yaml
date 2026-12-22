@@ -1,0 +1,5 @@
+kind: Security
+body: 'Restoring a stack backup under another stack name needs the right to read the environment of the stack in the backup (Stacks: Deploy or "See environment values" there). Before, a user who may restore backups and edit one stack could restore another stack''s backup into it and read that environment if it was stored unencrypted. Affects 0.6.2 and earlier'
+time: 2026-12-22T20:05:00Z
+custom:
+  Gate: none - only the answer to a restore into another stack changes
