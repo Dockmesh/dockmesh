@@ -63,7 +63,7 @@ func TestRestoreStackEnv(t *testing.T) {
 				archive := archiveOf(t, root)
 				change(t, m)
 				report := &RestoreReport{}
-				if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archive, nil, nil, false, report); err != nil {
+				if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archive, nil, nil, nil, false, report); err != nil {
 					t.Fatal(err)
 				}
 				d, err := m.Get("web")
@@ -101,7 +101,7 @@ func TestRestoreStackEnvReplacesPlain(t *testing.T) {
 		t.Fatal(err)
 	}
 	both := archiveOf(t, root)
-	if err := (&Service{stacks: m}).restoreStackInto(ctx, "web", both, nil, nil, false, &RestoreReport{}); err != nil {
+	if err := (&Service{stacks: m}).restoreStackInto(ctx, "web", both, nil, nil, nil, false, &RestoreReport{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(plain); !os.IsNotExist(err) {
@@ -128,7 +128,7 @@ func TestRestoreStackEnvUnreadable(t *testing.T) {
 				t.Fatal(err)
 			}
 			report := &RestoreReport{}
-			if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archiveOf(t, srcRoot), nil, nil, false, report); err != nil {
+			if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archiveOf(t, srcRoot), nil, nil, nil, false, report); err != nil {
 				t.Fatal(err)
 			}
 			if d, err := m.Get("web"); err != nil || d.Env != "PW=mine\n" {
@@ -167,7 +167,7 @@ func TestRestoreStackEnvLooseTarget(t *testing.T) {
 				} else if err := os.Chmod(path, 0o644); err != nil {
 					t.Fatal(err)
 				}
-				if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archive, nil, nil, false, &RestoreReport{}); err != nil {
+				if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archive, nil, nil, nil, false, &RestoreReport{}); err != nil {
 					t.Fatal(err)
 				}
 				if b, err := os.ReadFile(outside); err != nil || string(b) != "keep" {
@@ -202,7 +202,7 @@ func TestRestoreStackEnvEmptySealed(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := &RestoreReport{}
-	if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archive, nil, nil, false, report); err != nil {
+	if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archive, nil, nil, nil, false, report); err != nil {
 		t.Fatal(err)
 	}
 	if d, err := m.Get("web"); err != nil || d.Env != "PW=mine\n" || len(report.Warnings) != 1 {
