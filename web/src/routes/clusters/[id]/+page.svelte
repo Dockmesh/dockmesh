@@ -19,7 +19,6 @@
   import { toast } from '$lib/stores/toast.svelte';
   import { confirm } from '$lib/stores/confirm.svelte';
   import { swarmServiceAction } from '$lib/swarmServiceAction';
-  import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import { fmtNumber } from '$lib/i18n';
   import { latest } from '$lib/latest';
   import { urlTab } from '$lib/urlTab.svelte';
@@ -558,7 +557,7 @@
       {#snippet action()}<a class="dm-btn" href="/hosts">{m.hosts_back()}</a>{/snippet}
     </EmptyState>
   {:else if memberOnly}
-    <div class="dm-ph"><h1>{memberOnly.cluster_name}</h1><SwarmPreviewBadge /></div>
+    <div class="dm-ph"><h1>{memberOnly.cluster_name}</h1></div>
     <div class="note info" role="note" data-testid="cluster-no-access">
       <Info size={14} strokeWidth={1.8} />
       <div><b>{m.cl_no_access_title()}</b> <span>{m.cl_no_access_text()}</span></div>
@@ -567,7 +566,6 @@
     <div class="dm-ph">
       <h1>{cluster.name}</h1>
       <StatusChip tone={clusterTone(cstate)} label={clusterStateLabel(cstate)} />
-      <SwarmPreviewBadge />
       <span class="dm-sp"></span>
       <LiveIndicator updatedAt={lastLoaded} onrefresh={loadAll} busy={refreshing} />
       {#if !netDenied && !svcDenied}

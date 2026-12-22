@@ -28,7 +28,6 @@
   import SwarmKeepLiveDialog from '../_SwarmKeepLiveDialog.svelte';
   import SwarmServices from '../_SwarmServices.svelte';
   import ImageUpdateDialog from '../../clusters/[id]/_ImageUpdateDialog.svelte';
-  import SwarmPreviewBadge from '$lib/components/SwarmPreviewBadge.svelte';
   import SwarmChangeList from '$lib/components/SwarmChangeList.svelte';
   import SaveConflictDialog from '../_SaveConflictDialog.svelte';
   import DiffView from '../_DiffView.svelte';
@@ -1709,7 +1708,6 @@
   <header class="dm-ph">
     <h1 class="stk-name">{name}</h1>
     <StatusChip tone={stackState.tone} label={stackState.label} />
-    {#if cluster}<SwarmPreviewBadge />{/if}
     <span class="dm-sub stk-sub">
       {#if cluster}
         {#if swarmServices}{m.stacks_d_sub_tasks({ running: swarmTasks.running, total: swarmTasks.desired })}{/if}<a href="/clusters/{cluster.id}" data-testid="stack-cluster">{cluster.name}</a>{m.stacks_d_sub_deployed({ ago: fmtAgo(cluster.deployedAt) })}

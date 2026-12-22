@@ -1,3 +1,3 @@
 kind: Added
-body: '**Swarm (Preview):** Secrets and configs created on the cluster page can be rotated: the new value becomes the next version, services of Dockmesh stacks switch to it in a rolling update (others only when ticked), and the old version is removed once no service needs it for a rollback. A notice warns when the Swarm lost the current version.'
+body: '**Swarm:** Secrets and configs created on the cluster page can be rotated: the new value becomes the next version, services of Dockmesh stacks switch to it in a rolling update (others only when ticked), and the old version is removed once no service needs it for a rollback. A notice warns when the Swarm lost the current version.'
 time: 2026-12-20T22:50:18.03505762Z

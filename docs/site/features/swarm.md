@@ -1,13 +1,13 @@
 ---
 title: Docker Swarm
-description: Preview. See a Docker Swarm's nodes, services, tasks and logs, deploy and update stacks on it, and what is not supported yet.
+description: Add a Docker Swarm as a cluster, deploy and update stacks on it, and manage its workers, networks, secrets and configs.
 ---
 
 Dockmesh can add a Docker Swarm as a cluster, show it and deploy stacks to it. The **Hosts** page shows the cluster's state and its linked node hosts, the cluster page its nodes, services, tasks, stacks, networks, secrets and configs and how the work is spread over the nodes, and the **Topology** page its services and overlay networks. The API also lists its stack volumes and streams service logs. Dockmesh deploys a stack to the Swarm as `docker stack deploy` would ([Deploying a stack to a Swarm](#deploying-a-stack-to-a-swarm)); it shows Swarm's update state per service and can roll back or resume an update, can scale replicated services, can set a node to active, pause or drain ([Node availability](#node-availability)), can add a host as a worker ([Adding a worker](#adding-a-worker)), remove a worker and rotate the join tokens ([Removing a worker](#removing-a-worker)) and can create and remove overlay networks ([Overlay networks](#overlay-networks)). A proxy site can point at a Swarm service ([Swarm services](./reverse-proxy.md#swarm-services)). It lists secrets and configs with the services that use them, deploys the secrets and configs a stack defines itself and creates, rotates, pushes, copies and deletes secrets and configs on the cluster page ([Secrets and configs](#secrets-and-configs)). It does not add or remove managers or change secrets and configs created outside Dockmesh.
 
 Hosts that are not Swarm nodes are unaffected. On a host that is a Swarm node, Dockmesh leaves the Swarm's task containers alone, refuses to migrate Swarm stacks and labels Swarm stack volumes and networks, even before a cluster exists. The Hosts page then offers to create one. Everything else on this page needs a cluster.
 
-> **Preview:** Swarm support is a preview. [Not supported yet](#not-supported-yet) lists what is missing.
+What Dockmesh can't do on a cluster is listed under [Not supported yet](#not-supported-yet).
 
 ## What Dockmesh shows
 
