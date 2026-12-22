@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/moby/moby/api/types/container"
@@ -75,7 +76,15 @@ func newFakeHosts(hosts ...*fakeHost) *fakeHosts {
 	return f
 }
 
+func (f *fakeHosts) setOffline(id string, offline bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.offline[id] = offline
+}
+
 func (f *fakeHosts) List(context.Context) ([]host.Info, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []host.Info
 	for id := range f.hosts {
 		st := "online"
@@ -89,6 +98,8 @@ func (f *fakeHosts) List(context.Context) ([]host.Info, error) {
 }
 
 func (f *fakeHosts) Pick(id string) (host.Host, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.offline[id] {
 		return nil, host.ErrAgentOffline
 	}
@@ -625,4 +636,93 @@ func TestWatcherValidatesHostAnswers(t *testing.T) {
 	if got := knownReason("visit http://evil to fix"); got != "the registry lookup failed" {
 		t.Errorf("free text from a host passed on: %q", got)
 	}
+}
+
+// After a server restart the first check runs before the agents are back:
+// each is checked again once it connects, not at the next scheduled check.
+func TestWatcherRechecksHostsWhenAgentsConnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hosts := newFakeHosts(
+			(&fakeHost{id: "local"}).run("nginx:1.27", d("n"), nil),
+			(&fakeHost{id: "a1"}).run("nginx:1.27", d("n"), nil),
+			(&fakeHost{id: "a2"}).run("nginx:1.27", d("n"), nil),
+			(&fakeHost{id: "a3"}).run("nginx:1.27", d("n"), nil),
+		)
+		for _, id := range []string{"a1", "a2", "a3"} {
+			hosts.setOffline(id, true)
+		}
+		hosts.services["a1"] = []agents.SwarmService{{Name: "web", Image: "nginx:1.27@" + d("n")}}
+		reg := newFakeRegistry()
+		reg.tags["nginx:1.27"] = imagecheck.Manifest{Digest: d("n")}
+		clusters := &lateCluster{hosts: hosts, id: "c1", manager: "a1"}
+		w := NewWatcher(nil, 0)
+		w.SetHosts(hosts)
+		w.SetClusters(clusters)
+		w.SetRegistry(reg)
+		w.Start(context.Background())
+		defer w.Stop()
+		synctest.Wait()
+
+		stale := func() []string {
+			var ids []string
+			_, targets := w.Results(func(_, _ string) bool { return true })
+			for _, s := range targets {
+				if s.stale() {
+					ids = append(ids, s.ID)
+				}
+			}
+			slices.Sort(ids)
+			return ids
+		}
+		if got := stale(); !slices.Equal(got, []string{"a1", "a2", "a3", "c1"}) {
+			t.Fatalf("stale before the agents connect = %v", got)
+		}
+
+		for _, id := range []string{"a1", "a2"} {
+			hosts.setOffline(id, false)
+			w.HostConnected(id)
+			time.Sleep(time.Second)
+		}
+		time.Sleep(connectDelay)
+		synctest.Wait()
+		if got := stale(); !slices.Equal(got, []string{"a3"}) {
+			t.Errorf("stale after a1 and a2 connected = %v, want only a3", got)
+		}
+		if mustGet(t, w, "a1", "nginx:1.27").Stale {
+			t.Error("the result of a1 is still stale")
+		}
+		if len(reg.heads) != 2 {
+			t.Errorf("registry asked %d times, want once at start and once for both hosts", len(reg.heads))
+		}
+
+		// A reconnect of a host the last check could read costs no lookup.
+		w.HostConnected("a1")
+		time.Sleep(2 * connectDelay)
+		synctest.Wait()
+		if len(reg.heads) != 2 {
+			t.Error("a reconnect of an already checked host asked the registry again")
+		}
+
+		hosts.setOffline("a3", false)
+		w.HostConnected("a3")
+		time.Sleep(2 * connectDelay)
+		synctest.Wait()
+		if got := stale(); len(got) != 0 {
+			t.Errorf("stale after every agent connected = %v", got)
+		}
+	})
+}
+
+// lateCluster is readable only while its manager's agent is connected.
+type lateCluster struct {
+	hosts       *fakeHosts
+	id, manager string
+}
+
+func (c *lateCluster) ClusterIDs(context.Context) ([]string, error) { return []string{c.id}, nil }
+func (c *lateCluster) ReadHost(context.Context, string) (string, error) {
+	if _, err := c.hosts.Pick(c.manager); err != nil {
+		return "", err
+	}
+	return c.manager, nil
 }

@@ -1459,6 +1459,10 @@ func main() {
 	for _, id := range agentsSvc.Connected() {
 		go h.ResumePendingStackDeletes(ctx, id)
 	}
+	agentsSvc.OnConnect(func(_ context.Context, id string) { updateWatcher.HostConnected(id) })
+	for _, id := range agentsSvc.Connected() {
+		updateWatcher.HostConnected(id)
+	}
 	sweep := &interruptedSweep{hosts: hostRegistry, locks: stackLocks, deployments: deployStore, notices: noticesSvc}
 	agentsSvc.OnConnect(sweep.run)
 	hostRecorder := newStackHostRecorder(deployStore, stacksMgr, hostRegistry, auditSvc, noticesSvc)

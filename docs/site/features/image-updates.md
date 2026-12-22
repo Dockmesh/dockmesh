@@ -17,7 +17,7 @@ Update checks cover every host: the server host, agent hosts and the services of
 - Private registries are queried with the matching credentials from [Registries](./registries.md), matched per host by the registry's host tags. Credentials are never returned by the API or written to the log.
 - Images built or loaded locally have no registry digest and show "no registry digest (image built or loaded locally)" instead of a result.
 - Results are stored per host and image in the database, so a restart neither forgets them nor announces the same update again. The same tag can be current on one host and outdated on another.
-- An **offline host** keeps its last results, marked **stale**; so does a host or cluster that can't be read, with the reason. A failed lookup never fails a list.
+- An **offline host** keeps its last results, marked **stale**; so does a host or cluster that can't be read, with the reason. Once its agent connects again, the host is checked within a few seconds instead of at the next scheduled check. A failed lookup never fails a list.
 
 When a check finds a newer image for a tag, Dockmesh posts one `image.update` bell notification per image, however many hosts run it, once per new upstream digest, after the [minimum age](#minimum-age) if one is set (hosts that reach it at different times are notified separately). It reaches users with `images.view` on at least one of those hosts or clusters and names neither the hosts nor their number; the **Updates** page shows where the image runs. The update also shows up as information under **Needs attention** (see [Monitoring](./monitoring.md#needs-attention)). The containers list marks the image with **update**.
 
