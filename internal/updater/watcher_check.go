@@ -86,6 +86,11 @@ func (w *Watcher) poll(ctx context.Context, only *Targets) {
 	}
 	w.running.Lock()
 	defer w.running.Unlock()
+	w.pollLocked(ctx, only)
+}
+
+// pollLocked is poll for callers that hold w.running.
+func (w *Watcher) pollLocked(ctx context.Context, only *Targets) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	scans := w.scanHosts(ctx, only)
@@ -106,16 +111,18 @@ func (w *Watcher) scanHosts(ctx context.Context, only *Targets) []*scan {
 		}
 		s := &scan{kind: KindHost, id: info.ID, authHost: info.ID, images: map[string]*scanImage{}}
 		s.status = TargetStatus{Kind: KindHost, ID: info.ID, CheckedAt: time.Now()}
-		if info.Status != "online" {
-			s.status.Offline = true
-		} else {
-			hctx, cancel := context.WithTimeout(ctx, hostTimeout)
-			if err := w.readHost(hctx, s); err != nil {
-				slog.Warn("image-update watcher: read host failed", "host", info.ID, "err", err)
+		// The live connection decides whether the host is offline: the
+		// stored agent status can lag behind it.
+		hctx, cancel := context.WithTimeout(ctx, hostTimeout)
+		if err := w.readHost(hctx, s); err != nil {
+			slog.Warn("image-update watcher: read host failed", "host", info.ID, "err", err)
+			if _, perr := w.hosts.Pick(s.id); errors.Is(perr, host.ErrAgentOffline) {
+				s.status.Offline = true
+			} else {
 				s.status.Error = "the host's containers and images could not be read"
 			}
-			cancel()
 		}
+		cancel()
 		out = append(out, s)
 	}
 	return out
@@ -207,6 +214,7 @@ func (w *Watcher) scanClusters(ctx context.Context, only *Targets) []*scan {
 func (w *Watcher) readCluster(ctx context.Context, s *scan) error {
 	reader, err := w.clusters.ReadHost(ctx, s.id)
 	if err != nil {
+		s.status.noReader = true
 		return err
 	}
 	s.authHost = reader
