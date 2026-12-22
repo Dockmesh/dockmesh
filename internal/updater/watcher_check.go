@@ -212,6 +212,7 @@ func (w *Watcher) scanClusters(ctx context.Context, only *Targets) []*scan {
 func (w *Watcher) readCluster(ctx context.Context, s *scan) error {
 	reader, err := w.clusters.ReadHost(ctx, s.id)
 	if err != nil {
+		s.status.noReader = true
 		return err
 	}
 	s.authHost = reader

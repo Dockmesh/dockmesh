@@ -81,6 +81,9 @@ type TargetStatus struct {
 	// Offline: the host's agent was not connected.
 	Offline bool   `json:"offline,omitempty"`
 	Error   string `json:"error,omitempty"`
+
+	// noReader: no manager answered that the cluster could be read through.
+	noReader bool
 }
 
 func (s TargetStatus) stale() bool { return s.Offline || s.Error != "" }
@@ -118,6 +121,8 @@ type HostSource interface {
 type ClusterSource interface {
 	ClusterIDs(ctx context.Context) ([]string, error)
 	ReadHost(ctx context.Context, id string) (string, error)
+	// ManagerOf returns the cluster hostID is a linked manager of, or "".
+	ManagerOf(ctx context.Context, hostID string) (string, error)
 }
 
 // AuthSource maps images to the registry credentials of a host.
@@ -161,9 +166,6 @@ type Watcher struct {
 	// wake tells the poll loop that there are some.
 	connected map[string]struct{}
 	wake      chan struct{}
-	// rechecked is when a target was last checked because an agent
-	// connected; used only while running is held.
-	rechecked map[checkKey]time.Time
 
 	// running is held by the check in progress.
 	running sync.Mutex
@@ -222,7 +224,6 @@ func NewWatcher(db *sql.DB, interval time.Duration) *Watcher {
 		targets:     make(map[checkKey]TargetStatus),
 		manual:      make(map[string]time.Time),
 		connected:   make(map[string]struct{}),
-		rechecked:   make(map[checkKey]time.Time),
 		wake:        make(chan struct{}, 1),
 		base:        context.Background(),
 		stop:        make(chan struct{}),
@@ -248,6 +249,9 @@ func (w *Watcher) Start(ctx context.Context) {
 		next := time.NewTimer(w.nextWait())
 		defer next.Stop()
 		var recheck <-chan time.Time
+		// After a slow recheck the next one waits as long as it took, so
+		// agents that keep reconnecting can't occupy the watcher.
+		idle := connectDelay
 		for {
 			select {
 			case <-ctx.Done():
@@ -261,13 +265,13 @@ func (w *Watcher) Start(ctx context.Context) {
 				next.Reset(w.nextWait())
 			case <-w.wake:
 				if recheck == nil {
-					recheck = time.After(connectDelay)
+					recheck = time.After(idle)
 				}
 			case <-recheck:
 				recheck = nil
-				if w.recheckConnected(ctx) {
-					recheck = time.After(connectDelay)
-				}
+				start := time.Now()
+				w.recheckConnected(ctx)
+				idle = max(connectDelay, time.Since(start))
 			}
 		}
 	}()
@@ -284,12 +288,8 @@ func (w *Watcher) nextWait() time.Duration {
 // after a server restart, so one check asks each registry once for all.
 const connectDelay = 5 * time.Second
 
-// recheckEvery is how often a connecting agent may cause a check of the
-// same host or cluster.
-const recheckEvery = time.Minute
-
 // HostConnected tells the watcher that the agent of host id connected. If
-// the last check couldn't read the host, it is checked again shortly
+// it wasn't connected at the last check, the host is checked again shortly
 // instead of showing as offline until the next scheduled check.
 func (w *Watcher) HostConnected(id string) {
 	if w == nil {
@@ -305,65 +305,45 @@ func (w *Watcher) HostConnected(id string) {
 }
 
 // recheckConnected checks the hosts that connected since the last call and
-// the clusters read through them, except those the last check could read.
-// A target rechecked less than recheckEvery ago waits, so an agent that
-// keeps reconnecting can't keep the watcher busy; more reports whether one
-// does.
-func (w *Watcher) recheckConnected(ctx context.Context) (more bool) {
+// the clusters they manage, if the last check found no agent to read them
+// through. One that was connected but failed to answer waits for the next
+// scheduled check, so a broken host isn't read on every reconnect.
+func (w *Watcher) recheckConnected(ctx context.Context) {
 	w.running.Lock()
 	defer w.running.Unlock()
-	now := time.Now()
-	maps.DeleteFunc(w.rechecked, func(_ checkKey, at time.Time) bool { return now.Sub(at) >= recheckEvery })
-
 	w.mu.Lock()
 	connected := w.connected
 	w.connected = make(map[string]struct{})
 	only := &Targets{}
+	noReader := map[string]bool{}
 	for id := range connected {
-		k := checkKey{kind: KindHost, id: id}
-		if t, checked := w.targets[k]; checked && !t.stale() {
-			continue
+		if t, checked := w.targets[checkKey{kind: KindHost, id: id}]; !checked || t.Offline {
+			only.Hosts = append(only.Hosts, id)
 		}
-		if _, recent := w.rechecked[k]; recent {
-			w.connected[id] = struct{}{}
-			continue
-		}
-		only.Hosts = append(only.Hosts, id)
 	}
-	var clusters []string
 	for k, t := range w.targets {
-		if k.kind != KindCluster || !t.stale() {
-			continue
+		if k.kind == KindCluster && t.noReader {
+			noReader[k.id] = true
 		}
-		if _, recent := w.rechecked[k]; recent {
-			// Its read host is only known by asking, so all of them wait.
-			maps.Copy(w.connected, connected)
-			continue
-		}
-		clusters = append(clusters, k.id)
 	}
-	more = len(w.connected) > 0
 	w.mu.Unlock()
-
-	rctx, cancel := context.WithTimeout(ctx, hostTimeout)
-	defer cancel()
-	for _, id := range clusters {
-		if reader, err := w.clusters.ReadHost(rctx, id); err == nil {
-			if _, ok := connected[reader]; ok {
-				only.Clusters = append(only.Clusters, id)
-			}
+	for id := range connected {
+		if len(noReader) == 0 {
+			break
 		}
-	}
-	for _, id := range only.Hosts {
-		w.rechecked[checkKey{kind: KindHost, id: id}] = now
-	}
-	for _, id := range only.Clusters {
-		w.rechecked[checkKey{kind: KindCluster, id: id}] = now
+		cluster, err := w.clusters.ManagerOf(ctx, id)
+		if err != nil {
+			slog.Warn("image-update watcher: look up the cluster of a host failed", "host", id, "err", err)
+			continue
+		}
+		if noReader[cluster] {
+			delete(noReader, cluster)
+			only.Clusters = append(only.Clusters, cluster)
+		}
 	}
 	if len(only.Hosts)+len(only.Clusters) > 0 {
 		w.pollLocked(ctx, only)
 	}
-	return more
 }
 
 // Stop blocks until the poll goroutine and any manual check have exited.

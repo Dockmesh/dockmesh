@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -72,6 +73,9 @@ type fakeHosts struct {
 	digests  map[string]map[string]string
 	asked    []string
 	services map[string][]agents.SwarmService
+	// servicesErr answers SwarmServices when set; serviceLists counts them.
+	servicesErr  error
+	serviceLists int
 }
 
 func newFakeHosts(hosts ...*fakeHost) *fakeHosts {
@@ -142,7 +146,10 @@ func (f *fakeHosts) ImageDigests(_ context.Context, id string, req agents.SwarmI
 }
 
 func (f *fakeHosts) SwarmServices(_ context.Context, id string) (agents.SwarmServicesResp, error) {
-	return agents.SwarmServicesResp{Services: f.services[id]}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.serviceLists++
+	return agents.SwarmServicesResp{Services: f.services[id]}, f.servicesErr
 }
 
 type fakeClusters map[string]string // cluster id → read host
@@ -157,6 +164,15 @@ func (c fakeClusters) ClusterIDs(context.Context) ([]string, error) {
 }
 
 func (c fakeClusters) ReadHost(_ context.Context, id string) (string, error) { return c[id], nil }
+
+func (c fakeClusters) ManagerOf(_ context.Context, hostID string) (string, error) {
+	for id, h := range c {
+		if h == hostID {
+			return id, nil
+		}
+	}
+	return "", nil
+}
 
 // fakeRegistry publishes a digest per image and, for multi-arch images,
 // an index per digest.
@@ -720,37 +736,60 @@ func TestWatcherRechecksHostsWhenAgentsConnect(t *testing.T) {
 	})
 }
 
-// An agent that keeps reconnecting while its host can't be read causes at
-// most one recheck per recheckEvery, and the last reconnect isn't lost.
-func TestWatcherLimitsRechecksOfAFlappingAgent(t *testing.T) {
+// A connected agent whose host can't be read, or a cluster whose services
+// can't, is checked once when it connects, not on every reconnect.
+func TestWatcherDoesNotRecheckBrokenTargetsOnEveryReconnect(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		a1 := (&fakeHost{id: "a1", listErr: errors.New("no answer")}).run("nginx:1.27", d("n"), nil)
-		hosts := newFakeHosts(a1)
-		reg := newFakeRegistry()
-		reg.tags["nginx:1.27"] = imagecheck.Manifest{Digest: d("n")}
+		a1 := &fakeHost{id: "a1", listErr: errors.New("no answer")}
+		hosts := newFakeHosts(a1, &fakeHost{id: "a2"})
+		hosts.servicesErr = errors.New("no answer")
+		hosts.setOffline("a1", true)
+		hosts.setOffline("a2", true)
+		clusters := &lateCluster{hosts: hosts, id: "c1", manager: "a2"}
 		w := NewWatcher(nil, 0)
 		w.SetHosts(hosts)
-		w.SetRegistry(reg)
+		w.SetClusters(clusters)
+		w.SetRegistry(newFakeRegistry())
 		w.Start(context.Background())
 		defer w.Stop()
 		synctest.Wait()
-		start := time.Now()
-		for time.Since(start) < 3*recheckEvery {
+
+		hosts.setOffline("a1", false)
+		hosts.setOffline("a2", false)
+		for range 600 {
 			w.HostConnected("a1")
+			w.HostConnected("a2")
 			time.Sleep(time.Second)
 		}
 		synctest.Wait()
 		a1.mu.Lock()
-		lists := a1.lists
-		a1.listErr = nil
-		a1.mu.Unlock()
-		if lists < 2 || lists > 4 {
-			t.Errorf("host read %d times in %s, want the first check and at most one recheck a minute", lists, 3*recheckEvery)
+		defer a1.mu.Unlock()
+		hosts.mu.Lock()
+		defer hosts.mu.Unlock()
+		if a1.lists != 1 || hosts.serviceLists != 1 {
+			t.Errorf("host read %d times and cluster %d times in 10 minutes of reconnects, want once each", a1.lists, hosts.serviceLists)
 		}
-		time.Sleep(recheckEvery + 2*connectDelay)
-		synctest.Wait()
-		if mustGet(t, w, "a1", "nginx:1.27").Stale {
-			t.Error("the last reconnect was not rechecked")
+	})
+}
+
+// Agents that connect and drop while a slow cluster is probed leave the
+// watcher idle at least half of the time.
+func TestWatcherPausesAfterASlowRecheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hosts := newFakeHosts(&fakeHost{id: "a1"})
+		clusters := &lateCluster{hosts: hosts, id: "c1", manager: "a1", hang: 20 * time.Second}
+		w := NewWatcher(nil, 0)
+		w.SetHosts(hosts)
+		w.SetClusters(clusters)
+		w.SetRegistry(newFakeRegistry())
+		w.Start(context.Background())
+		defer w.Stop()
+		const span = 20 * time.Minute
+		for start := time.Now(); time.Since(start) < span; time.Sleep(time.Second) {
+			w.HostConnected("a1")
+		}
+		if busy := time.Duration(clusters.probes.Load()) * clusters.hang; busy > span/2+2*clusters.hang {
+			t.Errorf("busy for %s of %s", busy, span)
 		}
 	})
 }
@@ -759,10 +798,24 @@ func TestWatcherLimitsRechecksOfAFlappingAgent(t *testing.T) {
 type lateCluster struct {
 	hosts       *fakeHosts
 	id, manager string
+	// hang makes every read host lookup fail after that long.
+	hang   time.Duration
+	probes atomic.Int64
 }
 
 func (c *lateCluster) ClusterIDs(context.Context) ([]string, error) { return []string{c.id}, nil }
+func (c *lateCluster) ManagerOf(_ context.Context, hostID string) (string, error) {
+	if hostID != c.manager {
+		return "", nil
+	}
+	return c.id, nil
+}
 func (c *lateCluster) ReadHost(context.Context, string) (string, error) {
+	c.probes.Add(1)
+	if c.hang > 0 {
+		time.Sleep(c.hang)
+		return "", errors.New("no manager answers")
+	}
 	if _, err := c.hosts.Pick(c.manager); err != nil {
 		return "", err
 	}
