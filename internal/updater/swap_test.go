@@ -19,6 +19,8 @@ type fakeDocker struct {
 	mu     sync.Mutex
 	calls  []string
 	failOn string
+	// health is the State.Health of the new container, as JSON.
+	health string
 }
 
 var apiVersion = regexp.MustCompile(`^/v[0-9.]+`)
@@ -42,6 +44,8 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(call, "POST /containers/create"):
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"Id":"new"}`))
+	case call == "GET /containers/new/json" && f.health != "":
+		_, _ = w.Write([]byte(`{"Id":"new","State":{"Running":true,"Health":` + f.health + `}}`))
 	case call == "GET /containers/new/json":
 		_, _ = w.Write([]byte(`{"Id":"new","State":{"Running":true,"ExitCode":0}}`))
 	default:
@@ -135,6 +139,17 @@ func TestSwapContainerRemovesOldAfterSuccess(t *testing.T) {
 		if strings.HasPrefix(c, "DELETE /containers/old") && c != last {
 			t.Fatalf("old container removed before the new one ran: %v", f.calls)
 		}
+	}
+}
+
+func TestSwapContainerMasksHealthcheckOutput(t *testing.T) {
+	f := &fakeDocker{health: `{"Status":"unhealthy","Log":[{"Output":"login hunter2-long failed"}]}`}
+	old := oldContainer()
+	old.Config.Env = []string{"PW=hunter2-long"}
+	old.Config.Healthcheck = &container.HealthConfig{Test: []string{"CMD", "check"}}
+	_, err := swapContainer(context.Background(), f.client(t), old, standaloneSpec(old, "nginx:1.28", nil, nil))
+	if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "login ******** failed") {
+		t.Errorf("err = %v", err)
 	}
 }
 

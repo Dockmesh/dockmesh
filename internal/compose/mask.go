@@ -2,12 +2,15 @@ package compose
 
 import (
 	"context"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
 	"github.com/dockmesh/dockmesh/internal/operations"
@@ -23,27 +26,40 @@ type maskedError struct {
 func (e *maskedError) Error() string { return e.text }
 func (e *maskedError) Unwrap() error { return e.err }
 
-// maskValues hides the stack's values in err, which can quote what a hook
+// MaskValues hides the stack's values in err, which can quote what a hook
 // or a healthcheck printed: the environment, and the content of secrets
-// and configs without a file. more are further values to hide.
-func maskValues(proj *composetypes.Project, err error, more ...string) error {
+// and configs without a file. more lists additional values.
+func MaskValues(proj *composetypes.Project, err error, more ...string) error {
 	if err == nil {
 		return nil
 	}
+	return maskError(err, projectValues(proj, more))
+}
+
+// MaskEnv hides the environment values of a container in err, which can
+// quote what its healthcheck printed.
+func MaskEnv(err error, cfg *container.Config) error {
+	if err == nil {
+		return nil
+	}
+	return maskError(err, envValues(cfg))
+}
+
+func maskError(err error, vals []string) error {
 	text := err.Error()
-	masked := maskText(text, operations.SecretForms(append(projectValues(proj), more...)...))
+	masked := maskText(text, operations.SecretForms(vals...))
 	if masked == text {
 		return err
 	}
 	return &maskedError{text: masked, err: err}
 }
 
-// projectValues lists the values maskValues hides. The stack's name, its
+// projectValues lists the values MaskValues hides. The stack's name, its
 // service names and their ports stay readable, as a message without them
 // doesn't say what failed.
-func projectValues(proj *composetypes.Project) []string {
+func projectValues(proj *composetypes.Project, more []string) []string {
 	plain := map[string]bool{proj.Name: true}
-	var vals []string
+	vals := slices.Clone(more)
 	env := func(m composetypes.MappingWithEquals) {
 		for _, v := range m {
 			if v != nil {
@@ -100,14 +116,17 @@ func maskText(text string, secrets []string) string {
 	text = operations.MaskText(text, secrets)
 	// The output is quoted up to a length, so a value can be cut at its
 	// start or at the end of a line.
-	if loc := hookOutput.FindStringIndex(text); loc != nil {
+	loc := hookOutput.FindStringIndex(text)
+	if loc != nil {
 		text = text[:loc[1]] + maskCutStart(text[loc[1]:], secrets)
 	}
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
 		end := len(line)
-		if loc := outputEnd.FindStringIndex(line); loc != nil {
-			end = loc[0]
+		if cut := outputEnd.FindStringIndex(line); cut != nil {
+			end = cut[0]
+		} else if loc == nil {
+			continue
 		}
 		lines[i] = maskCutEnd(line[:end], secrets) + line[end:]
 	}
@@ -157,16 +176,31 @@ func (r *libraryRun) oldEnv(ctx context.Context) []string {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	return containerValues(ctx, r.cli, slices.Collect(maps.Keys(r.before)))
+}
+
+// containerValues returns the environment values the containers run with.
+func containerValues(ctx context.Context, cli *client.Client, ids []string) []string {
 	var out []string
-	for id := range r.before {
-		res, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
-		if err != nil || res.Container.Config == nil {
+	for _, id := range ids {
+		res, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+		if err != nil {
 			continue
 		}
-		for _, kv := range res.Container.Config.Env {
-			_, v, _ := strings.Cut(kv, "=")
-			out = append(out, v)
-		}
+		out = append(out, envValues(res.Container.Config)...)
+	}
+	return out
+}
+
+// envValues returns the environment values of a container.
+func envValues(cfg *container.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	var out []string
+	for _, kv := range cfg.Env {
+		_, v, _ := strings.Cut(kv, "=")
+		out = append(out, v)
 	}
 	return out
 }

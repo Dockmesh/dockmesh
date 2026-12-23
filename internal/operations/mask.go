@@ -16,7 +16,6 @@ const Masked = "********"
 
 // minSecretLen keeps short values (a "1", "on") from masking unrelated
 // text; they are not worth protecting by substring replacement anyway.
-// "true" and "false" are left out for the same reason.
 const minSecretLen = 4
 
 var maskPatterns = []struct {
@@ -54,11 +53,6 @@ func (o *Op) mask(s string) string {
 	return MaskText(s, o.secrets)
 }
 
-// appendSecret adds v to list as SecretForms does.
-func appendSecret(list []string, v string) []string {
-	return addForms(list, []string{v})
-}
-
 // SecretForms returns vals and the encodings they are likely to appear in,
 // for MaskText: longest first so a value never leaks through a shorter
 // variant replacing only part of it.
@@ -74,13 +68,15 @@ func addForms(list, vals []string) []string {
 	var add func(v string)
 	add = func(v string) {
 		v = strings.TrimSpace(v)
+		// A boolean would mask unrelated text, like a short value.
 		if len(v) < minSecretLen || strings.EqualFold(v, "true") || strings.EqualFold(v, "false") {
 			return
 		}
 		// Output is logged line by line, so a multi-line value such as a
 		// private key is also masked one line at a time.
-		if strings.Contains(v, "\n") {
-			for line := range strings.SplitSeq(v, "\n") {
+		// Output is cut at a bare carriage return, too.
+		if strings.ContainsAny(v, "\r\n") {
+			for line := range strings.FieldsFuncSeq(v, func(r rune) bool { return r == '\n' || r == '\r' }) {
 				add(line)
 			}
 		}

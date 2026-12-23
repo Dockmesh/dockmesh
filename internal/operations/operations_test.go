@@ -364,17 +364,16 @@ func TestMaskText(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var list []string
-			for _, s := range tt.secrets {
-				list = appendSecret(list, s)
-			}
-			got := MaskText(tt.in, list)
+			got := MaskText(tt.in, SecretForms(tt.secrets...))
 			if strings.Contains(got, tt.leak) {
 				t.Fatalf("%q leaks %q", got, tt.leak)
 			}
 		})
 	}
-	if got := MaskText("pulled 3 layers", appendSecret(nil, "ab")); got != "pulled 3 layers" {
+	if got := MaskText("it is true", SecretForms("true", "False")); got != "it is true" {
+		t.Fatalf("boolean masked text: %q", got)
+	}
+	if got := MaskText("pulled 3 layers", SecretForms("ab")); got != "pulled 3 layers" {
 		t.Fatalf("short secret masked text: %q", got)
 	}
 }

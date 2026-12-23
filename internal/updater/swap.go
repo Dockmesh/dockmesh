@@ -80,7 +80,7 @@ func swapContainer(ctx context.Context, cli *client.Client, old *container.Inspe
 	}
 	if err := compose.WaitHealthy(ctx, cli, resp.ID, spec.health); err != nil {
 		discard(resp.ID)
-		return "", restore(fmt.Errorf("new container did not come up: %w", err))
+		return "", restore(fmt.Errorf("new container did not come up: %w", compose.MaskEnv(err, spec.cfg)))
 	}
 	if _, err := cli.ContainerRemove(ctx, old.ID, client.ContainerRemoveOptions{}); err != nil {
 		slog.Warn("updater: old container left behind", "container", parked, "err", err)

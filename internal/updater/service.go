@@ -779,7 +779,8 @@ func (s *Service) swapReplica(ctx context.Context, cli *client.Client, st *stack
 	}
 	cfg.Image = image
 	compose.NumberReplica(cfg, strings.TrimPrefix(old.Name, "/"))
-	return swapContainer(ctx, cli, &old, newSpec{cfg: cfg, hostCfg: hostCfg, netCfg: netCfg, health: svc})
+	id, err := swapContainer(ctx, cli, &old, newSpec{cfg: cfg, hostCfg: hostCfg, netCfg: netCfg, health: svc})
+	return id, compose.MaskValues(st.proj, err)
 }
 
 // recordStack adds a deploy-history row so the stack's history shows
