@@ -1347,6 +1347,9 @@
       if (opts.force) externalChange = null;
       dirty = false;
       toast.success(m.common_saved());
+      if (res.replaced_links?.length) {
+        toast.warning(m.stacks_d_links_replaced(), res.replaced_links.map((l) => (l.target ? `${l.file} → ${l.target}` : l.file)).join(', '));
+      }
       return true;
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.body?.code === 'stack_modified_on_disk') {

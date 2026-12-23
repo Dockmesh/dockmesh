@@ -18,6 +18,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/envfile"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/pki"
+	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/secrets"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
@@ -124,6 +125,8 @@ type Detail struct {
 	// EnvReadingsUnchecked is set while the start-up check of the readings
 	// failed: every stack reads the legacy way and can't be switched.
 	EnvReadingsUnchecked bool `json:"env_readings_unchecked,omitempty"`
+	// ReplacedLinks are the links this save replaced with regular files.
+	ReplacedLinks []safepath.Replaced `json:"replaced_links,omitempty"`
 	// ReplicasKept is set for a stack adopted from the classic engine: a
 	// deploy keeps the number of containers its services run.
 	ReplicasKept bool `json:"replicas_kept,omitempty"`
@@ -258,26 +261,51 @@ func (m *Manager) isSelfWrite(absPath string) bool {
 	return true
 }
 
-// writeFileSelf is the manager's wrapper around os.WriteFile that also
-// records the path as a self-write so the resulting fsnotify event is
-// suppressed.
-func (m *Manager) writeFileSelf(path string, data []byte, perm os.FileMode) error {
-	m.markSelfWrite(path)
-	if err := os.WriteFile(path, data, perm); err != nil {
+// stackDir is an open stack directory the manager writes to. Containers
+// may have it mounted, so its files are never written through a link; the
+// links a write replaced or removed are collected in links.
+type stackDir struct {
+	m     *Manager
+	path  string
+	root  *os.Root
+	links []safepath.Replaced
+}
+
+func (m *Manager) openStackDir(dir string) (*stackDir, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &stackDir{m: m, path: dir, root: root}, nil
+}
+
+func (d *stackDir) close() { _ = d.root.Close() }
+
+// write writes a stack file and records it as a self-write, so the
+// resulting fsnotify event is suppressed.
+func (d *stackDir) write(file string, data []byte, perm os.FileMode) error {
+	path := filepath.Join(d.path, file)
+	d.m.markSelfWrite(path)
+	link, err := safepath.WriteFile(d.root, file, data, perm)
+	if link != nil {
+		d.links = append(d.links, *link)
+	}
+	if err != nil {
 		return err
 	}
-	m.recordSum(path)
+	d.m.recordContent(path, data)
 	return nil
 }
 
-// removeSelf is the manager's wrapper around os.Remove that records
-// the path as a self-write so the resulting fsnotify remove event is
-// suppressed.
-func (m *Manager) removeSelf(path string) error {
-	m.markSelfWrite(path)
-	err := os.Remove(path)
-	m.recordSum(path)
-	return err
+// remove removes a stack file, recorded as a self-write like write.
+func (d *stackDir) remove(file string) {
+	path := filepath.Join(d.path, file)
+	d.m.markSelfWrite(path)
+	link := safepath.Link(d.root, file)
+	if err := d.root.Remove(file); err == nil && link != nil {
+		d.links = append(d.links, *link)
+	}
+	d.m.recordSum(path)
 }
 
 func (m *Manager) publish(ev Event) {
@@ -447,7 +475,7 @@ func (m *Manager) Get(name string) (*Detail, error) {
 	if err != nil {
 		return nil, err
 	}
-	compose, err := os.ReadFile(filepath.Join(dir, "compose.yaml"))
+	compose, err := ReadStackFile(filepath.Join(dir, "compose.yaml"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotFound
 	}
@@ -498,7 +526,7 @@ func (m *Manager) GetOrPlaceholder(name string) *Detail {
 // backward compatibility.
 func (m *Manager) readEnv(dir string) (string, error) {
 	agePath := filepath.Join(dir, ".env.age")
-	if ct, err := os.ReadFile(agePath); err == nil {
+	if ct, err := ReadStackFile(agePath); err == nil {
 		if m.secrets == nil || !m.secrets.Enabled() {
 			return "", fmt.Errorf("found .env.age but secrets service is disabled")
 		}
@@ -511,7 +539,7 @@ func (m *Manager) readEnv(dir string) (string, error) {
 		return "", err
 	}
 	// Legacy plaintext fallback.
-	b, err := os.ReadFile(filepath.Join(dir, ".env"))
+	b, err := ReadStackFile(filepath.Join(dir, ".env"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -524,13 +552,10 @@ func (m *Manager) readEnv(dir string) (string, error) {
 // writeEnv writes the env content either encrypted (preferred) or
 // plaintext (legacy) depending on whether the secrets service is active.
 // The unused variant is removed so exactly one of the two files exists.
-func (m *Manager) writeEnv(dir, env string) error {
-	plainPath := filepath.Join(dir, ".env")
-	agePath := filepath.Join(dir, ".env.age")
-
+func (m *Manager) writeEnv(d *stackDir, env string) error {
 	if env == "" {
-		_ = m.removeSelf(plainPath)
-		_ = m.removeSelf(agePath)
+		d.remove(".env")
+		d.remove(".env.age")
 		return nil
 	}
 	if m.secrets != nil && m.secrets.Enabled() {
@@ -538,16 +563,16 @@ func (m *Manager) writeEnv(dir, env string) error {
 		if err != nil {
 			return err
 		}
-		if err := m.writeFileSelf(agePath, ct, 0o600); err != nil {
+		if err := d.write(".env.age", ct, 0o600); err != nil {
 			return err
 		}
-		_ = m.removeSelf(plainPath)
+		d.remove(".env")
 		return nil
 	}
-	if err := m.writeFileSelf(plainPath, []byte(env), 0o600); err != nil {
+	if err := d.write(".env", []byte(env), 0o600); err != nil {
 		return err
 	}
-	_ = m.removeSelf(agePath)
+	d.remove(".env.age")
 	return nil
 }
 
@@ -565,9 +590,13 @@ func (m *Manager) Create(name, compose, env string) (*Detail, error) {
 		return nil, err
 	}
 	composePath := filepath.Join(dir, "compose.yaml")
-	err = m.writeFileSelf(composePath, []byte(compose), 0o644)
+	sd, err := m.openStackDir(dir)
 	if err == nil {
-		err = m.writeEnv(dir, env)
+		defer sd.close()
+		err = sd.write("compose.yaml", []byte(compose), 0o644)
+	}
+	if err == nil {
+		err = m.writeEnv(sd, env)
 	}
 	if err != nil {
 		// A half-written directory would keep the name taken.
@@ -609,22 +638,27 @@ func (m *Manager) update(name, compose string, env *string) (*Detail, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+	sd, err := m.openStackDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err
 	}
+	defer sd.close()
+	// Also after a failed write, which may have replaced a link before.
+	defer func() { m.ReportReplacedLinks(context.Background(), name, sd.links) }()
 	composePath := filepath.Join(dir, "compose.yaml")
-	if err := m.writeFileSelf(composePath, []byte(compose), 0o644); err != nil {
+	if err := sd.write("compose.yaml", []byte(compose), 0o644); err != nil {
 		return nil, err
 	}
 	d := &Detail{Name: name, Compose: compose, ComposeVersion: contentVersion(compose)}
 	if env != nil {
-		if err := m.writeEnv(dir, *env); err != nil {
+		if err := m.writeEnv(sd, *env); err != nil {
 			return nil, err
 		}
 		d.Env, d.EnvVersion = *env, contentVersion(*env)
 	}
+	d.ReplacedLinks = sd.links
 	// Refresh the in-memory registry. If the entry was dropped by an
 	// fsnotify "removed" event before this Update (e.g. the recovery
 	// flow rewriting a vanished compose.yaml), List() would otherwise
@@ -664,7 +698,7 @@ func (m *Manager) ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (n int, u
 		for _, f := range stale {
 			_ = os.Remove(f)
 		}
-		ct, err := os.ReadFile(agePath)
+		ct, err := ReadStackFile(agePath)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -761,6 +795,7 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 		}
 	}
 	m.resolveGitDeployHold(ctx, name)
+	m.resolveNotice(ctx, linksReplacedNoticeKey(name))
 	return nil
 }
 

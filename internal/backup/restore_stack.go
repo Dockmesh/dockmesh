@@ -15,6 +15,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/operations"
+	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/spool"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -588,16 +589,20 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	}
 	// This rewrites the same compose bytes but refreshes the manager's
 	// cache and the recorded checksums.
+	var d *stacks.Detail
 	if envReadable {
 		if err := dropLooseEnv(root); err != nil {
 			return fmt.Errorf("replace the stack's environment: %w", err)
 		}
-		_, err = s.stacks.Update(stackName, composeContent, envContent)
+		d, err = s.stacks.Update(stackName, composeContent, envContent) //nolint:contextcheck // the notice about replaced links outlives the request
 	} else {
-		_, err = s.stacks.UpdateCompose(stackName, composeContent)
+		d, err = s.stacks.UpdateCompose(stackName, composeContent) //nolint:contextcheck // as above
 	}
 	if err != nil {
 		return fmt.Errorf("register restored stack with manager: %w", err)
+	}
+	for _, l := range d.ReplacedLinks {
+		report.Warnings = append(report.Warnings, replacedLinkWarning(l))
 	}
 	if envReadable && envContent != "" {
 		// Named as the archive names it, whichever form is on disk now.
@@ -617,9 +622,13 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	return nil
 }
 
-// dropLooseEnv removes environment files the manager's write would follow
-// out of the stack directory (links a container with the directory mounted
-// can plant) or leave readable for others.
+func replacedLinkWarning(l safepath.Replaced) string {
+	return fmt.Sprintf("replaced a link in the stack folder with the restored file: %s", l)
+}
+
+// dropLooseEnv removes environment files the manager's write would leave
+// readable for others or could not replace. Links are left to that write,
+// which reports them.
 func dropLooseEnv(root *os.Root) error {
 	for _, name := range []string{".env", ".env.age"} {
 		st, err := root.Lstat(name)
@@ -628,6 +637,9 @@ func dropLooseEnv(root *os.Root) error {
 		}
 		if err != nil {
 			return err
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			continue
 		}
 		if !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 {
 			if err := root.Remove(name); err != nil {
@@ -729,7 +741,11 @@ func restoreStackEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, rel strin
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", rel, err)
 		}
-		if err := root.WriteFile(dst, buf, 0o644); err != nil {
+		link, err := safepath.WriteFile(root, dst, buf, 0o644)
+		if link != nil {
+			report.Warnings = append(report.Warnings, replacedLinkWarning(*link))
+		}
+		if err != nil {
 			return nil, fmt.Errorf("write %s: %w", rel, err)
 		}
 		report.FilesRestored = append(report.FilesRestored, rel)

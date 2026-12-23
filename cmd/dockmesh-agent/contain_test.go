@@ -20,7 +20,7 @@ func TestSyncAndDeleteStackContainment(t *testing.T) {
 	}
 
 	for _, name := range []string{"../outside", "..", "a/../../outside", "/etc", "Web", ""} {
-		if err := syncStack(dirsAt(base), agents.StackSyncReq{Name: name, Compose: "services: {}"}); err == nil {
+		if _, err := syncStack(dirsAt(base), agents.StackSyncReq{Name: name, Compose: "services: {}"}); err == nil {
 			t.Errorf("syncStack accepted %q", name)
 		}
 		if err := deleteStack(context.Background(), nil, dirsAt(base), name); err == nil {
@@ -32,7 +32,7 @@ func TestSyncAndDeleteStackContainment(t *testing.T) {
 	}
 
 	req := agents.StackSyncReq{Name: "web", Compose: "services: {}", Env: "A=1", Meta: "{}"}
-	if err := syncStack(dirsAt(base), req); err != nil {
+	if _, err := syncStack(dirsAt(base), req); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []string{"compose.yaml", ".dockmesh.meta.json"} {
@@ -67,7 +67,7 @@ func TestSyncKeepsOldEnvCopy(t *testing.T) {
 		t.Fatal("old .env copy not detected")
 	}
 	for _, env := range []string{"", "A=2\n"} {
-		if err := syncStack(dirsAt(base), agents.StackSyncReq{Name: "web", Compose: "services: {}", Env: env}); err != nil {
+		if _, err := syncStack(dirsAt(base), agents.StackSyncReq{Name: "web", Compose: "services: {}", Env: env}); err != nil {
 			t.Fatal(err)
 		}
 		if b, err := os.ReadFile(filepath.Join(dir, ".env")); err != nil || string(b) != "A=1\n" {

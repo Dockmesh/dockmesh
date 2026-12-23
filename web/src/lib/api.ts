@@ -1165,6 +1165,13 @@ export interface StackCleanupDeleteResult {
   cluster_removed?: boolean;
 }
 
+// A link or special file in a stack folder that a save replaced with a
+// regular file; target is empty for a special file.
+export interface ReplacedLink {
+  file: string;
+  target?: string;
+}
+
 export interface StackDetail {
   name: string;
   compose: string;
@@ -1174,6 +1181,7 @@ export interface StackDetail {
   env_hidden?: boolean;
   status?: 'ok' | 'needs_recovery';
   modified_outside?: string[];
+  replaced_links?: ReplacedLink[];
   scaler_paused?: ScalerPause;
   writable_stack_dir_mounts?: StackDirMount[];
   swarm_name_warnings?: string[];

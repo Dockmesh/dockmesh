@@ -16923,6 +16923,12 @@ components:
         force:
           type: boolean
           description: Update only. Save even though a file changed on disk; recorded in the audit log as `stack.force_save`.
+    ReplacedLink:
+      type: object
+      required: [file]
+      properties:
+        file: {type: string, description: Path in the stack folder.}
+        target: {type: string, description: Where the link pointed; absent for a special file.}
     StackDetail:
       type: object
       required: [name, compose]
@@ -16943,6 +16949,13 @@ components:
           type: array
           items: {type: string}
           description: Stack files (compose.yaml, .env, .dockmesh.meta.json, compose.<env>.yaml overrides) changed outside Dockmesh since it last wrote them; the next deploy, migration, scale, rolling update or image update built from them answers 409 `modified_outside` until it sends back that answer's `confirm_token`.
+        replaced_links:
+          type: array
+          items: {$ref: "#/components/schemas/ReplacedLink"}
+          description: |
+            Only in the answer to a save: links and special files in the stack
+            folder the save replaced with regular files. What the links point
+            to is not changed. A notice names them too.
         scaler_paused: {$ref: "#/components/schemas/ScalerPause"}
         mounts_stack_dir:
           type: boolean

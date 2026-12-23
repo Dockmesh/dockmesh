@@ -94,9 +94,12 @@ func (m *Manager) findConflict(name string, in SaveInput) (*ConflictError, error
 	} else if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "compose.yaml"))
+	raw, err := ReadStackFile(filepath.Join(dir, "compose.yaml"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		if !in.Force {
+			return nil, err
+		}
+		slog.Warn("forced stack save: read current compose.yaml", "stack", name, "err", err)
 	}
 	compose := string(raw)
 	current := &Detail{Name: name, Compose: compose, ComposeVersion: contentVersion(compose)}
