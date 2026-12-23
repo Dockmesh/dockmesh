@@ -31,6 +31,7 @@ import (
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/migration"
@@ -91,6 +92,7 @@ type Service struct {
 	auth         authResolver
 	stacks       *stacks.Manager
 	history      deployRecorder
+	globals      deploy.GlobalVars
 	rollbackKeep int
 
 	locks     *stacklock.Locks
@@ -246,6 +248,10 @@ func (s *Service) SetStacks(m *stacks.Manager, h deployRecorder) {
 	s.stacks = m
 	s.history = h
 }
+
+// SetGlobalEnv wires in the global variables a deploy fills into
+// compose.yaml. Without it a stack is loaded with its own .env only.
+func (s *Service) SetGlobalEnv(f deploy.GlobalVars) { s.globals = f }
 
 // SetRollbackKeep sets how many rollback tags per image ref are kept;
 // values below 1 keep the default.
@@ -603,6 +609,11 @@ func (s *Service) stackTarget(ctx context.Context, info *container.InspectRespon
 	if err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
+	// A confirmation covers the referenced files too, so it only matches a
+	// snapshot that has them.
+	if err := deploy.AddReferencedFiles(ctx, s.globals, s.stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile); err != nil {
+		return nil, fmt.Errorf("load stack %s: %w", stack, err)
+	}
 	confirmed, err := stacks.RequireConfirmed(ctx, snap)
 	if err != nil {
 		return nil, err
@@ -612,7 +623,11 @@ func (s *Service) stackTarget(ctx context.Context, info *container.InspectRespon
 		return nil, err
 	}
 	detail := snap.Detail
-	proj, err := loadChecked(ctx, dir, stack, detail)
+	env, err := s.deployEnv(ctx, detail.Env)
+	if err != nil {
+		return nil, fmt.Errorf("load stack %s: %w", stack, err)
+	}
+	proj, err := loadChecked(deploy.WithSnapshotFiles(ctx, snap), dir, stack, detail.Compose, env)
 	if err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
@@ -626,11 +641,25 @@ func (s *Service) stackTarget(ctx context.Context, info *container.InspectRespon
 	return &stackTarget{stack: stack, composeYAML: detail.Compose, proj: proj, svc: &svc, confirmed: confirmed}, nil
 }
 
+// deployEnv is the stack's .env behind the global variables, as a deploy
+// uses it.
+func (s *Service) deployEnv(ctx context.Context, stackEnv string) (string, error) {
+	if s.globals == nil {
+		return stackEnv, nil
+	}
+	vars, err := s.globals(ctx)
+	if err != nil {
+		return "", fmt.Errorf("read global environment: %w", err)
+	}
+	return deploy.MergeGlobalEnv(vars, stackEnv)
+}
+
 // loadChecked parses the checked compose file from a staging copy, as a
-// deploy does, so nothing else in the stack directory is read, and points
-// relative paths at the stack directory.
-func loadChecked(ctx context.Context, stackDir, stack string, d *stacks.Detail) (*composetypes.Project, error) {
-	staged, cleanup, err := host.WriteStagingDir(stack, d.Compose, d.Env)
+// deploy does, together with the referenced files ctx carries, so nothing
+// else in the stack directory is read, and points relative paths at the
+// stack directory.
+func loadChecked(ctx context.Context, stackDir, stack, composeYAML, env string) (*composetypes.Project, error) {
+	staged, cleanup, err := host.WriteStagingDir(stack, composeYAML, env)
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +667,7 @@ func loadChecked(ctx context.Context, stackDir, stack string, d *stacks.Detail) 
 	if err := compose.StageStackFiles(ctx, staged); err != nil {
 		return nil, err
 	}
-	proj, err := compose.LoadProject(ctx, staged, stack, d.Env)
+	proj, err := compose.LoadProject(ctx, staged, stack, env)
 	if err != nil {
 		return nil, err
 	}

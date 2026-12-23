@@ -11,7 +11,9 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/docker"
+	"github.com/dockmesh/dockmesh/internal/globalenv"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/moby/moby/api/types/container"
 )
@@ -112,6 +114,78 @@ func TestStackTargetTakesConfirmation(t *testing.T) {
 	write("nginx:3")
 	if _, err := s.stackTarget(ctx, info); !errors.Is(err, stacks.ErrModifiedOutside) {
 		t.Fatalf("file changed after the confirmation: err = %v", err)
+	}
+}
+
+// Files the compose file reads count like the tracked ones: a confirmed
+// change of one is taken and recorded, a change after the confirmation is
+// refused. The env_file is named by a global variable here, so the updater
+// has to know those to find it.
+func TestStackTargetReferencedFiles(t *testing.T) {
+	const composeYAML = "services:\n  web:\n    image: nginx:1\n    env_file: ${WEB_ENV}\n"
+	globals := func(context.Context) ([]globalenv.Var, error) {
+		return []globalenv.Var{{Key: "WEB_ENV", Value: "web.env"}}, nil
+	}
+	m, s, info, dir := newStackTargetEnv(t)
+	s.SetGlobalEnv(globals)
+	if _, err := m.Update("app", composeYAML, ""); err != nil {
+		t.Fatal(err)
+	}
+	write := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "web.env"), []byte("MODE="+value+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	confirm := func() context.Context {
+		t.Helper()
+		shown, err := m.Snapshot("app")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := deploy.AddReferencedFiles(t.Context(), globals, m, shown, []byte(shown.Detail.Compose), "", nil); err != nil {
+			t.Fatal(err)
+		}
+		return stacks.WithConfirmation(t.Context(), &stacks.Confirmation{Snap: shown, Accept: func(ctx context.Context) error {
+			return m.AcceptSnapshot(ctx, shown)
+		}})
+	}
+	mode := func(ctx context.Context) (string, *stackTarget) {
+		t.Helper()
+		st, err := s.stackTarget(ctx, info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := st.svc.Environment["MODE"]
+		if v == nil {
+			t.Fatal("the env_file is not loaded")
+		}
+		return *v, st
+	}
+
+	for _, value := range []string{"one", "two"} {
+		write(value)
+		if _, err := s.stackTarget(t.Context(), info); !errors.Is(err, stacks.ErrModifiedOutside) {
+			t.Fatalf("%s unconfirmed: err = %v, want ErrModifiedOutside", value, err)
+		}
+		ctx := confirm()
+		got, st := mode(ctx)
+		if got != value {
+			t.Fatalf("MODE = %q, want %q", got, value)
+		}
+		if err := st.accept(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := mode(t.Context()); got != value {
+			t.Fatalf("after the recorded confirmation MODE = %q, want %q", got, value)
+		}
+	}
+
+	write("three")
+	ctx := confirm()
+	write("four")
+	if _, err := s.stackTarget(ctx, info); !errors.Is(err, stacks.ErrModifiedOutside) {
+		t.Fatalf("changed after the confirmation: err = %v, want ErrModifiedOutside", err)
 	}
 }
 

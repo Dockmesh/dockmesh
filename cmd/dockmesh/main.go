@@ -1077,6 +1077,7 @@ func main() {
 	// git-triggered deploy.
 	deployHistoryStore := stacks.NewHistoryStore(database)
 	updaterSvc.SetStacks(stacksMgr, deployHistoryStore)
+	updaterSvc.SetGlobalEnv(globalEnvStore.List)
 
 	deployStore := stacks.NewDeploymentStore(database)
 	updaterSvc.SetTargets(deployStore.TargetOf)
