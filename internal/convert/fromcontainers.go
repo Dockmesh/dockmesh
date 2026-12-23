@@ -8,6 +8,8 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"gopkg.in/yaml.v3"
+
+	"github.com/dockmesh/dockmesh/internal/tunnel"
 )
 
 // composeProject is the top-level shape we marshal when reconstructing a
@@ -35,7 +37,10 @@ type composeProject struct {
 //
 // projectName is required (passed in rather than read from labels) so
 // the caller controls naming when several containers might disagree.
-func FromContainers(projectName string, insp []container.InspectResponse) (*Result, error) {
+//
+// imageLabels returns the labels of a container's image, or nil when it
+// can't be read. It is only asked about containers with a tunnel label.
+func FromContainers(projectName string, insp []container.InspectResponse, imageLabels func(imageID string) map[string]string) (*Result, error) {
 	if projectName == "" {
 		return nil, errors.New("project name is required")
 	}
@@ -67,6 +72,14 @@ func FromContainers(projectName string, insp []container.InspectResponse) (*Resu
 	for svcName, cs := range byService {
 		template := cs[0]
 		s, w := serviceFromInspect(svcName, template)
+		own, notes := ownTunnelLabels(svcName, template, imageLabels)
+		for k, v := range own {
+			if s.Labels == nil {
+				s.Labels = map[string]string{}
+			}
+			s.Labels[k] = v
+		}
+		warnings = append(warnings, notes...)
 		proj.Services[svcName] = s
 		warnings = append(warnings, w...)
 
@@ -90,6 +103,40 @@ func FromContainers(projectName string, insp []container.InspectResponse) (*Resu
 	}
 	sort.Strings(warnings)
 	return &Result{YAML: string(out), Warnings: warnings}, nil
+}
+
+// ownTunnelLabels returns the tunnel labels set on the container itself. A
+// container also carries its image's labels, and writing one of those into
+// the compose file would turn the image author's choice into the user's
+// consent, so a value the image has too is left out and named.
+func ownTunnelLabels(svcName string, c container.InspectResponse, imageLabels func(string) map[string]string) (map[string]string, []string) {
+	own := map[string]string{}
+	var notes []string
+	var fromImage map[string]string
+	asked := false
+	for _, k := range []string{tunnel.TargetLabel, tunnel.PortsLabel} {
+		v, ok := c.Config.Labels[k]
+		if !ok {
+			continue
+		}
+		if !asked {
+			fromImage, asked = imageLabels(c.Image), true
+		}
+		img, inherited := fromImage[k]
+		switch {
+		case fromImage == nil:
+			notes = append(notes, fmt.Sprintf(
+				"service %s: label %s=%s left out, because the image could not be read to tell whether the label is the image's; add it if proxy sites point at this service",
+				svcName, k, v))
+		case inherited && img == v:
+			notes = append(notes, fmt.Sprintf(
+				"service %s: label %s=%s left out, because the image has the same label; add it if proxy sites point at this service",
+				svcName, k, v))
+		default:
+			own[k] = v
+		}
+	}
+	return own, notes
 }
 
 // serviceFromInspect maps one inspected container onto a compose service.
