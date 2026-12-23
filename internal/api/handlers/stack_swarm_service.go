@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -175,6 +176,47 @@ func (h *Handlers) SwarmServiceResume(w http.ResponseWriter, r *http.Request) {
 	h.swarmServiceAction(w, r, agents.SwarmServiceResume, rbac.PermStacksDeploy, audit.ActionSwarmServiceResume)
 }
 
+// refuseUnseenRollback answers the request when the previous spec of a
+// service mounts a secret or config the caller may not view on the
+// cluster, as the deploy does. The stack's own objects are covered by its
+// stack rights.
+func (h *Handlers) refuseUnseenRollback(w http.ResponseWriter, r *http.Request, clusterID, reader, stack, serviceID string) bool {
+	res := rbac.Resource{ClusterID: clusterID}
+	seeSecrets := middleware.AllowedOn(r.Context(), rbac.PermSecretsView, res)
+	seeConfigs := middleware.AllowedOn(r.Context(), rbac.PermConfigsView, res)
+	if seeSecrets && seeConfigs {
+		return false
+	}
+	objs, err := h.swarmObjectReads().SwarmObjects(r.Context(), reader)
+	if err != nil {
+		writeClusterObjectError(w, err)
+		return true
+	}
+	// A cut-off list may lack the very object the previous spec mounts.
+	if !seeSecrets && (objs.Truncated || mountedByPrevious(objs.Secrets, stack, serviceID)) {
+		h.writeScopeDenied(w, r, rbac.PermSecretsView, res, "secrets of cluster "+clusterID)
+		return true
+	}
+	if !seeConfigs && (objs.Truncated || mountedByPrevious(objs.Configs, stack, serviceID)) {
+		h.writeScopeDenied(w, r, rbac.PermConfigsView, res, "configs of cluster "+clusterID)
+		return true
+	}
+	return false
+}
+
+// mountedByPrevious reports whether the previous spec of the service
+// references an object of list that is not one of stack's own.
+func mountedByPrevious(list []agents.SwarmObject, stack, serviceID string) bool {
+	return slices.ContainsFunc(list, func(o agents.SwarmObject) bool {
+		if o.Kind() == agents.ObjectKindStack && o.Labels[agents.LabelStackNamespace] == stack {
+			return false
+		}
+		return slices.ContainsFunc(o.UsedBy, func(u agents.SwarmObjectUse) bool {
+			return u.ServiceID == serviceID && u.Previous
+		})
+	})
+}
+
 type swarmServiceActionResponse struct {
 	Stack     string `json:"stack"`
 	Service   string `json:"service"`
@@ -262,6 +304,9 @@ func (h *Handlers) swarmServiceAction(w http.ResponseWriter, r *http.Request, ac
 	}
 	if svc == nil {
 		writeError(w, http.StatusNotFound, "no service "+service+" of stack "+name+" on the cluster")
+		return
+	}
+	if action == agents.SwarmServiceRollback && h.refuseUnseenRollback(w, r, clusterID, reader, name, svc.ID) {
 		return
 	}
 	managers, err := h.Clusters.WriteHosts(r.Context(), clusterID)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
+	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 )
 
@@ -27,9 +29,15 @@ type serviceSwarm struct {
 	modes map[string]string
 	// images sets the pinned image of a service by name; digests is what
 	// the registry has per reference.
-	images  map[string]string
-	digests map[string]string
-	checks  []agents.SwarmImageCheckReq
+	images     map[string]string
+	digests    map[string]string
+	checks     []agents.SwarmImageCheckReq
+	objects    agents.SwarmObjectsResp
+	objectsErr error
+}
+
+func (f *serviceSwarm) SwarmObjects(context.Context, string) (agents.SwarmObjectsResp, error) {
+	return f.objects, f.objectsErr
 }
 
 func (f *serviceSwarm) SwarmCheckImages(_ context.Context, _ string, req agents.SwarmImageCheckReq) (agents.SwarmImageCheckResp, error) {
@@ -169,6 +177,82 @@ func TestSwarmServiceActionAccess(t *testing.T) {
 		if code, body := e.serviceAction(tc.user, "web", tc.action); code != tc.want {
 			t.Errorf("%s %s: %d, want %d: %s", tc.user, tc.action, code, tc.want, body)
 		}
+	}
+}
+
+// Rolling back mounts what the previous spec names, so it needs the same
+// view rights on the cluster as deploying that spec.
+func TestSwarmRollbackNeedsViewOfPreviousObjects(t *testing.T) {
+	e, f := newServiceEnv(t)
+	f.setState("paused")
+	c1 := rbac.Scope{Type: rbac.ScopeCluster, Host: "c1"}
+	onStack := rbac.Scope{Type: rbac.ScopeStack, Value: "web"}
+	operate := []rbac.Perm{rbac.PermStacksView, rbac.PermStacksOperate}
+	with := func(p ...rbac.Perm) []rbac.Perm { return append(slices.Clone(operate), p...) }
+	for name, a := range map[string]struct {
+		perms []rbac.Perm
+		scope rbac.Scope
+	}{
+		"op":       {operate, c1},
+		"op-stack": {with(rbac.PermSecretsView, rbac.PermConfigsView), onStack},
+		"op-view":  {with(rbac.PermSecretsView, rbac.PermConfigsView), c1},
+	} {
+		e.role(name, a.perms, a.scope)
+		e.user("u-"+name, name)
+	}
+	e.role("node-viewer", []rbac.Perm{rbac.PermSecretsView, rbac.PermConfigsView}, rbac.Scope{Type: rbac.ScopeHost, Host: "local"})
+	e.user("u-op-node", "op")
+	if _, err := e.h.Roles.AddAssignment(context.Background(), rbac.Assignment{UserID: e.login("u-op-node").User.ID, Role: "node-viewer", Scope: rbac.Scope{Type: rbac.ScopeHost, Host: "local"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	previous := agents.SwarmObjectUse{ServiceID: "s-web_web", Service: "web_web", Previous: true}
+	current := agents.SwarmObjectUse{ServiceID: "s-web_web", Service: "web_web", Current: true}
+	other := agents.SwarmObjectUse{ServiceID: "s-web_db", Service: "web_db", Previous: true}
+	obj := func(use agents.SwarmObjectUse, labels map[string]string) []agents.SwarmObject {
+		return []agents.SwarmObject{{ID: objID('a'), Name: "shared", Labels: labels, UsedBy: []agents.SwarmObjectUse{use}}}
+	}
+	stackLabels := func(stack string) map[string]string {
+		return map[string]string{agents.LabelDockmeshObject: agents.ObjectKindStack, agents.LabelStackNamespace: stack}
+	}
+	everyone := []string{"op", "op-stack", "op-view", "op-node"}
+	for _, tc := range []struct {
+		name    string
+		objects agents.SwarmObjectsResp
+		allowed []string
+	}{
+		{"previous secret", agents.SwarmObjectsResp{Secrets: obj(previous, nil)}, []string{"op-view"}},
+		{"previous config", agents.SwarmObjectsResp{Configs: obj(previous, nil)}, []string{"op-view"}},
+		{"both", agents.SwarmObjectsResp{Secrets: obj(previous, nil), Configs: obj(previous, nil)}, []string{"op-view"}},
+		{"another stack's secret", agents.SwarmObjectsResp{Secrets: obj(previous, stackLabels("other"))}, []string{"op-view"}},
+		{"the stack's own secret", agents.SwarmObjectsResp{Secrets: obj(previous, stackLabels("web"))}, everyone},
+		{"only the current spec", agents.SwarmObjectsResp{Secrets: obj(current, nil)}, everyone},
+		{"only another service", agents.SwarmObjectsResp{Secrets: obj(other, nil)}, everyone},
+		{"cut-off list", agents.SwarmObjectsResp{Truncated: true}, []string{"op-view"}},
+	} {
+		f.objects = tc.objects
+		for _, u := range everyone {
+			want := http.StatusForbidden
+			if slices.Contains(tc.allowed, u) {
+				want = http.StatusOK
+			}
+			before := len(f.actions)
+			code, body := e.serviceAction("u-"+u, "web", "rollback")
+			if code != want {
+				t.Errorf("%s, %s: %d, want %d: %s", tc.name, u, code, want, body)
+			}
+			if wrote := len(f.actions) > before; wrote != (want == http.StatusOK) {
+				t.Errorf("%s, %s: rollback sent %v", tc.name, u, wrote)
+			}
+		}
+	}
+
+	f.objects, f.objectsErr = agents.SwarmObjectsResp{}, host.ErrAgentNoSwarmObjects
+	if code, body := e.serviceAction("u-op", "web", "rollback"); code != http.StatusServiceUnavailable || !strings.Contains(body, "agent_too_old") {
+		t.Errorf("unreadable objects: %d: %s", code, body)
+	}
+	if code, body := e.serviceAction("u-op-view", "web", "rollback"); code != http.StatusOK {
+		t.Errorf("unreadable objects with both rights: %d: %s", code, body)
 	}
 }
 
