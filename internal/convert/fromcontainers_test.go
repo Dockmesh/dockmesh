@@ -12,11 +12,11 @@ import (
 func TestFromContainersTunnelLabels(t *testing.T) {
 	const target, ports = "dockmesh.tunnel", "dockmesh.tunnel.ports"
 	for _, tc := range []struct {
-		name         string
-		labels       map[string]string
-		image        map[string]string // nil: can't be read
-		want         map[string]string
-		notes        []string
+		name     string
+		labels   map[string]string
+		image    map[string]string // nil: can't be read
+		want     map[string]string
+		notes    []string
 		notAsked bool
 	}{
 		{name: "set on the container", labels: map[string]string{target: "true", ports: "8080"}, image: map[string]string{},
