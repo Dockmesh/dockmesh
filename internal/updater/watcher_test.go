@@ -1028,8 +1028,7 @@ func TestWatcherForgetDuringACheck(t *testing.T) {
 	w, n := newTestWatcher(t, hosts, reg)
 	a1.onList = func() { w.Forget(context.Background(), KindHost, "a1") }
 	// The list can't be read after the check, so only Forget keeps a1 out.
-	scans := &listOnce{fakeHosts: hosts}
-	w.SetHosts(scans)
+	w.SetHosts(&listOnce{fakeHosts: hosts})
 	w.poll(context.Background(), nil)
 	if status, results, stored := checkedTargets(t, w); len(status)+len(results)+len(stored) != 0 {
 		t.Errorf("status %v, results %v, stored %v; want none", status, results, stored)

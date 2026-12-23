@@ -757,7 +757,7 @@ func (w *Watcher) forgetDeleted(ctx context.Context) {
 	known := map[checkKey]bool{}
 	read := map[string]bool{}
 	if list, err := w.hosts.List(ctx); err != nil {
-		slog.Warn("image-update watcher: list hosts failed", "err", err)
+		slog.Warn("image-update watcher: list hosts to forget deleted ones failed", "err", err)
 	} else {
 		read[KindHost] = true
 		for _, h := range list {
@@ -766,7 +766,7 @@ func (w *Watcher) forgetDeleted(ctx context.Context) {
 	}
 	if w.clusters != nil {
 		if ids, err := w.clusters.ClusterIDs(ctx); err != nil {
-			slog.Warn("image-update watcher: list clusters failed", "err", err)
+			slog.Warn("image-update watcher: list clusters to forget deleted ones failed", "err", err)
 		} else {
 			read[KindCluster] = true
 			for _, id := range ids {
@@ -818,6 +818,7 @@ func (w *Watcher) storedTargets(ctx context.Context) []checkKey {
 	}
 	if err := rows.Err(); err != nil {
 		slog.Warn("image-update watcher: list stored checks failed", "err", err)
+		return nil
 	}
 	return out
 }
