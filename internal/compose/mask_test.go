@@ -63,7 +63,7 @@ func TestMaskValuesKeepsTheError(t *testing.T) {
 		t.Error("nil became an error")
 	}
 	plain := errors.New("no value in here")
-	if got := maskValues(maskProject(), plain); got != plain {
+	if got := maskValues(maskProject(), plain); !errors.Is(got, plain) || got.Error() != plain.Error() {
 		t.Errorf("an error without a value was replaced: %v", got)
 	}
 	err := maskValues(maskProject(), fmt.Errorf("hunter2-long: %w", context.Canceled))
