@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,7 @@ type serviceSwarm struct {
 	// images sets the pinned image of a service by name; digests is what
 	// the registry has per reference.
 	images  map[string]string
+	pinned  []string
 	digests map[string]string
 	checks  []agents.SwarmImageCheckReq
 }
@@ -66,6 +68,7 @@ func (f *serviceSwarm) SwarmServices(ctx context.Context, h string) (agents.Swar
 		}
 		if img, ok := f.images[out.Services[i].Name]; ok {
 			out.Services[i].Image = img
+			out.Services[i].ImagePinned = slices.Contains(f.pinned, out.Services[i].Name)
 		}
 		if m, ok := f.modes[out.Services[i].Name]; ok {
 			out.Services[i].Mode, out.Services[i].Replicas = m, nil

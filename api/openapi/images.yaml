@@ -374,6 +374,7 @@ components:
         host_id: {type: string, description: Set for kind `host`.}
         cluster_id: {type: string, description: Set for kind `cluster`.}
         image: {type: string}
+        pinned: {type: boolean, description: "The compose file names the image by digest, so there is no update check: no registry is asked and `error` stays empty."}
         update_available: {type: boolean, description: "The registry publishes another image than the host runs, and it is past the minimum age, so it is announced."}
         announce_at: {type: string, format: date-time, description: "Set while a found update waits for the minimum age: when it will be announced. `update_available` is false until then."}
         newer_tag:

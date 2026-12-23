@@ -37,6 +37,7 @@
     images: number;
     updates: number;
     failed: ImageUpdateCheck[];
+    pinned: ImageUpdateCheck[];
   }
   interface SystemRow {
     name: string;
@@ -172,7 +173,7 @@
   const targetRows = $derived<TargetRow[]>(
     targets.map((t) => {
       const mine = checks.filter((c) => c.kind === t.kind && (t.kind === 'cluster' ? c.cluster_id : c.host_id) === t.id);
-      return { ...t, images: mine.length, updates: mine.filter((c) => c.update_available).length, failed: mine.filter((c) => c.error) };
+      return { ...t, images: mine.length, updates: mine.filter((c) => c.update_available).length, failed: mine.filter((c) => c.error), pinned: mine.filter((c) => c.pinned) };
     })
   );
 
@@ -480,6 +481,9 @@
                 <span class="up-err" title={t.failed.map((c) => `${c.image}: ${c.error}`).join('\n')}>{m.updates_lookup_errors({ count: t.failed.length, first: `${t.failed[0].image}: ${t.failed[0].error}` })}</span>
               {:else}
                 <span class="dm-dim">{m.updates_check_ok()}</span>
+              {/if}
+              {#if t.pinned.length}
+                <span class="dm-dim" title={t.pinned.map((c) => c.image).join('\n')}> · {m.updates_pinned_count({ count: t.pinned.length })}</span>
               {/if}
             </span>
             <span role="cell" class="up-act">

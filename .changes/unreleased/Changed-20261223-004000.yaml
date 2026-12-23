@@ -1,0 +1,3 @@
+kind: Changed
+body: Images pinned by digest are shown as "pinned by digest, no update check" on hosts and Swarm clusters; no registry is asked for them and they no longer count as a failed lookup
+time: 2026-12-23T00:40:00.000000000Z

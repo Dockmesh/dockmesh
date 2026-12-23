@@ -7,6 +7,7 @@ components:
         id: {type: string}
         name: {type: string}
         image: {type: string}
+        image_pinned: {type: boolean, description: "The stack file names the image by digest, not only the service's spec."}
         mode: {type: string, enum: [replicated, global, replicated-job, global-job, ""]}
         replicas: {type: integer, format: int64}
         running_tasks: {type: integer, format: int64}

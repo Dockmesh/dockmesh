@@ -5969,6 +5969,8 @@
   "updates_offline_stale": "offline · veraltet",
   "updates_lookup_errors": "{count} fehlgeschlagen: {first}",
   "updates_check_ok": "ok",
+  "updates_pinned": "per Digest festgelegt, keine Update-Prüfung",
+  "updates_pinned_count": "{count} per Digest festgelegt, keine Update-Prüfung",
   "updates_checks_note": "Jedes Image wird einmal pro Registry-Zugang abgefragt, egal auf wie vielen Hosts es läuft.",
   "updates_checks_tip": "Abfragen nutzen HEAD-Requests, die nicht gegen das Pull-Limit von Docker Hub zählen. Multi-Arch-Images werden über das Manifest der Plattform des Hosts verglichen. Eine Registry, die der Server nicht erreicht, fragt der Docker-Daemon des Hosts selbst ab.",
   "users_access_check": "Zugriffsprüfung",

@@ -74,6 +74,7 @@
               <td class="py-1 pr-3 dm-mono">{short(s.registry_digest)}</td>
               <td class="py-1">
                 {#if s.error}<span class="text-[var(--color-danger-400)]">{s.error}</span>
+                {:else if s.pinned}<span class="text-[var(--fg-muted)]">{m.updates_pinned()}</span>
                 {:else if s.update}<span class="text-[var(--color-warning-400)]">{m.cl_img_update()}</span>
                 {:else}<span class="text-[var(--fg-muted)]">{m.cl_img_current()}</span>{/if}
               </td>

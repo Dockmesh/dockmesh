@@ -369,6 +369,8 @@ export interface SwarmService {
   update_message?: string;
   /** The service has a previous spec Swarm can roll back to. */
   rollback?: boolean;
+  /** The stack file names the image by digest. */
+  image_pinned?: boolean;
   /** Set on services Dockmesh deployed or adopted. */
   spec_hash?: string;
   constraints?: string[];
@@ -380,7 +382,7 @@ export interface SwarmImageCheck {
   stack: string;
   cluster_id: string;
   manager: string;
-  services: { service: string; image: string; running_digest?: string; registry_digest?: string; update: boolean; error?: string }[];
+  services: { service: string; image: string; running_digest?: string; registry_digest?: string; update: boolean; pinned?: boolean; error?: string }[];
 }
 
 export interface SwarmAdoptPreview {
@@ -741,6 +743,8 @@ export interface ImageUpdateCheck {
   host_id?: string;
   cluster_id?: string;
   image: string;
+  /** Named by digest: no update check. */
+  pinned?: boolean;
   update_available: boolean;
   announce_at?: string;
   newer_tag?: string;

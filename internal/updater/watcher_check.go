@@ -57,6 +57,10 @@ type scanImage struct {
 	policy   policy
 }
 
+// pinned reports whether ref names its image by digest. Such an image
+// never changes, so no registry is asked for it.
+func pinned(ref string) bool { return strings.Contains(ref, "@") }
+
 // knownReason passes on a host's reason for a failed lookup only when it
 // is one of the short reasons hosts send.
 func knownReason(reason string) string {
@@ -169,7 +173,7 @@ func (w *Watcher) readHost(ctx context.Context, s *scan) error {
 			continue
 		}
 		img := &scanImage{local: repoDigestFor(ref, digests[c.ImageID]), policy: policyFromLabels(c.Labels)}
-		if img.local == "" {
+		if img.local == "" && !pinned(ref) {
 			img.err = "no registry digest (image built or loaded locally)"
 		}
 		s.images[ref] = img
@@ -229,6 +233,9 @@ func (w *Watcher) readCluster(ctx context.Context, s *scan) error {
 		}
 		if _, err := godigest.Parse(digest); err != nil {
 			digest = ""
+		}
+		if svc.ImagePinned && digest != "" {
+			ref += "@" + digest
 		}
 		ref = normalizeImageRef(ref)
 		img, ok := s.images[ref]
@@ -296,7 +303,7 @@ func (w *Watcher) check(ctx context.Context, scans []*scan) {
 		}
 		var refs []string
 		for ref, img := range s.images {
-			if img.err == "" {
+			if img.err == "" && !pinned(ref) {
 				refs = append(refs, ref)
 			}
 		}
@@ -324,7 +331,7 @@ func (w *Watcher) check(ctx context.Context, scans []*scan) {
 		var unreachable []string
 		for ref, img := range s.images {
 			info := s.result(ref, img)
-			if img.err != "" {
+			if img.err != "" || pinned(ref) {
 				info.Error = img.err
 				fresh = append(fresh, info)
 				continue

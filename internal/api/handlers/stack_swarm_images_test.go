@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,5 +54,36 @@ func TestSwarmImageUpdates(t *testing.T) {
 	e.user("u-view", "view-c1")
 	if rr := e.do(http.MethodGet, "/api/v1/stacks/web/swarm-image-updates", e.login("u-view").AccessToken, nil); rr.Code != http.StatusForbidden {
 		t.Fatalf("viewer: %d", rr.Code)
+	}
+}
+
+// A service whose stack file names the image by digest is shown as pinned
+// and left out of the lookup; with only such services nothing is asked.
+func TestSwarmImageUpdatesPinned(t *testing.T) {
+	e, f := newServiceEnv(t)
+	digest := "sha256:" + strings.Repeat("a", 64)
+	f.images = map[string]string{"web_web": "registry.example/web:1@" + digest, "web_db": "postgres:17@" + digest}
+	f.digests = map[string]string{"postgres:17": digest}
+	check := func(pinned ...string) {
+		t.Helper()
+		f.pinned = pinned
+		rr := e.do(http.MethodGet, "/api/v1/stacks/web/swarm-image-updates", e.login("root").AccessToken, nil)
+		var out swarmImageCheckResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil || rr.Code != http.StatusOK || len(out.Services) != 2 {
+			t.Fatalf("%d: %s", rr.Code, rr.Body)
+		}
+		for _, s := range out.Services {
+			if s.Pinned != slices.Contains(pinned, "web_"+s.Service) || s.Error != "" || s.Update || s.RunningDigest != digest {
+				t.Errorf("%+v", s)
+			}
+		}
+	}
+	check("web_web")
+	if len(f.checks) != 1 || len(f.checks[0].Images) != 1 || f.checks[0].Images[0].Image != "postgres:17" {
+		t.Errorf("checks %+v", f.checks)
+	}
+	check("web_web", "web_db")
+	if len(f.checks) != 1 {
+		t.Errorf("asked the registry for pinned images: %+v", f.checks[1:])
 	}
 }

@@ -34,7 +34,10 @@ type swarmImageStatus struct {
 	RunningDigest  string `json:"running_digest,omitempty"`
 	RegistryDigest string `json:"registry_digest,omitempty"`
 	Update         bool   `json:"update"`
-	Error          string `json:"error,omitempty"`
+	// Pinned: the stack file names the image by digest, so the registry
+	// is not asked.
+	Pinned bool   `json:"pinned,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 type swarmImageCheckResponse struct {
@@ -102,9 +105,9 @@ func (h *Handlers) SwarmImageUpdates(w http.ResponseWriter, r *http.Request) {
 		}
 		ref, digest := splitPinned(s.Image)
 		out.Services = append(out.Services, swarmImageStatus{
-			Service: strings.TrimPrefix(s.Name, name+"_"), Image: ref, RunningDigest: digest,
+			Service: strings.TrimPrefix(s.Name, name+"_"), Image: ref, RunningDigest: digest, Pinned: s.ImagePinned,
 		})
-		if ref != "" && !slices.Contains(refs, ref) {
+		if ref != "" && !s.ImagePinned && !slices.Contains(refs, ref) {
 			refs = append(refs, ref)
 		}
 	}
@@ -149,6 +152,7 @@ func (h *Handlers) SwarmImageUpdates(w http.ResponseWriter, r *http.Request) {
 		s := &out.Services[i]
 		x, ok := found[s.Image]
 		switch {
+		case s.Pinned:
 		case !ok:
 			s.Error = "not checked"
 		case x.Error != "":
