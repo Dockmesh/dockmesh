@@ -432,6 +432,7 @@
     let body: string = n.assignments + n.mappings + n.invites + n.tokens > 0
       ? m.hosts_cluster_delete_access({ assignments: n.assignments, mappings: n.mappings, invites: n.invites, tokens: n.tokens })
       : m.hosts_cluster_delete_no_access();
+    if (n.secrets + n.configs > 0) body = `${m.hosts_cluster_delete_values({ secrets: n.secrets, configs: n.configs })} ${body}`;
     if (!access.complete) body += ` ${m.hosts_cluster_delete_names_hidden()}`;
     if (!(await confirm.ask({
       title: m.hosts_cluster_delete_title({ name: c.name }),

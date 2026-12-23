@@ -442,9 +442,9 @@ func (s *Service) insert(ctx context.Context, id, name, hostID, actor, root stri
 	return nil
 }
 
-// Delete removes a cluster, its memberships and everything granting or
-// restricting access on its scope (see Access), in one transaction;
-// nothing changes on the Swarm. It is the way out of a cluster created
+// Delete removes a cluster, its memberships, everything granting or
+// restricting access on its scope and the stored secrets and configs of
+// its page (see Access), in one transaction; nothing changes on the Swarm. It is the way out of a cluster created
 // from the wrong host. allow sees what would go, inside the transaction,
 // and stops the delete by returning an error. The caller reloads the role
 // cache.
@@ -470,6 +470,10 @@ func (s *Service) Delete(ctx context.Context, id string, allow func(Access) erro
 		}
 	}
 	if err := removeAccess(ctx, tx, id, invites); err != nil {
+		return Cluster{}, Access{}, err
+	}
+	// Their versions, and with them the sealed values, go by cascade.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM swarm_objects WHERE cluster_id = ?`, id); err != nil {
 		return Cluster{}, Access{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM clusters WHERE id = ?`, id); err != nil {

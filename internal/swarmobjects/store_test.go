@@ -2,6 +2,7 @@ package swarmobjects
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,15 @@ func newStore(t *testing.T, encrypt bool) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	addClusters(t, db)
 	return NewStore(db, sec)
+}
+
+func addClusters(t *testing.T, db *sql.DB) {
+	t.Helper()
+	if _, err := db.Exec(`INSERT INTO clusters (id, name, origin_host) VALUES ('c1', 'c1', 'local'), ('c2', 'c2', 'local')`); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func stored(t *testing.T, s *Store) []string {
@@ -104,6 +113,16 @@ func TestNamesAreUniquePerClusterAndKind(t *testing.T) {
 	}
 }
 
+func TestCreateNeedsTheCluster(t *testing.T) {
+	s := newStore(t, true)
+	if _, err := s.Create(context.Background(), "gone", KindSecret, "tok", "", []byte("a")); !errors.Is(err, ErrNoCluster) {
+		t.Fatalf("create on a removed cluster: %v", err)
+	}
+	if v := stored(t, s); len(v) != 0 {
+		t.Fatalf("%d values stored for a removed cluster", len(v))
+	}
+}
+
 func TestDeleteErasesValueAndFreesName(t *testing.T) {
 	s := newStore(t, true)
 	ctx := context.Background()
@@ -167,6 +186,7 @@ func TestEncryptionTurnedOffLater(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	addClusters(t, db)
 	on, err := secrets.New(filepath.Join(dir, "key"), true)
 	if err != nil {
 		t.Fatal(err)
