@@ -23,6 +23,7 @@ import (
 	"syscall"
 
 	"github.com/compose-spec/compose-go/v2/override"
+	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"gopkg.in/yaml.v3"
 )
@@ -508,7 +509,7 @@ func WriteFiles(dir string, files []File) error {
 				return err
 			}
 		}
-		if err := root.WriteFile(p, f.Content, 0o600); err != nil {
+		if _, err := safepath.WriteFile(root, p, f.Content, 0o600); err != nil {
 			return err
 		}
 	}

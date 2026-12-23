@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/scaling"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -422,7 +424,8 @@ func (h *Handlers) DeleteScalingRules(w http.ResponseWriter, r *http.Request) {
 // doesn't touch, and records Dockmesh's write of it. change reports
 // whether there is anything to write.
 func (h *Handlers) updateMeta(name, dir string, change func(*scaling.MetaFile) bool) error {
-	return h.Stacks.WriteFile(name, stacks.MetaFileName, func() error {
+	var replaced *safepath.Replaced
+	err := h.Stacks.WriteFile(name, stacks.MetaFileName, func() error {
 		meta, err := scaling.LoadMeta(dir)
 		if err != nil {
 			return err
@@ -433,6 +436,11 @@ func (h *Handlers) updateMeta(name, dir string, change func(*scaling.MetaFile) b
 		if !change(meta) {
 			return nil
 		}
-		return scaling.SaveMeta(dir, meta)
+		replaced, err = scaling.SaveMeta(dir, meta)
+		return err
 	})
+	if replaced != nil {
+		h.Stacks.ReportReplacedLinks(context.Background(), name, []safepath.Replaced{*replaced})
+	}
+	return err
 }

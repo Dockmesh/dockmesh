@@ -961,6 +961,7 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 		return drift, created, err
 	}
 	compose, envFromRepo := src.compose, src.env
+	var links []safepath.Replaced
 	if _, err := s.stacks.Get(stackName); err != nil {
 		// First sync — seed both compose + .env straight from the repo.
 		// The merger still runs to surface compose `${VAR}` that the
@@ -987,9 +988,11 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 		}
 		merged, d := mergeEnvFiles(stackEnv, envFromRepo, string(compose))
 		drift = d
-		if _, err := s.stacks.Update(stackName, string(compose), merged); err != nil {
+		detail, err := s.stacks.Update(stackName, compose, merged)
+		if err != nil {
 			return drift, created, fmt.Errorf("update stack from git: %w", err)
 		}
+		links = detail.ReplacedLinks
 	}
 	// Mirror sibling files when path_in_repo was a directory.
 	if !src.isDir {
@@ -999,7 +1002,10 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 	if err != nil {
 		return drift, created, nil // non-fatal — compose + env are already in place
 	}
-	moved, err := copyTreeSiblings(repo, src.dir, dstDir)
+	moved, siblings, err := copyTreeSiblings(repo, src.dir, dstDir)
+	if len(siblings) > 0 {
+		s.stacks.ReportReplacedLinks(context.Background(), stackName, append(links, siblings...))
+	}
 	if err != nil {
 		return drift, created, err
 	}
@@ -1097,7 +1103,8 @@ func skipSibling(rel string) bool {
 // movedToAgent reports whether name in the folder of stack is the link the
 // agent installer leaves in place of a folder it moved. A sync never writes
 // through it. Only the agent's default stacks directory is recognised: a
-// container could have planted any other link, so that fails the sync.
+// container could have planted any other link to a folder, so that fails the
+// sync; a link in place of a file is replaced.
 func movedToAgent(dir *os.Root, stack, name string) bool {
 	target, err := dir.Readlink(name)
 	return err == nil && target == filepath.Join(stacksdir.AgentDataDir, "stacks", stack, name)
@@ -1139,12 +1146,13 @@ func (s *Service) AddMovedFolders(src *Source) {
 // skipped when that lies outside the clone. dst is written through an
 // os.Root as well: containers bind-mount parts of the stack directory and
 // could leave symlinks there. It returns the top-level folders it left
-// alone because the agent installer moved them.
-func copyTreeSiblings(repo *os.Root, srcRel, dst string) (moved []string, err error) {
+// alone because the agent installer moved them, and the links it replaced
+// with the repository's files.
+func copyTreeSiblings(repo *os.Root, srcRel, dst string) (moved []string, links []safepath.Replaced, err error) {
 	const maxFile = 64 << 20
 	out, err := os.OpenRoot(dst)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer out.Close()
 	fsys := repo.FS()
@@ -1196,9 +1204,13 @@ func copyTreeSiblings(repo *os.Root, srcRel, dst string) (moved []string, err er
 		if err != nil {
 			return err
 		}
-		return out.WriteFile(dstRel, b, info.Mode().Perm())
+		link, err := safepath.WriteFile(out, dstRel, b, info.Mode().Perm())
+		if link != nil {
+			links = append(links, *link)
+		}
+		return err
 	})
-	return moved, err
+	return moved, links, err
 }
 
 // -----------------------------------------------------------------------------

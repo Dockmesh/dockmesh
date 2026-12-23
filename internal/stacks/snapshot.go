@@ -190,7 +190,7 @@ func (m *Manager) AcceptSnapshot(ctx context.Context, snap *Snapshot) error {
 	if err := m.recordSnapshot(snap); err != nil {
 		return err
 	}
-	m.resolveGitDeployHold(ctx, snap.Name)
+	m.resolveNotice(ctx, GitDeployHeldNoticeKey(snap.Name))
 	return nil
 }
 

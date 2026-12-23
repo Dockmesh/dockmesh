@@ -28,7 +28,7 @@ func (e *migrationEnv) withEnvFile(t *testing.T) string {
 	}
 	// No default override: with one, env_file needs a host that stages the
 	// referenced files, which the fakes are not.
-	if err := scaling.SaveMeta(dir, &scaling.MetaFile{}); err != nil {
+	if _, err := scaling.SaveMeta(dir, &scaling.MetaFile{}); err != nil {
 		t.Fatal(err)
 	}
 	return dir
