@@ -20,6 +20,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/audit"
+	dockdb "github.com/dockmesh/dockmesh/internal/db"
 	"github.com/dockmesh/dockmesh/internal/host"
 )
 
@@ -481,6 +482,12 @@ func (s *Service) Delete(ctx context.Context, id string, allow func(Access) erro
 	}
 	if err := tx.Commit(); err != nil {
 		return Cluster{}, Access{}, err
+	}
+	if a.Secrets+a.Configs > 0 {
+		// Freed pages keep the values until the file is compacted.
+		if err := dockdb.MarkCompactPending(context.WithoutCancel(ctx), s.db); err != nil {
+			slog.Warn("could not schedule the database compaction after a cluster delete", "cluster", id, "err", err)
+		}
 	}
 	s.forget(id)
 	s.resolveNotices(ctx, id)

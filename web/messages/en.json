@@ -6768,7 +6768,7 @@
   "hosts_cluster_delete_title": "Delete cluster {name}?",
   "hosts_cluster_delete_message": "Dockmesh forgets the cluster and unlinks its {count} hosts. The hosts and the Swarm itself are not changed.",
   "hosts_cluster_delete_access": "Access on this cluster goes with it: {assignments} role assignments and {mappings} group mappings are deleted, {invites} invites lose the cluster and {tokens} API tokens are revoked.",
-  "hosts_cluster_delete_values": "The values Dockmesh stores for secrets and configs created on the cluster page ({secrets} secrets, {configs} configs, every version) are erased and can't be restored. The secrets and configs in the Swarm stay, but if the Swarm loses one, Dockmesh can't push it again.",
+  "hosts_cluster_delete_values": "The values Dockmesh stores for secrets and configs created on the cluster page ({secrets} secrets, {configs} configs, every version) are erased; only earlier system backups still have them. The secrets and configs in the Swarm stay, but if the Swarm loses one, Dockmesh can't push it again.",
   "hosts_cluster_delete_no_access": "No roles, group mappings, invites or API tokens are set on this cluster.",
   "hosts_cluster_delete_assignment": "Role {role} of {user}{via}",
   "hosts_cluster_delete_mapping": "{kind} {provider}: group {group} → {role}",

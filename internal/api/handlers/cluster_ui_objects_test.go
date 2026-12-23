@@ -517,6 +517,10 @@ func TestDeleteClusterErasesStoredValues(t *testing.T) {
 	if objects != 0 || versions != 2 {
 		t.Errorf("%d objects of the deleted cluster, %d versions in all; want 0 and the 2 of the other cluster", objects, versions)
 	}
+	var compact string
+	if err := e.db.QueryRow(`SELECT value FROM settings WHERE key = 'db.compact_pending'`).Scan(&compact); err != nil {
+		t.Errorf("no compaction scheduled: %v", err)
+	}
 	if after := len(f.objects.Secrets) + len(f.objects.Configs); after != before {
 		t.Errorf("the Swarm has %d objects, had %d", after, before)
 	}
