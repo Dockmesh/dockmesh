@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -22,8 +22,8 @@ const HelperTimeout = time.Minute
 // again, several times their size.
 var HelperLogConfig = container.LogConfig{Type: "none"}
 
-// HelperStopWait bounds how long a process that ends waits for helpers
-// Docker is still creating, see WaitHelpers.
+// HelperStopWait bounds how long a process that ends waits for its
+// helpers to be removed, see WaitHelpers.
 const HelperStopWait = 5 * time.Second
 
 // HelperRemoveAPI is the part of the Docker client RemoveHelper needs.
@@ -37,13 +37,56 @@ type HelperCreateAPI interface {
 	ContainerCreate(ctx context.Context, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error)
 }
 
-// creatingHelpers counts the helpers CreateHelper has not settled yet.
-var creatingHelpers atomic.Int64
+// helperSet has the contexts of the helpers that are not removed yet.
+type helperSet struct {
+	mu sync.Mutex
+	// creating counts those Docker is still making, whose ID is unknown.
+	creating int
+	made     map[string]context.Context
+}
+
+var helpers = helperSet{made: map[string]context.Context{}}
+
+func (s *helperSet) begin() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.creating++
+}
+
+// settle ends a create; id is empty when it made no container.
+func (s *helperSet) settle(ctx context.Context, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.creating--
+	if id != "" {
+		s.made[id] = ctx
+	}
+}
+
+func (s *helperSet) removed(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.made, id)
+}
+
+// cleaning reports whether a helper is being created, or its work was
+// cancelled and it is not removed yet.
+func (s *helperSet) cleaning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ctx := range s.made {
+		if ctx.Err() != nil {
+			return true
+		}
+	}
+	return s.creating > 0
+}
 
 // CreateHelper creates a helper container. Docker finishes a create whose
 // request was cancelled, and then nobody knows the container's ID. So the
 // request outlives ctx: CreateHelper returns as soon as ctx ends, and the
-// container is removed in the background once Docker has made it.
+// container is removed in the background once Docker has made it. The
+// caller removes a helper it got with RemoveHelper or FinishHelper.
 func CreateHelper(ctx context.Context, cli HelperCreateAPI, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
 	if err := ctx.Err(); err != nil {
 		return client.ContainerCreateResult{}, err
@@ -54,7 +97,7 @@ func CreateHelper(ctx context.Context, cli HelperCreateAPI, opts client.Containe
 	}
 	cctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan created, 1)
-	creatingHelpers.Add(1)
+	helpers.begin()
 	go func() {
 		resp, err := cli.ContainerCreate(cctx, opts)
 		done <- created{resp, err}
@@ -62,15 +105,15 @@ func CreateHelper(ctx context.Context, cli HelperCreateAPI, opts client.Containe
 	select {
 	case c := <-done:
 		cancel()
-		creatingHelpers.Add(-1)
+		helpers.settle(ctx, c.resp.ID)
 		return c.resp, c.err
 	case <-ctx.Done():
 	}
 	go func() {
-		defer creatingHelpers.Add(-1)
 		defer cancel()
 		defer time.AfterFunc(HelperTimeout, cancel).Stop()
 		c := <-done
+		helpers.settle(ctx, c.resp.ID)
 		switch {
 		case c.err == nil:
 			RemoveHelper(cctx, cli, c.resp.ID)
@@ -84,6 +127,7 @@ func CreateHelper(ctx context.Context, cli HelperCreateAPI, opts client.Containe
 // RemoveHelper removes a helper container on its own deadline, also when
 // ctx is already done.
 func RemoveHelper(ctx context.Context, cli HelperRemoveAPI, id string) {
+	defer helpers.removed(id)
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), HelperTimeout)
 	defer cancel()
 	if _, err := cli.ContainerRemove(rctx, id, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
@@ -91,13 +135,14 @@ func RemoveHelper(ctx context.Context, cli HelperRemoveAPI, id string) {
 	}
 }
 
-// WaitHelpers waits until every helper being created is handed to its
-// caller or removed, at most limit. A process calls it before it exits,
-// after the contexts of its work were cancelled.
+// WaitHelpers waits until no helper is being created and those whose
+// context ended are removed, at most limit. A process calls it before it
+// exits, after it cancelled its work; helpers of work that goes on don't
+// hold it up.
 func WaitHelpers(limit time.Duration) {
-	for end := time.Now().Add(limit); creatingHelpers.Load() > 0; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(limit); helpers.cleaning(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
-			slog.Warn("docker is still creating a helper container; it may be left")
+			slog.Warn("a helper container was not removed in time and may be left")
 			return
 		}
 	}
@@ -117,7 +162,7 @@ type HelperAPI interface {
 func FinishHelper(ctx context.Context, cli HelperAPI, id string, aborted bool) (int64, error) {
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), HelperTimeout)
 	defer cancel()
-	defer func() { _, _ = cli.ContainerRemove(cctx, id, client.ContainerRemoveOptions{Force: true}) }()
+	defer RemoveHelper(ctx, cli, id)
 	if aborted {
 		_, _ = cli.ContainerKill(cctx, id, client.ContainerKillOptions{Signal: "KILL"})
 	}

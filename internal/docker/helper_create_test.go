@@ -72,11 +72,39 @@ func TestCreateHelperLeavesAHandedOverOne(t *testing.T) {
 		t.Fatalf("%v %v", resp, err)
 	}
 	cancel()
-	WaitHelpers(10 * time.Second)
 	select {
 	case id := <-f.removed:
 		t.Errorf("removed %s", id)
 	case <-time.After(50 * time.Millisecond):
+	}
+	RemoveHelper(ctx, f, resp.ID)
+}
+
+// A stop that comes after the create waits for the caller's removal too,
+// but not for a helper whose work goes on.
+func TestWaitHelpersCoversTheRemoval(t *testing.T) {
+	f := newFakeCreate()
+	close(f.release)
+	ctx, cancel := context.WithCancel(t.Context())
+	resp, err := CreateHelper(ctx, f, client.ContainerCreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	WaitHelpers(10 * time.Second)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("waited %v for a helper that is in use", d)
+	}
+	cancel()
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		RemoveHelper(ctx, f, resp.ID)
+	}()
+	WaitHelpers(10 * time.Second)
+	select {
+	case <-f.removed:
+	default:
+		t.Error("did not wait for the removal")
 	}
 }
 
