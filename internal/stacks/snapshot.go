@@ -64,6 +64,25 @@ func (s *Snapshot) SameFiles(o *Snapshot) bool {
 	return s.Name == o.Name && maps.Equal(s.sums, o.sums)
 }
 
+// differing lists the files that s and o read with different content or
+// that only one of them read.
+func (s *Snapshot) differing(o *Snapshot) []string {
+	var out []string
+	add := func(row string) { out = append(out, strings.TrimPrefix(row, envFileRow)) }
+	for f, sum := range s.sums {
+		if got, ok := o.sums[f]; !ok || got != sum {
+			add(f)
+		}
+	}
+	for f := range o.sums {
+		if _, ok := s.sums[f]; !ok {
+			add(f)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // tokenKey keys the confirm tokens. A token in a 409 must not let its
 // reader test guesses of a file's content offline; one from before a
 // restart asks again.

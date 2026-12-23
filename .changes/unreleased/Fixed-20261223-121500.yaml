@@ -1,0 +1,3 @@
+kind: Fixed
+body: An image update of a stack container fills in global variables like a deploy does, instead of leaving a value that only exists globally empty
+time: 2026-12-23T12:15:00.000000000Z

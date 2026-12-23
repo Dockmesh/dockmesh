@@ -78,6 +78,7 @@ When both define the same key, the stack's `.env` wins over the global variable.
 | Template deploy | yes | yes |
 | Git auto-deploy | yes | yes |
 | Stack migration | yes | yes |
+| Image update of a stack container | yes | yes |
 | Scale, rolling update, auto-scaling | yes | no |
 
 Where global variables do not apply, a `${VAR}` that only exists globally resolves to an empty string. Scaled replicas and rolling updates of a service that depends on a global variable get that empty value; see [Scaling](./scaling.md).
