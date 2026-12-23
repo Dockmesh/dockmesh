@@ -14,6 +14,18 @@ import (
 // GlobalVars lists the global environment variables; nil means none.
 type GlobalVars func(context.Context) ([]globalenv.Var, error)
 
+// Merge is MergeGlobalEnv with the variables g lists now.
+func (g GlobalVars) Merge(ctx context.Context, stackEnv string) (string, error) {
+	if g == nil {
+		return stackEnv, nil
+	}
+	vars, err := g(ctx)
+	if err != nil {
+		return "", fmt.Errorf("read global environment: %w", err)
+	}
+	return MergeGlobalEnv(vars, stackEnv)
+}
+
 // Spec is what a deploy hands to the host: the compose file with the
 // stack's active override merged in and the .env behind the globals.
 type Spec struct {
@@ -52,17 +64,11 @@ func ActiveOverride(dir string) string {
 // override, the same as a manual deploy without ?environment.
 // keepRelative: see compose.MergeEnvironment.
 func Resolve(ctx context.Context, globals GlobalVars, dir, name, baseCompose, stackEnv string, keepRelative bool) (Spec, error) {
-	spec := Spec{Compose: baseCompose, Env: stackEnv}
-	if globals != nil {
-		vars, err := globals(ctx)
-		if err != nil {
-			return Spec{}, fmt.Errorf("read global environment: %w", err)
-		}
-		if spec.Env, err = MergeGlobalEnv(vars, stackEnv); err != nil {
-			return Spec{}, err
-		}
+	env, err := globals.Merge(ctx, stackEnv)
+	if err != nil {
+		return Spec{}, err
 	}
-	spec.Override = ActiveOverride(dir)
+	spec := Spec{Compose: baseCompose, Env: env, Override: ActiveOverride(dir)}
 	if spec.Override == "" {
 		return spec, nil
 	}
@@ -87,16 +93,11 @@ func Resolve(ctx context.Context, globals GlobalVars, dir, name, baseCompose, st
 // snapshot's bytes, and it must be the one the last manual deploy
 // confirmed, so nothing is read from the stack directory a second time.
 func ResolveSnapshot(ctx context.Context, globals GlobalVars, sm *stacks.Manager, dir string, snap *stacks.Snapshot, keepRelative bool) (Spec, error) {
-	spec := Spec{Compose: snap.Detail.Compose, Env: snap.Detail.Env, Override: snap.ActiveOverride}
-	if globals != nil {
-		vars, err := globals(ctx)
-		if err != nil {
-			return Spec{}, fmt.Errorf("read global environment: %w", err)
-		}
-		if spec.Env, err = MergeGlobalEnv(vars, snap.Detail.Env); err != nil {
-			return Spec{}, err
-		}
+	env, err := globals.Merge(ctx, snap.Detail.Env)
+	if err != nil {
+		return Spec{}, err
 	}
+	spec := Spec{Compose: snap.Detail.Compose, Env: env, Override: snap.ActiveOverride}
 	if spec.Override == "" {
 		return spec, nil
 	}

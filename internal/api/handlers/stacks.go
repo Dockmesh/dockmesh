@@ -45,14 +45,7 @@ import (
 
 // mergeGlobalEnv puts the global variables in front of the stack's .env.
 func (h *Handlers) mergeGlobalEnv(ctx context.Context, stackEnv string) (string, error) {
-	if h.GlobalEnv == nil {
-		return stackEnv, nil
-	}
-	vars, err := h.GlobalEnv.List(ctx)
-	if err != nil {
-		return "", fmt.Errorf("read global environment: %w", err)
-	}
-	return deploy.MergeGlobalEnv(vars, stackEnv)
+	return h.globalVars().Merge(ctx, stackEnv)
 }
 
 type stackRequest struct {

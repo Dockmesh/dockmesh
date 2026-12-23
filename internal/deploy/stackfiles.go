@@ -2,7 +2,6 @@ package deploy
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 
@@ -18,15 +17,9 @@ import (
 // example), is in snap.Changed and needs a confirmation. A file a load
 // refuses is left out; the deploy reports it.
 func AddReferencedFiles(ctx context.Context, globals GlobalVars, sm *stacks.Manager, snap *stacks.Snapshot, base []byte, override string, overlay []byte) error {
-	env := snap.Detail.Env
-	if globals != nil {
-		vars, err := globals(ctx)
-		if err != nil {
-			return fmt.Errorf("read global environment: %w", err)
-		}
-		if env, err = MergeGlobalEnv(vars, snap.Detail.Env); err != nil {
-			return err
-		}
+	env, err := globals.Merge(ctx, snap.Detail.Env)
+	if err != nil {
+		return err
 	}
 	dir, err := sm.Dir(snap.Name)
 	if err != nil {

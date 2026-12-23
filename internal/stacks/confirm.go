@@ -37,13 +37,17 @@ func confirmationFrom(ctx context.Context, name string) *Confirmation {
 // RequireConfirmed refuses the outside changes of snap unless ctx carries a
 // confirmation of exactly these files: the same files with the same
 // content. It returns the confirmation to accept before the first write,
-// nil when nothing changed.
+// nil when nothing changed. A file that is gone since the confirmation is
+// not in snap.Changed, so the files are compared in that case too.
 func RequireConfirmed(ctx context.Context, snap *Snapshot) (*Confirmation, error) {
+	c := confirmationFrom(ctx, snap.Name)
+	if c != nil && !c.Snap.SameFiles(snap) {
+		return nil, fmt.Errorf("%w since the confirmation: %s", ErrModifiedOutside, strings.Join(c.Snap.differing(snap), ", "))
+	}
 	if len(snap.Changed) == 0 {
 		return nil, nil
 	}
-	c := confirmationFrom(ctx, snap.Name)
-	if c == nil || !maps.Equal(c.Snap.sums, snap.sums) {
+	if c == nil {
 		return nil, fmt.Errorf("%w: %s", ErrModifiedOutside, strings.Join(snap.Changed, ", "))
 	}
 	return c, nil

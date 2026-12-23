@@ -610,8 +610,9 @@ func (s *Service) stackTarget(ctx context.Context, info *container.InspectRespon
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
 	// A confirmation covers the referenced files too, so it only matches a
-	// snapshot that has them.
-	if err := deploy.AddReferencedFiles(ctx, s.globals, s.stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile); err != nil {
+	// snapshot that has them: the ones the request's check lists, which
+	// doesn't know the engine and so reads no profiles.
+	if err := deploy.AddReferencedFiles(compose.WithEngine(ctx, compose.EngineClassic), s.globals, s.stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile); err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
 	confirmed, err := stacks.RequireConfirmed(ctx, snap)
@@ -623,10 +624,11 @@ func (s *Service) stackTarget(ctx context.Context, info *container.InspectRespon
 		return nil, err
 	}
 	detail := snap.Detail
-	env, err := s.deployEnv(ctx, detail.Env)
+	env, err := s.globals.Merge(ctx, detail.Env)
 	if err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
+	operations.FromContext(ctx).AddSecrets(operations.EnvValues(env)...)
 	proj, err := loadChecked(deploy.WithSnapshotFiles(ctx, snap), dir, stack, detail.Compose, env)
 	if err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
@@ -641,23 +643,9 @@ func (s *Service) stackTarget(ctx context.Context, info *container.InspectRespon
 	return &stackTarget{stack: stack, composeYAML: detail.Compose, proj: proj, svc: &svc, confirmed: confirmed}, nil
 }
 
-// deployEnv is the stack's .env behind the global variables, as a deploy
-// uses it.
-func (s *Service) deployEnv(ctx context.Context, stackEnv string) (string, error) {
-	if s.globals == nil {
-		return stackEnv, nil
-	}
-	vars, err := s.globals(ctx)
-	if err != nil {
-		return "", fmt.Errorf("read global environment: %w", err)
-	}
-	return deploy.MergeGlobalEnv(vars, stackEnv)
-}
-
 // loadChecked parses the checked compose file from a staging copy, as a
-// deploy does, together with the referenced files ctx carries, so nothing
-// else in the stack directory is read, and points relative paths at the
-// stack directory.
+// deploy does, so only the referenced files ctx carries are read besides
+// it. Relative paths point at the stack directory.
 func loadChecked(ctx context.Context, stackDir, stack, composeYAML, env string) (*composetypes.Project, error) {
 	staged, cleanup, err := host.WriteStagingDir(stack, composeYAML, env)
 	if err != nil {

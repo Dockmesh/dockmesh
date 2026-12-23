@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
@@ -186,6 +187,50 @@ func TestStackTargetReferencedFiles(t *testing.T) {
 	write("four")
 	if _, err := s.stackTarget(ctx, info); !errors.Is(err, stacks.ErrModifiedOutside) {
 		t.Fatalf("changed after the confirmation: err = %v, want ErrModifiedOutside", err)
+	}
+}
+
+// An optional env_file that disappears after the confirmation leaves
+// nothing to compare with its checksum; the update must not run without it.
+func TestStackTargetConfirmedFileRemoved(t *testing.T) {
+	m, s, info, dir := newStackTargetEnv(t)
+	if _, err := m.Update("app", "services:\n  web:\n    image: nginx:1\n    env_file:\n      - path: web.env\n        required: false\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "web.env")
+	if err := os.WriteFile(file, []byte("AUTH=on\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	shown, err := m.Snapshot("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deploy.AddReferencedFiles(t.Context(), nil, m, shown, []byte(shown.Detail.Compose), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx := stacks.WithConfirmation(t.Context(), &stacks.Confirmation{Snap: shown, Accept: func(ctx context.Context) error {
+		return m.AcceptSnapshot(ctx, shown)
+	}})
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.stackTarget(ctx, info); !errors.Is(err, stacks.ErrModifiedOutside) || !strings.Contains(err.Error(), "web.env") {
+		t.Fatalf("err = %v, want ErrModifiedOutside naming web.env", err)
+	}
+
+	if err := os.WriteFile(file, []byte("AUTH=on\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.stackTarget(ctx, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.accept(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The next container of a bulk update carries the same confirmation.
+	if _, err := s.stackTarget(ctx, info); err != nil {
+		t.Fatalf("after the confirmation was recorded: %v", err)
 	}
 }
 
