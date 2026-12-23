@@ -63,14 +63,14 @@
 		{@const req = confirm.current}
 		<button type="button" class="dm-btn" onclick={() => confirm.reject()}>{req.cancelLabel ?? (req.blocked ? m.common_close() : m.common_cancel())}</button>
 		{#if !req.blocked}
-		<button
-			type="button"
-			class="dm-btn {req.danger ? 'dm-btn-danger' : 'dm-btn-primary'}"
-			disabled={locked}
-			onclick={accept}
-		>
-			{req.confirmLabel ?? m.common_confirm()}
-		</button>
+			<button
+				type="button"
+				class="dm-btn {req.danger ? 'dm-btn-danger' : 'dm-btn-primary'}"
+				disabled={locked}
+				onclick={accept}
+			>
+				{req.confirmLabel ?? m.common_confirm()}
+			</button>
 		{/if}
 	{/if}
 {/snippet}
