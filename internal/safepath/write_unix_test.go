@@ -18,10 +18,10 @@ func TestWriteFile(t *testing.T) {
 	tests := []struct {
 		name string
 		// plant prepares the entry "f" in dir; outside is a file next to it.
-		plant  func(t *testing.T, dir, outside string)
-		want   *Replaced
-		mode   fs.FileMode
-		wanted string // error text
+		plant   func(t *testing.T, dir, outside string)
+		want    *Replaced
+		mode    fs.FileMode
+		wantErr string
 	}{
 		{"missing", func(*testing.T, string, string) {}, nil, 0o600, ""},
 		{"regular", func(t *testing.T, dir, _ string) {
@@ -59,9 +59,9 @@ func TestWriteFile(t *testing.T) {
 			defer root.Close()
 
 			got, err := WriteFile(root, "f", []byte(content), 0o600)
-			if tt.wanted != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wanted) {
-					t.Fatalf("error %v, want %q", err, tt.wanted)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error %v, want %q", err, tt.wantErr)
 				}
 				return
 			}
@@ -103,6 +103,32 @@ func TestWriteFileKeepsTheInode(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "mounted")); string(b) != "new" {
 		t.Errorf("the mounted file holds %q", b)
+	}
+}
+
+// A FIFO in place of the directory, or a link to one, fails the write
+// instead of blocking it.
+func TestWriteFileBelowAFIFO(t *testing.T) {
+	dir := t.TempDir()
+	must(t, syscall.Mkfifo(filepath.Join(dir, "p"), 0o600))
+	must(t, os.Symlink("p", filepath.Join(dir, "l")))
+	root, err := os.OpenRoot(dir)
+	must(t, err)
+	defer root.Close()
+	for _, name := range []string{"p/f", "l/f"} {
+		done := make(chan error, 1)
+		go func() {
+			_, err := WriteFile(root, name, []byte("new"), 0o600)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s: no error", name)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the write blocks", name)
+		}
 	}
 }
 
@@ -150,7 +176,7 @@ func TestReplacedTargetIsPrintable(t *testing.T) {
 	must(t, err)
 	defer root.Close()
 	got := Link(root, "f")
-	if got == nil || strings.ContainsAny(got.Target, "\n\x1b") || len([]rune(got.Target)) != maxTarget+1 {
+	if got == nil || strings.ContainsAny(got.Target, "\n\x1b") || len([]rune(got.Target)) != maxShown+1 {
 		t.Errorf("target %+v", got)
 	}
 }

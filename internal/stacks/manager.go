@@ -125,7 +125,8 @@ type Detail struct {
 	// EnvReadingsUnchecked is set while the start-up check of the readings
 	// failed: every stack reads the legacy way and can't be switched.
 	EnvReadingsUnchecked bool `json:"env_readings_unchecked,omitempty"`
-	// ReplacedLinks are the links this save replaced with regular files.
+	// ReplacedLinks are the links this save replaced with regular files
+	// or removed.
 	ReplacedLinks []safepath.Replaced `json:"replaced_links,omitempty"`
 	// ReplicasKept is set for a stack adopted from the classic engine: a
 	// deploy keeps the number of containers its services run.
@@ -794,7 +795,7 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 			slog.Warn("forget replica record of stack", "stack", name, "err", err)
 		}
 	}
-	m.resolveGitDeployHold(ctx, name)
+	m.resolveNotice(ctx, GitDeployHeldNoticeKey(name))
 	m.resolveNotice(ctx, linksReplacedNoticeKey(name))
 	return nil
 }

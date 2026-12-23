@@ -591,8 +591,12 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 	// cache and the recorded checksums.
 	var d *stacks.Detail
 	if envReadable {
-		if err := dropLooseEnv(root); err != nil {
-			return fmt.Errorf("replace the stack's environment: %w", err)
+		special, derr := dropLooseEnv(root)
+		if derr != nil {
+			return fmt.Errorf("replace the stack's environment: %w", derr)
+		}
+		for _, l := range special {
+			report.Warnings = append(report.Warnings, replacedLinkWarning(l))
 		}
 		d, err = s.stacks.Update(stackName, composeContent, envContent) //nolint:contextcheck // the notice about replaced links outlives the request
 	} else {
@@ -623,31 +627,35 @@ func (s *Service) restoreStackInto(ctx context.Context, stackName string, src io
 }
 
 func replacedLinkWarning(l safepath.Replaced) string {
-	return fmt.Sprintf("replaced a link in the stack folder with the restored file: %s", l)
+	return fmt.Sprintf("replaced a link or special file in the stack folder with the restored file: %s", l)
 }
 
 // dropLooseEnv removes environment files the manager's write would leave
 // readable for others or could not replace. Links are left to that write,
-// which reports them.
-func dropLooseEnv(root *os.Root) error {
+// which reports them; removed special files are returned.
+func dropLooseEnv(root *os.Root) ([]safepath.Replaced, error) {
+	var special []safepath.Replaced
 	for _, name := range []string{".env", ".env.age"} {
 		st, err := root.Lstat(name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if st.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
+		if l := safepath.Link(root, name); l != nil {
+			special = append(special, *l)
+		}
 		if !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 {
 			if err := root.Remove(name); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return nil
+	return special, nil
 }
 
 // ownedRestore streams the stack entries that belong to another owner

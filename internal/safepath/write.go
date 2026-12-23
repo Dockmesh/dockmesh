@@ -112,7 +112,7 @@ func replaceable(root *os.Root, name string) (*Replaced, error) {
 	if fi.IsDir() || fi.Mode().IsRegular() {
 		return nil, nil
 	}
-	was := &Replaced{File: filepath.ToSlash(name)}
+	was := &Replaced{File: Printable(filepath.ToSlash(name))}
 	if fi.Mode()&fs.ModeSymlink != 0 {
 		if target, err := root.Readlink(name); err == nil {
 			was.Target = Printable(target)
@@ -121,11 +121,11 @@ func replaceable(root *os.Root, name string) (*Replaced, error) {
 	return was, nil
 }
 
-// maxTarget bounds a link target shown to users.
-const maxTarget = 200
+// maxShown bounds a name or target shown to users.
+const maxShown = 200
 
-// Printable makes a link target, which a container can choose, safe to
-// show in one line.
+// Printable makes a file name or link target, which a container can choose,
+// safe to show in one line.
 func Printable(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if !unicode.IsPrint(r) {
@@ -133,8 +133,8 @@ func Printable(s string) string {
 		}
 		return r
 	}, s)
-	if r := []rune(s); len(r) > maxTarget {
-		return string(r[:maxTarget]) + "…"
+	if r := []rune(s); len(r) > maxShown {
+		return string(r[:maxShown]) + "…"
 	}
 	return s
 }

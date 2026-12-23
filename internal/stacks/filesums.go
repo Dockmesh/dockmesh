@@ -138,18 +138,13 @@ func (m *Manager) Deployed(ctx context.Context, name string) {
 		return
 	}
 	if len(changed) == 0 {
-		m.resolveGitDeployHold(ctx, name)
+		m.resolveNotice(ctx, GitDeployHeldNoticeKey(name))
 	}
 }
 
-func (m *Manager) resolveGitDeployHold(ctx context.Context, name string) {
-	if m.notices == nil {
-		return
-	}
-	if err := m.notices.Resolve(ctx, GitDeployHeldNoticeKey(name)); err != nil {
-		slog.Warn("resolve git deploy held back notice", "stack", name, "err", err)
-	}
-}
+// maxNamedLinks bounds how many replaced links a notice names; a container
+// can plant any number.
+const maxNamedLinks = 10
 
 func linksReplacedNoticeKey(stack string) string { return "stacks.links-replaced:" + stack }
 
@@ -160,9 +155,12 @@ func (m *Manager) ReportReplacedLinks(ctx context.Context, name string, links []
 	if len(links) == 0 {
 		return
 	}
-	names := make([]string, 0, len(links))
-	for _, l := range links {
+	names := make([]string, 0, maxNamedLinks+1)
+	for _, l := range links[:min(len(links), maxNamedLinks)] {
 		names = append(names, l.String())
+	}
+	if more := len(links) - maxNamedLinks; more > 0 {
+		names = append(names, fmt.Sprintf("… (+%d)", more))
 	}
 	slog.Warn("replaced links in a stack folder with regular files", "stack", name, "links", names)
 	if m.notices == nil {
@@ -372,7 +370,7 @@ func (m *Manager) AcceptExternal(ctx context.Context, name string) error {
 	if err := m.recordSums(name); err != nil {
 		return err
 	}
-	m.resolveGitDeployHold(ctx, name)
+	m.resolveNotice(ctx, GitDeployHeldNoticeKey(name))
 	return nil
 }
 

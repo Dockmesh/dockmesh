@@ -2334,7 +2334,7 @@ components:
           items: {$ref: "#/components/schemas/ReplacedLink"}
           description: |
             Only in the answer to a save: links and special files in the stack
-            folder the save replaced with regular files. What the links point
+            folder the save replaced with regular files or removed. What the links point
             to is not changed. A notice names them too.
         scaler_paused: {$ref: "#/components/schemas/ScalerPause"}
         mounts_stack_dir:
