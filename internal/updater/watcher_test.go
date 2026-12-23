@@ -914,3 +914,144 @@ func TestWatcherSkipsImagesPinnedByDigest(t *testing.T) {
 		t.Errorf("lookups %q, %d tag lists, daemons asked %v", reg.heads, reg.tagLists, hosts.asked)
 	}
 }
+
+// brokenClusters can't list its clusters.
+type brokenClusters struct{ fakeClusters }
+
+func (brokenClusters) ClusterIDs(context.Context) ([]string, error) {
+	return nil, errors.New("database is locked")
+}
+
+// shortHosts answers with an incomplete list and an error, as the host
+// registry does when the agents can't be read.
+type shortHosts struct{ *fakeHosts }
+
+func (shortHosts) List(context.Context) ([]host.Info, error) {
+	return []host.Info{{ID: "local"}}, errors.New("database is locked")
+}
+
+// checkedTargets returns "kind/id" of every target with a status, a
+// result in memory or a stored result.
+func checkedTargets(t *testing.T, w *Watcher) (status, results, stored []string) {
+	t.Helper()
+	w.mu.RLock()
+	for k := range w.targets {
+		status = append(status, k.kind+"/"+k.id)
+	}
+	for k := range w.cache {
+		results = append(results, k.kind+"/"+k.id)
+	}
+	w.mu.RUnlock()
+	for _, k := range w.storedTargets(context.Background()) {
+		stored = append(stored, k.kind+"/"+k.id)
+	}
+	slices.Sort(status)
+	slices.Sort(results)
+	slices.Sort(stored)
+	return status, results, stored
+}
+
+func TestWatcherForgetsDeletedTargets(t *testing.T) {
+	all := []string{"cluster/c1", "cluster/c2", "host/a1", "host/a2", "host/local"}
+	tests := []struct {
+		name   string
+		change func(w *Watcher, hosts *fakeHosts)
+		want   []string
+	}{
+		{"nothing deleted", func(*Watcher, *fakeHosts) {}, all},
+		{"host deleted", func(_ *Watcher, h *fakeHosts) { delete(h.hosts, "a1") },
+			[]string{"cluster/c1", "cluster/c2", "host/a2", "host/local"}},
+		{"cluster deleted", func(w *Watcher, _ *fakeHosts) { w.SetClusters(fakeClusters{"c2": "local"}) },
+			[]string{"cluster/c2", "host/a1", "host/a2", "host/local"}},
+		{"host offline", func(_ *Watcher, h *fakeHosts) { h.setOffline("a1", true) }, all},
+		{"host list unreadable", func(w *Watcher, h *fakeHosts) { w.SetHosts(shortHosts{h}) }, all},
+		{"cluster list unreadable", func(w *Watcher, _ *fakeHosts) { w.SetClusters(brokenClusters{}) }, all},
+		{"cluster list unreadable, host deleted", func(w *Watcher, h *fakeHosts) {
+			w.SetClusters(brokenClusters{})
+			delete(h.hosts, "a1")
+		}, []string{"cluster/c1", "cluster/c2", "host/a2", "host/local"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hosts := newFakeHosts()
+			for _, id := range []string{"local", "a1", "a2"} {
+				hosts.hosts[id] = (&fakeHost{id: id}).run("nginx:1", d("old"), nil)
+			}
+			hosts.services["local"] = []agents.SwarmService{{Name: "web", Image: "nginx:1@" + d("old")}}
+			reg := newFakeRegistry()
+			reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("new")}
+			w, _ := newTestWatcher(t, hosts, reg)
+			w.SetClusters(fakeClusters{"c1": "local", "c2": "local"})
+			w.poll(context.Background(), nil)
+			if status, results, stored := checkedTargets(t, w); !slices.Equal(status, all) || !slices.Equal(results, all) || !slices.Equal(stored, all) {
+				t.Fatalf("before: status %v, results %v, stored %v", status, results, stored)
+			}
+			tt.change(w, hosts)
+			w.poll(context.Background(), &Targets{Hosts: []string{"local"}})
+			status, results, stored := checkedTargets(t, w)
+			if !slices.Equal(status, tt.want) || !slices.Equal(results, tt.want) || !slices.Equal(stored, tt.want) {
+				t.Errorf("status %v, results %v, stored %v; want %v", status, results, stored, tt.want)
+			}
+		})
+	}
+}
+
+// The stored checks of a host that was deleted while the server was down
+// go with the first check after the start.
+func TestWatcherForgetsHostsDeletedWhileStopped(t *testing.T) {
+	hosts := newFakeHosts((&fakeHost{id: "local"}).run("nginx:1", d("old"), nil), (&fakeHost{id: "a1"}).run("nginx:1", d("old"), nil))
+	reg := newFakeRegistry()
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("new")}
+	w, _ := newTestWatcher(t, hosts, reg)
+	w.poll(context.Background(), nil)
+	delete(hosts.hosts, "a1")
+	for range 2 {
+		next := NewWatcher(w.db, 0)
+		next.SetHosts(hosts)
+		next.SetRegistry(reg)
+		next.load(context.Background())
+		next.poll(context.Background(), nil)
+		want := []string{"host/local"}
+		if status, results, stored := checkedTargets(t, next); !slices.Equal(status, want) || !slices.Equal(results, want) || !slices.Equal(stored, want) {
+			t.Fatalf("status %v, results %v, stored %v; want %v", status, results, stored, want)
+		}
+	}
+}
+
+// A check that read a host before it was deleted doesn't bring it back
+// and announces nothing for it.
+func TestWatcherForgetDuringACheck(t *testing.T) {
+	a1 := (&fakeHost{id: "a1"}).run("nginx:1", d("old"), nil)
+	hosts := newFakeHosts(a1)
+	reg := newFakeRegistry()
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("new")}
+	w, n := newTestWatcher(t, hosts, reg)
+	a1.onList = func() { w.Forget(context.Background(), KindHost, "a1") }
+	// The list can't be read after the check, so only Forget keeps a1 out.
+	scans := &listOnce{fakeHosts: hosts}
+	w.SetHosts(scans)
+	w.poll(context.Background(), nil)
+	if status, results, stored := checkedTargets(t, w); len(status)+len(results)+len(stored) != 0 {
+		t.Errorf("status %v, results %v, stored %v; want none", status, results, stored)
+	}
+	if n.count() != 0 {
+		t.Errorf("notifications = %+v", n.sent)
+	}
+	a1.onList = nil
+	w.SetHosts(hosts)
+	w.poll(context.Background(), nil)
+	mustGet(t, w, "a1", "nginx:1")
+}
+
+// listOnce lists its hosts once and fails after that.
+type listOnce struct {
+	*fakeHosts
+	calls int
+}
+
+func (l *listOnce) List(ctx context.Context) ([]host.Info, error) {
+	if l.calls++; l.calls > 1 {
+		return nil, errors.New("database is locked")
+	}
+	return l.fakeHosts.List(ctx)
+}

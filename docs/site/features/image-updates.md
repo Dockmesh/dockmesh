@@ -78,7 +78,7 @@ The results are available from `GET /api/v1/images/update-checks` (every host an
 - **Apps**: the containers on every host that run an older image than the registry has, with host, stack, the digests and when it was checked, plus the containers updated recently. Containers on agent hosts can't be updated from here.
 - **Swarm services**: the images of Swarm services with a newer digest, with cluster and services. Update them from the stack ([Image updates of Swarm services](./swarm.md#image-updates-of-swarm-services)).
 - **Waiting updates and newer versions**: updates still younger than the [minimum age](#minimum-age), with the time they will be announced, and [newer version tags](#newer-versions-of-pinned-tags).
-- **Checks per host**: every host and cluster with its last check, how many images it runs and how many have an update, and why a host, cluster or image could not be checked.
+- **Checks per host**: every host and cluster with its last check, how many images it runs and how many have an update, and why a host, cluster or image could not be checked. An offline host stays listed; a deleted host or cluster goes from the page at once, with its stored checks.
 - **System**: the Dockmesh server version, the Caddy version of the [reverse proxy](./reverse-proxy.md#caddy-version) (the version Dockmesh is tested with) and the agent versions, which follow the agent upgrade policy.
 
 **Check now** at the top checks every host and cluster you can see again; the button on a host's row checks only that host.

@@ -18,6 +18,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/swarmread"
+	"github.com/dockmesh/dockmesh/internal/updater"
 )
 
 // ListClusters returns the clusters the caller holds hosts.view on (a
@@ -277,6 +278,7 @@ func (h *Handlers) DeleteCluster(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.UpdateWatcher.Forget(context.WithoutCancel(r.Context()), updater.KindCluster, id)
 	hosts := make([]string, 0, len(c.Members))
 	for _, m := range c.Members {
 		hosts = append(hosts, m.HostID)

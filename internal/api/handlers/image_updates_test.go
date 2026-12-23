@@ -9,14 +9,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/image"
 	"github.com/opencontainers/go-digest"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
+	"github.com/dockmesh/dockmesh/internal/clusters"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/imagecheck"
+	"github.com/dockmesh/dockmesh/internal/pki"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/settings"
 	"github.com/dockmesh/dockmesh/internal/updater"
@@ -241,5 +244,80 @@ func TestCheckImageUpdatesNowNeedsBothOnTheHost(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// oneCluster is a cluster read through the local host.
+type oneCluster struct{}
+
+func (oneCluster) ClusterIDs(context.Context) ([]string, error)      { return []string{"c1"}, nil }
+func (oneCluster) ReadHost(context.Context, string) (string, error)  { return "local", nil }
+func (oneCluster) ManagerOf(context.Context, string) (string, error) { return "c1", nil }
+
+// Deleting a host or a cluster drops its image checks with the same
+// request, without waiting for the next check.
+func TestDeletedTargetsLeaveTheImageChecks(t *testing.T) {
+	e := newAuthzEnv(t)
+	mgr, err := pki.New(t.TempDir(), []string{"127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.h.Agents = agents.NewService(e.db, mgr, "http://dockmesh.test", "")
+	e.h.Clusters = clusters.New(e.db, swarmHosts{})
+	u := e.user("root", "admin")
+	ctx := middleware.WithIdentity(context.Background(), middleware.Identity{UserID: u.ID, Access: e.h.Roles.AccessFor(u.ID)})
+	agent, err := e.h.Agents.Create(ctx, "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.h.Clusters.Create(ctx, "local", "prod", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	w := updater.NewWatcher(nil, 0)
+	w.SetHosts(checkHosts{"local", agent.Agent.ID})
+	w.SetClusters(oneCluster{})
+	w.SetRegistry(newDigestRegistry{})
+	if _, started := w.CheckNow("setup", nil); !started {
+		t.Fatal("check did not start")
+	}
+	w.Stop()
+	e.h.UpdateWatcher = w
+
+	targets := func() string {
+		var out imageUpdateChecks
+		rr := clusterCall(ctx, e.h.ListImageUpdateChecks, http.MethodGet, nil)
+		if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, x := range out.Targets {
+			ids = append(ids, x.ID)
+		}
+		for _, c := range out.Checks {
+			ids = append(ids, "check:"+c.HostID+c.ClusterID)
+		}
+		return strings.Join(ids, " ")
+	}
+	del := func(f http.HandlerFunc, id string) {
+		t.Helper()
+		rc := chi.NewRouteContext()
+		rc.URLParams.Add("id", id)
+		rr := httptest.NewRecorder()
+		f(rr, httptest.NewRequest(http.MethodDelete, "/", nil).WithContext(context.WithValue(ctx, chi.RouteCtxKey, rc)))
+		if rr.Code != http.StatusNoContent {
+			t.Fatalf("delete %s: %d %s", id, rr.Code, rr.Body)
+		}
+	}
+	if got := targets(); !strings.Contains(got, agent.Agent.ID) || !strings.Contains(got, "c1") {
+		t.Fatalf("before: %s", got)
+	}
+	del(e.h.DeleteAgent, agent.Agent.ID)
+	if got := targets(); strings.Contains(got, agent.Agent.ID) || !strings.Contains(got, "c1") {
+		t.Errorf("after the host delete: %s", got)
+	}
+	del(e.h.DeleteCluster, "c1")
+	if got := targets(); got != "local check:local" {
+		t.Errorf("after the cluster delete: %q", got)
 	}
 }
