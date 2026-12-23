@@ -147,3 +147,28 @@ func TestSwarmServiceNetworks(t *testing.T) {
 		t.Fatalf("networks %v", got)
 	}
 }
+
+func TestServiceImagePinned(t *testing.T) {
+	const a, b = "@sha256:aa", "@sha256:bb"
+	for _, tc := range []struct {
+		image, label string
+		want         bool
+	}{
+		{"nginx:1.29" + a, "nginx:1.29", false},
+		{"nginx:1.29" + a, "nginx:1.29" + a, true},
+		{"nginx:1.30" + b, "nginx:1.29" + a, false},
+		{"nginx" + a, "", true},
+		{"localhost:5000/x" + a, "", true},
+		{"localhost:5000/x:1" + a, "", false},
+		{"nginx:1.29", "nginx:1.29", false},
+		{"nginx", "", false},
+	} {
+		s := swarm.Service{ID: "s1", Spec: swarm.ServiceSpec{
+			Annotations:  swarm.Annotations{Name: "web", Labels: map[string]string{labelStackImage: tc.label}},
+			TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: tc.image}},
+		}}
+		if got := SwarmServicesFrom([]swarm.Service{s}).Services[0].ImagePinned; got != tc.want {
+			t.Errorf("image %q, label %q: pinned %v, want %v", tc.image, tc.label, got, tc.want)
+		}
+	}
+}

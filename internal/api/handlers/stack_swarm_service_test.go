@@ -35,6 +35,8 @@ type serviceSwarm struct {
 	checks     []agents.SwarmImageCheckReq
 	objects    agents.SwarmObjectsResp
 	objectsErr error
+	// pinned names the services whose stack file gives the digest.
+	pinned []string
 }
 
 func (f *serviceSwarm) SwarmObjects(context.Context, string) (agents.SwarmObjectsResp, error) {
@@ -75,6 +77,7 @@ func (f *serviceSwarm) SwarmServices(ctx context.Context, h string) (agents.Swar
 		}
 		if img, ok := f.images[out.Services[i].Name]; ok {
 			out.Services[i].Image = img
+			out.Services[i].ImagePinned = slices.Contains(f.pinned, out.Services[i].Name)
 		}
 		if m, ok := f.modes[out.Services[i].Name]; ok {
 			out.Services[i].Mode, out.Services[i].Replicas = m, nil

@@ -48,9 +48,12 @@ type SwarmPort struct {
 
 // SwarmService is one entry of a manager's service list.
 type SwarmService struct {
-	ID           string      `json:"id"`
-	Name         string      `json:"name"`
-	Image        string      `json:"image,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Image string `json:"image,omitempty"`
+	// ImagePinned: the stack file names the image by digest, not only the
+	// spec, where a deploy pins every tag.
+	ImagePinned  bool        `json:"image_pinned,omitempty"`
 	Mode         string      `json:"mode"` // replicated | global | replicated-job | global-job
 	Replicas     *uint64     `json:"replicas,omitempty"`
 	RunningTasks uint64      `json:"running_tasks"`
@@ -199,6 +202,7 @@ func serviceSummary(s swarm.Service) SwarmService {
 	}
 	if cs := s.Spec.TaskTemplate.ContainerSpec; cs != nil {
 		sv.Image = cs.Image
+		sv.ImagePinned = namedByDigest(cs.Image, s.Spec.Labels[labelStackImage])
 	}
 	switch m := s.Spec.Mode; {
 	case m.Replicated != nil:
@@ -243,6 +247,21 @@ func serviceSummary(s swarm.Service) SwarmService {
 		sv.Constraints = p.Constraints
 	}
 	return sv
+}
+
+// labelStackImage holds the image as the stack file gives it.
+const labelStackImage = "com.docker.stack.image"
+
+// namedByDigest reports whether image was given by digest rather than
+// resolved from a tag: fromFile carries the same digest, or image has no
+// tag. A label left over from before an outside update has another digest.
+func namedByDigest(image, fromFile string) bool {
+	name, digest, ok := strings.Cut(image, "@")
+	if !ok {
+		return false
+	}
+	_, want, _ := strings.Cut(fromFile, "@")
+	return want == digest || !strings.Contains(name[strings.LastIndexByte(name, '/')+1:], ":")
 }
 
 func appendNew(list []string, s string) []string {

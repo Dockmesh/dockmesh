@@ -865,3 +865,52 @@ func (c *lateCluster) ReadHost(context.Context, string) (string, error) {
 	}
 	return c.manager, nil
 }
+
+// An image the compose file pins by digest is listed as pinned: no error,
+// no registry or daemon lookup. A service whose tag the deploy resolved to
+// a digest is still checked.
+func TestWatcherSkipsImagesPinnedByDigest(t *testing.T) {
+	pinnedPG, untagged := "postgres:17-alpine@"+d("pg"), "ghcr.io/x/app@"+d("app")
+	run := func(id string) *fakeHost {
+		h := &fakeHost{id: id}
+		for i, ref := range []string{pinnedPG, untagged} {
+			img := fmt.Sprintf("sha256:pin%d", i)
+			h.images = append(h.images, image.Summary{ID: img})
+			h.containers = append(h.containers, container.Summary{ID: "p" + img, Image: ref, ImageID: img, Labels: map[string]string{LabelSemver: "minor"}})
+		}
+		return h.run("alpine:3.20", d("alpine"), nil)
+	}
+	hosts := newFakeHosts(run("local"), run("a1"))
+	hosts.services["local"] = []agents.SwarmService{
+		{ID: "1", Name: "shop_db", Image: pinnedPG, ImagePinned: true},
+		{ID: "2", Name: "shop_db2", Image: "postgres:17-alpine@" + d("pg")},
+	}
+	reg := newFakeRegistry()
+	reg.tags["alpine:3.20"] = imagecheck.Manifest{Digest: d("alpine")}
+	reg.tags["postgres:17-alpine"] = imagecheck.Manifest{Digest: d("newer")}
+	w, _ := newTestWatcher(t, hosts, reg)
+	w.SetClusters(fakeClusters{"c1": "local"})
+	w.poll(context.Background(), nil)
+
+	checks, _ := w.Results(func(_, _ string) bool { return true })
+	pinned := 0
+	for _, c := range checks {
+		want := strings.Contains(c.Image, "@")
+		if c.Pinned != want || c.Error != "" || want && (c.UpdateAvailable || c.NewerTag != "") {
+			t.Errorf("%s %s%s: %+v", c.Image, c.HostID, c.ClusterID, c)
+		}
+		if want {
+			pinned++
+		}
+		if c.Image == "postgres:17-alpine" && (!c.UpdateAvailable || !slices.Equal(c.Services, []string{"shop_db2"})) {
+			t.Errorf("service resolved from a tag: %+v", c)
+		}
+	}
+	if pinned != 5 || len(checks) != 8 {
+		t.Errorf("%d pinned of %d checks, want 5 of 8", pinned, len(checks))
+	}
+	slices.Sort(reg.heads)
+	if !slices.Equal(reg.heads, []string{"alpine:3.20 ", "postgres:17-alpine "}) || reg.tagLists != 0 || len(hosts.asked) != 0 {
+		t.Errorf("lookups %q, %d tag lists, daemons asked %v", reg.heads, reg.tagLists, hosts.asked)
+	}
+}

@@ -33,6 +33,8 @@ type UpdateInfo struct {
 	HostID    string `json:"host_id,omitempty"`
 	ClusterID string `json:"cluster_id,omitempty"`
 	Image     string `json:"image"`
+	// Pinned: the image is named by digest, so there is no update check.
+	Pinned bool `json:"pinned,omitempty"`
 	// UpdateAvailable: the registry publishes another image than the
 	// host runs and it is older than the minimum age, so it is announced.
 	UpdateAvailable bool `json:"update_available"`
@@ -544,6 +546,7 @@ func (w *Watcher) minAge(info UpdateInfo) (time.Duration, int) {
 // update younger than the minimum age is waiting, not available, unless
 // it was announced already. Callers hold w.mu.
 func (w *Watcher) present(info UpdateInfo, now time.Time) UpdateInfo {
+	info.Pinned = pinned(info.Image)
 	age, days := w.minAge(info)
 	info.MinAgeDays = days
 	k := keyOf(info)

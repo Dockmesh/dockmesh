@@ -5969,6 +5969,8 @@
   "updates_offline_stale": "offline · stale",
   "updates_lookup_errors": "{count} failed: {first}",
   "updates_check_ok": "ok",
+  "updates_pinned": "pinned by digest, no update check",
+  "updates_pinned_count": "{count} pinned by digest, no update check",
   "updates_checks_note": "Each image is looked up once per registry credential, however many hosts run it.",
   "updates_checks_tip": "Lookups use HEAD requests, which do not count against Docker Hub's pull limit. Multi-arch images are compared by the manifest of each host's platform. A registry the server can't reach is looked up by the host's own Docker daemon.",
   "users_access_check": "Access check",
