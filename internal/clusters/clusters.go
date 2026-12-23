@@ -444,10 +444,10 @@ func (s *Service) insert(ctx context.Context, id, name, hostID, actor, root stri
 
 // Delete removes a cluster, its memberships, everything granting or
 // restricting access on its scope and the stored secrets and configs of
-// its page (see Access), in one transaction; nothing changes on the Swarm. It is the way out of a cluster created
-// from the wrong host. allow sees what would go, inside the transaction,
-// and stops the delete by returning an error. The caller reloads the role
-// cache.
+// its page (see Access), in one transaction; nothing changes on the
+// Swarm. It is the way out of a cluster created from the wrong host.
+// allow sees what would go, inside the transaction, and stops the delete
+// by returning an error. The caller reloads the role cache.
 func (s *Service) Delete(ctx context.Context, id string, allow func(Access) error) (Cluster, Access, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
