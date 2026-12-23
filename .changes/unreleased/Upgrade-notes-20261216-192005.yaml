@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: 'Existing hosts keep deploying with the Classic engine, which will be removed in 0.8.0. Classic still ignores or refuses some compose settings (resource limits, security options, devices, sysctls, DNS and static addresses, secrets and configs, extra env files); that will not change, only Compose applies them. Switch a host on its Maintenance tab when you are ready and upgrade its agent first. Before the first deploy, look at the compose settings without effect on the stack page: they start to apply, for example memory limits.'
+body: 'Existing hosts keep deploying with the Classic engine, which will be removed in 0.8.0. Classic keeps ignoring some compose settings (resource limits, security options, devices, sysctls, DNS and static addresses, secrets and configs); that will not change, Compose applies nearly all of them. Switch a host on its Maintenance tab when you are ready and upgrade its agent first. Before the first deploy, look at the compose settings without effect on the stack page: they start to apply, for example memory limits.'
 time: 2026-12-16T19:20:05.000000000Z
 custom:
     Audience: admins
