@@ -512,9 +512,7 @@ func (o *Op) AddSecrets(vals ...string) {
 }
 
 func (o *Op) addSecrets(vals []string) {
-	for _, v := range vals {
-		o.secrets = appendSecret(o.secrets, v)
-	}
+	o.secrets = addForms(o.secrets, vals)
 }
 
 // SetCancel registers how to stop the operation while it is queued.

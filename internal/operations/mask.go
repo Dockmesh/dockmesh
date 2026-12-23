@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/envfile"
@@ -15,6 +16,7 @@ const Masked = "********"
 
 // minSecretLen keeps short values (a "1", "on") from masking unrelated
 // text; they are not worth protecting by substring replacement anyway.
+// "true" and "false" are left out for the same reason.
 const minSecretLen = 4
 
 var maskPatterns = []struct {
@@ -52,55 +54,58 @@ func (o *Op) mask(s string) string {
 	return MaskText(s, o.secrets)
 }
 
-// appendSecret adds v and the encodings it is likely to appear in,
-// longest first so a value never leaks through a shorter variant
-// replacing only part of it.
+// appendSecret adds v to list as SecretForms does.
 func appendSecret(list []string, v string) []string {
-	v = strings.TrimSpace(v)
-	if len(v) < minSecretLen {
-		return list
+	return addForms(list, []string{v})
+}
+
+// SecretForms returns vals and the encodings they are likely to appear in,
+// for MaskText: longest first so a value never leaks through a shorter
+// variant replacing only part of it.
+func SecretForms(vals ...string) []string {
+	return addForms(nil, vals)
+}
+
+func addForms(list, vals []string) []string {
+	seen := make(map[string]bool, len(list))
+	for _, v := range list {
+		seen[v] = true
 	}
-	// Output is logged line by line, so a multi-line value such as a
-	// private key is also masked one line at a time.
-	if strings.Contains(v, "\n") {
-		for _, line := range strings.Split(v, "\n") {
-			list = appendSecret(list, line)
+	var add func(v string)
+	add = func(v string) {
+		v = strings.TrimSpace(v)
+		if len(v) < minSecretLen || strings.EqualFold(v, "true") || strings.EqualFold(v, "false") {
+			return
+		}
+		// Output is logged line by line, so a multi-line value such as a
+		// private key is also masked one line at a time.
+		if strings.Contains(v, "\n") {
+			for line := range strings.SplitSeq(v, "\n") {
+				add(line)
+			}
+		}
+		quoted, _ := json.Marshal(v)
+		for _, form := range []string{
+			strings.Trim(string(quoted), `"`),
+			base64.StdEncoding.EncodeToString([]byte(v)),
+			base64.URLEncoding.EncodeToString([]byte(v)),
+			base64.RawStdEncoding.EncodeToString([]byte(v)),
+			base64.RawURLEncoding.EncodeToString([]byte(v)),
+			url.QueryEscape(v),
+			url.PathEscape(v),
+			v,
+		} {
+			if !seen[form] {
+				seen[form] = true
+				list = append(list, form)
+			}
 		}
 	}
-	quoted, _ := json.Marshal(v)
-	for _, form := range []string{
-		strings.Trim(string(quoted), `"`),
-		base64.StdEncoding.EncodeToString([]byte(v)),
-		base64.URLEncoding.EncodeToString([]byte(v)),
-		base64.RawStdEncoding.EncodeToString([]byte(v)),
-		base64.RawURLEncoding.EncodeToString([]byte(v)),
-		url.QueryEscape(v),
-		url.PathEscape(v),
-		v,
-	} {
-		if !contains(list, form) {
-			list = append(list, form)
-		}
+	for _, v := range vals {
+		add(v)
 	}
-	sortByLenDesc(list)
+	slices.SortStableFunc(list, func(a, b string) int { return len(b) - len(a) })
 	return list
-}
-
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
-}
-
-func sortByLenDesc(list []string) {
-	for i := 1; i < len(list); i++ {
-		for j := i; j > 0 && len(list[j]) > len(list[j-1]); j-- {
-			list[j], list[j-1] = list[j-1], list[j]
-		}
-	}
 }
 
 // EnvValues returns the values of a .env file, to be masked like secrets:

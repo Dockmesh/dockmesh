@@ -1,0 +1,3 @@
+kind: Security
+body: Deploy, scale and update errors no longer show the stack's environment values, or secrets and configs without a file, when a failing hook or healthcheck prints them
+time: 2026-12-23T15:26:17.357290174Z

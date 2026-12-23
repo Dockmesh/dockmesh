@@ -202,6 +202,10 @@ func onlyOptional(proj *composetypes.Project, name string) bool {
 // waitReady waits until a new container of svc is what the rest of the
 // project needs: finished when a service waits for that, else healthy.
 func waitReady(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, id string) error {
+	return maskValues(proj, waitReadyRaw(ctx, cli, proj, svc, id))
+}
+
+func waitReadyRaw(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, id string) error {
 	if neededAs(proj, svc.Name, composetypes.ServiceConditionCompletedSuccessfully) {
 		return waitFinished(ctx, cli, id, finishWait)
 	}
@@ -270,7 +274,7 @@ func WaitDependencies(ctx context.Context, cli *client.Client, proj *composetype
 	deps := dependencies(proj, svc)
 	var warnings []string
 	for _, dep := range slices.Sorted(maps.Keys(deps)) {
-		err := waitDependency(ctx, cli, proj.Name, dep, deps[dep].Condition)
+		err := maskValues(proj, waitDependency(ctx, cli, proj.Name, dep, deps[dep].Condition))
 		if err == nil {
 			continue
 		}
