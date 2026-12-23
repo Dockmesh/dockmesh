@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: 'If you restored a stack from a backup with 0.6.2 or earlier while secrets encryption was on (the default), check its Environment tab: the restore dropped the variables. The backup archives are complete, so restore the same run again after the update to get the environment back. The safe way is a copy: enter a new name that no stack uses in the restore dialog, for example `<stack>-restored`, copy the variables from the copy''s Environment tab into your stack and deploy your stack. Then delete the copy, and on the Volumes page the volumes whose names start with the copy''s name. Restore over the stack itself only if nothing in its files and volumes is newer than the backup, because both are put back too; stop the stack first and deploy it afterwards'
-time: 2026-12-21T01:31:09.811901995Z
-custom:
-  Id: restore-stack-environment
-  Audience: admins
-  Gate: none - nothing changes at the update, only a later restore writes different files
