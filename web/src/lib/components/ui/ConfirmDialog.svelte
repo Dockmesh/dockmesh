@@ -19,7 +19,8 @@
 	});
 
 	const locked = $derived(
-		!!confirm.current?.typeToConfirm && typed.trim() !== confirm.current.typeToConfirm
+		!!confirm.current?.blocked ||
+			(!!confirm.current?.typeToConfirm && typed.trim() !== confirm.current.typeToConfirm)
 	);
 
 	function accept() {
@@ -47,7 +48,7 @@
 					{#each req.items as item, i (i)}<li>{item}</li>{/each}
 				</ul>
 			{/if}
-			{#if req.typeToConfirm}
+			{#if req.typeToConfirm && !req.blocked}
 				<div class="dm-field">
 					<label for="cf-word">{m.ui_confirm_type_before()}<b class="dm-mono">{req.typeToConfirm}</b>{m.ui_confirm_type_after()}</label>
 					<input id="cf-word" class="dm-input dm-mono" autocomplete="off" spellcheck="false" bind:value={typed} data-autofocus />
@@ -60,7 +61,8 @@
 {#snippet footer()}
 	{#if confirm.current}
 		{@const req = confirm.current}
-		<button type="button" class="dm-btn" onclick={() => confirm.reject()}>{req.cancelLabel ?? m.common_cancel()}</button>
+		<button type="button" class="dm-btn" onclick={() => confirm.reject()}>{req.cancelLabel ?? (req.blocked ? m.common_close() : m.common_cancel())}</button>
+		{#if !req.blocked}
 		<button
 			type="button"
 			class="dm-btn {req.danger ? 'dm-btn-danger' : 'dm-btn-primary'}"
@@ -69,6 +71,7 @@
 		>
 			{req.confirmLabel ?? m.common_confirm()}
 		</button>
+		{/if}
 	{/if}
 {/snippet}
 

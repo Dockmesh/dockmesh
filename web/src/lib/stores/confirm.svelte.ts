@@ -26,6 +26,8 @@ export interface ConfirmOptions {
 	danger?: boolean;
 	// Name the user must type before the confirm button unlocks.
 	typeToConfirm?: string;
+	// The action can't be done; the dialog only explains why and closes.
+	blocked?: boolean;
 }
 
 interface PendingRequest extends ConfirmOptions {

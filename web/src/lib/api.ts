@@ -230,6 +230,8 @@ export interface ClusterAccess {
   counts: { assignments: number; invites: number; mappings: number; tokens: number; secrets: number; configs: number };
   // False when names the caller may not see were left out of the lists.
   complete: boolean;
+  // Permissions the caller lacks to erase the cluster's stored values.
+  missing?: ('secrets.manage' | 'configs.manage')[];
 }
 
 export interface ClusterCandidate {

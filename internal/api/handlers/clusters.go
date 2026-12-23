@@ -151,11 +151,14 @@ type clusterAccessView struct {
 	clusters.Access
 	Counts   map[string]int `json:"counts"`
 	Complete bool           `json:"complete"`
+	// Missing lists the permissions the caller lacks to erase the values
+	// stored for the cluster.
+	Missing []rbac.Perm `json:"missing,omitempty"`
 }
 
-func (h *Handlers) viewClusterAccess(r *http.Request, a clusters.Access) clusterAccessView {
+func (h *Handlers) viewClusterAccess(r *http.Request, id string, a clusters.Access) clusterAccessView {
 	acc := middleware.AccessOf(r.Context())
-	v := clusterAccessView{Access: a, Counts: a.Counts(), Complete: true}
+	v := clusterAccessView{Access: a, Counts: a.Counts(), Complete: true, Missing: missingValuePerms(r, id, a)}
 	if !acc.HoldsOn(rbac.PermUsersView, rbac.Global, h.hostTags) {
 		v.Assignments, v.Invites, v.Mappings = []clusters.ScopedAssignment{}, []clusters.ScopedInvite{}, []clusters.ScopedMapping{}
 		v.Complete = len(a.Assignments)+len(a.Invites)+len(a.Mappings) == 0
@@ -183,6 +186,33 @@ func ownsClusterToken(r *http.Request, t clusters.ScopedToken) bool {
 	}
 	self := middleware.APITokenID(r.Context())
 	return self == 0 || self == t.ID
+}
+
+// missingValuePerms lists the permissions the caller lacks on cluster id
+// to erase its stored values. Erasing them with the cluster needs what
+// deleting each one on the cluster's page needs.
+func missingValuePerms(r *http.Request, id string, a clusters.Access) []rbac.Perm {
+	acc, on := middleware.AccessOf(r.Context()), rbac.Resource{ClusterID: id}
+	var missing []rbac.Perm
+	if a.Secrets > 0 && !acc.AllowsOn(rbac.PermSecretsManage, on) {
+		missing = append(missing, rbac.PermSecretsManage)
+	}
+	if a.Configs > 0 && !acc.AllowsOn(rbac.PermConfigsManage, on) {
+		missing = append(missing, rbac.PermConfigsManage)
+	}
+	return missing
+}
+
+// clusterValuesError refuses a cluster delete that would erase stored
+// values the caller may not delete.
+type clusterValuesError struct{ missing []rbac.Perm }
+
+func (e *clusterValuesError) Error() string {
+	names := make([]string, len(e.missing))
+	for i, p := range e.missing {
+		names[i] = string(p)
+	}
+	return "Dockmesh stores values for its secrets or configs, and erasing them also needs " + strings.Join(names, " and ") + " on the cluster"
 }
 
 // errClusterAccessAboveOwn refuses a cluster delete that would remove
@@ -232,7 +262,8 @@ func (h *Handlers) ClusterAccess(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "clusters are not available")
 		return
 	}
-	a, err := h.Clusters.AccessOf(r.Context(), chi.URLParam(r, "id"))
+	id := chi.URLParam(r, "id")
+	a, err := h.Clusters.AccessOf(r.Context(), id)
 	if errors.Is(err, clusters.ErrNotFound) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -240,7 +271,7 @@ func (h *Handlers) ClusterAccess(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, h.viewClusterAccess(r, a))
+	writeJSON(w, http.StatusOK, h.viewClusterAccess(r, id, a))
 }
 
 // DeleteCluster removes a cluster, its memberships and the access on its
@@ -259,12 +290,26 @@ func (h *Handlers) DeleteCluster(w http.ResponseWriter, r *http.Request) {
 	}
 	id := chi.URLParam(r, "id")
 	c, removed, err := h.Clusters.Delete(r.Context(), id, func(a clusters.Access) error {
+		if missing := missingValuePerms(r, id, a); len(missing) > 0 {
+			return &clusterValuesError{missing}
+		}
 		return h.checkClusterAccess(r, id, a)
 	})
+	var values *clusterValuesError
 	switch {
 	case err == nil:
 	case errors.Is(err, clusters.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
+		return
+	case errors.As(err, &values):
+		for _, p := range values.missing {
+			h.AuditPermDenied(r, p)
+		}
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error":   "you can't delete this cluster: " + values.Error(),
+			"code":    "cluster_values_need_manage",
+			"missing": values.missing,
+		})
 		return
 	case errors.Is(err, errClusterAccessAboveOwn):
 		h.AuditPermDenied(r, routePerm(r))
