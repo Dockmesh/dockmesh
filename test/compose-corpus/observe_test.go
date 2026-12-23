@@ -90,6 +90,16 @@ func TestObserveKeepsSettings(t *testing.T) {
 	}
 }
 
+func TestAliasThatStartsTheContainerID(t *testing.T) {
+	const id = "db0454cc4c18aaaabbbbccccddddeeeeffff0000111122223333444455556666"
+	c := parse(t, `{"Id":"`+id+`","Name":"/x-db-1","NetworkSettings":{"Networks":{"x_default":{"Aliases":["x-db-1","db","db0454cc4c18"]}}}}`)
+	f := fields{}
+	(&normaliser{project: "x"}).endpoints(f, "db", c)
+	if got := encode(f["networks[default].aliases"]); got != `["db"]` {
+		t.Errorf("aliases = %s, want only the service name", got)
+	}
+}
+
 func TestSharedNamespaceHostName(t *testing.T) {
 	owner := parse(t, `{"Id":"`+testID+`","Config":{"Labels":{"com.docker.compose.service":"gateway"}}}`)
 	app := parse(t, `{"Id":"ffff","Config":{"Hostname":"5a0454cc4c18","Labels":{"com.docker.compose.service":"app"}},
