@@ -122,7 +122,6 @@ func WaitHealthy(ctx context.Context, cli *client.Client, containerID string, sv
 			span.SetAttributes(attribute.String("health.status", "unhealthy"))
 			last := lastHealthcheckOutput(insp.State.Health.Log)
 			if last != "" {
-				span.SetAttributes(attribute.String("health.output", last))
 				return fmt.Errorf("%w: %s", ErrUnhealthy, last)
 			}
 			return ErrUnhealthy

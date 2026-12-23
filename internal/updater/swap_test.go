@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -11,6 +13,8 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+
+	"github.com/dockmesh/dockmesh/internal/compose"
 )
 
 // fakeDocker records the container API calls a swap makes and fails
@@ -19,6 +23,8 @@ type fakeDocker struct {
 	mu     sync.Mutex
 	calls  []string
 	failOn string
+	// health is the State.Health of the new container, as JSON.
+	health string
 }
 
 var apiVersion = regexp.MustCompile(`^/v[0-9.]+`)
@@ -42,6 +48,8 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(call, "POST /containers/create"):
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"Id":"new"}`))
+	case call == "GET /containers/new/json" && f.health != "":
+		_, _ = w.Write([]byte(`{"Id":"new","State":{"Running":true,"Health":` + f.health + `}}`))
 	case call == "GET /containers/new/json":
 		_, _ = w.Write([]byte(`{"Id":"new","State":{"Running":true,"ExitCode":0}}`))
 	default:
@@ -136,6 +144,49 @@ func TestSwapContainerRemovesOldAfterSuccess(t *testing.T) {
 			t.Fatalf("old container removed before the new one ran: %v", f.calls)
 		}
 	}
+}
+
+func TestSwapContainerMasksHealthcheckOutput(t *testing.T) {
+	f := &fakeDocker{health: `{"Status":"unhealthy","Log":[{"Output":"login hunter2-long failed"}]}`}
+	old := oldContainer()
+	old.Config.Env = []string{"PW=hunter2-long"}
+	old.Config.Healthcheck = &container.HealthConfig{Test: []string{"CMD", "check"}}
+	_, err := swapContainer(context.Background(), f.client(t), old, standaloneSpec(old, "nginx:1.28", nil, nil))
+	if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "login ******** failed") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// An image update of a stack hides the stack's values, but the message
+// still names the service that didn't answer.
+func TestSwapReplicaMasksHealthcheckOutput(t *testing.T) {
+	proj, err := compose.LoadProject(t.Context(), writeCompose(t, `services:
+  postgres: {image: postgres}
+  web:
+    image: nginx:1.27
+    network_mode: none
+    environment: {DB_HOST: postgres, USER_PART: hunter}
+    healthcheck: {test: [CMD, check], interval: 1s, retries: 1}
+x-other: ${PASSWORD}
+`), "demo", "PASSWORD=hunter2-long")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeDocker{health: `{"Status":"unhealthy","Log":[{"Output":"postgres refused hunter2-long"}]}`}
+	svc := proj.Services["web"]
+	_, err = new(Service).swapReplica(t.Context(), f.client(t), &stackTarget{stack: "demo", proj: proj, svc: &svc}, "new", "nginx:1.28")
+	if err == nil || !strings.Contains(err.Error(), "postgres refused ********") || strings.Contains(err.Error(), "2-long") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func writeCompose(t *testing.T, yaml string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func TestSwapContainerRefusesAutoRemove(t *testing.T) {

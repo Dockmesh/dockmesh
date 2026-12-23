@@ -1,0 +1,3 @@
+kind: Security
+body: 'When a failing hook or healthcheck prints values of the stack''s environment, or of secrets and configs defined without `file:`, deploy, scale and update errors now show `********` instead'
+time: 2026-12-23T15:26:17.357290174Z

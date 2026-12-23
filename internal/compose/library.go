@@ -249,6 +249,7 @@ func (r *libraryRun) up(ctx context.Context, replicas map[string]int, only strin
 	if err == nil {
 		return nil
 	}
+	err = MaskValues(r.proj, err, r.oldEnv(ctx)...)
 	if rerr := r.repair(ctx); rerr != nil {
 		err = fmt.Errorf("%w; bringing the previous containers back: %w", err, rerr)
 	}

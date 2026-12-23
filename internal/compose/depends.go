@@ -202,6 +202,15 @@ func onlyOptional(proj *composetypes.Project, name string) bool {
 // waitReady waits until a new container of svc is what the rest of the
 // project needs: finished when a service waits for that, else healthy.
 func waitReady(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, id string) error {
+	err := waitReadyRaw(ctx, cli, proj, svc, id)
+	if err == nil {
+		return nil
+	}
+	// A restarted container can still run with values the stack no longer has.
+	return MaskValues(proj, err, containerValues(ctx, cli, []string{id})...)
+}
+
+func waitReadyRaw(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, id string) error {
 	if neededAs(proj, svc.Name, composetypes.ServiceConditionCompletedSuccessfully) {
 		return waitFinished(ctx, cli, id, finishWait)
 	}
@@ -270,7 +279,7 @@ func WaitDependencies(ctx context.Context, cli *client.Client, proj *composetype
 	deps := dependencies(proj, svc)
 	var warnings []string
 	for _, dep := range slices.Sorted(maps.Keys(deps)) {
-		err := waitDependency(ctx, cli, proj.Name, dep, deps[dep].Condition)
+		err := MaskValues(proj, waitDependency(ctx, cli, proj, dep, deps[dep].Condition))
 		if err == nil {
 			continue
 		}
@@ -300,8 +309,8 @@ func checkBeforeReplace(ctx context.Context, cli *client.Client, proj *composety
 	return err
 }
 
-func waitDependency(ctx context.Context, cli *client.Client, stack, dep, condition string) error {
-	all, err := ServiceContainers(ctx, cli, stack, dep)
+func waitDependency(ctx context.Context, cli *client.Client, proj *composetypes.Project, dep, condition string) error {
+	all, err := ServiceContainers(ctx, cli, proj.Name, dep)
 	if err != nil {
 		return err
 	}
@@ -324,7 +333,8 @@ func waitDependency(ctx context.Context, cli *client.Client, stack, dep, conditi
 		}
 		for _, c := range up {
 			if err := waitHealthyContainer(ctx, cli, c.ID); err != nil {
-				return err
+				// It can run with older values than the project has now.
+				return MaskValues(proj, err, containerValues(ctx, cli, []string{c.ID})...)
 			}
 		}
 		return nil
