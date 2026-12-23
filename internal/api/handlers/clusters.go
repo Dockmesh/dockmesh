@@ -330,11 +330,12 @@ func (h *Handlers) DeleteCluster(w http.ResponseWriter, r *http.Request) {
 	for _, t := range removed.Tokens {
 		tokens = append(tokens, t.ID)
 	}
-	h.audit(r, audit.ActionClusterDelete, id, map[string]any{
+	h.auditDetached(r, audit.ActionClusterDelete, id, map[string]any{
 		"name": c.Name, "origin": c.OriginHost, "members": hosts,
 		"removed": removed.Counts(), "revoked_tokens": tokens,
 	})
-	if err := h.reloadRoles(r.Context()); err != nil {
+	// The delete is done, also for a client that has gone away.
+	if err := h.reloadRoles(context.WithoutCancel(r.Context())); err != nil {
 		slog.Error("reload roles after cluster delete", "cluster", id, "err", err)
 		writeError(w, http.StatusInternalServerError, "the cluster and its access were deleted, but the permission cache could not be reloaded; restart Dockmesh so the removed roles stop applying")
 		return
