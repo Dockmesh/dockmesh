@@ -429,6 +429,15 @@
       return;
     }
     const n = access.counts;
+    if (access.missing?.length) {
+      await confirm.ask({
+        title: m.hosts_cluster_delete_blocked_title({ name: c.name }),
+        message: m.hosts_cluster_delete_blocked({ secrets: n.secrets, configs: n.configs }),
+        body: m.hosts_cluster_delete_blocked_missing({ missing: access.missing.join(', ') }),
+        blocked: true
+      });
+      return;
+    }
     let body: string = n.assignments + n.mappings + n.invites + n.tokens > 0
       ? m.hosts_cluster_delete_access({ assignments: n.assignments, mappings: n.mappings, invites: n.invites, tokens: n.tokens })
       : m.hosts_cluster_delete_no_access();

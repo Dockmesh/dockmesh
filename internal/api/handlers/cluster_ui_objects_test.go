@@ -529,3 +529,87 @@ func TestDeleteClusterErasesStoredValues(t *testing.T) {
 		t.Errorf("audit %s", text)
 	}
 }
+
+// A role with only Hosts: Manage deletes a cluster without stored values.
+// With values it also needs the manage permission of their kind on the
+// cluster; the preview names what is missing and a refused delete changes
+// nothing.
+func TestDeleteClusterWithValuesNeedsManage(t *testing.T) {
+	both := []rbac.Perm{rbac.PermSecretsManage, rbac.PermConfigsManage}
+	tests := []struct {
+		name    string
+		kinds   []string
+		deleted bool // the values were deleted on the cluster page before
+		extra   []rbac.Perm
+		scope   rbac.Scope
+		missing []rbac.Perm
+	}{
+		{name: "no values"},
+		{name: "deleted values", kinds: []string{objectSecret, objectConfig}, deleted: true},
+		{name: "secret", kinds: []string{objectSecret}, missing: both[:1]},
+		{name: "config", kinds: []string{objectConfig}, missing: both[1:]},
+		{name: "both", kinds: []string{objectSecret, objectConfig}, missing: both},
+		{name: "manage on the cluster", kinds: []string{objectSecret, objectConfig}, extra: both, scope: rbac.Scope{Type: rbac.ScopeCluster, Host: "c1"}},
+		{name: "manage on another cluster", kinds: []string{objectSecret}, extra: both, scope: rbac.Scope{Type: rbac.ScopeCluster, Host: "c2"}, missing: both[:1]},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, _ := newUIEnv(t, true)
+			ctx := context.Background()
+			store := e.h.SwarmObjects
+			for _, kind := range tt.kinds {
+				o, err := store.Create(ctx, "c1", kind, "x", "", []byte(testSecretValue))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tt.deleted {
+					if err := store.Delete(ctx, o); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			e.role("hosts-manager", []rbac.Perm{rbac.PermClustersCreate})
+			u := e.user("hosta", "hosts-manager")
+			if tt.extra != nil {
+				e.role("values", tt.extra)
+				if _, err := e.h.Roles.AddAssignment(ctx, rbac.Assignment{UserID: u.ID, Role: "values", Scope: tt.scope, Source: rbac.SourceManual}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx = middleware.WithIdentity(ctx, middleware.Identity{UserID: u.ID, Access: e.h.Roles.AccessFor(u.ID)})
+
+			var view clusterAccessView
+			rr := clusterIDCall(ctx, e.h.ClusterAccess, http.MethodGet, "c1")
+			if err := json.Unmarshal(rr.Body.Bytes(), &view); err != nil || !slices.Equal(view.Missing, tt.missing) {
+				t.Fatalf("access %d %s, want missing %v", rr.Code, rr.Body, tt.missing)
+			}
+
+			rr = clusterIDCall(ctx, e.h.DeleteCluster, http.MethodDelete, "c1")
+			if tt.missing == nil {
+				if rr.Code != http.StatusNoContent {
+					t.Fatalf("delete %d %s", rr.Code, rr.Body)
+				}
+				return
+			}
+			var refusal struct {
+				Error   string      `json:"error"`
+				Code    string      `json:"code"`
+				Missing []rbac.Perm `json:"missing"`
+			}
+			if err := json.Unmarshal(rr.Body.Bytes(), &refusal); err != nil || rr.Code != http.StatusForbidden ||
+				refusal.Code != "cluster_values_need_manage" || !slices.Equal(refusal.Missing, tt.missing) {
+				t.Fatalf("delete %d %s", rr.Code, rr.Body)
+			}
+			for _, p := range tt.missing {
+				if !strings.Contains(refusal.Error, string(p)) {
+					t.Errorf("the message %q doesn't name %s", refusal.Error, p)
+				}
+			}
+			for _, kind := range tt.kinds {
+				if l, err := store.List(context.Background(), "c1", kind); err != nil || len(l) != 1 {
+					t.Errorf("%s after the refused delete: %v %v", kind, l, err)
+				}
+			}
+		})
+	}
+}

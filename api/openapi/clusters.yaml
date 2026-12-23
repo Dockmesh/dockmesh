@@ -89,6 +89,8 @@ paths:
         beforehand. The caller must be able to grant every assignment and
         group mapping role on the cluster scope, and needs
         `tokens.manage_others` when another user's token would be revoked.
+        A cluster with stored secret values also needs `secrets.manage` on
+        the cluster, one with stored config values `configs.manage`.
         Nothing changes on the Swarm. Audited as `cluster.delete` with the
         counts per kind and the revoked token ids.
       parameters:
@@ -103,11 +105,20 @@ paths:
           description: |
             Missing `clusters.create`, or (code `cluster_access_above_own`)
             the cluster holds access above the caller's own; the message
-            names the assignment, mapping or token that blocks the delete.
+            names the assignment, mapping or token that blocks the delete, or
+            (code `cluster_values_need_manage`) the cluster has stored values
+            the caller may not erase; `missing` lists the permissions.
             Nothing was deleted.
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/Error"}
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Error"}
+                  - type: object
+                    properties:
+                      missing:
+                        type: array
+                        items: {type: string, enum: [secrets.manage, configs.manage]}
         "404": {$ref: "#/components/responses/NotFound"}
         "500":
           description: Deleting failed and nothing changed, or (code `cluster_deleted_cache_stale`) everything was deleted but the permission cache could not be reloaded.
@@ -174,7 +185,8 @@ paths:
         only with `tokens.manage_others`. `counts` also has the stored
         secrets and configs of the cluster's page, never their names.
         `complete` is false when names
-        were left out.
+        were left out. `missing` lists the permissions the caller lacks to
+        erase the stored values; while it is set, the delete answers 403.
       parameters:
         - name: id
           in: path
@@ -2976,6 +2988,10 @@ components:
             mappings: {type: integer}
             tokens: {type: integer}
         complete: {type: boolean}
+        missing:
+          type: array
+          description: Permissions the caller lacks on the cluster to erase its stored values; absent when none is missing.
+          items: {type: string, enum: [secrets.manage, configs.manage]}
         assignments:
           type: array
           items:
