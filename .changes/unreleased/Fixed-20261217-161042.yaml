@@ -1,5 +1,0 @@
-kind: Fixed
-body: 'Editing a variable on the Environment tab changes only its own line of the .env: quotes, comments and the other lines stay as written. Before, every save from the table dropped the comments and the quotes around all values, and since `${VAR}` gets the quotes as part of the value, other variables could change with it. The table now shows values with their quotes. What an earlier save dropped does not come back by itself'
-time: 2026-12-17T16:10:42.834311007Z
-custom:
-  Gate: none - only what the browser sends when a user saves changes
