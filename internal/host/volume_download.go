@@ -78,7 +78,7 @@ func openFileViaHelper(ctx context.Context, cli *client.Client, volumeName, sub 
 	}
 	cfg, hostCfg := helperContainerConfig(volumeName, downloadFileScript(target))
 	cfg.AttachStdout, cfg.AttachStderr = true, true
-	created, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
+	created, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
 	if err != nil {
 		return nil, fmt.Errorf("volume helper: create: %w", err)
 	}

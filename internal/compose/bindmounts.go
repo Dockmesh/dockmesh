@@ -428,7 +428,7 @@ func copyBindData(ctx context.Context, cli *client.Client, containerID, srcPath,
 			return 0, fmt.Errorf("pull helper image: %w", err)
 		}
 	}
-	helper, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	helper, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:  bindCopyHelperImage,
 			Cmd:    []string{"true"},

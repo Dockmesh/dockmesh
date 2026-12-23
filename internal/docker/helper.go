@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
@@ -19,6 +21,87 @@ const HelperTimeout = time.Minute
 // stream whole archives there, which the json-file driver would store
 // again, several times their size.
 var HelperLogConfig = container.LogConfig{Type: "none"}
+
+// HelperStopWait bounds how long a process that ends waits for helpers
+// Docker is still creating, see WaitHelpers.
+const HelperStopWait = 5 * time.Second
+
+// HelperRemoveAPI is the part of the Docker client RemoveHelper needs.
+type HelperRemoveAPI interface {
+	ContainerRemove(ctx context.Context, id string, opts client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
+}
+
+// HelperCreateAPI is the part of the Docker client CreateHelper needs.
+type HelperCreateAPI interface {
+	HelperRemoveAPI
+	ContainerCreate(ctx context.Context, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error)
+}
+
+// creatingHelpers counts the helpers CreateHelper has not settled yet.
+var creatingHelpers atomic.Int64
+
+// CreateHelper creates a helper container. Docker finishes a create whose
+// request was cancelled, and then nobody knows the container's ID. So the
+// request outlives ctx: CreateHelper returns as soon as ctx ends, and the
+// container is removed in the background once Docker has made it.
+func CreateHelper(ctx context.Context, cli HelperCreateAPI, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
+	if err := ctx.Err(); err != nil {
+		return client.ContainerCreateResult{}, err
+	}
+	type created struct {
+		resp client.ContainerCreateResult
+		err  error
+	}
+	cctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan created, 1)
+	creatingHelpers.Add(1)
+	go func() {
+		resp, err := cli.ContainerCreate(cctx, opts)
+		done <- created{resp, err}
+	}()
+	select {
+	case c := <-done:
+		cancel()
+		creatingHelpers.Add(-1)
+		return c.resp, c.err
+	case <-ctx.Done():
+	}
+	go func() {
+		defer creatingHelpers.Add(-1)
+		defer cancel()
+		defer time.AfterFunc(HelperTimeout, cancel).Stop()
+		c := <-done
+		switch {
+		case c.err == nil:
+			RemoveHelper(cctx, cli, c.resp.ID)
+		case cctx.Err() != nil:
+			slog.Warn("docker did not answer in time; a helper container may be left", "err", c.err)
+		}
+	}()
+	return client.ContainerCreateResult{}, ctx.Err()
+}
+
+// RemoveHelper removes a helper container on its own deadline, also when
+// ctx is already done.
+func RemoveHelper(ctx context.Context, cli HelperRemoveAPI, id string) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), HelperTimeout)
+	defer cancel()
+	if _, err := cli.ContainerRemove(rctx, id, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
+		slog.Warn("remove helper container", "id", id, "err", err)
+	}
+}
+
+// WaitHelpers waits until every helper being created is handed to its
+// caller or removed, at most limit. A process calls it before it exits,
+// after the contexts of its work were cancelled.
+func WaitHelpers(limit time.Duration) {
+	for end := time.Now().Add(limit); creatingHelpers.Load() > 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			slog.Warn("docker is still creating a helper container; it may be left")
+			return
+		}
+	}
+}
 
 // HelperAPI is the part of the Docker client FinishHelper needs.
 type HelperAPI interface {

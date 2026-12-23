@@ -18,6 +18,8 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
+
+	"github.com/dockmesh/dockmesh/internal/docker"
 )
 
 // Docker volumes live at /var/lib/docker/volumes/<name>/_data which is
@@ -304,7 +306,7 @@ func dockerHelperRunner(cli *client.Client, volumeName string) helperRunner {
 		}
 
 		cfg, hostCfg := helperContainerConfig(volumeName, script)
-		createResp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
+		createResp, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
 		if err != nil {
 			return helperResult{}, fmt.Errorf("volume helper: create: %w", err)
 		}

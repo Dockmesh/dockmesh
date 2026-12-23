@@ -253,7 +253,7 @@ func (h *Helper) empty(ctx context.Context, t target) error {
 }
 
 func (h *Helper) create(ctx context.Context, t target, readOnly bool, cmd, caps []string) (string, error) {
-	resp, err := h.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	resp, err := docker.CreateHelper(ctx, h.cli, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:  Image,
 			Cmd:    cmd,

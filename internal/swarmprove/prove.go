@@ -119,7 +119,7 @@ func readFiles(ctx context.Context, cli API, dir string) (cert, key []byte, err 
 		return nil, nil, err
 	}
 	sweep(ctx, cli)
-	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	resp, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:           Image,
 			Cmd:             []string{"true"},
