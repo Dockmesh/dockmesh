@@ -87,6 +87,7 @@ func newRotateEnv(t *testing.T) *rotateEnv {
 	must(e.db.Exec(`INSERT INTO proxy_certificates (name, certificate, private_key) VALUES ('c', '', ?)`, certKey))(t)
 	namingKey := must(e.sec.SealString("naming-key-secret"))(t)
 	must(e.db.Exec(`INSERT INTO settings (key, value) VALUES ('swarm_secret_naming_key', ?)`, namingKey))(t)
+	must(e.db.Exec(`INSERT INTO clusters (id, name, origin_host) VALUES ('c1', 'c1', 'local')`))(t)
 	must(swarmobjects.NewStore(e.db, e.sec).Create(ctx, "c1", swarmobjects.KindSecret, "tok", "", []byte("swarm-secret")))(t)
 
 	authSvc := auth.NewService(e.db, []byte(strings.Repeat("k", 32)))

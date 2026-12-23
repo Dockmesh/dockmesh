@@ -37,6 +37,7 @@ var (
 	// plaintext.
 	ErrEncryptionOff = errors.New("secrets on the cluster page need secrets encryption (DOCKMESH_SECRETS_ENCRYPT_ENV)")
 	ErrBadKind       = errors.New("kind must be secret or config")
+	ErrNoCluster     = errors.New("the cluster was removed from Dockmesh")
 	// ErrChanged: another rotation or a delete changed the object since it
 	// was read.
 	ErrChanged = errors.New("the secret or config changed meanwhile; reload and try again")
@@ -167,7 +168,8 @@ func (s *Store) seal(kind string, value []byte) (string, error) {
 }
 
 // Create stores a new object with value as its version 1, active. The
-// Swarm id is set once the manager created it.
+// Swarm id is set once the manager created it. ErrNoCluster means the
+// cluster was removed meanwhile, whose delete erases every stored value.
 func (s *Store) Create(ctx context.Context, clusterID, kind, name, actor string, value []byte) (Object, error) {
 	if !validKind(kind) {
 		return Object{}, ErrBadKind
@@ -181,13 +183,18 @@ func (s *Store) Create(ctx context.Context, clusterID, kind, name, actor string,
 		return Object{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `INSERT INTO swarm_objects (cluster_id, kind, name, created_by) VALUES (?, ?, ?, ?)`,
-		clusterID, kind, name, actor)
+	res, err := tx.ExecContext(ctx, `INSERT INTO swarm_objects (cluster_id, kind, name, created_by)
+		SELECT id, ?, ?, ? FROM clusters WHERE id = ?`, kind, name, actor, clusterID)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return Object{}, ErrExists
 		}
 		return Object{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return Object{}, err
+	} else if n == 0 {
+		return Object{}, ErrNoCluster
 	}
 	id, err := res.LastInsertId()
 	if err != nil {

@@ -83,7 +83,9 @@ paths:
         cluster, deletes the role assignments and IdP group mappings on its
         `cluster` scope, revokes API tokens restricted to it (never widens
         them), and drops the cluster from unused invites; an invite left
-        with no scope expires. `GET /clusters/{id}/access` lists all of it
+        with no scope expires. The values Dockmesh stores for secrets and
+        configs created on the cluster's page are erased, every version of
+        them. `GET /clusters/{id}/access` lists all of it
         beforehand. The caller must be able to grant every assignment and
         group mapping role on the cluster scope, and needs
         `tokens.manage_others` when another user's token would be revoked.
@@ -169,7 +171,9 @@ paths:
         active API tokens on the cluster's scope. `counts` always covers
         everything; the lists name users, invites and mappings only for
         callers with `users.view` on everything, and other users' tokens
-        only with `tokens.manage_others`. `complete` is false when names
+        only with `tokens.manage_others`. `counts` also has the stored
+        secrets and configs of the cluster's page, never their names.
+        `complete` is false when names
         were left out.
       parameters:
         - name: id
@@ -2963,8 +2967,10 @@ components:
       properties:
         counts:
           type: object
-          required: [assignments, invites, mappings, tokens]
+          required: [assignments, invites, mappings, tokens, secrets, configs]
           properties:
+            secrets: {type: integer, description: Secrets created on the cluster's page whose stored values are erased.}
+            configs: {type: integer, description: Configs created on the cluster's page whose stored values are erased.}
             assignments: {type: integer}
             invites: {type: integer}
             mappings: {type: integer}
