@@ -97,9 +97,15 @@ func (w *Watcher) poll(ctx context.Context, only *Targets) {
 func (w *Watcher) pollLocked(ctx context.Context, only *Targets) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
+	w.mu.Lock()
+	clear(w.gone)
+	w.mu.Unlock()
+	w.forgetDeleted(ctx)
 	scans := w.scanHosts(ctx, only)
 	scans = append(scans, w.scanClusters(ctx, only)...)
 	w.check(ctx, scans)
+	// Again, for a delete that a store of this check overlapped.
+	w.forgetDeleted(ctx)
 	w.expire(ctx)
 }
 
@@ -322,10 +328,14 @@ func (w *Watcher) check(ctx context.Context, scans []*scan) {
 
 	var fresh []UpdateInfo
 	for i, s := range scans {
+		target := checkKey{kind: s.kind, id: s.id}
 		w.mu.Lock()
-		w.targets[checkKey{kind: s.kind, id: s.id}] = s.status
+		_, gone := w.gone[target]
+		if !gone {
+			w.targets[target] = s.status
+		}
 		w.mu.Unlock()
-		if s.status.stale() {
+		if gone || s.status.stale() {
 			continue
 		}
 		var unreachable []string
@@ -521,6 +531,9 @@ func (w *Watcher) record(ctx context.Context, fresh []UpdateInfo) {
 	}
 	for _, info := range fresh {
 		k := keyOf(info)
+		if _, gone := w.gone[checkKey{kind: k.kind, id: k.id}]; gone {
+			continue
+		}
 		prev, had := w.cache[k]
 		if had && info.Error != "" && info.RemoteDigest == "" && prev.LocalDigest == info.LocalDigest {
 			info.RemoteDigest, info.UpdateAvailable, info.Platform = prev.RemoteDigest, prev.UpdateAvailable, prev.Platform

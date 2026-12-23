@@ -164,6 +164,9 @@ type Watcher struct {
 	notifiedTag map[checkKey]string
 	targets     map[checkKey]TargetStatus
 	manual      map[string]time.Time
+	// gone are the hosts and clusters deleted since the running check
+	// started; it may still hold their images and must not record them.
+	gone map[checkKey]struct{}
 	// connected are hosts whose agent connected since the last recheck;
 	// wake tells the poll loop that there are some.
 	connected map[string]struct{}
@@ -225,6 +228,7 @@ func NewWatcher(db *sql.DB, interval time.Duration) *Watcher {
 		notifiedTag: make(map[checkKey]string),
 		targets:     make(map[checkKey]TargetStatus),
 		manual:      make(map[string]time.Time),
+		gone:        make(map[checkKey]struct{}),
 		connected:   make(map[string]struct{}),
 		wake:        make(chan struct{}, 1),
 		base:        context.Background(),
@@ -718,6 +722,105 @@ func (w *Watcher) expire(ctx context.Context) {
 	if _, err := w.db.ExecContext(ctx, `DELETE FROM image_update_results WHERE checked_at < ?`, cutoff.UTC()); err != nil {
 		slog.Warn("image-update watcher: expire stored checks failed", "err", err)
 	}
+}
+
+// Forget drops the status and the stored results of a deleted host or
+// cluster.
+func (w *Watcher) Forget(ctx context.Context, kind, id string) {
+	if w == nil {
+		return
+	}
+	target := checkKey{kind: kind, id: id}
+	w.mu.Lock()
+	w.gone[target] = struct{}{}
+	delete(w.targets, target)
+	for k := range w.cache {
+		if k.kind == kind && k.id == id {
+			delete(w.cache, k)
+			delete(w.notified, k)
+			delete(w.notifiedTag, k)
+		}
+	}
+	w.mu.Unlock()
+	if w.db == nil {
+		return
+	}
+	if _, err := w.db.ExecContext(ctx, `DELETE FROM image_update_results WHERE target_kind = ? AND target_id = ?`, kind, id); err != nil {
+		slog.Warn("image-update watcher: delete the stored checks of a deleted target failed", "kind", kind, "target", id, "err", err)
+	}
+}
+
+// forgetDeleted forgets the hosts and clusters that no longer exist, for
+// example after a delete with the command line. A list that can't be read
+// says nothing about its targets, so they are kept.
+func (w *Watcher) forgetDeleted(ctx context.Context) {
+	known := map[checkKey]bool{}
+	read := map[string]bool{}
+	if list, err := w.hosts.List(ctx); err != nil {
+		slog.Warn("image-update watcher: list hosts to forget deleted ones failed", "err", err)
+	} else {
+		read[KindHost] = true
+		for _, h := range list {
+			known[checkKey{kind: KindHost, id: h.ID}] = true
+		}
+	}
+	if w.clusters != nil {
+		if ids, err := w.clusters.ClusterIDs(ctx); err != nil {
+			slog.Warn("image-update watcher: list clusters to forget deleted ones failed", "err", err)
+		} else {
+			read[KindCluster] = true
+			for _, id := range ids {
+				known[checkKey{kind: KindCluster, id: id}] = true
+			}
+		}
+	}
+	deleted := map[checkKey]struct{}{}
+	add := func(kind, id string) {
+		if k := (checkKey{kind: kind, id: id}); read[kind] && !known[k] {
+			deleted[k] = struct{}{}
+		}
+	}
+	w.mu.RLock()
+	for k := range w.targets {
+		add(k.kind, k.id)
+	}
+	for k := range w.cache {
+		add(k.kind, k.id)
+	}
+	w.mu.RUnlock()
+	for _, k := range w.storedTargets(ctx) {
+		add(k.kind, k.id)
+	}
+	for k := range deleted {
+		w.Forget(ctx, k.kind, k.id)
+	}
+}
+
+// storedTargets lists the hosts and clusters that have stored results.
+func (w *Watcher) storedTargets(ctx context.Context) []checkKey {
+	if w.db == nil {
+		return nil
+	}
+	rows, err := w.db.QueryContext(ctx, `SELECT DISTINCT target_kind, target_id FROM image_update_results`)
+	if err != nil {
+		slog.Warn("image-update watcher: list stored checks failed", "err", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []checkKey
+	for rows.Next() {
+		var k checkKey
+		if err := rows.Scan(&k.kind, &k.id); err != nil {
+			slog.Warn("image-update watcher: list stored checks failed", "err", err)
+			return nil
+		}
+		out = append(out, k)
+	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("image-update watcher: list stored checks failed", "err", err)
+		return nil
+	}
+	return out
 }
 
 func nullTime(t time.Time) sql.NullTime {

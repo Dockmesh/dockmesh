@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/hosttags"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/updater"
 	"github.com/dockmesh/dockmesh/internal/webtls"
 	"github.com/go-chi/chi/v5"
 )
@@ -175,6 +177,7 @@ func (h *Handlers) DeleteAgent(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("compose engine cleanup after agent delete", "id", id, "err", err)
 		}
 	}
+	h.UpdateWatcher.Forget(context.WithoutCancel(r.Context()), updater.KindHost, id)
 	h.audit(r, audit.ActionAgentDelete, "agent:"+id, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
