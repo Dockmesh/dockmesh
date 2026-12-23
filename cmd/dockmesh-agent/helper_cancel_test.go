@@ -7,7 +7,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
-	"github.com/dockmesh/dockmesh/internal/docker/dockertest"
+	"github.com/dockmesh/dockmesh/internal/docker/dockerfake"
 )
 
 func TestCancelledCreateLeavesNoHelper(t *testing.T) {
@@ -17,7 +17,7 @@ func TestCancelledCreateLeavesNoHelper(t *testing.T) {
 		"import": func(cli *client.Client, reg *streamReg) error { return runVolumeImportStream(nil, cli, open, reg) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			dockertest.CancelledCreate(t, func(ctx context.Context, cli *client.Client) error {
+			dockerfake.CancelledCreate(t, func(ctx context.Context, cli *client.Client) error {
 				return run(cli, &streamReg{ctx: ctx})
 			})
 		})

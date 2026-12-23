@@ -310,9 +310,7 @@ func dockerHelperRunner(cli *client.Client, volumeName string) helperRunner {
 		if err != nil {
 			return helperResult{}, fmt.Errorf("volume helper: create: %w", err)
 		}
-		defer func() {
-			_, _ = cli.ContainerRemove(context.WithoutCancel(ctx), createResp.ID, client.ContainerRemoveOptions{Force: true})
-		}()
+		defer docker.RemoveHelper(ctx, cli, createResp.ID)
 
 		if _, err := cli.ContainerStart(ctx, createResp.ID, client.ContainerStartOptions{}); err != nil {
 			return helperResult{}, fmt.Errorf("volume helper: start: %w", err)

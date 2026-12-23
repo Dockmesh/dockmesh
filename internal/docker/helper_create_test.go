@@ -63,7 +63,7 @@ func TestCreateHelperCancelledWhileDockerCreates(t *testing.T) {
 
 // A helper whose caller got its ID belongs to the caller, also when the
 // context ends right after.
-func TestCreateHelperNeverRemovesARunningOne(t *testing.T) {
+func TestCreateHelperLeavesAHandedOverOne(t *testing.T) {
 	f := newFakeCreate()
 	close(f.release)
 	ctx, cancel := context.WithCancel(t.Context())

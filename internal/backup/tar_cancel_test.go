@@ -8,7 +8,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/dockmesh/dockmesh/internal/docker"
-	"github.com/dockmesh/dockmesh/internal/docker/dockertest"
+	"github.com/dockmesh/dockmesh/internal/docker/dockerfake"
 )
 
 func TestCancelledCreateLeavesNoHelper(t *testing.T) {
@@ -22,7 +22,7 @@ func TestCancelledCreateLeavesNoHelper(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dockertest.CancelledCreate(t, func(ctx context.Context, cli *client.Client) error {
+			dockerfake.CancelledCreate(t, func(ctx context.Context, cli *client.Client) error {
 				return run(ctx, docker.Wrap(cli)) //nolint:contextcheck // Wrap's monitor has no context
 			})
 		})

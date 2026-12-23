@@ -439,9 +439,7 @@ func copyBindData(ctx context.Context, cli *client.Client, containerID, srcPath,
 	if err != nil {
 		return 0, err
 	}
-	defer func() {
-		_, _ = cli.ContainerRemove(context.WithoutCancel(ctx), helper.ID, client.ContainerRemoveOptions{Force: true})
-	}()
+	defer docker.RemoveHelper(ctx, cli, helper.ID)
 
 	src, err := cli.CopyFromContainer(ctx, containerID, client.CopyFromContainerOptions{SourcePath: srcPath})
 	if err != nil {

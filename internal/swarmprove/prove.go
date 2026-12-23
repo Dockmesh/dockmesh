@@ -142,11 +142,7 @@ func readFiles(ctx context.Context, cli API, dir string) (cert, key []byte, err 
 	if err != nil {
 		return nil, nil, fmt.Errorf("create proof helper: %w", err)
 	}
-	defer func() {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), docker.HelperTimeout)
-		defer cancel()
-		_, _ = cli.ContainerRemove(rctx, resp.ID, client.ContainerRemoveOptions{Force: true})
-	}()
+	defer docker.RemoveHelper(ctx, cli, resp.ID)
 	cert, err = copyFile(ctx, cli, resp.ID, certFile)
 	if err != nil {
 		return nil, nil, err

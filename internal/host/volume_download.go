@@ -82,11 +82,7 @@ func openFileViaHelper(ctx context.Context, cli *client.Client, volumeName, sub 
 	if err != nil {
 		return nil, fmt.Errorf("volume helper: create: %w", err)
 	}
-	remove := func() {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		_, _ = cli.ContainerRemove(rctx, created.ID, client.ContainerRemoveOptions{Force: true})
-	}
+	remove := func() { docker.RemoveHelper(ctx, cli, created.ID) }
 	attach, err := cli.ContainerAttach(ctx, created.ID, client.ContainerAttachOptions{Stream: true, Stdout: true, Stderr: true})
 	if err != nil {
 		remove()

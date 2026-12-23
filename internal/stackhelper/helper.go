@@ -284,9 +284,7 @@ func (h *Helper) create(ctx context.Context, t target, readOnly bool, cmd, caps 
 }
 
 func (h *Helper) remove(ctx context.Context, id string) {
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), docker.HelperTimeout)
-	defer cancel()
-	_, _ = h.cli.ContainerRemove(rctx, id, client.ContainerRemoveOptions{Force: true})
+	docker.RemoveHelper(ctx, h.cli, id)
 }
 
 // ensureImage pulls the pinned image when it is missing. On an air-gapped

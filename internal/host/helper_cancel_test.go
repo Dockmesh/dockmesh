@@ -7,7 +7,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/dockmesh/dockmesh/internal/docker"
-	"github.com/dockmesh/dockmesh/internal/docker/dockertest"
+	"github.com/dockmesh/dockmesh/internal/docker/dockerfake"
 )
 
 func TestCancelledCreateLeavesNoHelper(t *testing.T) {
@@ -25,6 +25,6 @@ func TestCancelledCreateLeavesNoHelper(t *testing.T) {
 			return err
 		},
 	} {
-		t.Run(name, func(t *testing.T) { dockertest.CancelledCreate(t, run) })
+		t.Run(name, func(t *testing.T) { dockerfake.CancelledCreate(t, run) })
 	}
 }

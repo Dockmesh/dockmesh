@@ -1,5 +1,5 @@
-// Package dockertest has fakes of the Docker daemon for tests.
-package dockertest
+// Package dockerfake has fakes of the Docker daemon for tests.
+package dockerfake
 
 import (
 	"context"
