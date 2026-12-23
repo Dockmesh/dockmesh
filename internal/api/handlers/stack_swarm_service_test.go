@@ -16,6 +16,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/stacklock"
 )
 
 // serviceSwarm is fakeSwarm whose services report an update state.
@@ -213,7 +214,7 @@ func TestSwarmRollbackNeedsViewOfPreviousObjects(t *testing.T) {
 		return []agents.SwarmObject{{ID: objID('a'), Name: "shared", Labels: labels, UsedBy: []agents.SwarmObjectUse{use}}}
 	}
 	stackLabels := func(stack string) map[string]string {
-		return map[string]string{agents.LabelDockmeshObject: agents.ObjectKindStack, agents.LabelStackNamespace: stack}
+		return map[string]string{agents.LabelDockmeshObject: agents.ObjectKindStack, agents.LabelStackNamespace: stack, agents.LabelDockmeshKey: "pw"}
 	}
 	everyone := []string{"op", "op-stack", "op-view", "op-node"}
 	for _, tc := range []struct {
@@ -253,6 +254,36 @@ func TestSwarmRollbackNeedsViewOfPreviousObjects(t *testing.T) {
 	}
 	if code, body := e.serviceAction("u-op-view", "web", "rollback"); code != http.StatusOK {
 		t.Errorf("unreadable objects with both rights: %d: %s", code, body)
+	}
+}
+
+// A refused rollback ends the hold of a deploy that is rolling out; the
+// cleanup that waits for the rollout still runs once it has finished.
+func TestSwarmRefusedRollbackKeepsCleanup(t *testing.T) {
+	oldPoll := swarmUpdatePoll
+	swarmUpdatePoll = 10 * time.Millisecond
+	t.Cleanup(func() { swarmUpdatePoll = oldPoll })
+	e, f := newServiceEnv(t)
+	f.setState("updating")
+	release, err := e.h.StackLocks.TryLock(stacklock.ClusterKey("c1", "web"), stacklock.OpDeploy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := make(chan struct{})
+	e.h.holdWhileRollingOutThen(context.Background(), "c1", "web", release, func(context.Context) { close(settled) })
+	if code, body := e.serviceAction("root", "nope", "rollback"); code != http.StatusNotFound {
+		t.Fatalf("rollback of an unknown service: %d: %s", code, body)
+	}
+	select {
+	case <-settled:
+		t.Fatal("cleanup ran while the update was rolling out")
+	default:
+	}
+	f.setState("completed")
+	select {
+	case <-settled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cleanup did not run after the rollout")
 	}
 }
 
