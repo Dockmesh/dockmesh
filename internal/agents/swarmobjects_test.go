@@ -80,6 +80,13 @@ func TestSanitizeSwarmObjects(t *testing.T) {
 	if got := SanitizeSwarmObjects(big); len(got.Configs) != maxSwarmObjects || !got.Truncated {
 		t.Fatalf("%d configs, truncated %v", len(got.Configs), got.Truncated)
 	}
+	used := SwarmObject{ID: id, Name: "ok"}
+	for i := range maxSwarmServices + 1 {
+		used.UsedBy = append(used.UsedBy, SwarmObjectUse{ServiceID: fmt.Sprintf("s%d", i), Service: "a", Previous: true})
+	}
+	if got := SanitizeSwarmObjects(SwarmObjectsResp{Secrets: []SwarmObject{used}}); len(got.Secrets[0].UsedBy) != maxSwarmServices || !got.Truncated {
+		t.Fatalf("%d uses, truncated %v", len(got.Secrets[0].UsedBy), got.Truncated)
+	}
 }
 
 func TestSanitizeConfigContent(t *testing.T) {

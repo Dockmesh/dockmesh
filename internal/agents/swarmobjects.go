@@ -215,6 +215,7 @@ func sanitizeObjects(in []SwarmObject, truncated bool) ([]SwarmObject, bool) {
 		o.UsedBy = make([]SwarmObjectUse, 0, min(len(uses), maxSwarmServices))
 		for _, u := range uses {
 			if len(o.UsedBy) == maxSwarmServices {
+				truncated = true
 				break
 			}
 			u.ServiceID = token(u.ServiceID, 64, "")

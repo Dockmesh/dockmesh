@@ -7480,7 +7480,7 @@
   "cl_join_c_refused": "abgelehnt",
   "cl_join_c_unreachable": "keine Route",
   "cl_join_c_failed": "fehlgeschlagen",
-  "rbac_join_swarm_nodes": "Hosts zu Swarm-Clustern hinzufügen",
+  "rbac_manage_swarm_workers": "Swarm-Worker hinzufügen und entfernen, Join-Tokens rotieren",
   "apierr_invalid_advertise_addr": "Ungültige Advertise-Adresse: eine IP-Adresse, IP:Port oder ein Interface-Name",
   "apierr_invalid_data_path_addr": "Ungültige Data-Path-Adresse: eine IP-Adresse oder ein Interface-Name",
   "apierr_swarm_join_needs_host_manage": "Einen Host zu einem Cluster hinzufügen braucht Hosts: Verwalten auf diesem Host",

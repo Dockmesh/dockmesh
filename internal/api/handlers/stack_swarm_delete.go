@@ -96,8 +96,8 @@ func (h *Handlers) deleteFromCluster(w http.ResponseWriter, r *http.Request, nam
 	}
 	deleted := false
 	defer func(ctx context.Context) {
-		if ended && !deleted {
-			h.holdWhileRollingOut(ctx, clusterID, name, release)
+		if ended != nil && !deleted {
+			h.holdWhileRollingOutThen(ctx, clusterID, name, release, ended.settled)
 		} else {
 			release()
 		}

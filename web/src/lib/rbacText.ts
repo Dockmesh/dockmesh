@@ -71,7 +71,7 @@ const TEXTS = new Map<string, () => string>([
   ["Edit host tags", m.rbac_edit_host_tags],
   ["Drain hosts and upgrade agents", m.rbac_drain_hosts_and_upgrade_agents],
   ["Create Swarm clusters", m.rbac_create_swarm_clusters],
-  ["Join hosts to Swarm clusters", m.rbac_join_swarm_nodes],
+  ["Join and remove Swarm workers, rotate the join tokens", m.rbac_manage_swarm_workers],
   ["Swarm secrets & configs", m.rbac_swarm_objects],
   ["See names, versions and consumers of Swarm secrets and configs", m.rbac_see_swarm_objects],
   ["Use Swarm secrets and configs in a stack deploy", m.rbac_reference_swarm_secrets],

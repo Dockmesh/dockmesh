@@ -86,7 +86,7 @@ If the changes can't be read, the page says why and a deploy asks for an extra c
 
 The cluster page's **Services** tab shows Swarm's update state next to each service while it isn't completed: *updating*, *update paused*, *rolling back*, *rollback paused* or *rolled back*, with Swarm's reason as the tooltip. Swarm pauses an update when tasks of the new spec fail, as the service's `update_config` says (`failure_action: pause` by default). For services of a Dockmesh stack:
 
-- **Roll back** asks Swarm to roll the service back to its previous spec, Swarm's own rollback as `docker service rollback` does it. It needs Stacks: Operate on the stack's cluster (the Operator role has it): going back to a known state is a safety action.
+- **Roll back** asks Swarm to roll the service back to its previous spec, Swarm's own rollback as `docker service rollback` does it. It needs Stacks: Operate on the stack's cluster (the Operator role has it): going back to a known state is a safety action. If the previous spec uses a Swarm secret or config that doesn't belong to the stack, it also needs Swarm secrets & configs: View on the cluster, as the deploy does.
 - **Resume** continues a paused update with the same spec and image for the tasks it hasn't reached yet. If the cause is still there, Swarm pauses again; to change what is rolled out, edit the file and deploy. Resuming makes the spec being rolled out the service's previous spec, so a later **Roll back** no longer returns to the spec before this update; roll back instead of resuming to get there. It needs Stacks: Deploy.
 
 Both go through a verified manager and are audited. While Swarm rolls a stack's services out after a deploy, rollback or resume, Dockmesh holds the stack, so no second deploy or resume starts on top of it; **Roll back** is still possible, a paused update frees the stack, and after 30 minutes it is freed anyway. Roll back is offered only when the service's previous spec is one Dockmesh deployed, so not right after adopting a stack. External stacks are read-only.
@@ -314,7 +314,7 @@ A role can be assigned on a cluster (scope type `cluster`). It covers the cluste
 - deploying a stack that uses Swarm secrets or configs needs `secrets.view` or `configs.view` on the cluster in addition to Stacks: Deploy;
 - deploying the stacks already on the cluster with Stacks: Deploy, which also checks images, scales services, resumes a paused update and keeps the running state;
 - changes made outside Dockmesh with Stacks: View; the changed values, apart from replicas, only with Stacks: Deploy or `containers.env`;
-- rolling back a service of a stack on the cluster with Stacks: Operate;
+- rolling back a service of a stack on the cluster with Stacks: Operate, and `secrets.view` or `configs.view` on the cluster when the previous spec uses Swarm secrets or configs that aren't the stack's own;
 - backup jobs of the cluster's stacks and volumes with the Backups level ([Backups](../operations/backups.md#permissions)).
 
 A stack that was never deployed and wasn't created for a host has no target; its first deploy to a cluster needs an assignment on everything or on the stack. One created for a host needs Stacks: Deploy on that host and on the cluster.

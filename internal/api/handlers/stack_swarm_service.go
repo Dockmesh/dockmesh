@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -97,7 +98,7 @@ func (h *Handlers) holdWhileRollingOutThen(ctx context.Context, clusterID, stack
 		release()
 		return
 	}
-	entry := &swarmHold{cancel: cancel}
+	entry := &swarmHold{cancel: cancel, settled: settled}
 	h.swarmHolds.Store(key, entry)
 	go func() {
 		defer cancel()
@@ -130,7 +131,8 @@ func (h *Handlers) holdWhileRollingOutThen(ctx context.Context, clusterID, stack
 				return
 			case <-time.After(poll):
 			}
-			if !check() {
+			// A cancelled hold can't read the services either.
+			if !check() && hold.Err() == nil {
 				settled(hold)
 				return
 			}
@@ -138,15 +140,20 @@ func (h *Handlers) holdWhileRollingOutThen(ctx context.Context, clusterID, stack
 	}()
 }
 
-type swarmHold struct{ cancel context.CancelFunc }
+type swarmHold struct {
+	cancel  context.CancelFunc
+	settled func(context.Context)
+}
 
 // endSwarmHold stops a hold on the stack's cluster lock and waits up to a
-// few seconds for the lock to come free.
-func (h *Handlers) endSwarmHold(clusterID, stack, op string) (func(), bool, error) {
+// few seconds for the lock to come free. It returns the hold it ended, or
+// nil.
+func (h *Handlers) endSwarmHold(clusterID, stack, op string) (func(), *swarmHold, error) {
 	key := stacklock.ClusterKey(clusterID, stack)
-	v, ended := h.swarmHolds.Load(key)
-	if ended {
-		v.(*swarmHold).cancel()
+	var ended *swarmHold
+	if v, ok := h.swarmHolds.Load(key); ok {
+		ended = v.(*swarmHold)
+		ended.cancel()
 	}
 	var err error
 	for range 20 {
@@ -173,6 +180,47 @@ func (h *Handlers) SwarmServiceRollback(w http.ResponseWriter, r *http.Request) 
 //	POST /api/v1/stacks/{name}/swarm-services/{service}/resume
 func (h *Handlers) SwarmServiceResume(w http.ResponseWriter, r *http.Request) {
 	h.swarmServiceAction(w, r, agents.SwarmServiceResume, rbac.PermStacksDeploy, audit.ActionSwarmServiceResume)
+}
+
+// refuseUnseenRollback answers the request and returns true unless the
+// caller may view every secret and config the service's previous spec
+// mounts, as for a deploy. The stack's own objects are covered by its
+// stack rights.
+func (h *Handlers) refuseUnseenRollback(w http.ResponseWriter, r *http.Request, clusterID, reader, stack, serviceID string) bool {
+	res := rbac.Resource{ClusterID: clusterID}
+	seeSecrets := middleware.AllowedOn(r.Context(), rbac.PermSecretsView, res)
+	seeConfigs := middleware.AllowedOn(r.Context(), rbac.PermConfigsView, res)
+	if seeSecrets && seeConfigs {
+		return false
+	}
+	objs, err := h.swarmObjectReads().SwarmObjects(r.Context(), reader)
+	if err != nil {
+		writeClusterObjectError(w, err)
+		return true
+	}
+	// A cut-off list may lack the very object the previous spec mounts.
+	if !seeSecrets && (objs.Truncated || mountedByPrevious(objs.Secrets, stack, serviceID)) {
+		h.writeScopeDenied(w, r, rbac.PermSecretsView, res, "secrets of cluster "+clusterID)
+		return true
+	}
+	if !seeConfigs && (objs.Truncated || mountedByPrevious(objs.Configs, stack, serviceID)) {
+		h.writeScopeDenied(w, r, rbac.PermConfigsView, res, "configs of cluster "+clusterID)
+		return true
+	}
+	return false
+}
+
+// mountedByPrevious reports whether the previous spec of the service
+// references an object of list that is not one of stack's own.
+func mountedByPrevious(list []agents.SwarmObject, stack, serviceID string) bool {
+	return slices.ContainsFunc(list, func(o agents.SwarmObject) bool {
+		if agents.OwnedStackObject(o.Labels, stack) {
+			return false
+		}
+		return slices.ContainsFunc(o.UsedBy, func(u agents.SwarmObjectUse) bool {
+			return u.ServiceID == serviceID && u.Previous
+		})
+	})
 }
 
 type swarmServiceActionResponse struct {
@@ -219,7 +267,7 @@ func (h *Handlers) swarmServiceAction(w http.ResponseWriter, r *http.Request, ac
 	// update in progress keeps on the stack; resume and deploy wait.
 	var (
 		release func()
-		ended   bool
+		ended   *swarmHold
 	)
 	if action == agents.SwarmServiceRollback {
 		release, ended, err = h.endSwarmHold(clusterID, name, stacklock.OpDeploy)
@@ -232,11 +280,14 @@ func (h *Handlers) swarmServiceAction(w http.ResponseWriter, r *http.Request, ac
 	}
 	wrote := false
 	// A rollback that ended a hold and then wrote nothing hands the lock
-	// back, so the rollout stays held.
+	// back, so the rollout stays held and still runs what was to follow it.
 	defer func(ctx context.Context) {
-		if wrote || ended {
+		switch {
+		case wrote:
 			h.holdWhileRollingOut(ctx, clusterID, name, release)
-		} else {
+		case ended != nil:
+			h.holdWhileRollingOutThen(ctx, clusterID, name, release, ended.settled)
+		default:
 			release()
 		}
 	}(r.Context())
@@ -262,6 +313,9 @@ func (h *Handlers) swarmServiceAction(w http.ResponseWriter, r *http.Request, ac
 	}
 	if svc == nil {
 		writeError(w, http.StatusNotFound, "no service "+service+" of stack "+name+" on the cluster")
+		return
+	}
+	if action == agents.SwarmServiceRollback && h.refuseUnseenRollback(w, r, clusterID, reader, name, svc.ID) {
 		return
 	}
 	managers, err := h.Clusters.WriteHosts(r.Context(), clusterID)
