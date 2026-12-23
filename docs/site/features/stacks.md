@@ -168,7 +168,7 @@ Adoption changes nothing on the containers. The first **Deploy** afterwards recr
 
 When a stack's `compose.yaml` is missing or empty, the stack page hides the tabs and offers three options:
 
-- **Recover from running containers** (**Recover**): rebuilds a best-effort `compose.yaml` from the live containers' configuration on the stack's host (where it is deployed or, if it never was, the host it was created for). Review the warnings it shows before you deploy. The labels `dockmesh.tunnel` and `dockmesh.tunnel.ports` are kept when they were set on the container itself. One that the image has with the same value is left out and named in the warnings; add it by hand if [proxy sites](reverse-proxy.md) point at the service.
+- **Recover from running containers** (**Recover**): rebuilds a best-effort `compose.yaml` from the live containers' configuration on the stack's host (where it is deployed or, if it never was, the host it was created for). Review the warnings it shows before you deploy. The labels `dockmesh.tunnel` and `dockmesh.tunnel.ports` are kept when they were set on the container itself. One that the image has with the same value, or that Dockmesh can't check because the image can't be read, is left out and named in the warnings; add it by hand if [proxy sites](reverse-proxy.md) point at the service.
 - **Restore from last backup** (**Restore**): restores the compose file and the named volumes from the stack's most recent stack backup, if one exists, replacing the volumes' contents (see [Backups](../operations/backups.md#restore)). Containers are not started; deploy afterwards.
 - **Remove stack record** (**Discard record**): forgets the stack in Dockmesh, including its git source. Running containers are not touched.
 

@@ -338,9 +338,9 @@ paths:
         loss.
 
         The labels `dockmesh.tunnel` and `dockmesh.tunnel.ports` are kept
-        when set on the container itself. One the image carries with the
-        same value, or whose image can't be read, is left out and named in
-        the warnings; other `dockmesh.` labels are dropped.
+        when set on the container itself. A label is left out and named in
+        the warnings when the image has it with the same value or the image
+        can't be read; other `dockmesh.` labels are dropped.
 
         The containers are read from the host the stack is deployed on or,
         if it never was, the host it was created for.

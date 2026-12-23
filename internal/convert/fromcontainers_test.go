@@ -17,7 +17,7 @@ func TestFromContainersTunnelLabels(t *testing.T) {
 		image        map[string]string // nil: can't be read
 		want         map[string]string
 		notes        []string
-		imageNotRead bool
+		notAsked bool
 	}{
 		{name: "set on the container", labels: map[string]string{target: "true", ports: "8080"}, image: map[string]string{},
 			want: map[string]string{target: "true", ports: "8080"}},
@@ -27,7 +27,7 @@ func TestFromContainersTunnelLabels(t *testing.T) {
 			want: map[string]string{ports: "9000"}, notes: []string{target + "=true left out"}},
 		{name: "image can't be read", labels: map[string]string{target: "true"},
 			notes: []string{target + "=true left out, because the image could not be read"}},
-		{name: "no tunnel label", labels: map[string]string{"dockmesh.managed": "true"}, imageNotRead: true},
+		{name: "no tunnel label", labels: map[string]string{"dockmesh.managed": "true"}, notAsked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.labels["com.docker.compose.service"] = "web"
@@ -60,8 +60,8 @@ func TestFromContainersTunnelLabels(t *testing.T) {
 					t.Errorf("warning %q lacks %q", res.Warnings[i], n)
 				}
 			}
-			if asked == tc.imageNotRead {
-				t.Errorf("image read = %v", asked)
+			if asked == tc.notAsked {
+				t.Errorf("image looked up = %v", asked)
 			}
 		})
 	}
