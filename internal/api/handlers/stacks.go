@@ -336,7 +336,7 @@ func (h *Handlers) RecoverStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := convert.FromContainers(name, insps)
+	res, err := convert.FromContainers(name, insps, imageLabels(r.Context(), target))
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "reconstruct compose: "+err.Error())
 		return
@@ -382,6 +382,22 @@ func (h *Handlers) RecoverStack(w http.ResponseWriter, r *http.Request) {
 			"reconstructed_at": "now",
 		},
 	})
+}
+
+// imageLabels returns a lookup of the labels of an image on target, nil
+// when the image can't be read.
+func imageLabels(ctx context.Context, target host.Host) func(string) map[string]string {
+	return func(id string) map[string]string {
+		img, err := target.InspectImage(ctx, id)
+		if err != nil {
+			slog.Warn("recover: inspect image", "host", target.ID(), "image", id, "err", err)
+			return nil
+		}
+		if img.Config == nil || img.Config.Labels == nil {
+			return map[string]string{}
+		}
+		return img.Config.Labels
+	}
 }
 
 // DiscardStack removes a ghost stack record without touching any

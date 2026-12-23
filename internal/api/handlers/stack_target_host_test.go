@@ -2,13 +2,17 @@ package handlers
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/compose"
@@ -23,6 +27,8 @@ import (
 type projectHost struct {
 	writeOpsHost
 	project, image string
+	// labels are further labels of the container, imageLabels its image's.
+	labels, imageLabels map[string]string
 }
 
 func (f *projectHost) ListContainers(context.Context, bool) ([]container.Summary, error) {
@@ -50,6 +56,8 @@ func (f *projectHost) CleanupPreview(_ context.Context, name string) (*compose.C
 }
 
 func (f *projectHost) InspectContainer(_ context.Context, id string) (container.InspectResponse, error) {
+	labels := map[string]string{compose.LabelProject: f.project, compose.LabelService: "db"}
+	maps.Copy(labels, f.labels)
 	return container.InspectResponse{
 		ID:         id,
 		Name:       "/" + f.project + "-db-1",
@@ -57,9 +65,13 @@ func (f *projectHost) InspectContainer(_ context.Context, id string) (container.
 		Config: &container.Config{
 			Image:  f.image,
 			Env:    []string{"WHERE=" + f.id},
-			Labels: map[string]string{compose.LabelProject: f.project, compose.LabelService: "db"},
+			Labels: labels,
 		},
 	}, nil
+}
+
+func (f *projectHost) InspectImage(context.Context, string) (image.InspectResponse, error) {
+	return image.InspectResponse{Config: &dockerspec.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Labels: f.imageLabels}}}, nil
 }
 
 func targetHostEnv(t *testing.T, local, agent *projectHost, names ...string) *authzEnv {
@@ -157,6 +169,42 @@ func TestRecoverReadsTheStacksHost(t *testing.T) {
 			}
 			if tt.want == http.StatusOK && !strings.Contains(rr.Body.String(), "WHERE: agent1") && !strings.Contains(rr.Body.String(), "WHERE=agent1") {
 				t.Errorf("the agent's environment is missing: %s", rr.Body)
+			}
+		})
+	}
+}
+
+// Only a tunnel label set on the container itself reaches the recovered
+// file; the answer names one that is the image's.
+func TestRecoverKeepsOwnTunnelLabel(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		imageLabels map[string]string
+		kept        bool
+	}{
+		{"set on the container", nil, true},
+		{"from the image", map[string]string{"dockmesh.tunnel": "true"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := &projectHost{project: "shop", image: "postgres", labels: map[string]string{"dockmesh.tunnel": "true"}, imageLabels: tt.imageLabels}
+			e := targetHostEnv(t, &projectHost{}, agent, "shop")
+			if err := e.h.Deployments.SetTarget(t.Context(), "shop", "agent1", ""); err != nil {
+				t.Fatal(err)
+			}
+			e.user("root", "admin")
+			rr := e.do(http.MethodPost, "/api/v1/stacks/shop/recover", e.login("root").AccessToken, nil)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("%d %s", rr.Code, rr.Body)
+			}
+			d, err := e.h.Stacks.Get("shop")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(d.Compose, `dockmesh.tunnel: "true"`); got != tt.kept {
+				t.Errorf("label in the file = %v, want %v:\n%s", got, tt.kept, d.Compose)
+			}
+			if named := strings.Contains(rr.Body.String(), "the image has the same label"); named == tt.kept {
+				t.Errorf("label named in the warnings = %v: %s", named, rr.Body)
 			}
 		})
 	}
