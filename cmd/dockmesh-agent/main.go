@@ -888,7 +888,9 @@ func runVolumeImportStream(conn *websocket.Conn, cli *client.Client, open agents
 		return err
 	}
 	// Registered first so it runs after the import helper is gone.
+	release := dockerwrap.HoldHelpers(ctx)
 	defer func() {
+		defer release()
 		if err != nil && replace {
 			recoverVolume(cli, volumeName)
 		}

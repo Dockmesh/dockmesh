@@ -43,6 +43,7 @@ type helperSet struct {
 	// creating counts those Docker is still making, whose ID is unknown.
 	creating int
 	made     map[string]context.Context
+	holds    int
 }
 
 var helpers = helperSet{made: map[string]context.Context{}}
@@ -69,6 +70,15 @@ func (s *helperSet) removed(id string) {
 	delete(s.made, id)
 }
 
+func (s *helperSet) hold(ctx context.Context) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holds++
+	key := fmt.Sprintf("hold-%d", s.holds)
+	s.made[key] = ctx
+	return func() { s.removed(key) }
+}
+
 // cleaning reports whether a helper is being created, or its work was
 // cancelled and it is not removed yet.
 func (s *helperSet) cleaning() bool {
@@ -88,7 +98,9 @@ func (s *helperSet) cleaning() bool {
 // container is removed in the background once Docker has made it. The
 // caller removes a helper it got with RemoveHelper or FinishHelper.
 func CreateHelper(ctx context.Context, cli HelperCreateAPI, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
+	helpers.begin()
 	if err := ctx.Err(); err != nil {
+		helpers.settle(ctx, "")
 		return client.ContainerCreateResult{}, err
 	}
 	type created struct {
@@ -97,7 +109,6 @@ func CreateHelper(ctx context.Context, cli HelperCreateAPI, opts client.Containe
 	}
 	cctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan created, 1)
-	helpers.begin()
 	go func() {
 		resp, err := cli.ContainerCreate(cctx, opts)
 		done <- created{resp, err}
@@ -122,6 +133,12 @@ func CreateHelper(ctx context.Context, cli HelperCreateAPI, opts client.Containe
 		}
 	}()
 	return client.ContainerCreateResult{}, ctx.Err()
+}
+
+// HoldHelpers makes WaitHelpers wait for release as well once ctx has
+// ended, for work that cleans up with a further helper after its own.
+func HoldHelpers(ctx context.Context) (release func()) {
+	return helpers.hold(ctx)
 }
 
 // RemoveHelper removes a helper container on its own deadline, also when
