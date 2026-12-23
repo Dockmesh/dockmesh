@@ -470,3 +470,62 @@ func TestClusterObjectWritesRefusedOnTruncatedList(t *testing.T) {
 		t.Fatalf("writes %d creates %d removes", len(f.creates), len(f.removes))
 	}
 }
+
+// Deleting a cluster erases every version of the values stored for its
+// page, those of other clusters stay; the Swarm keeps its objects and the
+// audit entry carries only their number.
+func TestDeleteClusterErasesStoredValues(t *testing.T) {
+	e, f := newUIEnv(t, true)
+	ctx := context.Background()
+	store := e.h.SwarmObjects
+	if _, err := e.db.Exec(`INSERT INTO clusters (id, name, origin_host) VALUES ('c2', 'other', 'a2')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct{ cluster, kind, name string }{{"c1", objectSecret, "tok"}, {"c1", objectSecret, "old"}, {"c1", objectConfig, "conf"}, {"c2", objectSecret, "tok"}} {
+		o, err := store.Create(ctx, x.cluster, x.kind, x.name, "", []byte(testSecretValue))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Rotate(ctx, o, "", []byte(testSecretValue+"-2")); err != nil {
+			t.Fatal(err)
+		}
+		if x.name == "old" {
+			if err := store.Delete(ctx, o); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	before := len(f.objects.Secrets) + len(f.objects.Configs)
+	root := e.login("root").User
+	ctx = middleware.WithIdentity(ctx, middleware.Identity{UserID: root.ID, Access: e.h.Roles.AccessFor(root.ID)})
+
+	var view clusterAccessView
+	rr := clusterIDCall(ctx, e.h.ClusterAccess, http.MethodGet, "c1")
+	if err := json.Unmarshal(rr.Body.Bytes(), &view); err != nil || view.Counts["secrets"] != 1 || view.Counts["configs"] != 1 {
+		t.Fatalf("access %s", rr.Body)
+	}
+	if rr := clusterIDCall(ctx, e.h.DeleteCluster, http.MethodDelete, "c1"); rr.Code != http.StatusNoContent {
+		t.Fatalf("delete %d: %s", rr.Code, rr.Body)
+	}
+	var objects, versions int
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM swarm_objects WHERE cluster_id = 'c1'`).Scan(&objects); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM swarm_object_versions`).Scan(&versions); err != nil {
+		t.Fatal(err)
+	}
+	if objects != 0 || versions != 2 {
+		t.Errorf("%d objects of the deleted cluster, %d versions in all; want 0 and the 2 of the other cluster", objects, versions)
+	}
+	var compact string
+	if err := e.db.QueryRow(`SELECT value FROM settings WHERE key = 'db.compact_pending'`).Scan(&compact); err != nil {
+		t.Errorf("no compaction scheduled: %v", err)
+	}
+	if after := len(f.objects.Secrets) + len(f.objects.Configs); after != before {
+		t.Errorf("the Swarm has %d objects, had %d", after, before)
+	}
+	text := e.auditText(t)
+	if !strings.Contains(text, `"secrets":1`) || !strings.Contains(text, `"configs":1`) || strings.Contains(text, testSecretValue) {
+		t.Errorf("audit %s", text)
+	}
+}

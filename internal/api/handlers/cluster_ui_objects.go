@@ -146,8 +146,8 @@ func writeSwarmObjectError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, host.ErrAgentNoSwarmObjectsWrite), errors.Is(err, host.ErrAgentNoSwarmObjects):
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error(), "code": "agent_too_old"})
-	case errors.Is(err, clusters.ErrNotFound):
-		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, clusters.ErrNotFound), errors.Is(err, swarmobjects.ErrNoCluster):
+		writeError(w, http.StatusNotFound, clusters.ErrNotFound.Error())
 	case errors.Is(err, swarmobjects.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error(), "code": "swarm_object_not_stored"})
 	case errors.Is(err, swarmobjects.ErrEncryptionOff), errors.Is(err, secrets.ErrSealedButDisabled):

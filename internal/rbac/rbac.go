@@ -56,7 +56,8 @@ const (
 	PermHostsTag    Perm = "hosts.tag"
 
 	PermClustersCreate Perm = "clusters.create"
-	// PermClustersNodes joins hosts to a Swarm cluster as workers.
+	// PermClustersNodes joins and removes a Swarm cluster's workers and
+	// rotates its join tokens.
 	PermClustersNodes Perm = "clusters.nodes"
 
 	// Swarm secrets and configs of a cluster. View shows names, versions

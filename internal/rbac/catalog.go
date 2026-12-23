@@ -63,7 +63,7 @@ var Areas = []Area{
 	{Key: "hosts", Label: "Hosts", Scoped: true, Levels: []Level{none,
 		{Key: "view", Label: "View", Items: []string{"See hosts and host metrics"},
 			Perms: []Perm{PermHostsView}},
-		{Key: "manage", Label: "Manage", Items: []string{"Add and revoke hosts", "Edit host tags", "Drain hosts and upgrade agents", "Create Swarm clusters", "Join hosts to Swarm clusters"},
+		{Key: "manage", Label: "Manage", Items: []string{"Add and revoke hosts", "Edit host tags", "Drain hosts and upgrade agents", "Create Swarm clusters", "Join and remove Swarm workers, rotate the join tokens"},
 			Perms: []Perm{PermHostsCreate, PermHostsUpdate, PermHostsDelete, PermHostsTag, PermClustersCreate, PermClustersNodes}},
 	}},
 	{Key: "swarm_objects", Label: "Swarm secrets & configs", Scoped: true, Levels: []Level{none,

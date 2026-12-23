@@ -19,6 +19,11 @@ type Access struct {
 	Invites     []ScopedInvite     `json:"invites"`
 	Mappings    []ScopedMapping    `json:"mappings"`
 	Tokens      []ScopedToken      `json:"tokens"`
+	// Secrets and Configs count the ones created on the cluster's page.
+	// Dockmesh erases their stored values with the cluster; the Swarm
+	// keeps its objects.
+	Secrets int `json:"-"`
+	Configs int `json:"-"`
 }
 
 type ScopedAssignment struct {
@@ -60,6 +65,7 @@ func (a Access) Counts() map[string]int {
 	return map[string]int{
 		"assignments": len(a.Assignments), "invites": len(a.Invites),
 		"mappings": len(a.Mappings), "tokens": len(a.Tokens),
+		"secrets": a.Secrets, "configs": a.Configs,
 	}
 }
 
@@ -105,6 +111,12 @@ func accessOf(ctx context.Context, q querier, id string) (Access, []inviteRewrit
 	}, `SELECT ra.id, COALESCE(u.username, ra.user_id), ra.role_name, ra.via FROM role_assignments ra
 		LEFT JOIN users u ON u.id = ra.user_id
 		WHERE ra.scope_type = ? AND ra.scope_host = ? ORDER BY u.username, ra.role_name, ra.id`, rbac.ScopeCluster, id)
+	if err != nil {
+		return Access{}, nil, err
+	}
+	err = scanRows(ctx, q, func(r *sql.Rows) error { return r.Scan(&a.Secrets, &a.Configs) },
+		`SELECT COUNT(CASE WHEN kind = 'secret' THEN 1 END), COUNT(CASE WHEN kind = 'config' THEN 1 END)
+			FROM swarm_objects WHERE cluster_id = ? AND deleted_at IS NULL`, id)
 	if err != nil {
 		return Access{}, nil, err
 	}
