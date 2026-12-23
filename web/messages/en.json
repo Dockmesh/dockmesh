@@ -7479,7 +7479,7 @@
   "cl_join_c_refused": "refused",
   "cl_join_c_unreachable": "no route",
   "cl_join_c_failed": "failed",
-  "rbac_join_swarm_nodes": "Join hosts to Swarm clusters",
+  "rbac_manage_swarm_workers": "Join and remove Swarm workers, rotate the join tokens",
   "apierr_invalid_advertise_addr": "Invalid advertise address: an IP address, IP:port or interface name",
   "apierr_invalid_data_path_addr": "Invalid data path address: an IP address or interface name",
   "apierr_swarm_join_needs_host_manage": "Joining a host to a cluster needs Hosts: Manage on that host",
