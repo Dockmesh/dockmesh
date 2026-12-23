@@ -29,9 +29,10 @@ type serviceSwarm struct {
 	// images sets the pinned image of a service by name; digests is what
 	// the registry has per reference.
 	images  map[string]string
-	pinned  []string
 	digests map[string]string
 	checks  []agents.SwarmImageCheckReq
+	// pinned names the services whose stack file gives the digest.
+	pinned []string
 }
 
 func (f *serviceSwarm) SwarmCheckImages(_ context.Context, _ string, req agents.SwarmImageCheckReq) (agents.SwarmImageCheckResp, error) {
