@@ -36,7 +36,7 @@ func tarVolumeHelper(ctx context.Context, dc *docker.Client, volumeName string) 
 			return nil, fmt.Errorf("pull %s: %w", VolumeTarHelperImage, pullErr)
 		}
 	}
-	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	resp, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:        VolumeTarHelperImage,
 			Cmd:          []string{"sh", "-c", agents.VolumeExportScript},
@@ -56,12 +56,12 @@ func tarVolumeHelper(ctx context.Context, dc *docker.Client, volumeName string) 
 		Stream: true, Stdout: true, Stderr: true,
 	})
 	if err != nil {
-		_, _ = cli.ContainerRemove(ctx, resp.ID, client.ContainerRemoveOptions{Force: true})
+		docker.RemoveHelper(ctx, cli, resp.ID)
 		return nil, fmt.Errorf("attach: %w", err)
 	}
 	if _, err := cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
 		hijack.Close()
-		_, _ = cli.ContainerRemove(ctx, resp.ID, client.ContainerRemoveOptions{Force: true})
+		docker.RemoveHelper(ctx, cli, resp.ID)
 		return nil, fmt.Errorf("start: %w", err)
 	}
 	return &volumeTarStream{

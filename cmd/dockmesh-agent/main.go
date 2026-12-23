@@ -203,6 +203,7 @@ func main() {
 
 	rng := rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), uint64(os.Getpid()))) //nolint:gosec // reconnect jitter, not a secret
 	var rc reconnects
+	defer dockerwrap.WaitHelpers(dockerwrap.HelperStopWait)
 	for ctx.Err() == nil {
 		started := time.Now()
 		err := runOnce(ctx, dialURL, tlsCfg, store, !rc.quiet())
@@ -794,16 +795,6 @@ func ensureHelperImage(ctx context.Context, cli *client.Client) error {
 	return nil
 }
 
-// removeHelper deletes a helper container on a fresh context, so it is
-// also removed when the stream was cancelled.
-func removeHelper(cli *client.Client, id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	if _, err := cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil {
-		slog.Warn("remove volume helper container", "id", id, "err", err)
-	}
-}
-
 // helperExit waits for a helper container and turns a non-zero exit into
 // an error.
 func helperExit(cli *client.Client, id string) error {
@@ -842,7 +833,7 @@ func runVolumeExportStream(conn *websocket.Conn, cli *client.Client, open agents
 	if err := ensureHelperImage(ctx, cli); err != nil {
 		return err
 	}
-	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	resp, err := dockerwrap.CreateHelper(ctx, cli, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:        helperImage,
 			Labels:       dockerwrap.BackupHelperLabels(dockerwrap.HelperOwnerAgent),
@@ -858,7 +849,7 @@ func runVolumeExportStream(conn *websocket.Conn, cli *client.Client, open agents
 	if err != nil {
 		return fmt.Errorf("create helper: %w", err)
 	}
-	defer removeHelper(cli, resp.ID)
+	defer dockerwrap.RemoveHelper(ctx, cli, resp.ID)
 
 	hijack, err := cli.ContainerAttach(ctx, resp.ID, client.ContainerAttachOptions{
 		Stream: true, Stdout: true, Stderr: true,
@@ -897,12 +888,14 @@ func runVolumeImportStream(conn *websocket.Conn, cli *client.Client, open agents
 		return err
 	}
 	// Registered first so it runs after the import helper is gone.
+	release := dockerwrap.HoldHelpers(ctx)
 	defer func() {
+		defer release()
 		if err != nil && replace {
 			recoverVolume(cli, volumeName)
 		}
 	}()
-	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	resp, err := dockerwrap.CreateHelper(ctx, cli, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:       helperImage,
 			Labels:      dockerwrap.BackupHelperLabels(dockerwrap.HelperOwnerAgent),
@@ -919,7 +912,7 @@ func runVolumeImportStream(conn *websocket.Conn, cli *client.Client, open agents
 	if err != nil {
 		return fmt.Errorf("create helper: %w", err)
 	}
-	defer removeHelper(cli, resp.ID)
+	defer dockerwrap.RemoveHelper(ctx, cli, resp.ID)
 
 	hijack, err := cli.ContainerAttach(ctx, resp.ID, client.ContainerAttachOptions{
 		Stream: true, Stdin: true,
@@ -950,7 +943,7 @@ func runVolumeImportStream(conn *websocket.Conn, cli *client.Client, open agents
 func recoverVolume(cli *client.Client, volumeName string) {
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	resp, err := dockerwrap.CreateHelper(ctx, cli, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:  helperImage,
 			Labels: dockerwrap.BackupHelperLabels(dockerwrap.HelperOwnerAgent),
@@ -965,7 +958,7 @@ func recoverVolume(cli *client.Client, volumeName string) {
 		slog.Warn("restore: volume cleanup failed", "volume", volumeName, "err", err)
 		return
 	}
-	defer removeHelper(cli, resp.ID)
+	defer dockerwrap.RemoveHelper(ctx, cli, resp.ID)
 	if _, err := cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
 		slog.Warn("restore: volume cleanup failed", "volume", volumeName, "err", err)
 		return
