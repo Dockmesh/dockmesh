@@ -202,7 +202,12 @@ func onlyOptional(proj *composetypes.Project, name string) bool {
 // waitReady waits until a new container of svc is what the rest of the
 // project needs: finished when a service waits for that, else healthy.
 func waitReady(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, id string) error {
-	return MaskValues(proj, waitReadyRaw(ctx, cli, proj, svc, id))
+	err := waitReadyRaw(ctx, cli, proj, svc, id)
+	if err == nil {
+		return nil
+	}
+	// A restarted container can still run with values the stack no longer has.
+	return MaskValues(proj, err, containerValues(ctx, cli, []string{id})...)
 }
 
 func waitReadyRaw(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig, id string) error {

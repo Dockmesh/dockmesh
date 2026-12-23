@@ -42,7 +42,7 @@ func MaskEnv(err error, cfg *container.Config) error {
 	if err == nil {
 		return nil
 	}
-	return maskError(err, envValues(cfg))
+	return maskError(err, EnvValues(cfg))
 }
 
 func maskError(err error, vals []string) error {
@@ -174,26 +174,26 @@ func (r *libraryRun) oldEnv(ctx context.Context) []string {
 	if !hooks {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
 	return containerValues(ctx, r.cli, slices.Collect(maps.Keys(r.before)))
 }
 
 // containerValues returns the environment values the containers run with.
 func containerValues(ctx context.Context, cli *client.Client, ids []string) []string {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	var out []string
 	for _, id := range ids {
 		res, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 		if err != nil {
 			continue
 		}
-		out = append(out, envValues(res.Container.Config)...)
+		out = append(out, EnvValues(res.Container.Config)...)
 	}
 	return out
 }
 
-// envValues returns the environment values of a container.
-func envValues(cfg *container.Config) []string {
+// EnvValues returns the environment values of a container.
+func EnvValues(cfg *container.Config) []string {
 	if cfg == nil {
 		return nil
 	}

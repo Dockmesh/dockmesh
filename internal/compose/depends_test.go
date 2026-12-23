@@ -29,6 +29,7 @@ func TestMain(m *testing.M) {
 type behaviour struct {
 	health string // healthcheck state, "" without a healthcheck
 	exit   int    // exit code after a few inspects, -1 to keep running
+	prints string // healthcheck output, with the container's environment
 }
 
 type engineContainer struct {
@@ -310,7 +311,7 @@ func (e *engine) serve(w http.ResponseWriter, r *http.Request) {
 			if c.polls > 2 {
 				health = b.health
 			}
-			st["Health"] = map[string]any{"Status": health}
+			st["Health"] = map[string]any{"Status": health, "Log": []any{map[string]any{"Output": b.prints + strings.Join(cfg.Env, " ")}}}
 		}
 		// Like Docker, which shows the owner's name in a shared network.
 		if c.HostConfig.NetworkMode.IsContainer() {
@@ -597,6 +598,40 @@ func TestRenewKeepsImageAndContainer(t *testing.T) {
 			t.Error("the old container is gone")
 		}
 	})
+}
+
+// A dependent is restarted with the environment it was deployed with, which
+// the stack may have changed since.
+func TestRenewHidesTheOldEnvironment(t *testing.T) {
+	stack := func(password string) *composetypes.Project {
+		return project(t, `services:
+  db: {image: app}
+  web:
+    image: app
+    environment: {PW: `+password+`}
+    healthcheck: {test: [CMD, x], interval: 1s, retries: 1}
+    depends_on: {db: {condition: service_started, restart: true}}
+`)
+	}
+	images := map[string]behaviour{"app": {health: "healthy", exit: -1}}
+	e := newEngine(images)
+	s := e.service(t)
+	if _, err := s.DeployProject(t.Context(), stack("hunter2-old")); err != nil {
+		t.Fatal(err)
+	}
+	cli := fakeClient(t, e)
+	proj := stack("hunter2-new")
+	d, err := FindDependents(t.Context(), cli, proj, "db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	images["app"] = behaviour{health: "unhealthy", exit: -1, prints: "login failed: "}
+	e.mu.Unlock()
+	err = d.Renew(t.Context(), cli)
+	if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "login failed: PW=********") {
+		t.Errorf("err = %v", err)
+	}
 }
 
 func TestRenewSkipsStoppedContainers(t *testing.T) {

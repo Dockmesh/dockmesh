@@ -23,6 +23,8 @@ type newSpec struct {
 	// health drives compose.WaitHealthy; nil means "still running after
 	// the grace period" is enough.
 	health *composetypes.ServiceConfig
+	// mask hides values in an error that can quote the healthcheck's output.
+	mask func(error) error
 }
 
 // swapContainer replaces old with a container built from spec under the
@@ -80,7 +82,7 @@ func swapContainer(ctx context.Context, cli *client.Client, old *container.Inspe
 	}
 	if err := compose.WaitHealthy(ctx, cli, resp.ID, spec.health); err != nil {
 		discard(resp.ID)
-		return "", restore(fmt.Errorf("new container did not come up: %w", compose.MaskEnv(err, spec.cfg)))
+		return "", restore(fmt.Errorf("new container did not come up: %w", spec.mask(err)))
 	}
 	if _, err := cli.ContainerRemove(ctx, old.ID, client.ContainerRemoveOptions{}); err != nil {
 		slog.Warn("updater: old container left behind", "container", parked, "err", err)

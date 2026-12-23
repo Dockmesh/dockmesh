@@ -779,8 +779,8 @@ func (s *Service) swapReplica(ctx context.Context, cli *client.Client, st *stack
 	}
 	cfg.Image = image
 	compose.NumberReplica(cfg, strings.TrimPrefix(old.Name, "/"))
-	id, err := swapContainer(ctx, cli, &old, newSpec{cfg: cfg, hostCfg: hostCfg, netCfg: netCfg, health: svc})
-	return id, compose.MaskValues(st.proj, err)
+	mask := func(err error) error { return compose.MaskValues(st.proj, err, compose.EnvValues(cfg)...) }
+	return swapContainer(ctx, cli, &old, newSpec{cfg: cfg, hostCfg: hostCfg, netCfg: netCfg, health: svc, mask: mask})
 }
 
 // recordStack adds a deploy-history row so the stack's history shows
@@ -856,7 +856,8 @@ func standaloneSpec(info *container.InspectResponse, image string, oldImg, newIm
 			}
 		}
 	}
-	return newSpec{cfg: &cfg, hostCfg: &hostCfg, netCfg: netCfg, health: compose.HealthFromConfig(health)}
+	mask := func(err error) error { return compose.MaskEnv(err, &cfg) }
+	return newSpec{cfg: &cfg, hostCfg: &hostCfg, netCfg: netCfg, health: compose.HealthFromConfig(health), mask: mask}
 }
 
 // dropImageDefaults removes from cfg what it inherited from img, so the
