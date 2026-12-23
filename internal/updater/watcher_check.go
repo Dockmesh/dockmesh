@@ -100,9 +100,11 @@ func (w *Watcher) pollLocked(ctx context.Context, only *Targets) {
 	w.mu.Lock()
 	clear(w.gone)
 	w.mu.Unlock()
+	w.forgetDeleted(ctx)
 	scans := w.scanHosts(ctx, only)
 	scans = append(scans, w.scanClusters(ctx, only)...)
 	w.check(ctx, scans)
+	// Again, for a delete that a store of this check overlapped.
 	w.forgetDeleted(ctx)
 	w.expire(ctx)
 }

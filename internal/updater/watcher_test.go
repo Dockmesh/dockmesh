@@ -1028,7 +1028,7 @@ func TestWatcherForgetDuringACheck(t *testing.T) {
 	w, n := newTestWatcher(t, hosts, reg)
 	a1.onList = func() { w.Forget(context.Background(), KindHost, "a1") }
 	// The list can't be read after the check, so only Forget keeps a1 out.
-	w.SetHosts(&listOnce{fakeHosts: hosts})
+	w.SetHosts(&failingLists{fakeHosts: hosts, good: 2})
 	w.poll(context.Background(), nil)
 	if status, results, stored := checkedTargets(t, w); len(status)+len(results)+len(stored) != 0 {
 		t.Errorf("status %v, results %v, stored %v; want none", status, results, stored)
@@ -1042,15 +1042,32 @@ func TestWatcherForgetDuringACheck(t *testing.T) {
 	mustGet(t, w, "a1", "nginx:1")
 }
 
-// listOnce lists its hosts once and fails after that.
-type listOnce struct {
+// failingLists lists its hosts good times and fails after that.
+type failingLists struct {
 	*fakeHosts
-	calls int
+	good int
 }
 
-func (l *listOnce) List(ctx context.Context) ([]host.Info, error) {
-	if l.calls++; l.calls > 1 {
+func (l *failingLists) List(ctx context.Context) ([]host.Info, error) {
+	if l.good--; l.good < 0 {
 		return nil, errors.New("database is locked")
 	}
 	return l.fakeHosts.List(ctx)
+}
+
+// A host deleted with the command line goes before the registries are
+// asked, not after a check that may take minutes.
+func TestWatcherForgetsDeletedTargetsBeforeTheLookups(t *testing.T) {
+	hosts := newFakeHosts((&fakeHost{id: "a1"}).run("nginx:1", d("old"), nil), &fakeHost{id: "local"})
+	reg := newFakeRegistry()
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("new")}
+	w, _ := newTestWatcher(t, hosts, reg)
+	w.poll(context.Background(), nil)
+	delete(hosts.hosts, "a1")
+	var during []string
+	hosts.hosts["local"].onList = func() { _, during, _ = checkedTargets(t, w) }
+	w.poll(context.Background(), nil)
+	if len(during) != 0 {
+		t.Errorf("results during the check = %v, want none", during)
+	}
 }
