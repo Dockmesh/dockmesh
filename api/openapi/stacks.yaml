@@ -1003,7 +1003,7 @@ paths:
                         running_digest: {type: string}
                         registry_digest: {type: string}
                         update: {type: boolean}
-                        pinned: {type: boolean, description: "The stack file names the image by digest, so the registry is not asked."}
+                        pinned: {type: boolean, description: "The image is given by digest, not resolved from a tag, so the registry is not asked."}
                         error: {type: string}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
