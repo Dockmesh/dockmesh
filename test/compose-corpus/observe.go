@@ -351,6 +351,9 @@ func (n *normaliser) mountKey(service, target string) string {
 	return "volumes[" + target + "]"
 }
 
+// shortIDLen is the length of the short container ID Docker adds as an alias.
+const shortIDLen = 12
+
 func (n *normaliser) endpoints(f fields, service string, c map[string]any) {
 	own := strings.TrimPrefix(str(c["Name"]), "/")
 	nets, _ := at(c, "NetworkSettings", "Networks").(map[string]any)
@@ -360,8 +363,8 @@ func (n *normaliser) endpoints(f fields, service string, c map[string]any) {
 		f[key] = "attached"
 		var aliases []string
 		for _, a := range list(ep["Aliases"]) {
-			// Docker resolves the container's own name without an alias.
-			if a := str(a); a != own && !strings.HasPrefix(str(c["Id"]), a) {
+			// Docker resolves the container's own name and short ID without an alias. A name like "db" can also start an ID.
+			if a := str(a); a != own && (len(a) < shortIDLen || !strings.HasPrefix(str(c["Id"]), a)) {
 				aliases = append(aliases, n.text(a))
 			}
 		}
