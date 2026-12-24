@@ -14,6 +14,9 @@ func TestFindOwnVolumes(t *testing.T) {
 			{Type: mount.TypeVolume, Name: "dockmesh_data"},
 			{Type: mount.TypeBind, Name: "", Source: "/var/run/docker.sock"},
 		}},
+		{ID: "h1", Image: "alpine", Labels: map[string]string{"dockmesh.component": "volume-browse-helper"}, Mounts: []container.MountPoint{
+			{Type: mount.TypeVolume, Name: "app-db"},
+		}},
 		{ID: "p1", Image: "caddy:2", Labels: map[string]string{"dockmesh.component": "proxy"}, Mounts: []container.MountPoint{
 			{Type: mount.TypeVolume, Name: "custom-caddy"},
 		}},
