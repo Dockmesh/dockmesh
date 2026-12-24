@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: If a stack's .env, compose.yaml or override file is a link into another stack's folder, the stack keeps running, but Dockmesh holds the file back at the next save or deploy until someone who may read the other stack's environment confirms the link on the stack page. A notice names the link. Links into Dockmesh's own folders have to be replaced with regular files. Stacks without such links need nothing.
+time: 2026-12-24T19:19:52.719016431Z
+custom:
+    Audience: all
+    Gate: none - seed stacks have no links; the new fields are left out without one
+    Id: linked-stack-files

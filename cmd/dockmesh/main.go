@@ -47,6 +47,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/invites"
 	"github.com/dockmesh/dockmesh/internal/layout"
 	"github.com/dockmesh/dockmesh/internal/ldapauth"
+	"github.com/dockmesh/dockmesh/internal/linkguard"
 	"github.com/dockmesh/dockmesh/internal/metrics"
 	"github.com/dockmesh/dockmesh/internal/migration"
 	"github.com/dockmesh/dockmesh/internal/notices"
@@ -74,6 +75,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
+	"github.com/dockmesh/dockmesh/internal/stacksdir"
 	"github.com/dockmesh/dockmesh/internal/swarmobjects"
 	"github.com/dockmesh/dockmesh/internal/swarmroute"
 	"github.com/dockmesh/dockmesh/internal/system"
@@ -644,6 +646,15 @@ func main() {
 
 	system.SetRolePathsFn(serverRolePaths(database, dockerCli, cfg.StacksRoot, filepath.Dir(cfg.DBPath)))
 
+	envFile := serverEnvFile(cfg.DBPath)
+	linkguard.Set(linkguard.Paths{
+		// The agent of this machine keeps its copies of stacks in its own
+		// data dir; the installer leaves links to folders it moved there.
+		StackRoots: []string{cfg.StacksRoot, filepath.Join(stacksdir.AgentDataDir, "stacks")},
+		Dirs: []string{cfg.DataDir, realDataDir, filepath.Dir(cfg.DBPath), stacksdir.AgentDataDir,
+			filepath.Dir(layout.ConfigFile), "/etc/dockmesh-agent"},
+		Files: []string{cfg.DBPath, cfg.SecretsPath, cfg.SecretsKeyPath, envFile},
+	})
 	stacksMgr, err := stacks.NewManager(cfg.StacksRoot, secretsSvc)
 	if err != nil {
 		slog.Error("stacks manager init failed", "err", err)
@@ -964,6 +975,9 @@ func main() {
 		return syncEnvUncheckedNotice(ctx, n, stacksMgr.EnvReadingsUnchecked())
 	})
 	stacksMgr.SetNotices(noticesSvc)
+	if err := stacksMgr.CheckLinks(ctx); err != nil {
+		slog.Error("record the links in the stack folders; the next start tries again", "err", err)
+	}
 	hostRegistry.SetAfterDeploy(func(ctx context.Context, hostID, stack string, res *compose.DeployResult) {
 		stacksMgr.Deployed(ctx, stack)
 		reportBindCopies(ctx, noticesSvc, hostID, stack, res)

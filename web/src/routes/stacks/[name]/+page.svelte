@@ -4,7 +4,7 @@
   import { goto } from '$app/navigation';
   import { untrack } from 'svelte';
   import HookCommandsConfirm from '$lib/components/HookCommandsConfirm.svelte';
-  import { api, ApiError, runRestorable, type ScalerPause, type StackDetail, type ScaleCheck, type PreflightResult, type Migration, type DeployHistoryEntry, type StackDependencies, type StackEnvironments, type StackFileNote, type StackDirMount, type SwarmChanges, type SwarmService, type UnfinishedOp } from '$lib/api';
+  import { api, ApiError, runRestorable, type ScalerPause, type StackDetail, type ScaleCheck, type PreflightResult, type Migration, type DeployHistoryEntry, type StackDependencies, type StackEnvironments, type StackFileNote, type StackDirMount, type StackLink, type SwarmChanges, type SwarmService, type UnfinishedOp } from '$lib/api';
   import { Button, Badge, Skeleton, Modal } from '$lib/components/ui';
   import StatusChip, { type Tone } from '$lib/components/ui/StatusChip.svelte';
   import Tabs, { type TabItem } from '$lib/components/ui/Tabs.svelte';
@@ -37,7 +37,7 @@
   import { clusterStackState, taskTotals } from '$lib/cluster';
   import { isSecretKey } from '$lib/envSecrets';
   import { type EnvLine, envLineText, parseEnvLines, serializeEnvLines, setDisabled } from '$lib/envLines';
-  import { confirmOverride, confirmWritableMounts, formatMounts, retryConfirmed } from '$lib/deployOverride';
+  import { changedFiles, confirmOverride, confirmWritableMounts, formatLinks, formatMounts, retryConfirmed } from '$lib/deployOverride';
   import { summarizeKeyWarnings } from '$lib/composeWarnings';
   import { m } from '$lib/paraglide/messages.js';
   import { containerStateLabel } from '$lib/labels';
@@ -156,6 +156,8 @@
 
   let externalChange = $state<{ file: string; type: string } | null>(null);
   let modifiedOutside = $state<string[]>([]);
+  let heldLinks = $state<StackLink[]>([]);
+  let heldLinksToken = $state('');
   let writableMounts = $state<StackDirMount[]>([]);
   let swarmNames = $state<string[]>([]);
   let composeWarnings = $state<ComposeKeyWarning[]>([]);
@@ -211,7 +213,7 @@
   // explicit OK; it returns the answer's confirm_token, '' when refused.
   async function confirmExternalChanges(err: unknown): Promise<string> {
     if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'modified_outside') return '';
-    const files: string = (err.body.files as string[] | undefined)?.join(', ') || m.stacks_ext_files_fallback();
+    const files = changedFiles(err.body.files ?? [], err.body.links) || m.stacks_ext_files_fallback();
     const ok = await confirm.ask({
       title: m.stacks_ext_title(),
       message: m.stacks_ext_message({ files, name: err.body.stack ?? name }),
@@ -1239,6 +1241,8 @@
       setLoadedVersions(detail);
       envHidden = !!detail.env_hidden;
       modifiedOutside = detail.modified_outside ?? [];
+      heldLinks = detail.held_links ?? [];
+      heldLinksToken = detail.held_links_token ?? '';
       writableMounts = detail.writable_stack_dir_mounts ?? [];
       swarmNames = detail.swarm_name_warnings ?? [];
       composeWarnings = detail.compose_warnings ?? [];
@@ -1352,7 +1356,9 @@
       }
       return true;
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409 && err.body?.code === 'stack_modified_on_disk') {
+      if (showHeldLinks(err)) {
+        void replaceHeldLinks(!!opts.deployAfter);
+      } else if (err instanceof ApiError && err.status === 409 && err.body?.code === 'stack_modified_on_disk') {
         saveConflict = { files: err.body.files ?? [], current: err.body.current, deployAfter: !!opts.deployAfter };
       } else {
         toast.error(m.stacks_d_save_failed(), err instanceof ApiError ? err.message : undefined);
@@ -1361,6 +1367,46 @@
     } finally {
       busy = false;
     }
+  }
+
+  function showHeldLinks(err: unknown): boolean {
+    if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'stack_links_held') return false;
+    if (err.body.stack === name) {
+      heldLinks = err.body.links ?? [];
+      heldLinksToken = String(err.body.confirm_token ?? '');
+    }
+    return true;
+  }
+
+  async function replaceHeldLinks(deployAfter: boolean) {
+    const ok = await confirm.ask({
+      title: m.stacks_d_links_replace_title(),
+      message: m.stacks_d_links_replace_message({ links: formatLinks(heldLinks) }),
+      body: m.stacks_d_links_replace_body(),
+      confirmLabel: m.stacks_d_links_replace_confirm(),
+      danger: true
+    });
+    if (!ok || !(await save({ force: true }))) return;
+    composeEditing = false;
+    await load();
+    if (deployAfter && canDeploy) await deploy();
+  }
+
+  async function confirmHeldLinks() {
+    const ok = await confirm.ask({
+      title: m.stacks_d_links_confirm_title(),
+      message: m.stacks_d_links_confirm_message({ links: formatLinks(heldLinks) }),
+      body: m.stacks_d_links_confirm_body({ name }),
+      confirmLabel: m.stacks_d_links_confirm(),
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      await api.stacks.confirmLinks(name, heldLinksToken);
+    } catch (err) {
+      toast.error(m.stacks_d_links_confirm_failed(), err instanceof ApiError ? err.message : undefined);
+    }
+    await load();
   }
 
   async function useDiskVersion() {
@@ -1798,6 +1844,19 @@
       </div>
       <Button size="sm" variant="secondary" onclick={load}><RefreshCw size={13} /> {m.stacks_d_reload()}</Button>
       <Button size="sm" variant="ghost" onclick={() => (externalChange = null)}>{m.stacks_d_ignore()}</Button>
+    </div>
+  {/if}
+
+  {#if heldLinks.length > 0}
+    <div class="stk-notice warn stk-notice-row" data-testid="held-links">
+      <AlertTriangle size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_d_links_held({ links: formatLinks(heldLinks) })}</b>
+        <span>{heldLinksToken ? m.stacks_d_links_held_hint() : m.stacks_d_links_blocked_hint()}</span>
+      </div>
+      {#if heldLinksToken && canDeploy}
+        <Button size="sm" variant="secondary" onclick={confirmHeldLinks}>{m.stacks_d_links_confirm()}</Button>
+      {/if}
     </div>
   {/if}
 

@@ -1,0 +1,3 @@
+kind: Security
+body: Dockmesh no longer reads a stack file through a link into its own data, configuration or key folders. A link into another stack's folder is used only after someone who may read that stack's environment confirms it.
+time: 2026-12-24T19:19:52.324585726Z

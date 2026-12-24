@@ -149,6 +149,10 @@ func (h *Handlers) SyncGitSource(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if errors.Is(err, stacks.ErrLinkHeld) {
+		writeStackError(w, err)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return

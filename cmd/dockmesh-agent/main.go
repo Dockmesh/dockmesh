@@ -131,6 +131,7 @@ func main() {
 		slog.Error("data dir", "err", err)
 		os.Exit(1)
 	}
+	guardOwnPaths(cfg.dataDir, agentStackDirs())
 	agentLayout = detectLayout(cfg.dataDir)
 	legacyOpenBinDir(cfg.dataDir)
 

@@ -12,7 +12,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -41,6 +40,7 @@ type Snapshot struct {
 	// Dockmesh recorded.
 	Changed []string
 	sums    map[string]string
+	links   []Link
 }
 
 // ChangeToken names the outside changes of s: the listed files with the
@@ -53,7 +53,7 @@ func (s *Snapshot) ChangeToken() string {
 	}
 	parts := []string{"files", s.Name}
 	for _, f := range s.Changed {
-		parts = append(parts, f, s.sums[f], s.sums[envFileRow+f])
+		parts = append(parts, f, s.sums[f], s.sums[linkRow+f], s.sums[envFileRow+f])
 	}
 	return ConfirmToken(parts...)
 }
@@ -68,7 +68,7 @@ func (s *Snapshot) SameFiles(o *Snapshot) bool {
 // that only one of them read.
 func (s *Snapshot) differing(o *Snapshot) []string {
 	var out []string
-	add := func(row string) { out = append(out, strings.TrimPrefix(row, envFileRow)) }
+	add := func(row string) { out = append(out, strings.TrimPrefix(strings.TrimPrefix(row, envFileRow), linkRow)) }
 	for f, sum := range s.sums {
 		if got, ok := o.sums[f]; !ok || got != sum {
 			add(f)
@@ -80,7 +80,7 @@ func (s *Snapshot) differing(o *Snapshot) []string {
 		}
 	}
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
 }
 
 // tokenKey keys the confirm tokens. A token in a 409 must not let its
@@ -107,7 +107,8 @@ func ConfirmToken(parts ...string) string {
 
 // Snapshot reads the tracked files of stack name once and compares them
 // with the recorded checksums. A stack without any recorded checksum is
-// recorded as it is now, as ModifiedOutside does.
+// recorded as it is now, as ModifiedOutside does. Links that are held
+// return a *LinkError and raise a notice.
 func (m *Manager) Snapshot(name string) (*Snapshot, error) {
 	dir, err := m.safeDir(name)
 	if err != nil {
@@ -125,19 +126,28 @@ func (m *Manager) Snapshot(name string) (*Snapshot, error) {
 	}
 	snap := &Snapshot{Name: name, sums: map[string]string{}}
 	content := map[string][]byte{}
+	var held []Link
 	read := func(f string) ([]byte, error) {
-		b, sum, err := readTracked(filepath.Join(dir, f))
+		t, err := readTracked(dir, f, recorded)
 		if err != nil {
 			return nil, err
 		}
-		if sum == unreadableSum && slices.Contains(trackedFiles, f) {
+		if t.held {
+			held = append(held, *t.link)
+			return nil, nil
+		}
+		if t.sum == unreadableSum && slices.Contains(trackedFiles, f) {
 			return nil, fmt.Errorf("%s of stack %s is not a regular file or too large", f, name)
 		}
-		snap.sums[f] = sum
-		if m.sums != nil && len(recorded) > 0 && (sum != recorded[f] || sum == unreadableSum) {
+		snap.sums[f] = t.sum
+		if t.link != nil {
+			snap.sums[linkRow+f] = t.link.target
+			snap.links = append(snap.links, *t.link)
+		}
+		if m.sums != nil && len(recorded) > 0 && t.differs(f, recorded) {
 			snap.Changed = append(snap.Changed, f)
 		}
-		return b, nil
+		return t.data, nil
 	}
 	for _, f := range trackedFiles {
 		if content[f], err = read(f); err != nil {
@@ -159,6 +169,11 @@ func (m *Manager) Snapshot(name string) (*Snapshot, error) {
 		if snap.ActiveOverride != "" && f == "compose."+snap.ActiveOverride+".yaml" {
 			snap.OverrideFile = b
 		}
+	}
+	if len(held) > 0 {
+		err := &LinkError{Stack: name, Links: held}
+		m.reportHeldLinks(context.Background(), err)
+		return nil, err
 	}
 	sort.Strings(snap.Changed)
 	if m.sums != nil && len(recorded) == 0 {
@@ -218,7 +233,16 @@ func (m *Manager) recordSnapshot(snap *Snapshot) error {
 		return nil
 	}
 	for f, sum := range snap.sums {
-		if err := m.sums.set(snap.Name, f, sum); err != nil {
+		if strings.HasPrefix(f, linkRow) {
+			continue
+		}
+		var err error
+		if strings.HasPrefix(f, envFileRow) {
+			err = m.sums.set(snap.Name, f, sum)
+		} else {
+			err = m.sums.setLinked(snap.Name, f, sum, snap.sums[linkRow+f])
+		}
+		if err != nil {
 			return err
 		}
 	}

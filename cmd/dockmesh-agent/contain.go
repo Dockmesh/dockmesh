@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/layout"
+	"github.com/dockmesh/dockmesh/internal/linkguard"
 	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
@@ -40,6 +42,15 @@ func (d stackDirs) home(name string) string {
 		}
 	}
 	return d.current
+}
+
+// guardOwnPaths names the folders a deploy refuses to mount through a link:
+// the agent's and those of a server on the same machine.
+func guardOwnPaths(data string, dirs stackDirs) {
+	linkguard.Set(linkguard.Paths{
+		StackRoots: append(dirs.all(), filepath.Join(data, "stacks"), filepath.Join(defaultDataDir, "stacks"), filepath.Join(legacyDataDir, "stacks")),
+		Dirs:       []string{data, defaultDataDir, legacyDataDir, filepath.Dir(agentEnvFile), layout.ConfigDir},
+	})
 }
 
 func (d stackDirs) all() []string { return append([]string{d.current}, d.earlier...) }
