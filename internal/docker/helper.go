@@ -18,8 +18,9 @@ import (
 const HelperTimeout = time.Minute
 
 // HelperLogConfig keeps a helper's stdout out of Docker's log: the helpers
-// stream whole archives there, which the json-file driver would store
-// again, several times their size.
+// stream archives and files of volumes there, which the log driver would
+// store on the host or send elsewhere. CreateHelper sets it, so a helper's
+// output is only read by attaching to it.
 var HelperLogConfig = container.LogConfig{Type: "none"}
 
 // HelperStopWait bounds how long a process that ends waits for its
@@ -97,7 +98,14 @@ func (s *helperSet) cleaning() bool {
 // request outlives ctx: CreateHelper returns as soon as ctx ends, and the
 // container is removed in the background once Docker has made it. The
 // caller removes a helper it got with RemoveHelper or FinishHelper.
+// The helper writes no log, see HelperLogConfig.
 func CreateHelper(ctx context.Context, cli HelperCreateAPI, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
+	hostCfg := container.HostConfig{}
+	if opts.HostConfig != nil {
+		hostCfg = *opts.HostConfig
+	}
+	hostCfg.LogConfig = HelperLogConfig
+	opts.HostConfig = &hostCfg
 	helpers.begin()
 	if err := ctx.Err(); err != nil {
 		helpers.settle(ctx, "")

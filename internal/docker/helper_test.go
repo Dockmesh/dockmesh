@@ -186,3 +186,35 @@ func TestRemoveOrphanHelpersKeepsHelperWhenImageInspectFails(t *testing.T) {
 		t.Fatalf("n=%d removed=%v err=%v", n, f.removed, err)
 	}
 }
+
+type createRecorder struct {
+	HelperCreateAPI
+	got client.ContainerCreateOptions
+}
+
+func (r *createRecorder) ContainerCreate(_ context.Context, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
+	r.got = opts
+	return client.ContainerCreateResult{}, nil
+}
+
+// What a helper prints is content of volumes, so no helper gets a log.
+func TestHelpersWriteNoLog(t *testing.T) {
+	for name, hostCfg := range map[string]*container.HostConfig{
+		"no host config": nil,
+		"no log config":  {NetworkMode: "none"},
+		"another driver": {LogConfig: container.LogConfig{Type: "json-file"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &createRecorder{}
+			if _, err := CreateHelper(context.Background(), r, client.ContainerCreateOptions{HostConfig: hostCfg}); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.got.HostConfig.LogConfig.Type; got != "none" {
+				t.Errorf("log driver %q, want none", got)
+			}
+			if hostCfg != nil && r.got.HostConfig.NetworkMode != hostCfg.NetworkMode {
+				t.Error("the host config was not passed on")
+			}
+		})
+	}
+}
