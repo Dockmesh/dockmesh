@@ -81,7 +81,7 @@ The push webhook of a git-backed stack only works with a webhook secret of at le
 
 ## Agents
 
-- The install command downloads the installer and the agent binary from the agent port and pins the agent listener's public key, so a wrong server stops curl before the script runs. Commands created by earlier versions (`<base-url>/install/agent.sh?token=…`) still work but fetch the script from the base URL: with an `http://` base URL, run those only from a trusted network, or copy a new command from **Hosts → Add host**.
+- The install command downloads the installer and the agent binary from the agent port and pins the agent listener's public key, so a wrong server stops curl before the script runs. Commands created before 0.6.0, which fetched the script from the base URL, stop with a message since 0.7.0.
 - The agent enrolls over HTTPS on the agent port and checks the server's certificate against the pinned CA fingerprint. It refuses plain-HTTP enrollment unless started with `--insecure-enroll` (or `DOCKMESH_INSECURE_ENROLL=true`); use that only in an isolated lab.
 - Enrollment tokens expire after 1 hour (`DOCKMESH_AGENT_ENROLL_TOKEN_TTL`, a Go duration such as `4h`). Treat an install command like a password until then, and revoke hosts you never finished enrolling.
 - Managed agents install only releases with a valid signature, through a root updater that rolls back when the new version doesn't connect. Legacy agents check only the SHA-256 the server sends; [move them](../features/multi-host.md#legacy-layout).

@@ -2,59 +2,31 @@ package handlers
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 )
 
-// AgentInstallScript serves the legacy web-port installer (?token=), with
-// the token filled in. No JWT auth: the enrollment token is redeemed later
-// by the agent itself. The optional ?ca= fingerprint must match this
-// server's CA, so a command copied before a CA rotation fails here with a
-// clear message instead of at enroll time. Every use is logged and limited
-// per IP address like the installer on the agent port; admins get a notice
-// at most once a day.
-func (h *Handlers) AgentInstallScript(w http.ResponseWriter, r *http.Request) {
-	if h.Agents == nil {
-		http.Error(w, "agents not configured", http.StatusServiceUnavailable)
-		return
-	}
-	if l := h.webInstallLimiter; l != nil {
-		if _, ok, retry := l.Acquire(limitKey(clientIP(r))); !ok {
-			writeRetryAfter(w, retry)
-			http.Error(w, "too many requests", http.StatusTooManyRequests)
-			return
-		}
-	}
-	token := r.URL.Query().Get("token")
-	if token == "" {
-		http.Error(w, "missing token", http.StatusBadRequest)
-		return
-	}
-	if !agents.ValidInstallToken(token) {
-		http.Error(w, "malformed token", http.StatusBadRequest)
-		return
-	}
-	if want := r.URL.Query().Get("ca"); want != "" && !strings.EqualFold(want, h.Agents.CAFingerprint()) {
-		http.Error(w, "the server's agent CA has changed since this install command was created — "+
-			"copy a fresh command from the Hosts page", http.StatusConflict)
-		return
-	}
-	script, err := h.Agents.RenderInstallScript(token)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		return
-	}
-	h.webInstallNotice.observe(r.Context(), clientIP(r))
+// removedInstallScript has to be a script: commands from before 0.6 pipe the
+// answer into bash, where an error status would end silently with exit code 0.
+const removedInstallScript = `#!/bin/sh
+echo "Dockmesh no longer serves the agent installer on this port." >&2
+echo "Copy a new install command from Hosts > Add host in the Dockmesh UI." >&2
+exit 1
+`
+
+// AgentInstallScript answers install commands created before 0.6.
+func (h *Handlers) AgentInstallScript(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(script) //nolint:gosec // a shell script sent as text/x-shellscript, never rendered as HTML
+	_, _ = io.WriteString(w, removedInstallScript)
 }
 
-// AgentBinary serves the cross-compiled linux agent binary. Path is
+// AgentBinary serves the cross-compiled linux agent binary. Agents of 0.3.x
+// download their update from here, without a client certificate. Path is
 // configurable so we can run the dev server from a checkout but a
 // production deployment ships /usr/local/share/dockmesh/bin/.
 func (h *Handlers) AgentBinary(w http.ResponseWriter, r *http.Request) {

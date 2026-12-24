@@ -68,7 +68,7 @@ func TestInstallHandler(t *testing.T) {
 func TestRenderInstallScriptGeneric(t *testing.T) {
 	svc, mgr := newTestService(t)
 	setupInstallAssets(t)
-	out, err := svc.RenderInstallScript("")
+	out, err := svc.RenderInstallScript()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,9 +85,6 @@ func TestRenderInstallScriptGeneric(t *testing.T) {
 	}
 	if left := regexp.MustCompile(`\{\{[A-Z0-9_]+\}\}`).FindString(body); left != "" {
 		t.Errorf("script still contains placeholder %s", left)
-	}
-	if _, err := svc.RenderInstallScript(`abc";reboot;"aaaaaaaaaaaaa`); err == nil {
-		t.Error("malformed token rendered")
 	}
 }
 

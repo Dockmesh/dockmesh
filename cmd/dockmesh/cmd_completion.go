@@ -34,7 +34,7 @@ _dockmesh_complete() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    local commands="serve setup init admin db ca enroll secrets import restore config system doctor completion version help"
+    local commands="serve setup admin db ca enroll secrets import restore config system doctor completion version help"
 
     if [ $COMP_CWORD -eq 1 ]; then
         COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
@@ -65,7 +65,6 @@ _dockmesh() {
     commands=(
         'serve:Start the HTTP + agent mTLS server'
         'setup:Set up a new install (apply, example, new-code, status)'
-        'init:Deprecated, use setup apply'
         'admin:Manage users'
         'db:Database operations'
         'ca:Agent PKI operations'
@@ -104,7 +103,6 @@ const fishCompletion = `# dockmesh fish completion
 complete -c dockmesh -f
 complete -c dockmesh -n '__fish_use_subcommand' -a serve  -d 'Start the server'
 complete -c dockmesh -n '__fish_use_subcommand' -a setup  -d 'Set up a new install'
-complete -c dockmesh -n '__fish_use_subcommand' -a init   -d 'Deprecated, use setup apply'
 complete -c dockmesh -n '__fish_use_subcommand' -a admin  -d 'Manage users'
 complete -c dockmesh -n '__fish_use_subcommand' -a db     -d 'Database operations'
 complete -c dockmesh -n '__fish_use_subcommand' -a ca     -d 'Agent PKI operations'

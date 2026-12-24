@@ -120,7 +120,7 @@ When it finds an earlier install (see [Installation](../getting-started/installa
 
 The installer rolls back only the unit: if the service doesn't start with the new one, it puts the old unit back and tries once more. If the new version still does not start, it stops with the command to read the log, and you [roll back by hand](#rolling-back). A server that runs from a config the installer has not moved yet, for example after you replaced only the binary, shows an admin notice until the next installer upgrade moves it.
 
-To install a specific version, pass `--version v0.5.3` (`curl -fsSL https://get.dockmesh.dev | sudo bash -s -- --version v0.5.3`) or set `DOCKMESH_VERSION=v0.5.3`. A pre-release is only installed when you name it this way. (`DOCKMESH_CHANNEL=testing` still works in 0.6 but prints a warning and is removed in 0.7.0.) Put the variables after `sudo`, for example `curl -fsSL https://get.dockmesh.dev | sudo DOCKMESH_VERSION=v0.5.3 bash`.
+To install a specific version, pass `--version v0.5.3` (`curl -fsSL https://get.dockmesh.dev | sudo bash -s -- --version v0.5.3`) or set `DOCKMESH_VERSION=v0.5.3`. A pre-release is only installed when you name it this way. (`DOCKMESH_CHANNEL=testing` was removed in 0.7.0: while it is set, the installer stops before it changes anything.) Put the variables after `sudo`, for example `curl -fsSL https://get.dockmesh.dev | sudo DOCKMESH_VERSION=v0.5.3 bash`.
 
 > **Warning:** If you installed with a custom `DOCKMESH_INSTALL_DIR`, pass the same value again. Otherwise the script installs the new binary into `/usr/local/bin` and rewrites the unit to start that copy; the old binary stays where it is and gets no `.bak`.
 

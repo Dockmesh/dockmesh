@@ -180,16 +180,3 @@ func TestReadBackupKeyFromDescriptor(t *testing.T) {
 		t.Fatalf("key = %q", got)
 	}
 }
-
-func TestWriteNewPrivateFile(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "pw")
-	if err := writeNewPrivateFile(p, "secret\n"); err != nil {
-		t.Fatal(err)
-	}
-	if fi, err := os.Stat(p); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
-		t.Fatalf("stat %v %v", fi, err)
-	}
-	if err := writeNewPrivateFile(p, "other\n"); err == nil {
-		t.Fatal("an existing file was overwritten")
-	}
-}

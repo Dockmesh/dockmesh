@@ -91,7 +91,6 @@ Server:
   setup example          Print an annotated setup file
   setup new-code         Print a one-time code for the setup wizard
   setup status           Say whether the setup is still unfinished
-  init                   Deprecated wrapper on setup apply (--yes or --file)
 
 Admin:
   admin create           Create a user (--username --email --password --role)
@@ -145,3 +144,7 @@ Diagnostics:
 Run 'dockmesh <command> --help' for flags.
 `)
 }
+
+const initRemoved = `dockmesh init was removed in 0.7.0. Use the setup wizard, or a setup file:
+  dockmesh setup example > setup.yaml
+  sudo dockmesh setup apply --file setup.yaml`

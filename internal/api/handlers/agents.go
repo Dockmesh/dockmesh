@@ -280,9 +280,12 @@ func (h *Handlers) UpgradeAgent(w http.ResponseWriter, r *http.Request) {
 		// the fix is a manual one-time install, not a server bug.
 		msg := err.Error()
 		if strings.Contains(msg, "unknown request type") && strings.Contains(msg, "req.agent.upgrade") {
+			hint := h.Agents.RerunCommand()
+			if hint == "" {
+				hint = "copy the command from Hosts › Add host"
+			}
 			writeError(w, http.StatusUnprocessableEntity,
-				"agent version too old to self-upgrade — run the install script on the host once ("+
-					h.Agents.PublicURL()+"/install/agent.sh with a fresh enrollment token), then future upgrades will work from the UI")
+				"agent version too old to self-upgrade — run the installer on the host once ("+hint+"), then future upgrades will work from the UI")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, msg)

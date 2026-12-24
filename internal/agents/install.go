@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -25,12 +24,6 @@ const (
 	InstallScriptPath   = "/install/agent.sh"
 	InstallBinaryPrefix = "/install/"
 )
-
-var installTokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
-
-// ValidInstallToken reports whether token has the shape newToken produces.
-// The token is pasted into a shell script, so nothing else may get through.
-func ValidInstallToken(token string) bool { return installTokenRe.MatchString(token) }
 
 // installURL is the https origin of the agent listener as agent hosts
 // reach it, taken from the public agent URL.
@@ -81,13 +74,8 @@ func installScriptTemplate() string {
 }
 
 // RenderInstallScript fills the installer template with this server's
-// addresses, listener pin, agents CA and binary checksums. token is empty
-// for the generic script on the agent listener and set by the legacy
-// web-port route.
-func (s *Service) RenderInstallScript(token string) ([]byte, error) {
-	if token != "" && !ValidInstallToken(token) {
-		return nil, errors.New("malformed token")
-	}
+// addresses, listener pin, agents CA and binary checksums.
+func (s *Service) RenderInstallScript() ([]byte, error) {
 	enrollURL, installURL, pin := s.EnrollURL(), s.installURL(), s.installPin()
 	if enrollURL == "" || installURL == "" || pin == "" {
 		return nil, errors.New("agent listener URL is not configured (DOCKMESH_AGENT_PUBLIC_URL)")
@@ -101,7 +89,8 @@ func (s *Service) RenderInstallScript(token string) ([]byte, error) {
 	sumAMD64, _ := AgentBinarySHA256("amd64")
 	sumARM64, _ := AgentBinarySHA256("arm64")
 	out := strings.NewReplacer(
-		"{{TOKEN}}", token,
+		// Templates copied from an older release still have this one.
+		"{{TOKEN}}", "",
 		"{{INSTALL_URL}}", installURL,
 		"{{INSTALL_PIN}}", pin,
 		"{{ENROLL_URL}}", enrollURL,
@@ -133,7 +122,7 @@ func InstallHandler(svc *Service, limiter *ratelimit.Limiter) http.Handler {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		if r.URL.Path == InstallScriptPath {
-			script, err := svc.RenderInstallScript("")
+			script, err := svc.RenderInstallScript()
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusServiceUnavailable)
 				return

@@ -1,7 +1,10 @@
 package scripts
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -84,24 +87,42 @@ func TestInstallVersionOlder(t *testing.T) {
 	}
 }
 
-func TestInstallChannelWarning(t *testing.T) {
-	tests := []struct {
-		channel string
-		warns   bool
-	}{
-		{"testing", true},
-		{"stable", false},
-		{"", false},
+// The whole installer runs here, with every tool that could change the host
+// or reach the network replaced by one that records its use.
+func TestInstallRefusesTestingChannel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX PATH")
 	}
-	for _, tt := range tests {
-		t.Run(tt.channel, func(t *testing.T) {
-			out, err := runVersionHelper(t, `warn() { echo "WARN $*"; }; channel_warning "$1"`, tt.channel)
-			if err != nil {
-				t.Fatalf("err = %v, output %q", err, out)
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	for _, args := range [][]string{nil, {"--version", "v0.7.0-rc.1"}} {
+		dir := t.TempDir()
+		used := filepath.Join(dir, "used")
+		for _, tool := range []string{"curl", "wget", "sudo", "install", "systemctl", "useradd", "mkdir", "mktemp"} {
+			stub := "#!" + bash + "\necho \"${0##*/}\" >> '" + used + "'\nexit 1\n"
+			if err := os.WriteFile(filepath.Join(dir, tool), []byte(stub), 0o755); err != nil { //nolint:gosec // has to be executable
+				t.Fatal(err)
 			}
-			if got := strings.Contains(out, "deprecated and will be removed in 0.7.0") && strings.Contains(out, "--version <tag>"); got != tt.warns {
-				t.Errorf("channel %q: output %q, want warning %v", tt.channel, out, tt.warns)
-			}
-		})
+		}
+		cmd := exec.Command(bash, append([]string{"install.sh"}, args...)...)
+		cmd.Env = append(os.Environ(), "DOCKMESH_CHANNEL=testing", "DOCKMESH_INSTALL_DIR="+dir,
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "DOCKMESH_CHANNEL=testing") || !strings.Contains(string(out), "--version <tag>") {
+			t.Errorf("args %v: err = %v, output %q", args, err, out)
+		}
+		if b, err := os.ReadFile(used); err == nil {
+			t.Errorf("args %v: ran %q before refusing", args, b)
+		}
+	}
+}
+
+func TestInstallAcceptsOtherChannels(t *testing.T) {
+	for _, channel := range []string{"", "stable"} {
+		if out, err := runVersionHelper(t, `refuse_testing_channel "$1"`, channel); err != nil || out != "" {
+			t.Errorf("channel %q: err = %v, output %q", channel, err, out)
+		}
 	}
 }
