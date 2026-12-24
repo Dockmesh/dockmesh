@@ -1,3 +1,0 @@
-kind: Security
-body: 'GHSA-r2r2-2g92-cfrc (moderate): Dockmesh no longer writes a stack''s files through links in the stack folder, on the server and on agents. A container that can write to its stack folder could put a link in place of a file such as `compose.yaml` or `.env`, and a later save, git sync or deploy on an agent then overwrote the file behind the link. Now the link is replaced by a regular file, the file behind it stays unchanged, and a notice names the link (for the other files of a restore, the restore''s warnings do). Affects 0.6.3 and earlier'
-time: 2026-12-24T10:00:00Z
