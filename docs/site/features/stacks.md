@@ -85,7 +85,7 @@ Variables are used for `${VAR}` substitution in `compose.yaml` at deploy time. H
 
 If `compose.yaml`, `.env`, `.env.age`, `.dockmesh.meta.json` or a `compose.<env>.yaml` override file changed since Dockmesh last wrote them, the deploy first asks **Stack files changed outside Dockmesh** and lists the files. **Deploy anyway** deploys them as they are and records them as reviewed.
 
-Dockmesh never writes through a link in place of a stack file. A save, a restore or a git sync that finds a symlink in place of a file it writes puts a regular file there, leaves the file behind the link as it is, and names the link in a notice, or for the files of a restore in the restore's warnings. If you link `.env` on purpose, the stack keeps the content it had when you saved it; later changes to the linked file no longer reach the stack. Regular files are rewritten in place, so a container that mounts a single file sees the change.
+Dockmesh never writes through a link in place of a stack file. A save, a restore or a git sync that finds a symlink in place of a file it writes puts a regular file there, leaves the file behind the link as it is, and names the link in a notice. For the files a restore writes, see also the restore's warnings. If you link `.env` on purpose, the stack keeps the content it had when you saved it; later changes to the linked file no longer reach the stack. Regular files are rewritten in place, so a container that mounts a single file sees the change.
 
 When the stack has a default environment override (Environment tab), the deploy first asks **Deploy with the &lt;env&gt; override?** and names the `compose.<env>.yaml` file it merges over `compose.yaml`. This also applies to **Deploy** in the stack list.
 

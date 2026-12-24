@@ -3,6 +3,7 @@ package stacks
 import (
 	"errors"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -35,4 +36,35 @@ func TestModifiedOutsideDoesNotWaitForLease(t *testing.T) {
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("took %s", took)
 	}
+}
+
+func TestReadStackFileWaitsForLease(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "compose.yaml")
+	if err := os.WriteFile(path, []byte("content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	fd := holder.Fd()
+	asked := make(chan os.Signal, 1)
+	signal.Notify(asked, syscall.SIGIO)
+	defer signal.Stop(asked)
+	if _, err := unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_WRLCK); err != nil {
+		t.Skipf("no leases on this file system: %v", err)
+	}
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		<-asked
+		time.Sleep(100 * time.Millisecond)
+		_, _ = unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_UNLCK)
+	}()
+	b, err := ReadStackFile(path)
+	if err != nil || string(b) != "content" {
+		t.Fatalf("%q, %v", b, err)
+	}
+	<-released
 }
