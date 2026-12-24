@@ -59,9 +59,9 @@ func checkMountLinks(ctx context.Context, cli *client.Client, proj *composetypes
 func CheckSwarmMountLinks(ctx context.Context, cli *client.Client, proj *composetypes.Project, stackDir string) error {
 	p := *proj
 	p.WorkingDir = stackDir
-	hidden := hiddenLinks(ctx, cli, &p)
-	if cli == nil {
-		hidden = func(string, string) (bool, error) { return false, errors.New("no connection to Docker") }
+	hidden := func(string, string) (bool, error) { return false, errors.New("no connection to Docker") }
+	if cli != nil {
+		hidden = hiddenLinks(ctx, cli, &p)
 	}
 	_, _, err := judgeMountLinks(&p, hidden)
 	return err
