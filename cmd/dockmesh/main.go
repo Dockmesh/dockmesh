@@ -375,8 +375,8 @@ func main() {
 			runRestoreCmd(os.Args[2:])
 			return
 		case "init":
-			runInitCmd(os.Args[2:])
-			return
+			fmt.Fprintln(os.Stderr, initRemoved)
+			os.Exit(2)
 		case "version", "--version", "-v":
 			fmt.Printf("dockmesh %s (commit %s, built %s)\n", version.Version, version.Commit, version.Date)
 			return
@@ -989,6 +989,7 @@ func main() {
 	})
 	hostRegistry.SetOnInterrupted(reportInterrupted(noticesSvc, auditSvc))
 	noticesSvc.Register("api-tokens.legacy", apiTokensSvc.SyncLegacyNotice)
+	noticesSvc.Register(webPortInstallNoticeKey, resolveWebPortInstallNotice)
 	proxySvc.SetNotices(noticesSvc)
 	clustersSvc := clusters.New(database, hostRegistry)
 	clustersSvc.SetAudit(auditSvc)

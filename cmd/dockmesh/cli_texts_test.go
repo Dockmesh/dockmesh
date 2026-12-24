@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,7 +15,7 @@ import (
 
 func TestCompletionsKnowEveryCommand(t *testing.T) {
 	for name, script := range map[string]string{"bash": bashCompletion, "zsh": zshCompletion, "fish": fishCompletion} {
-		for _, want := range []string{"init", "reissue-server", "setup", "apply", "new-code"} {
+		for _, want := range []string{"reissue-server", "setup", "apply", "new-code"} {
 			if !strings.Contains(script, want) {
 				t.Errorf("%s completion lacks %s", name, want)
 			}
@@ -51,5 +54,24 @@ func TestSeedScannerEnabled(t *testing.T) {
 				t.Fatalf("stored = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestInitIsGone(t *testing.T) {
+	if os.Getenv("DOCKMESH_TEST_RUN_INIT") == "1" {
+		os.Args = []string{"dockmesh", "init", "--yes"}
+		main()
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestInitIsGone$")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "DOCKMESH_TEST_RUN_INIT=1")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+		t.Fatalf("err = %v, want exit code 2; output %q", err, out)
+	}
+	if !strings.Contains(string(out), "dockmesh setup apply --file") {
+		t.Errorf("output %q lacks the replacement", out)
 	}
 }

@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'dockmesh init is gone: it changes nothing and exits with code 2. Scripts need a setup file instead: dockmesh setup example prints one, sudo dockmesh setup apply --file <file> applies it.'
+time: 2026-12-25T01:00:01Z
+custom:
+    Audience: admins
+    Gate: none - the upgrade test installs with setup mode or a setup file
+    Id: init-removed

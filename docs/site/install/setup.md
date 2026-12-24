@@ -231,7 +231,7 @@ sudo dockmesh setup apply --file /root/dockmesh-setup.yaml
 - The setup file and every file it names must belong to root, and they and their directories must be writable only by root. If others can read one of them, you get a warning and the setup continues.
 - On a server that is already set up, the file is not applied: the installer warns and runs an upgrade, and `setup apply` refuses.
 
-`dockmesh init` is deprecated and goes away in 0.7.0. Until then it is a wrapper on `setup apply`; switch scripts that use it to a setup file. See [init](../reference/dockmesh-cli.md#init).
+`dockmesh init` was removed in 0.7.0; scripts that used it need a setup file.
 
 ## Unfinished installs from before 0.6
 

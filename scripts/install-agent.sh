@@ -19,8 +19,6 @@ set -euo pipefail
 # -----------------------------------------------------------------------------
 # Templated by the server
 # -----------------------------------------------------------------------------
-# Filled in only by the deprecated web-port route (/install/agent.sh?token=).
-TOKEN="{{TOKEN}}"
 INSTALL_URL="{{INSTALL_URL}}"
 INSTALL_PIN="{{INSTALL_PIN}}"
 ENROLL_URL="{{ENROLL_URL}}"
@@ -35,6 +33,7 @@ CAPEM
 # -----------------------------------------------------------------------------
 # Flags
 # -----------------------------------------------------------------------------
+TOKEN=""
 AS_ROOT=0
 SWITCH_USER=0
 SKIP_DOCKER=0

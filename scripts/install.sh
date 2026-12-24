@@ -10,8 +10,6 @@
 #  Env vars:
 #    DOCKMESH_VERSION         tag to install, same as --version (default: latest
 #                             stable release; pre-releases only when named)
-#    DOCKMESH_CHANNEL         stable | testing      (default: stable; testing
-#                             is deprecated and goes away in 0.7.0)
 #    DOCKMESH_INSTALL_DIR     bin directory         (default: /usr/local/bin)
 #    DOCKMESH_NO_SUDO         1 to skip sudo        (default: sudo if not root)
 #    DOCKMESH_FORCE           1 to reinstall even if already on latest version
@@ -361,11 +359,11 @@ valid_tag() {
   [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
 }
 
-# channel_warning prints the deprecation notice for DOCKMESH_CHANNEL=testing,
-# which --version replaces.
-channel_warning() {
+# refuse_testing_channel stops instead of quietly installing the stable
+# release for someone who asked for a pre-release.
+refuse_testing_channel() {
   if [ "$1" = "testing" ]; then
-    warn "DOCKMESH_CHANNEL=testing is deprecated and will be removed in 0.7.0; install a pre-release with --version <tag>"
+    die "DOCKMESH_CHANNEL=testing was removed in 0.7.0; unset it and install a pre-release with --version <tag>"
   fi
 }
 
@@ -515,7 +513,7 @@ DM_VERSION="${DOCKMESH_VERSION:-latest}"
 if [ "$DM_VERSION" != "latest" ] && ! valid_tag "$DM_VERSION"; then
   die "release tag '$DM_VERSION' is not of the form vX.Y.Z or vX.Y.Z-rc.N"
 fi
-CHANNEL="${DOCKMESH_CHANNEL:-stable}"
+refuse_testing_channel "${DOCKMESH_CHANNEL:-}"
 INSTALL_DIR="${DOCKMESH_INSTALL_DIR:-/usr/local/bin}"
 # Assets sit next to the bin directory: /usr/local/bin → /usr/local/share.
 ASSET_DIR="${DOCKMESH_ASSET_DIR:-$(dirname "$INSTALL_DIR")/share/dockmesh}"
@@ -740,12 +738,8 @@ if [ "$SKIP_DOWNLOAD" = "1" ]; then
   DM_VERSION="$("$INSTALL_DIR/dockmesh" --version 2>/dev/null | head -1 | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' | head -1 || true)"
   DM_VERSION="${DM_VERSION:-dev}"
 else
-  channel_warning "$CHANNEL"
   if [ "$DM_VERSION" = "latest" ]; then
     META_URL="https://api.github.com/repos/$REPO/releases/latest"
-    if [ "$CHANNEL" = "testing" ]; then
-      META_URL="https://api.github.com/repos/$REPO/releases?per_page=1"
-    fi
     if ! META="$(curl -fsSL --retry 3 --retry-delay 2 "$META_URL" 2>&1)"; then
       die "failed to query $META_URL; check the network"
     fi
