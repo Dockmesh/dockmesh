@@ -274,7 +274,6 @@ func (h *Helper) create(ctx context.Context, t target, readOnly bool, cmd, caps 
 			CapAdd:         caps,
 			SecurityOpt:    []string{"no-new-privileges"},
 			ReadonlyRootfs: true,
-			LogConfig:      docker.HelperLogConfig,
 		},
 	})
 	if err != nil {

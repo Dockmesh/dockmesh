@@ -65,7 +65,8 @@ exec cat "$r"
 `, helperExitNotFile)
 }
 
-// openFileViaHelper streams the file out of a helper container. A failed check or read ends the stream with its error.
+// openFileViaHelper streams the file out of a helper container. A failed
+// check or read ends the stream with its error.
 func openFileViaHelper(ctx context.Context, cli *client.Client, volumeName, sub string) (io.ReadCloser, error) {
 	target, err := helperTarget(sub)
 	if err != nil {
@@ -79,8 +80,14 @@ func openFileViaHelper(ctx context.Context, cli *client.Client, volumeName, sub 
 	go func() {
 		defer docker.RemoveHelper(ctx, cli, id)
 		stderr := &cappedBuffer{max: 4096}
+		// Reads of the stream don't end with the context.
+		stop := context.AfterFunc(ctx, attach.Close)
 		_, copyErr := stdcopy.StdCopy(pw, stderr, attach.Reader)
+		stop()
 		attach.Close()
+		if err := ctx.Err(); err != nil {
+			copyErr = err
+		}
 		if copyErr != nil {
 			pw.CloseWithError(copyErr)
 			return
