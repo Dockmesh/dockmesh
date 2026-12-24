@@ -62,3 +62,24 @@ func TestScaleWithOptionalEnvFile(t *testing.T) {
 		t.Error("scaled without the confirmed env_file")
 	}
 }
+
+// A deploy with an override may never list a file that compose.yaml names,
+// so nobody can confirm it: it must not pause the stack, nor reach a replica.
+func TestUnconfirmedEnvFileDoesNotPause(t *testing.T) {
+	m, _, dir, _ := scalingEnvDB(t)
+	if _, err := m.Update("app", "services: {web: {image: x, env_file: [{path: dev.env, required: false}]}}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	saveMeta(t, m, dir, validRules)
+	outside(t, dir, "dev.env", "MODE=dev\n")
+	v, err := Check(t.Context(), m, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Pause != nil || v.Rules == nil {
+		t.Fatalf("rules %v, pause %+v", v.Rules, v.Pause)
+	}
+	if len(v.Files.EnvFiles) > 0 {
+		t.Errorf("unconfirmed files passed on: %v", v.Files.EnvFiles)
+	}
+}

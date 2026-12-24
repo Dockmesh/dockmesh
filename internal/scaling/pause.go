@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -60,7 +62,14 @@ func Check(ctx context.Context, sm *stacks.Manager, name string) (Verdict, error
 	if err := sm.AddMountLinks(snap, links); err != nil {
 		return Verdict{}, err
 	}
-	// Without files the compose file didn't load; a scale says why.
+	// The names are those of compose.yaml alone, so a deploy with an override
+	// or global variables may never have confirmed one of them. A pause for
+	// it could not be cleared by deploying.
+	confirmed, err := sm.ConfirmedEnvFiles(name)
+	if err != nil {
+		return Verdict{}, err
+	}
+	maps.DeleteFunc(refs, func(f string, _ stacks.EnvFile) bool { return !slices.Contains(confirmed, f) })
 	if len(refs) > 0 {
 		if err := sm.AddEnvFiles(snap, refs); err != nil {
 			return Verdict{}, err
