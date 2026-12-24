@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'If you link a stack''s `.env` or `compose.yaml` to another file on purpose, for example to share one `.env` between stacks, the stack keeps working after the update. But the next time Dockmesh writes that file, the link becomes a regular file with the saved content, and later changes to the shared file no longer reach the stack. Enter such changes in each stack, or move shared values to the global variables'
+time: 2026-12-24T10:02:00Z
+custom:
+  Id: linked-stack-files
+  Audience: admins
+  Gate: none - nothing changes at the update, only a later write replaces a link and no stack of the upgrade test has one
