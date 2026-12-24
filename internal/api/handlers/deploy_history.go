@@ -141,8 +141,10 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 	if h.refuseMigrating(w, r, name) {
 		return
 	}
+	// A current file over the limit must not block going back to a version
+	// within it.
 	snap, err := h.hostSnapshot(r.Context(), name)
-	if err != nil {
+	if err != nil && !errors.Is(err, compose.ErrFileLimit) {
 		writeStackError(w, err)
 		return
 	}

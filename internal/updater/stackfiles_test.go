@@ -232,6 +232,13 @@ func TestStackTargetConfirmedFileRemoved(t *testing.T) {
 	if _, err := s.stackTarget(ctx, info); err != nil {
 		t.Fatalf("after the confirmation was recorded: %v", err)
 	}
+
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.stackTarget(t.Context(), info); !errors.Is(err, stacks.ErrModifiedOutside) || !strings.Contains(err.Error(), "web.env") {
+		t.Fatalf("removed later: err = %v, want ErrModifiedOutside naming web.env", err)
+	}
 }
 
 // A stack of another host can share its name and service names with a

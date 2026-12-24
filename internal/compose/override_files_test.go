@@ -23,13 +23,13 @@ func TestOverrideWithStackFolderFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range []string{"app.env", "prod.env", "labels"} {
-		if refs[f] == nil {
+		if refs[f].Content == nil {
 			t.Fatalf("%s not referenced: %v", f, refs)
 		}
 	}
 	// A container rewrites a file after the check; the deploy must not see it.
 	writeFiles(t, dir, map[string]string{"prod.env": "PROD=changed\n"})
-	ctx = WithStackFiles(ctx, refs)
+	ctx = WithStackFiles(ctx, contentOf(refs))
 	merged, err := MergeEnvironmentContent(ctx, dir, "app", ownEnvContent, "prod", []byte(base), []byte(overlay), true)
 	if err != nil {
 		t.Fatal(err)

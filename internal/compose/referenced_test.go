@@ -7,9 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 func writeTree(t *testing.T, dir string, files map[string]string) {
@@ -37,6 +40,14 @@ services:
       service: base
 `
 
+func contentOf(files map[string]stacks.EnvFile) map[string][]byte {
+	out := map[string][]byte{}
+	for p, f := range files {
+		out[p] = f.Content
+	}
+	return out
+}
+
 func referencingStack(t *testing.T) string {
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{
@@ -56,11 +67,11 @@ func TestReferencedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"base.yaml", "db.env", "labels.txt", "sub/inc.yaml"}; !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
+	if want := []string{"base.yaml", "db.env", "labels.txt", "sub/.env", "sub/inc.yaml"}; !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
 		t.Errorf("ReferencedFiles = %q, want %q", slices.Sorted(maps.Keys(got)), want)
 	}
-	if string(got["db.env"]) != "DB=pw\n" {
-		t.Errorf("db.env = %q", got["db.env"])
+	if string(got["db.env"].Content) != "DB=pw\n" {
+		t.Errorf("db.env = %q", got["db.env"].Content)
 	}
 }
 
@@ -104,7 +115,7 @@ func TestStagedStackFilesLoad(t *testing.T) {
 	if _, err := LoadProject(context.Background(), staged, "refs", "OWN=1\n"); !errors.Is(err, ErrComposeFileRef) {
 		t.Fatalf("a staging copy without the files loaded: %v", err)
 	}
-	ctx := WithStackFiles(context.Background(), files)
+	ctx := WithStackFiles(context.Background(), contentOf(files))
 	if err := StageStackFiles(ctx, staged); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +201,7 @@ func TestReferencedFilesIncludeEnv(t *testing.T) {
 	}
 	staged := t.TempDir()
 	writeTree(t, staged, map[string]string{"compose.yaml": compose})
-	ctx := WithStackFiles(context.Background(), files)
+	ctx := WithStackFiles(context.Background(), contentOf(files))
 	if err := StageStackFiles(ctx, staged); err != nil {
 		t.Fatal(err)
 	}
@@ -214,5 +225,38 @@ func TestReferencedFilesRefusesEscapingIncludeEnv(t *testing.T) {
 	}
 	if _, _, err := ReferencedFiles(context.Background(), dir, "refs", "", "", []byte(compose), nil); !errors.Is(err, ErrComposeFileRef) {
 		t.Errorf("err = %v, want a refusal", err)
+	}
+}
+
+// The .env of an included project is optional too, so its absence is
+// listed like that of an optional env_file.
+func TestReferencedFilesMissingIncludeEnv(t *testing.T) {
+	const main = "include: [sub/inc.yaml]\n"
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"compose.yaml": main, "sub/inc.yaml": "services:\n  side:\n    image: busybox\n"})
+	got, _, err := ReferencedFiles(t.Context(), dir, "refs", "", "", []byte(main), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got["sub/.env"].Missing {
+		t.Errorf("sub/.env = %+v, want missing", got["sub/.env"])
+	}
+	writeTree(t, dir, map[string]string{"sub/.env": "A=1\n"})
+	if got, _, err = ReferencedFiles(t.Context(), dir, "refs", "", "", []byte(main), nil); err != nil || string(got["sub/.env"].Content) != "A=1\n" {
+		t.Errorf("sub/.env = %+v, %v", got["sub/.env"], err)
+	}
+}
+
+func TestReferencedFilesLimitAppliesToOptional(t *testing.T) {
+	yaml := "services:\n  app:\n    image: busybox\n    env_file:\n"
+	for i := range maxComposeFiles + 1 {
+		yaml += "      - {path: e" + strconv.Itoa(i) + ", required: false}\n"
+	}
+	dir := t.TempDir()
+	for i := range maxComposeFiles + 1 {
+		writeTree(t, dir, map[string]string{"e" + strconv.Itoa(i): "A=1\n"})
+	}
+	if _, _, err := ReferencedFiles(t.Context(), dir, "refs", "", "", []byte(yaml), nil); !errors.Is(err, ErrFileLimit) || !errors.Is(err, ErrComposeFileRef) {
+		t.Errorf("err = %v, want ErrFileLimit", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/metrics"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -383,6 +384,7 @@ func CheckedScale(sm *stacks.Manager, locks *stacklock.Locks, deployments *stack
 		if len(replicas) != from {
 			return fmt.Errorf("%w: %d running, expected %d", errCountChanged, len(replicas), from)
 		}
+		ctx = compose.WithStackFiles(ctx, stacks.ReadableFiles(v.Files.EnvFiles))
 		_, err = t.Scale(ctx, v.Files.Detail.Compose, v.Files.Detail.Env, to)
 		return err
 	}

@@ -1,3 +1,3 @@
 kind: Added
-body: 'Stacks on the server''s host can use env_file (also format: raw), label_file, include and extends.file with files inside the stack folder; a file nobody confirmed or that changed outside Dockmesh makes the deploy ask first, and git auto-deploys wait. Agent hosts don''t support them yet.'
+body: 'Stacks on the server''s host can use env_file (also format: raw), label_file, include and extends.file with files inside the stack folder; a file nobody confirmed, or that changed or disappeared outside Dockmesh, makes the deploy ask first, and git auto-deploys wait. Agent hosts don''t support them yet.'
 time: 2026-12-17T10:36:34.658506486Z

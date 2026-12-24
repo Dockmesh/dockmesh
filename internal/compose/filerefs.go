@@ -19,6 +19,8 @@ import (
 	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 	"gopkg.in/yaml.v3"
+
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 // Limits for the files a stack load reads: the compose files, their
@@ -33,6 +35,10 @@ const (
 // of a file it references or a form that would let compose-go read files
 // the checks don't see.
 var ErrComposeFileRef = errors.New("compose file reference refused")
+
+// ErrFileLimit is an ErrComposeFileRef for a stack whose referenced files
+// are too many or too large together.
+var ErrFileLimit = fmt.Errorf("%w: file limit", ErrComposeFileRef)
 
 // errEnvFileInvalid replaces the parser's error, which quotes the line it
 // fails on: that may hold a secret the user is not allowed to read.
@@ -57,6 +63,9 @@ type stackFiles struct {
 	// fetched holds what was copied from from, by path relative to dir
 	// with forward slashes.
 	fetched map[string][]byte
+	// skipped holds the optional env files the load goes on without, by the
+	// same paths as fetched; only kept when from is set.
+	skipped map[string]stacks.EnvFile
 }
 
 func openStackFiles(dir string) (*stackFiles, error) {
@@ -143,6 +152,22 @@ func (s *stackFiles) fetch(rel string) error {
 	return nil
 }
 
+// skip notes that the load goes on without the optional file p, which
+// failed with err. It reports false for a path outside the folder, for a
+// load that doesn't copy from one and once the file limit is reached.
+func (s *stackFiles) skip(p string, err error) bool {
+	rel, relErr := s.rel(p)
+	if s.from == nil || relErr != nil || errors.Is(err, ErrFileLimit) {
+		return false
+	}
+	f := stacks.EnvFile{Err: err}
+	if errors.Is(err, fs.ErrNotExist) {
+		f = stacks.EnvFile{Missing: true}
+	}
+	s.skipped[filepath.ToSlash(rel)] = f
+	return true
+}
+
 // checkDir refuses p unless it is a directory inside the folder.
 func (s *stackFiles) checkDir(p string) error {
 	rel, err := s.rel(p)
@@ -206,10 +231,10 @@ func (s *stackFiles) count(n int64) error {
 	s.files++
 	s.total += n
 	if s.files > maxComposeFiles {
-		return refused("more than %d referenced files", maxComposeFiles)
+		return fmt.Errorf("%w: more than %d referenced files", ErrFileLimit, maxComposeFiles)
 	}
 	if s.total > maxComposeReadTotal {
-		return refused("referenced files exceed %d MiB in total", maxComposeReadTotal>>20)
+		return fmt.Errorf("%w: referenced files exceed %d MiB in total", ErrFileLimit, maxComposeReadTotal>>20)
 	}
 	return nil
 }
@@ -396,6 +421,8 @@ func (w *refWalker) includeEnv(file, projectDir, loaderDir string, envFiles []st
 		}
 		if (err == nil && !fi.IsDir()) || (err != nil && !errors.Is(err, fs.ErrNotExist)) {
 			files = append(files, dotEnv)
+		} else if errors.Is(err, fs.ErrNotExist) {
+			w.files.skip(dotEnv, err)
 		}
 	}
 	for _, f := range envFiles {
@@ -620,10 +647,14 @@ func checkProjectFileRefs(files *stackFiles, proj *types.Project, unresolved boo
 				continue
 			}
 			if err := files.check(abs(ef.Path)); err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
-					if ef.Required {
+				missing := errors.Is(err, fs.ErrNotExist)
+				if ef.Required {
+					if missing {
 						return files.missing("env_file", abs(ef.Path), useOwnEnv)
 					}
+					return err
+				}
+				if files.skip(abs(ef.Path), err) || missing {
 					continue
 				}
 				return err

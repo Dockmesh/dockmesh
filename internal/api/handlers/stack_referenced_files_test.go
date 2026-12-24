@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -154,6 +155,46 @@ func TestDeployConfirmsFilesOfOverride(t *testing.T) {
 		t.Fatalf("extends target changed by a container: %d %s", rr.Code, rr.Body)
 	}
 	if calls := local.took(); len(calls) != 1 {
+		t.Errorf("calls = %v", calls)
+	}
+}
+
+// A stack whose current file names too many others can't be deployed, but
+// going back to a version that doesn't has to work.
+func TestRollbackFromAFileOverTheLimit(t *testing.T) {
+	local := &filesHost{}
+	e := targetHostEnv(t, &projectHost{}, &projectHost{}, "app")
+	local.id = "local"
+	e.h.Hosts = host.NewFixedRegistry(local)
+	e.h.Audit = audit.NewService(e.db, "")
+	if err := e.h.Deployments.Set(t.Context(), "app", "local", "deployed"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.h.DeployHistory.Record(t.Context(), "app", "local", "services: {web: {image: x}}\n", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := e.h.Stacks.Dir("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files strings.Builder
+	for i := range 200 {
+		fmt.Fprintf(&files, "{path: e%d.env, required: false},", i)
+		writeOutside(t, dir, fmt.Sprintf("e%d.env", i), "A=1\n")
+	}
+	if _, err := e.h.Stacks.Update("app", "services: {web: {image: x, env_file: ["+files.String()+"]}}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	e.user("root", "admin")
+	tok := e.login("root").AccessToken
+	if rr := e.do(http.MethodPost, "/api/v1/stacks/app/deploy", tok, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("deploy over the limit: %d %s", rr.Code, rr.Body)
+	}
+	if rr := e.do(http.MethodPost, fmt.Sprintf("/api/v1/stacks/app/deployments/%d/rollback", id), tok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("rollback: %d %s", rr.Code, rr.Body)
+	}
+	if calls := local.took(); !slices.Equal(calls, []string{"deploy app"}) {
 		t.Errorf("calls = %v", calls)
 	}
 }

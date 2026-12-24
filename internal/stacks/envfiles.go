@@ -32,9 +32,22 @@ func (f EnvFile) sum() string {
 	return hex.EncodeToString(h[:])
 }
 
+// ReadableFiles is the content of the files that exist and could be read.
+func ReadableFiles(files map[string]EnvFile) map[string][]byte {
+	out := map[string][]byte{}
+	for p, f := range files {
+		if !f.Missing && f.Err == nil {
+			out[p] = f.Content
+		}
+	}
+	return out
+}
+
 // AddEnvFiles puts the env_file contents into snap. A file that differs
 // from the one last confirmed, or was never confirmed, counts as changed
-// outside Dockmesh.
+// outside Dockmesh. A missing file that was never confirmed doesn't count.
+// An unreadable one can be confirmed as such: a deploy refuses it or goes
+// on without it, so its content never matters.
 func (m *Manager) AddEnvFiles(snap *Snapshot, files map[string]EnvFile) error {
 	snap.EnvFiles = files
 	if m.sums == nil {
@@ -46,7 +59,7 @@ func (m *Manager) AddEnvFiles(snap *Snapshot, files map[string]EnvFile) error {
 	}
 	for _, f := range slices.Sorted(maps.Keys(files)) {
 		sum := files[f].sum()
-		if sum != recorded[envFileRow+f] || sum == unreadableSum {
+		if sum != recorded[envFileRow+f] {
 			snap.Changed = append(snap.Changed, f)
 		}
 		snap.sums[envFileRow+f] = sum
@@ -55,7 +68,8 @@ func (m *Manager) AddEnvFiles(snap *Snapshot, files map[string]EnvFile) error {
 	return nil
 }
 
-// ConfirmedEnvFiles lists the env files confirmed for Swarm deploys.
+// ConfirmedEnvFiles lists the referenced files of a stack that a deploy
+// confirmed.
 func (m *Manager) ConfirmedEnvFiles(name string) ([]string, error) {
 	if m.sums == nil {
 		return nil, nil

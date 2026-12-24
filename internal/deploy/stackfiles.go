@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 
@@ -12,11 +13,13 @@ import (
 // AddReferencedFiles reads the files besides compose.yaml, the override and
 // .env that a host deploy of base with the override reads (include,
 // extends, env_file, label_file) into snap, once. Their checksums join
-// those of the tracked files: one nobody confirmed yet, or that changed
-// outside Dockmesh (by a container that mounts the stack folder, for
-// example), is in snap.Changed and needs a confirmation. So is a path the
-// containers mount through a link out of the stack folder. A file a load
-// refuses is left out; the deploy reports it.
+// those of the tracked files: one nobody confirmed yet, or that changed or
+// disappeared outside Dockmesh (by a container that mounts the stack
+// folder, for example), is in snap.Changed and needs a confirmation. So is
+// a path the containers mount through a link out of the stack folder. If
+// the load fails, no file is added and the deploy reports why. Only the
+// file limit is an error here: a deploy doesn't notice optional files that
+// were left out because of it.
 func AddReferencedFiles(ctx context.Context, globals GlobalVars, sm *stacks.Manager, snap *stacks.Snapshot, base []byte, override string, overlay []byte) error {
 	env, err := globals.Merge(ctx, snap.Detail.Env)
 	if err != nil {
@@ -30,6 +33,9 @@ func AddReferencedFiles(ctx context.Context, globals GlobalVars, sm *stacks.Mana
 	if lerr := sm.AddMountLinks(snap, links); lerr != nil {
 		return lerr
 	}
+	if errors.Is(err, compose.ErrFileLimit) {
+		return err
+	}
 	if err != nil {
 		return nil //nolint:nilerr // the deploy loads the same files and says what is wrong
 	}
@@ -40,9 +46,7 @@ func AddReferencedFiles(ctx context.Context, globals GlobalVars, sm *stacks.Mana
 	if files == nil {
 		files = map[string]stacks.EnvFile{}
 	}
-	for p, b := range refs {
-		files[p] = stacks.EnvFile{Content: b}
-	}
+	maps.Copy(files, refs)
 	if err := sm.AddEnvFiles(snap, files); err != nil {
 		return err
 	}
@@ -56,11 +60,5 @@ func WithSnapshotFiles(ctx context.Context, snap *stacks.Snapshot) context.Conte
 	if snap == nil {
 		return ctx
 	}
-	files := map[string][]byte{}
-	for p, f := range snap.EnvFiles {
-		if !f.Missing && f.Err == nil {
-			files[p] = f.Content
-		}
-	}
-	return compose.WithStackFiles(ctx, files)
+	return compose.WithStackFiles(ctx, stacks.ReadableFiles(snap.EnvFiles))
 }
