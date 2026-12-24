@@ -334,6 +334,31 @@ func TestMigrationAsksBeforeTheCopy(t *testing.T) {
 	}
 }
 
+// An external volume isn't copied, so nobody needs to be allowed to.
+func TestMigrationDoesNotAskAboutExternalVolumes(t *testing.T) {
+	e := volumeEnv(t)
+	if _, err := e.mgr.Update("db", "services:\n  db:\n    image: postgres\n    volumes: [\"pgdata:/a\", \"shared:/b\"]\nvolumes:\n  pgdata: {}\n  shared: {external: true}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []*fakeVolumes{e.source.vols, e.target.vols} {
+		v.vols["shared"] = &fakeVolume{}
+	}
+	var mu sync.Mutex
+	asked := map[string]bool{}
+	e.svc.SetVolumeCheck(func(_ context.Context, _, volume, _ string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		asked[volume] = true
+		return nil
+	})
+	m := e.migrateDB(t)
+	mu.Lock()
+	defer mu.Unlock()
+	if !asked["db_pgdata"] || asked["shared"] {
+		t.Errorf("asked about %v: %s", asked, m.ErrorMessage)
+	}
+}
+
 func TestMigrationCopiesNamedVolume(t *testing.T) {
 	e := volumeEnv(t)
 	m := e.migrateDB(t)

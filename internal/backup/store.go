@@ -626,12 +626,11 @@ func (s *store) approveJob(ctx context.Context, j *Job, approved *[]string) erro
 	return err
 }
 
-// revokeApprovals marks the jobs that write to a target as not saved by an
-// admin.
-func (s *store) revokeApprovals(ctx context.Context, targetID int64) error {
+// revokeApprovals marks the jobs whose column is id as not saved by an admin.
+func (s *store) revokeApprovals(ctx context.Context, column string, id int64) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE backup_jobs SET sources = (
 		SELECT json_group_array(json_set(json_remove(value, '$.approved_own'), '$.saved_by_admin', json('false'))) FROM json_each(backup_jobs.sources)
-	) WHERE target_id = ?`, targetID)
+	) WHERE `+column+` = ?`, id)
 	return err
 }
 

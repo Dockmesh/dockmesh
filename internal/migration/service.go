@@ -561,6 +561,9 @@ func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
 		return err
 	}
 	for _, v := range vols {
+		if v.external {
+			continue
+		}
 		if err := s.checkCopy(ctx, m, v.name); err != nil {
 			return err
 		}

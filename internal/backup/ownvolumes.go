@@ -215,6 +215,27 @@ func (g *ownVolumeGuard) admit(ctx context.Context, name string, listErr error) 
 	return nil
 }
 
+// recheck ends the run's approval if it was revoked after the job was read:
+// the target may be the one someone else set since.
+func (g *ownVolumeGuard) recheck(ctx context.Context) error {
+	stored, err := g.e.store.getJob(ctx, g.job.ID)
+	if err != nil && !errors.Is(err, ErrJobNotFound) {
+		return err
+	}
+	if err == nil && (stored.savedByAdmin == nil || *stored.savedByAdmin) {
+		return nil
+	}
+	no := false
+	g.job.savedByAdmin, g.job.approvedOwn = &no, nil
+	if !g.holds {
+		return nil
+	}
+	if err == nil {
+		g.e.raiseOwnVolumeNotice(ctx, g.job)
+	}
+	return ErrOwnVolumeJob
+}
+
 // finish records what a completed run showed: the own volumes an admin's
 // job reads, if that wasn't known at the save, and that the archive holds
 // none. Without the latter the archive is checked when it is opened.
