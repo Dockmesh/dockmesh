@@ -106,6 +106,16 @@ func (s *Service) ownVolumesOf(ctx context.Context, in JobInput) *[]string {
 	return &own
 }
 
+// JobHoldsOwnVolumes reports whether an admin approved reading Dockmesh's
+// own volumes for the job or a kept run of it holds one, also while its
+// stack doesn't name them.
+func (s *Service) JobHoldsOwnVolumes(ctx context.Context, j *Job) (bool, error) {
+	if j.approvedOwn != nil && len(*j.approvedOwn) > 0 {
+		return true, nil
+	}
+	return s.store.keptRunHoldsOwn(ctx, "job_id", j.ID)
+}
+
 // ownVolumeGuard decides for one run which volumes it may read.
 type ownVolumeGuard struct {
 	ownVolumeSets
@@ -205,8 +215,9 @@ func (g *ownVolumeGuard) admit(ctx context.Context, name string, listErr error) 
 	return nil
 }
 
-// finish records that a completed archive holds none of Dockmesh's own
-// volumes. Without the record the archive is checked when it is opened.
+// finish records what a completed run showed: the own volumes an admin's
+// job reads, if that wasn't known at the save, and that the archive holds
+// none. Without the latter the archive is checked when it is opened.
 func (g *ownVolumeGuard) finish(ctx context.Context) {
 	if g.job.savedByAdmin != nil && *g.job.savedByAdmin && g.job.approvedOwn == nil && g.job.ClusterID == "" {
 		approved := append([]string{}, g.own...)

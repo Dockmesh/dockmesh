@@ -626,12 +626,21 @@ func (s *store) approveJob(ctx context.Context, j *Job, approved *[]string) erro
 	return err
 }
 
-// keptRunHoldsOwn reports whether an archive on the target is known to
-// hold one of Dockmesh's own volumes.
-func (s *store) keptRunHoldsOwn(ctx context.Context, targetID int64) (bool, error) {
+// revokeApprovals marks the jobs that write to a target as not saved by an
+// admin.
+func (s *store) revokeApprovals(ctx context.Context, targetID int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE backup_jobs SET sources = (
+		SELECT json_group_array(json_set(json_remove(value, '$.approved_own'), '$.saved_by_admin', json('false'))) FROM json_each(backup_jobs.sources)
+	) WHERE target_id = ?`, targetID)
+	return err
+}
+
+// keptRunHoldsOwn reports whether a kept archive of the job or target,
+// named by column and id, is known to hold one of Dockmesh's own volumes.
+func (s *store) keptRunHoldsOwn(ctx context.Context, column string, id int64) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM backup_runs WHERE target_id = ? AND pruned_at IS NULL
-		AND status = ? AND sources_json LIKE '%"own_volumes":true%'`, targetID, StatusSuccess).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM backup_runs WHERE `+column+` = ? AND pruned_at IS NULL
+		AND status IN (?, ?) AND sources_json LIKE '%"own_volumes":true%'`, id, StatusSuccess, StatusSuccessWithWarnings).Scan(&n)
 	return n > 0, err
 }
 

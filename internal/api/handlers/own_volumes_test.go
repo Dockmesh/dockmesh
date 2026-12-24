@@ -132,7 +132,7 @@ func TestMountedOwnVolumesNeedAdmin(t *testing.T) {
 		`INSERT INTO backup_runs (id, job_id, job_name, host_id, status, target_path, sources_json) VALUES
 			(1, 1, 'own', 'local', 'success', 'a', '[{"type":"volume","name":"state"}]'),
 			(2, 2, 'app', 'local', 'success', 'a', '[{"type":"volume","name":"app"}]'),
-			(3, 2, 'app', 'local', 'success', 'a', '[{"type":"stack","name":"reader","own_volumes":true}]')`,
+			(3, 1, 'own', 'local', 'success', 'a', '[{"type":"stack","name":"reader","own_volumes":true}]')`,
 	} {
 		if _, err := e.db.Exec(stmt); err != nil {
 			t.Fatal(err)
@@ -144,28 +144,29 @@ func TestMountedOwnVolumesNeedAdmin(t *testing.T) {
 		own, other   string
 		ownBody      any
 		otherBody    any
+		invalid      bool
 	}{
-		{"browse", http.MethodGet, "/volumes/state/browse", "/volumes/app/browse", nil, nil},
-		{"read a file", http.MethodGet, "/volumes/state/browse/file?path=/a", "/volumes/app/browse/file?path=/a", nil, nil},
-		{"download a file", http.MethodGet, "/volumes/state/browse/download?path=/a", "/volumes/app/browse/download?path=/a", nil, nil},
-		{"remove", http.MethodDelete, "/volumes/state", "/volumes/app", nil, nil},
-		{"create a volume job", http.MethodPost, "/backups/jobs", "/backups/jobs", ownVolumeJob("volume", "state"), ownVolumeJob("volume", "app")},
-		{"create a stack job", http.MethodPost, "/backups/jobs", "/backups/jobs", ownVolumeJob("stack", "reader"), ownVolumeJob("stack", "plain")},
-		{"create a job for the server's own project", http.MethodPost, "/backups/jobs", "", ownVolumeJob("stack", "server"), nil},
-		{"browse a name Docker trims", http.MethodGet, "/volumes/state%20/browse", "", nil, nil},
-		{"remove a name Docker trims", http.MethodDelete, "/volumes/state%0A", "", nil, nil},
-		{"point an admin's job elsewhere", http.MethodPut, "/backups/jobs/1", "", ownVolumeJob("volume", "app"), nil},
-		{"edit a job", http.MethodPut, "/backups/jobs/1", "/backups/jobs/2", ownVolumeJob("volume", "state"), ownVolumeJob("volume", "app")},
-		{"run a job", http.MethodPost, "/backups/jobs/1/run", "/backups/jobs/2/run", nil, nil},
-		{"change the target of a job", http.MethodDelete, "/backups/targets/1", "/backups/targets/2", nil, nil},
-		{"download an archive", http.MethodGet, "/backups/runs/1/archive", "/backups/runs/2/archive", nil, nil},
-		{"download a marked stack archive", http.MethodGet, "/backups/runs/3/archive", "", nil, nil},
-		{"read a run's log", http.MethodGet, "/backups/runs/1/log", "/backups/runs/2/log", nil, nil},
+		{"browse", http.MethodGet, "/volumes/state/browse", "/volumes/app/browse", nil, nil, false},
+		{"read a file", http.MethodGet, "/volumes/state/browse/file?path=/a", "/volumes/app/browse/file?path=/a", nil, nil, false},
+		{"download a file", http.MethodGet, "/volumes/state/browse/download?path=/a", "/volumes/app/browse/download?path=/a", nil, nil, false},
+		{"remove", http.MethodDelete, "/volumes/state", "/volumes/app", nil, nil, false},
+		{"create a volume job", http.MethodPost, "/backups/jobs", "/backups/jobs", ownVolumeJob("volume", "state"), ownVolumeJob("volume", "app"), false},
+		{"create a stack job", http.MethodPost, "/backups/jobs", "/backups/jobs", ownVolumeJob("stack", "reader"), ownVolumeJob("stack", "plain"), false},
+		{"create a job for the server's own project", http.MethodPost, "/backups/jobs", "", ownVolumeJob("stack", "server"), nil, false},
+		{"browse a name Docker trims", http.MethodGet, "/volumes/state%20/browse", "", nil, nil, true},
+		{"remove a name Docker trims", http.MethodDelete, "/volumes/state%0A", "", nil, nil, true},
+		{"point an admin's job elsewhere", http.MethodPut, "/backups/jobs/1", "", ownVolumeJob("volume", "app"), nil, false},
+		{"edit a job", http.MethodPut, "/backups/jobs/1", "/backups/jobs/2", ownVolumeJob("volume", "state"), ownVolumeJob("volume", "app"), false},
+		{"run a job", http.MethodPost, "/backups/jobs/1/run", "/backups/jobs/2/run", nil, nil, false},
+		{"change the target of a job", http.MethodDelete, "/backups/targets/1", "/backups/targets/2", nil, nil, false},
+		{"download an archive", http.MethodGet, "/backups/runs/1/archive", "/backups/runs/2/archive", nil, nil, false},
+		{"download a marked stack archive", http.MethodGet, "/backups/runs/3/archive", "", nil, nil, false},
+		{"read a run's log", http.MethodGet, "/backups/runs/1/log", "/backups/runs/2/log", nil, nil, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			srv.lists = 0
 			want := http.StatusForbidden
-			if strings.Contains(tt.own, "%") {
+			if tt.invalid {
 				want = http.StatusBadRequest
 			}
 			if rr := e.do(tt.method, tt.own, keeper, tt.ownBody); rr.Code != want {
@@ -182,6 +183,58 @@ func TestMountedOwnVolumesNeedAdmin(t *testing.T) {
 			}
 			if rr := e.do(tt.method, tt.other, keeper, tt.otherBody); rr.Code == http.StatusForbidden || rr.Code == http.StatusServiceUnavailable {
 				t.Errorf("other volume: %d %s", rr.Code, rr.Body)
+			}
+		})
+	}
+}
+
+// An approval doesn't outlast a change of the target by someone else, also
+// when the stack doesn't name the own volume at that moment.
+func TestTargetChangeEndsTheApproval(t *testing.T) {
+	const approved, saved = `[{"type":"stack","name":"plain","saved_by_admin":true,"approved_own":["state"]}]`, `[{"type":"stack","name":"plain","saved_by_admin":true}]`
+	for _, tt := range []struct {
+		name, sources, run, user string
+		change, job              int
+		kept                     bool
+	}{
+		{"approved own volume", approved, "", "keeper", http.StatusForbidden, http.StatusForbidden, true},
+		{"kept run with warnings", saved, `[{"type":"stack","name":"plain","own_volumes":true}]`, "keeper", http.StatusForbidden, http.StatusForbidden, true},
+		{"nothing known", saved, "", "keeper", http.StatusOK, http.StatusOK, false},
+		{"by an admin", approved, "", "boss", http.StatusOK, http.StatusOK, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e, _ := newOwnVolumeEnv(t)
+			e.router.Group(func(r chi.Router) {
+				r.Use(middleware.NewAuth(e.h.Auth))
+				r.With(middleware.RequirePerm(rbac.PermBackupsUpdate)).Put("/targets/{id}", e.h.UpdateBackupTarget)
+			})
+			if _, err := e.db.Exec(`INSERT INTO backup_targets (id, name, type) VALUES (1, 't', 'local')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.db.Exec(`INSERT INTO backup_jobs (id, name, target_type, target_id, sources) VALUES (1, 'j', 'local', 1, ?)`, tt.sources); err != nil {
+				t.Fatal(err)
+			}
+			if tt.run != "" {
+				if _, err := e.db.Exec(`INSERT INTO backup_runs (id, job_id, job_name, host_id, status, target_id, target_path, sources_json) VALUES (1, 1, 'j', 'local', 'success_with_warnings', 1, 'a', ?)`, tt.run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tok := e.login(tt.user).AccessToken
+			body := map[string]any{"name": "t", "type": "webdav", "config": map[string]any{"url": "https://dav.example.com"}}
+			if rr := e.do(http.MethodPut, "/targets/1", tok, body); rr.Code != tt.change {
+				t.Errorf("change the target: %d, want %d: %s", rr.Code, tt.change, rr.Body)
+			}
+			var sources string
+			if err := e.db.QueryRow(`SELECT sources FROM backup_jobs WHERE id = 1`).Scan(&sources); err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]string{true: tt.sources, false: `[{"type":"stack","name":"plain","saved_by_admin":false}]`}[tt.kept]; sources != want {
+				t.Errorf("job sources %s, want %s", sources, want)
+			}
+			job := ownVolumeJob("stack", "plain")
+			job["target_id"] = 1
+			if rr := e.do(http.MethodPut, "/backups/jobs/1", tok, job); rr.Code != tt.job {
+				t.Errorf("edit the job: %d, want %d: %s", rr.Code, tt.job, rr.Body)
 			}
 		})
 	}
@@ -238,7 +291,7 @@ func TestMigrationOfOwnVolumesNeedsAdmin(t *testing.T) {
 	mover, boss := e.login("mover").AccessToken, e.login("boss").AccessToken
 	for _, path := range []string{"/migrate/preflight", "/migrate"} {
 		body := map[string]any{"target_host_id": "agent-2"}
-		if rr := e.do(http.MethodPost, "/stacks/taker"+path, mover, body); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), errMigrateOwnVolume.Error()) {
+		if rr := e.do(http.MethodPost, "/stacks/taker"+path, mover, body); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), migration.ErrOwnVolume.Error()) {
 			t.Errorf("%s: %d %s", path, rr.Code, rr.Body)
 		}
 		if rr := e.do(http.MethodPost, "/stacks/taker"+path, boss, body); rr.Code == http.StatusForbidden {
@@ -251,7 +304,7 @@ func TestMigrationOfOwnVolumesNeedsAdmin(t *testing.T) {
 
 	// A drain asks the same for each stack of its plan.
 	check := e.h.newOwnVolumeCheck()
-	if err := check.checkMigration(context.Background(), "local", "taker"); !errors.Is(err, errMigrateOwnVolume) {
+	if err := check.checkMigration(context.Background(), "local", "taker"); !errors.Is(err, migration.ErrOwnVolume) {
 		t.Errorf("stack with the server's volume: %v", err)
 	}
 	if err := check.checkMigration(context.Background(), "local", "plain"); err != nil {

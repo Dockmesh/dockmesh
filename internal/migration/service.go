@@ -556,6 +556,16 @@ func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
 		return err
 	}
 
+	vols, err := s.stackVolumes(ctx, m)
+	if err != nil {
+		return err
+	}
+	for _, v := range vols {
+		if err := s.checkCopy(ctx, m, v.name); err != nil {
+			return err
+		}
+	}
+
 	// Images are pulled by the deploy in phaseStarting; count them for progress.
 	proj, err := project(ctx, snap)
 	if err != nil {
@@ -636,10 +646,7 @@ func (s *Service) phaseSyncing(ctx context.Context, m *Migration) error {
 		return err
 	}
 	for _, v := range vols {
-		if s.mayCopy == nil {
-			break
-		}
-		if err := s.mayCopy(ctx, m.SourceHostID, v.name, m.InitiatedBy); err != nil {
+		if err := s.checkCopy(ctx, m, v.name); err != nil {
 			return err
 		}
 	}

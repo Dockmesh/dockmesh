@@ -146,7 +146,7 @@ func (h *Handlers) ExecuteDrain(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}
 	d, err := h.Drains.Execute(r.Context(), hostID, userID, req.ConfirmHooks, authorize)
-	if errors.Is(err, errMigrateOwnVolume) {
+	if errors.Is(err, migration.ErrOwnVolume) {
 		h.denyPerm(w, r, rbac.PermSystemUpdate, err.Error())
 		return
 	}

@@ -1221,7 +1221,7 @@ func main() {
 		}
 		own, err := host.ListOwnVolumes(ctx, source)
 		if err == nil && own.Has(volume) {
-			err = errors.New("only an admin can migrate a stack that uses Dockmesh's own volumes")
+			err = migration.ErrOwnVolume
 		}
 		return err
 	})

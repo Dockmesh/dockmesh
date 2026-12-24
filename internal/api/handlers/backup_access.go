@@ -87,7 +87,7 @@ func (h *Handlers) requireTargetAccess(w http.ResponseWriter, r *http.Request, t
 	}
 	own := h.newOwnVolumeCheck()
 	for i := range jobs {
-		if !h.requireJobAccess(w, r, &jobs[i], nil) || !h.requireSourcesNotOwn(w, r, own, jobs[i].HostID, jobs[i].ClusterID, jobs[i].Sources) {
+		if !h.requireJobAccess(w, r, &jobs[i], nil) || !h.requireJobNotOwn(w, r, own, &jobs[i]) {
 			return false
 		}
 	}
@@ -239,6 +239,17 @@ func (h *Handlers) runForAccess(w http.ResponseWriter, r *http.Request, perm rba
 	return run, true
 }
 
+// requireJobNotOwn is requireSourcesNotOwn for a stored job, which counts
+// what an admin approved for it too.
+func (h *Handlers) requireJobNotOwn(w http.ResponseWriter, r *http.Request, c *ownVolumeCheck, job *backup.Job) bool {
+	if !h.callerIsAdmin(r) {
+		if held, err := h.Backups.JobHoldsOwnVolumes(r.Context(), job); held || err != nil {
+			return h.allowOwnVolume(w, r, held, err)
+		}
+	}
+	return h.requireSourcesNotOwn(w, r, c, job.HostID, job.ClusterID, job.Sources)
+}
+
 // requireSourcesNotOwn keeps jobs that back up Dockmesh's own volumes to
 // admins.
 func (h *Handlers) requireSourcesNotOwn(w http.ResponseWriter, r *http.Request, c *ownVolumeCheck, hostID, clusterID string, sources []backup.Source) bool {
@@ -268,7 +279,7 @@ func (h *Handlers) jobForAccess(w http.ResponseWriter, r *http.Request) (*backup
 	if !h.requireJobAccess(w, r, job, nil) {
 		return nil, false
 	}
-	if !h.requireSourcesNotOwn(w, r, h.newOwnVolumeCheck(), job.HostID, job.ClusterID, job.Sources) {
+	if !h.requireJobNotOwn(w, r, h.newOwnVolumeCheck(), job) {
 		return nil, false
 	}
 	return job, true

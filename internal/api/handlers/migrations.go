@@ -108,7 +108,7 @@ func (h *Handlers) refuseOwnVolumeMigration(w http.ResponseWriter, r *http.Reque
 		return false
 	}
 	err = h.newOwnVolumeCheck().checkMigration(r.Context(), dep.HostID, stack)
-	if errors.Is(err, errMigrateOwnVolume) {
+	if errors.Is(err, migration.ErrOwnVolume) {
 		h.denyPerm(w, r, rbac.PermSystemUpdate, err.Error())
 		return true
 	}
