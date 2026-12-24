@@ -351,7 +351,14 @@ func (s *Service) JobsUsingTarget(ctx context.Context, targetID int64) ([]Job, e
 // TargetHoldsOwnVolumes reports whether a kept archive on the target is
 // known to hold one of Dockmesh's own volumes.
 func (s *Service) TargetHoldsOwnVolumes(ctx context.Context, targetID int64) (bool, error) {
-	return s.store.keptRunHoldsOwn(ctx, targetID)
+	return s.store.keptRunHoldsOwn(ctx, "target_id", targetID)
+}
+
+// RevokeApprovals ends what an admin approved for the jobs that write to a
+// target. It is for changes of the target by others: they could have left
+// a volume out of a stack only while its jobs were checked.
+func (s *Service) RevokeApprovals(ctx context.Context, targetID int64) error {
+	return s.store.revokeApprovals(ctx, targetID)
 }
 
 func (s *Service) DeleteJob(ctx context.Context, id int64) error {

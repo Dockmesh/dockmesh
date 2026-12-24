@@ -27,11 +27,22 @@ type VolumeIO interface {
 // it, stacks with named volumes can't migrate.
 func (s *Service) SetVolumeIO(f func(hostID string) (VolumeIO, error)) { s.volumeIO = f }
 
+// ErrOwnVolume refuses a migration that would copy one of Dockmesh's own
+// volumes for someone who is no admin.
+var ErrOwnVolume = errors.New("only an admin can migrate a stack that uses Dockmesh's own volumes")
+
 // SetVolumeCheck wires in whether userID may have a volume of a host copied
-// to another one. It is asked for each volume right before the copy: the
-// stack can change after a drain was started.
+// to another one. It is asked for each volume before the stack is stopped
+// and right before the copy: the stack can change after a drain was started.
 func (s *Service) SetVolumeCheck(f func(ctx context.Context, hostID, volume, userID string) error) {
 	s.mayCopy = f
+}
+
+func (s *Service) checkCopy(ctx context.Context, m *Migration, volume string) error {
+	if s.mayCopy == nil {
+		return nil
+	}
+	return s.mayCopy(ctx, m.SourceHostID, volume, m.InitiatedBy)
 }
 
 // stackVolume is a named volume a stack's services mount.

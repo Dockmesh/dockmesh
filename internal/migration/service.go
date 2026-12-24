@@ -481,6 +481,15 @@ func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
 	if _, err := s.spec(ctx, m.StackName, nil); err != nil {
 		return err
 	}
+	stackVols, err := s.stackVolumes(ctx, m.StackName)
+	if err != nil {
+		return err
+	}
+	for _, v := range stackVols {
+		if err := s.checkCopy(ctx, m, v.name); err != nil {
+			return err
+		}
+	}
 	detail, err := s.stacks.Get(m.StackName)
 	if err != nil {
 		return err
@@ -578,10 +587,7 @@ func (s *Service) phaseSyncing(ctx context.Context, m *Migration) error {
 		return err
 	}
 	for _, v := range vols {
-		if s.mayCopy == nil {
-			break
-		}
-		if err := s.mayCopy(ctx, m.SourceHostID, v.name, m.InitiatedBy); err != nil {
+		if err := s.checkCopy(ctx, m, v.name); err != nil {
 			return err
 		}
 	}

@@ -11,7 +11,9 @@ import (
 	"github.com/moby/moby/api/types/container"
 
 	"github.com/dockmesh/dockmesh/internal/backup"
+	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/migration"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
@@ -207,8 +209,8 @@ func (c *ownVolumeCheck) anyOwn(ctx context.Context, hostID string, sources []ba
 	return false, nil
 }
 
-// allowOwnVolume writes the answer and returns false when own data is asked for by
-// a non-admin or it can't be told whether it is.
+// allowOwnVolume writes the answer and returns false when own data is asked
+// for by a non-admin or it can't be told whether it is.
 func (h *Handlers) allowOwnVolume(w http.ResponseWriter, r *http.Request, own bool, err error) bool {
 	switch {
 	case own:
@@ -228,7 +230,7 @@ func (h *Handlers) requireVolumeNotOwn(w http.ResponseWriter, r *http.Request, h
 	// The Docker client trims the name, so it would be another one than
 	// the one checked here.
 	if strings.TrimSpace(name) != name {
-		writeError(w, http.StatusBadRequest, "invalid volume name")
+		writeError(w, http.StatusBadRequest, docker.ErrInvalidVolumeName.Error())
 		return false
 	}
 	if h.callerIsAdmin(r) {
@@ -256,10 +258,6 @@ func (c *ownVolumeCheck) checkRestore(ctx context.Context, hostID, name string) 
 	return nil
 }
 
-// errMigrateOwnVolume refuses a non-admin migration that would copy one of
-// Dockmesh's own volumes.
-var errMigrateOwnVolume = errors.New("only an admin can migrate a stack that uses Dockmesh's own volumes")
-
 // checkMigration refuses moving a stack off hostID that would take one of
 // Dockmesh's own volumes along.
 func (c *ownVolumeCheck) checkMigration(ctx context.Context, hostID, stack string) error {
@@ -271,7 +269,7 @@ func (c *ownVolumeCheck) checkMigration(ctx context.Context, hostID, stack strin
 		if own, err := c.holds(ctx, hostID, name); err != nil {
 			return fmt.Errorf("check volume %s: %w", name, err)
 		} else if own {
-			return errMigrateOwnVolume
+			return migration.ErrOwnVolume
 		}
 	}
 	return nil

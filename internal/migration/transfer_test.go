@@ -307,25 +307,30 @@ func (e *migrationEnv) migrateDB(t *testing.T) *Migration {
 	return e.wait(t, m.ID)
 }
 
-// The stack can change after the request for its migration was checked, so
-// the volumes are checked again when they are copied.
+// The volumes of a migration are checked before its stack is stopped and,
+// since the stack can change until then, again when they are copied.
 func TestMigrationAsksBeforeTheCopy(t *testing.T) {
-	e := volumeEnv(t)
-	var asked []string
-	e.svc.SetVolumeCheck(func(_ context.Context, hostID, volume, userID string) error {
-		asked = append(asked, hostID+" "+volume+" "+userID)
-		return errors.New("not for you")
-	})
-	if m := e.migrateDB(t); m.Status == StatusCompleted || !strings.Contains(m.ErrorMessage, "not for you") {
-		t.Errorf("status %s: %s", m.Status, m.ErrorMessage)
-	}
-	if !slices.Equal(asked, []string{"agent0 db_pgdata u1"}) {
-		t.Errorf("asked %q", asked)
-	}
-	e.target.vols.mu.Lock()
-	defer e.target.vols.mu.Unlock()
-	if len(e.target.vols.vols) != 0 {
-		t.Error("the volume is on the target")
+	for refuseAt := 1; refuseAt <= 2; refuseAt++ {
+		e := volumeEnv(t)
+		var asked []string
+		e.svc.SetVolumeCheck(func(_ context.Context, hostID, volume, userID string) error {
+			asked = append(asked, hostID+" "+volume+" "+userID)
+			if len(asked) == refuseAt {
+				return errors.New("not for you")
+			}
+			return nil
+		})
+		if m := e.migrateDB(t); m.Status == StatusCompleted || !strings.Contains(m.ErrorMessage, "not for you") {
+			t.Errorf("status %s: %s", m.Status, m.ErrorMessage)
+		}
+		if !slices.Equal(asked, slices.Repeat([]string{"agent0 db_pgdata u1"}, refuseAt)) {
+			t.Errorf("asked %q, want %d times", asked, refuseAt)
+		}
+		e.target.vols.mu.Lock()
+		if len(e.target.vols.vols) != 0 {
+			t.Error("the volume is on the target")
+		}
+		e.target.vols.mu.Unlock()
 	}
 }
 

@@ -132,7 +132,7 @@ func (h *Handlers) UpdateBackupJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if !h.requireJobAccess(w, r, prev, &in) || !h.requireSourcesNotOwn(w, r, h.newOwnVolumeCheck(), prev.HostID, prev.Sources) ||
+	if !h.requireJobAccess(w, r, prev, &in) || !h.requireJobNotOwn(w, r, h.newOwnVolumeCheck(), prev) ||
 		!h.checkBackupJobScope(w, r, in) || !h.checkBackupJobPlacement(w, r, prev, in) {
 		return
 	}
