@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -85,29 +86,45 @@ func stacksDirReport(dirs stackDirs) []agents.StacksDirInfo {
 
 // syncStack writes the compose and meta files to the agent's local stacks
 // directory so the agent can survive a server loss. The .env file is not
-// mirrored: it may hold secrets, and deploys bring their own copy.
-func syncStack(dirs stackDirs, req agents.StackSyncReq) error {
+// mirrored: it may hold secrets, and deploys bring their own copy. The
+// stack's containers may have the directory mounted; links they put in
+// place of the files are replaced and returned.
+func syncStack(dirs stackDirs, req agents.StackSyncReq) ([]safepath.Replaced, error) {
 	if err := stacks.ValidateName(req.Name); err != nil {
-		return err
+		return nil, err
 	}
-	root, err := openStacksRoot(dirs, req.Name)
+	stacksRoot, err := openStacksRoot(dirs, req.Name)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	defer stacksRoot.Close()
+	if err := stacksRoot.MkdirAll(req.Name, 0o750); err != nil {
+		return nil, fmt.Errorf("sync mkdir: %w", err)
+	}
+	root, err := stacksRoot.OpenRoot(req.Name)
+	if err != nil {
+		return nil, fmt.Errorf("sync open: %w", err)
 	}
 	defer root.Close()
 
-	if err := root.MkdirAll(req.Name, 0o750); err != nil {
-		return fmt.Errorf("sync mkdir: %w", err)
+	var links []safepath.Replaced
+	write := func(name, content string) error {
+		link, err := safepath.WriteFile(root, name, []byte(content), 0o640)
+		if link != nil {
+			slog.Warn("replaced a link in the stack directory with a regular file", "stack", req.Name, "link", link.String())
+			links = append(links, *link)
+		}
+		return err
 	}
-	if err := root.WriteFile(filepath.Join(req.Name, "compose.yaml"), []byte(req.Compose), 0o640); err != nil {
-		return fmt.Errorf("sync compose.yaml: %w", err)
+	if err := write("compose.yaml", req.Compose); err != nil {
+		return links, fmt.Errorf("sync compose.yaml: %w", err)
 	}
 	if req.Meta != "" {
-		if err := root.WriteFile(filepath.Join(req.Name, ".dockmesh.meta.json"), []byte(req.Meta), 0o640); err != nil {
-			return fmt.Errorf("sync meta: %w", err)
+		if err := write(stacks.MetaFileName, req.Meta); err != nil {
+			return links, fmt.Errorf("sync meta: %w", err)
 		}
 	}
-	return nil
+	return links, nil
 }
 
 // hasMirroredEnv reports whether an older agent left a plaintext .env copy

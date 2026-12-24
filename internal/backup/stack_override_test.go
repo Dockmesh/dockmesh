@@ -68,7 +68,7 @@ func TestStackBackupFollowsDeployedOverride(t *testing.T) {
 				}
 			}
 			if tt.active != "" {
-				if err := scaling.SaveMeta(dir, &scaling.MetaFile{ActiveEnvironment: tt.active}); err != nil {
+				if _, err := scaling.SaveMeta(dir, &scaling.MetaFile{ActiveEnvironment: tt.active}); err != nil {
 					t.Fatal(err)
 				}
 			}

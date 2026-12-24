@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
@@ -128,7 +129,7 @@ type MetaFile struct {
 // Returns nil (no error) if the file doesn't exist.
 func LoadMeta(stackDir string) (*MetaFile, error) {
 	path := filepath.Join(stackDir, stacks.MetaFileName)
-	data, err := os.ReadFile(path)
+	data, err := stacks.ReadStackFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -142,20 +143,19 @@ func LoadMeta(stackDir string) (*MetaFile, error) {
 	return &m, nil
 }
 
-// SaveMeta writes the .dockmesh.meta.json back to disk.
-func SaveMeta(stackDir string, m *MetaFile) error {
+// SaveMeta writes the .dockmesh.meta.json back to disk. It returns the
+// link it replaced, if there was one in place of the file.
+func SaveMeta(stackDir string, m *MetaFile) (*safepath.Replaced, error) {
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	// Through a root, so a symlink a container put in place of the file
-	// can't send the write outside the stack directory.
 	root, err := os.OpenRoot(stackDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer root.Close()
-	return root.WriteFile(stacks.MetaFileName, data, 0o644)
+	return safepath.WriteFile(root, stacks.MetaFileName, data, 0o644)
 }
 
 // LoadRules loads the scaling config for a specific stack directory.

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/moby/moby/api/types/container"
 )
@@ -421,6 +422,11 @@ func extractTarGz(bundle []byte, dstDir string, maxBytes int64) error {
 // the supporting files (build contexts, config files referenced by
 // relative bind mounts) alongside the managed compose.yaml.
 func mergeBundleInto(src, dst string) error {
+	root, err := os.OpenRoot(dst)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -437,11 +443,10 @@ func mergeBundleInto(src, dst string) error {
 		if filepath.Dir(rel) == "." && isComposeFilename(filepath.Base(rel)) {
 			return nil
 		}
-		target := filepath.Join(dst, rel)
 		if info.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			return root.MkdirAll(rel, 0o755)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
 			return err
 		}
 		in, err := os.Open(path)
@@ -449,12 +454,7 @@ func mergeBundleInto(src, dst string) error {
 			return err
 		}
 		defer in.Close()
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-		if err != nil {
-			return err
-		}
-		defer out.Close()
-		_, err = io.Copy(out, in)
+		_, err = safepath.CopyFile(root, rel, in, 0o644)
 		return err
 	})
 }
