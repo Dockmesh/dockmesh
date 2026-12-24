@@ -17,11 +17,11 @@ import (
 // container, so its cleanup can't hang on a context nobody cancels.
 const HelperTimeout = time.Minute
 
-// HelperLogConfig keeps a helper's stdout out of Docker's log: the helpers
+// helperLogConfig keeps a helper's stdout out of Docker's log: the helpers
 // stream archives and files of volumes there, which the log driver would
 // store on the host or send elsewhere. CreateHelper sets it, so a helper's
 // output is only read by attaching to it.
-var HelperLogConfig = container.LogConfig{Type: "none"}
+var helperLogConfig = container.LogConfig{Type: "none"}
 
 // HelperStopWait bounds how long a process that ends waits for its
 // helpers to be removed, see WaitHelpers.
@@ -98,13 +98,13 @@ func (s *helperSet) cleaning() bool {
 // request outlives ctx: CreateHelper returns as soon as ctx ends, and the
 // container is removed in the background once Docker has made it. The
 // caller removes a helper it got with RemoveHelper or FinishHelper.
-// The helper writes no log, see HelperLogConfig.
+// The helper writes no log, see helperLogConfig.
 func CreateHelper(ctx context.Context, cli HelperCreateAPI, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
 	hostCfg := container.HostConfig{}
 	if opts.HostConfig != nil {
 		hostCfg = *opts.HostConfig
 	}
-	hostCfg.LogConfig = HelperLogConfig
+	hostCfg.LogConfig = helperLogConfig
 	opts.HostConfig = &hostCfg
 	helpers.begin()
 	if err := ctx.Err(); err != nil {
@@ -289,7 +289,36 @@ func orphanHelper(c container.Summary, owner string, startedAt time.Time) bool {
 	return false
 }
 
-// SweepOrphanHelpers runs RemoveOrphanHelpers and logs the outcome.
+// BrowseHelperLabel marks the helpers that read volumes for the browser.
+const BrowseHelperLabel = "com.dockmesh.helper"
+
+// removeOldBrowseHelpers removes stopped browse helpers. Those of earlier
+// versions kept what they read in their log. The server and an agent can
+// share a daemon and the label names no owner, so only helpers from an
+// hour before this process started count as left behind.
+func removeOldBrowseHelpers(ctx context.Context, cli HelperSweepAPI, startedAt time.Time) error {
+	list, err := cli.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: client.Filters{}.Add("label", BrowseHelperLabel+"=volume-browse"),
+	})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, c := range list.Items {
+		stopped := c.State == container.StateExited || c.State == container.StateDead
+		if !stopped || c.Labels["com.docker.compose.project"] != "" || c.Created >= startedAt.Add(-time.Hour).Unix() {
+			continue
+		}
+		if _, err := cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{}); err != nil {
+			errs = append(errs, fmt.Errorf("remove helper %s: %w", c.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// SweepOrphanHelpers removes the helpers an earlier run left behind and
+// logs the outcome.
 func SweepOrphanHelpers(ctx context.Context, cli HelperSweepAPI, owner string, startedAt time.Time) {
 	n, err := RemoveOrphanHelpers(ctx, cli, owner, startedAt)
 	if n > 0 {
@@ -297,5 +326,8 @@ func SweepOrphanHelpers(ctx context.Context, cli HelperSweepAPI, owner string, s
 	}
 	if err != nil {
 		slog.Warn("remove leftover backup helpers", "err", err)
+	}
+	if err := removeOldBrowseHelpers(ctx, cli, startedAt); err != nil {
+		slog.Warn("remove leftover volume helpers", "err", err)
 	}
 }

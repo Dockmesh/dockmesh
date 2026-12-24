@@ -1,12 +1,10 @@
 package host
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -268,14 +266,13 @@ func shellEscape(s string) string {
 func helperContainerConfig(volumeName, script string) (*container.Config, *container.HostConfig) {
 	pids := int64(helperPidsLimit)
 	cfg := &container.Config{
-		Image:      helperImage,
-		Entrypoint: []string{"/bin/sh", "-c"},
-		Cmd:        []string{script},
-
+		Image:        helperImage,
+		Entrypoint:   []string{"/bin/sh", "-c"},
+		Cmd:          []string{script},
 		AttachStdout: true,
 		AttachStderr: true,
 		Labels: map[string]string{
-			"com.dockmesh.helper": "volume-browse",
+			docker.BrowseHelperLabel: "volume-browse",
 		},
 	}
 	hostCfg := &container.HostConfig{
@@ -343,12 +340,10 @@ func dockerHelperRunner(cli *client.Client, volumeName string) helperRunner {
 		// Reads of the stream don't end with the context.
 		defer context.AfterFunc(waitCtx, attach.Close)()
 
-		var stdout, stderr bytes.Buffer
-		_, copyErr := stdcopy.StdCopy(&stdout, &stderr, io.LimitReader(attach.Reader, limit))
-		if copyErr == nil {
-			// Left unread, output past the limit would block the script.
-			_, copyErr = io.Copy(io.Discard, attach.Reader)
-		}
+		// Output past the limit is read and dropped: left unread, it would
+		// block the script.
+		stdout, stderr := &cappedBuffer{max: int(limit)}, &cappedBuffer{max: 4096}
+		_, copyErr := stdcopy.StdCopy(stdout, stderr, attach.Reader)
 		if err := waitCtx.Err(); err != nil {
 			return helperResult{}, fmt.Errorf("volume helper: wait: %w", err)
 		}

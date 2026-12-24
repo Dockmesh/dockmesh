@@ -52,8 +52,7 @@ func tarVolume(ctx context.Context, dc *docker.Client, volumeName string) (io.Re
 		Labels:       docker.BackupHelperLabels(docker.HelperOwnerServer),
 	}
 	hostCfg := &container.HostConfig{
-		Binds:     []string{volumeName + ":/source:ro"},
-		LogConfig: docker.HelperLogConfig,
+		Binds: []string{volumeName + ":/source:ro"},
 	}
 	resp, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
 	if err != nil {
@@ -136,7 +135,6 @@ func untarVolume(ctx context.Context, dc *docker.Client, volumeName string, src 
 	hostCfg := &container.HostConfig{
 		AutoRemove: false,
 		Binds:      []string{volumeName + ":/dest"},
-		LogConfig:  docker.HelperLogConfig,
 	}
 	resp, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
 	if err != nil {
@@ -207,8 +205,7 @@ func recoverVolume(ctx context.Context, dc *docker.Client, volumeName string) {
 			Labels: docker.BackupHelperLabels(docker.HelperOwnerServer),
 		},
 		HostConfig: &container.HostConfig{
-			Binds:     []string{volumeName + ":/dest"},
-			LogConfig: docker.HelperLogConfig,
+			Binds: []string{volumeName + ":/dest"},
 		},
 	})
 	if err != nil {
