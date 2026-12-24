@@ -358,12 +358,12 @@ func (s *Service) TargetHoldsOwnVolumes(ctx context.Context, targetID int64) (bo
 // target. It is for changes of the target by others: they could have left
 // a volume out of a stack only while its jobs were checked.
 func (s *Service) RevokeApprovals(ctx context.Context, targetID int64) error {
-	return s.store.revokeApprovals(ctx, "target_id", targetID)
+	return s.store.revokeApprovals(ctx, 0, targetID)
 }
 
 // RevokeJobApproval is RevokeApprovals for a job with its own target.
 func (s *Service) RevokeJobApproval(ctx context.Context, jobID int64) error {
-	return s.store.revokeApprovals(ctx, "id", jobID)
+	return s.store.revokeApprovals(ctx, jobID, 0)
 }
 
 func (s *Service) DeleteJob(ctx context.Context, id int64) error {
