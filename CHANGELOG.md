@@ -33,6 +33,22 @@ from this file by `scripts/relmanifest`, so it follows a strict format:
 Entries for the next release are the fragments in `.changes/unreleased/`; `changie batch`
 moves them into a release section.
 
+## [0.6.4] - 2026-12-24 [security]
+
+Dockmesh 0.6.4 is a security release with one more fix. It matters to you if a container can write to its own stack folder on the host, for example because the stack mounts `.` or the whole folder: code in such a container could make Dockmesh overwrite other files, such as another stack's `compose.yaml` or the database. Containers that mount only a subfolder, named volumes, or the folder read-only can't reach files outside the stack this way (up to 0.3.3, a subfolder that a Git source writes to is affected too). Update the server and then the agents (Hosts → Upgrade); an agent that isn't updated still writes its copy of the stack files the old way.
+
+
+### Fixed
+
+- Stopping the server or an agent while Docker is creating a helper container, for example for a backup, a restore or browsing a volume, no longer leaves that container behind, unless Docker takes longer than a few seconds
+
+### Security
+
+- GHSA-r2r2-2g92-cfrc (moderate): Dockmesh no longer writes through a link in place of a stack file, on the server and on agents. A container that can write to its stack folder could put a link in place of a file such as `compose.yaml` or `.env.age`, and a later save, git sync or deploy on an agent then overwrote the file behind the link. Now the link is replaced by a regular file, the file behind it stays unchanged, and a notice names the link (after a restore, see also the restore's warnings). Affects 0.6.3 and earlier
+
+### Upgrade notes
+
+- **Admins:** If you link a stack's `compose.yaml` or `.env` to another file on purpose, for example to share one `.env` between stacks, the stack keeps working after the update. But the next time Dockmesh writes that file, the link is gone: `compose.yaml` becomes a regular file, and the environment is saved in the stack's own `.env.age` (or `.env`, with secrets encryption off). Later changes to the shared file no longer reach the stack. From then on, make such changes in each stack <!-- linked-stack-files -->
 ## [0.6.3] - 2026-12-23 [security]
 
 Dockmesh 0.6.3 is a bug fix release with one security fix. Restoring a stack from a backup now keeps its environment variables; with secrets encryption on, which is the default, restores up to 0.6.2 lost them. Backups made before such a restore still contain the variables: restore one again after the update to get them back, as described in the upgrade notes. The Environment tab no longer drops comments and quotes when you save. The security fix matters if anyone besides admins can restore backups and edit or create stacks. Update the server; the agents need no change for these fixes.
