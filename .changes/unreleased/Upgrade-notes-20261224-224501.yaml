@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: 'LDAP users who turned on two-factor authentication in Dockmesh earlier are asked for the code from now on, with the authenticator app or a recovery code. If someone has neither any more, an admin turns off 2FA on the user''s Sessions & 2FA tab. If that user is the only admin, create a local admin on the server first (dockmesh admin create).'
+body: 'LDAP users who turned on two-factor authentication in Dockmesh earlier are asked for the code from now on, with the authenticator app or a recovery code. If someone has lost both, an admin turns off 2FA on the user''s Sessions & 2FA tab. If that user is the only admin, first create a local admin on the server with `dockmesh admin create --username <name> --role admin` and restart the service. Open sessions keep running; end them if an LDAP password may have leaked.'
 time: 2026-12-24T22:45:01.000000000Z
 custom:
     Audience: all
