@@ -34,7 +34,9 @@ func (f EnvFile) sum() string {
 
 // AddEnvFiles puts the env_file contents into snap. A file that differs
 // from the one last confirmed, or was never confirmed, counts as changed
-// outside Dockmesh.
+// outside Dockmesh. A missing file only does when it was confirmed with
+// content, and an unreadable one until that is confirmed: a deploy either
+// refuses it or goes on without it, so its content never matters.
 func (m *Manager) AddEnvFiles(snap *Snapshot, files map[string]EnvFile) error {
 	snap.EnvFiles = files
 	if m.sums == nil {
@@ -46,7 +48,7 @@ func (m *Manager) AddEnvFiles(snap *Snapshot, files map[string]EnvFile) error {
 	}
 	for _, f := range slices.Sorted(maps.Keys(files)) {
 		sum := files[f].sum()
-		if sum != recorded[envFileRow+f] || sum == unreadableSum {
+		if sum != recorded[envFileRow+f] {
 			snap.Changed = append(snap.Changed, f)
 		}
 		snap.sums[envFileRow+f] = sum

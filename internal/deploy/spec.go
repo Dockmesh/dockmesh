@@ -80,7 +80,7 @@ func Resolve(ctx context.Context, globals GlobalVars, dir, name, baseCompose, st
 	if err != nil {
 		return Spec{}, fmt.Errorf("environment %s: %w", spec.Override, err)
 	}
-	merged, err := compose.MergeEnvironmentContent(compose.WithStackFiles(ctx, refs), dir, name, spec.Env, spec.Override, []byte(baseCompose), overlay, keepRelative)
+	merged, err := compose.MergeEnvironmentContent(compose.WithStackFiles(ctx, readable(refs)), dir, name, spec.Env, spec.Override, []byte(baseCompose), overlay, keepRelative)
 	if err != nil {
 		return Spec{}, fmt.Errorf("environment %s: %w", spec.Override, err)
 	}

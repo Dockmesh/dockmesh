@@ -13,8 +13,8 @@ import (
 // .env that a host deploy of base with the override reads (include,
 // extends, env_file, label_file) into snap, once. Their checksums join
 // those of the tracked files: one nobody confirmed yet, or that changed
-// outside Dockmesh (by a container that mounts the stack folder, for
-// example), is in snap.Changed and needs a confirmation. So is a path the
+// or disappeared outside Dockmesh (by a container that mounts the stack
+// folder, for example), is in snap.Changed and needs a confirmation. So is a path the
 // containers mount through a link out of the stack folder. A file a load
 // refuses is left out; the deploy reports it.
 func AddReferencedFiles(ctx context.Context, globals GlobalVars, sm *stacks.Manager, snap *stacks.Snapshot, base []byte, override string, overlay []byte) error {
@@ -40,9 +40,7 @@ func AddReferencedFiles(ctx context.Context, globals GlobalVars, sm *stacks.Mana
 	if files == nil {
 		files = map[string]stacks.EnvFile{}
 	}
-	for p, b := range refs {
-		files[p] = stacks.EnvFile{Content: b}
-	}
+	maps.Copy(files, refs)
 	if err := sm.AddEnvFiles(snap, files); err != nil {
 		return err
 	}
@@ -56,11 +54,16 @@ func WithSnapshotFiles(ctx context.Context, snap *stacks.Snapshot) context.Conte
 	if snap == nil {
 		return ctx
 	}
-	files := map[string][]byte{}
-	for p, f := range snap.EnvFiles {
+	return compose.WithStackFiles(ctx, readable(snap.EnvFiles))
+}
+
+// readable is the content of the files that could be read.
+func readable(files map[string]stacks.EnvFile) map[string][]byte {
+	out := map[string][]byte{}
+	for p, f := range files {
 		if !f.Missing && f.Err == nil {
-			files[p] = f.Content
+			out[p] = f.Content
 		}
 	}
-	return compose.WithStackFiles(ctx, files)
+	return out
 }

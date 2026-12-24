@@ -19,11 +19,12 @@ import (
 // stackDir with forward slashes. The project is loaded in a private staging
 // copy; each file it needs is read once from stackDir with the checks of a
 // load (regular file inside the folder, size limits), and those bytes are
-// returned, so a deploy uses exactly what was listed. links are the paths in
+// returned, so a deploy uses exactly what was listed. An optional env_file
+// that is missing or can't be read is listed as such. links are the paths in
 // stackDir the containers mount through a link that leads out of it, also
 // with an error about a referenced file: a deploy can go on without an
 // optional one.
-func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overrideName string, base, overlay []byte) (refs map[string][]byte, links []stacks.Link, err error) {
+func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overrideName string, base, overlay []byte) (refs map[string]stacks.EnvFile, links []stacks.Link, err error) {
 	if err := ValidateEnvironmentName(overrideName); err != nil {
 		return nil, nil, err
 	}
@@ -56,7 +57,7 @@ func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overr
 		return nil, nil, err
 	}
 	defer files.Close()
-	files.from, files.fetched = live, map[string][]byte{}
+	files.from, files.fetched, files.skipped = live, map[string][]byte{}, map[string]stacks.EnvFile{}
 	composeFiles := composeFiles(files.dir, overrideName)
 	proj, err := loadUnresolved(ctx, files, composeFiles, stackName, envContent, false)
 	if err != nil {
@@ -66,12 +67,13 @@ func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overr
 	if err := checkProjectFileRefs(files, proj, true); err != nil {
 		return nil, links, err
 	}
-	out := map[string][]byte{}
+	out := map[string]stacks.EnvFile{}
 	for p, b := range files.fetched {
 		if !own[p] {
-			out[p] = b
+			out[p] = stacks.EnvFile{Content: b}
 		}
 	}
+	maps.Copy(out, files.skipped)
 	return out, links, nil
 }
 

@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 func writeTree(t *testing.T, dir string, files map[string]string) {
@@ -37,6 +39,14 @@ services:
       service: base
 `
 
+func contentOf(files map[string]stacks.EnvFile) map[string][]byte {
+	out := map[string][]byte{}
+	for p, f := range files {
+		out[p] = f.Content
+	}
+	return out
+}
+
 func referencingStack(t *testing.T) string {
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{
@@ -59,8 +69,8 @@ func TestReferencedFiles(t *testing.T) {
 	if want := []string{"base.yaml", "db.env", "labels.txt", "sub/inc.yaml"}; !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
 		t.Errorf("ReferencedFiles = %q, want %q", slices.Sorted(maps.Keys(got)), want)
 	}
-	if string(got["db.env"]) != "DB=pw\n" {
-		t.Errorf("db.env = %q", got["db.env"])
+	if string(got["db.env"].Content) != "DB=pw\n" {
+		t.Errorf("db.env = %q", got["db.env"].Content)
 	}
 }
 
@@ -104,7 +114,7 @@ func TestStagedStackFilesLoad(t *testing.T) {
 	if _, err := LoadProject(context.Background(), staged, "refs", "OWN=1\n"); !errors.Is(err, ErrComposeFileRef) {
 		t.Fatalf("a staging copy without the files loaded: %v", err)
 	}
-	ctx := WithStackFiles(context.Background(), files)
+	ctx := WithStackFiles(context.Background(), contentOf(files))
 	if err := StageStackFiles(ctx, staged); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +200,7 @@ func TestReferencedFilesIncludeEnv(t *testing.T) {
 	}
 	staged := t.TempDir()
 	writeTree(t, staged, map[string]string{"compose.yaml": compose})
-	ctx := WithStackFiles(context.Background(), files)
+	ctx := WithStackFiles(context.Background(), contentOf(files))
 	if err := StageStackFiles(ctx, staged); err != nil {
 		t.Fatal(err)
 	}
