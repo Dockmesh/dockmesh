@@ -53,6 +53,20 @@ func checkMountLinks(ctx context.Context, cli *client.Client, proj *composetypes
 	return err
 }
 
+// CheckSwarmMountLinks is checkMountLinks for a stack deployed to a Swarm,
+// whose binds name absolute paths. It sees the links in stackDir on this
+// host, not those on other nodes. cli may be nil.
+func CheckSwarmMountLinks(ctx context.Context, cli *client.Client, proj *composetypes.Project, stackDir string) error {
+	p := *proj
+	p.WorkingDir = stackDir
+	hidden := hiddenLinks(ctx, cli, &p)
+	if cli == nil {
+		hidden = func(string, string) (bool, error) { return false, errors.New("Docker is not available") }
+	}
+	_, _, err := judgeMountLinks(&p, hidden)
+	return err
+}
+
 // mountLinks is checkMountLinks for a deploy: it records the links and
 // returns those it is the first to use without anybody having been asked.
 func mountLinks(ctx context.Context, cli *client.Client, proj *composetypes.Project) ([]string, error) {
