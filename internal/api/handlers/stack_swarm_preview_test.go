@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -114,5 +116,43 @@ func TestSwarmPreviewAccess(t *testing.T) {
 	}
 	if bad.Deployable || !keys["privileged"] || !keys["volumes /data"] {
 		t.Fatalf("preview %s", rr.Body)
+	}
+}
+
+// A Swarm bind names an absolute path, which can still be a link in the
+// stack folder to another stack.
+func TestSwarmRefusesMountedLinkIntoAnotherStack(t *testing.T) {
+	e := newSwarmDeployEnv(t)
+	if _, err := e.mgr.Create("other", "services: {a: {image: x}}\n", "TOKEN=1\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.mgr.Create("web", "services: {a: {image: x}}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := e.mgr.Dir("other")
+	dir, _ := e.mgr.Dir("web")
+	for _, tt := range []struct {
+		target  string
+		refused bool
+	}{{other, true}, {t.TempDir(), false}} {
+		link := filepath.Join(dir, "conf")
+		_ = os.Remove(link)
+		if err := os.Symlink(tt.target, link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.mgr.Update("web", "services: {a: {image: x, volumes: ['"+link+":/c']}}\n", ""); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := e.mgr.Snapshot("web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := e.h.buildSwarm(t.Context(), "web", snap, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(b.plan.Refusals) > 0; got != tt.refused {
+			t.Errorf("link to %s: refusals %v", tt.target, b.plan.Refusals)
+		}
 	}
 }
