@@ -38,7 +38,7 @@ var mountLinkRecords MountLinkRecords
 func SetMountLinkRecords(r MountLinkRecords) { mountLinkRecords = r }
 
 // enginePaths give whoever mounts them the whole host.
-var enginePaths = []string{"/run/docker.sock", "/var/run/docker.sock", "/run/containerd", "/run/podman"}
+var enginePaths = []string{"/run/docker.sock", "/var/run/docker.sock", "/run/containerd", "/run/podman", "/var/lib/docker", "/var/lib/containers"}
 
 // checkMountLinks refuses a project that mounts a path of the stack folder
 // which a link leads into Dockmesh's own folders, into another stack's
@@ -48,22 +48,29 @@ var enginePaths = []string{"/run/docker.sock", "/var/run/docker.sock", "/run/con
 // Docker resolves these paths by itself, now and at every later start of a
 // container, so unlike the files Dockmesh reads they are only checked here.
 func checkMountLinks(ctx context.Context, cli *client.Client, proj *composetypes.Project) error {
+	_, err := mountLinks(ctx, cli, proj)
+	return err
+}
+
+// mountLinks is checkMountLinks and returns the links this deploy is the
+// first one to use without anybody having been asked.
+func mountLinks(ctx context.Context, cli *client.Client, proj *composetypes.Project) ([]string, error) {
 	return judgeMountLinks(proj, func(dir, rel string) (bool, error) { return linkBelow(ctx, cli, proj, dir, rel) })
 }
 
 // judgeMountLinks is checkMountLinks; hidden reports whether rel, a path in
 // a part of the stack folder this process can't read, goes through a link.
-func judgeMountLinks(proj *composetypes.Project, hidden func(dir, rel string) (bool, error)) error {
+func judgeMountLinks(proj *composetypes.Project, hidden func(dir, rel string) (bool, error)) ([]string, error) {
 	dir := proj.WorkingDir
 	if !filepath.IsAbs(dir) {
-		return nil
+		return nil, nil
 	}
 	realDir, err := filepath.EvalSymlinks(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("check the mounts of the stack: %w", err)
+		return nil, fmt.Errorf("check the mounts of the stack: %w", err)
 	}
 	stack := filepath.Base(dir)
 	links := map[string]string{}
@@ -74,26 +81,26 @@ func judgeMountLinks(proj *composetypes.Project, hidden func(dir, rel string) (b
 		}
 		rel, err := filepath.Rel(dir, src)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		real, unread, err := followLinks(realDir, rel)
 		if err != nil {
-			return refused("%s: %s: %v", m.what, safepath.Printable(rel), err)
+			return nil, refused("%s: %s: %v", m.what, safepath.Printable(rel), err)
 		}
 		if within(realDir, real) {
 			if unread != "" {
 				through, err := hidden(realDir, unread)
 				if err != nil {
-					return fmt.Errorf("%s: check %s for links: %w", m.what, safepath.Printable(rel), err)
+					return nil, fmt.Errorf("%s: check %s for links: %w", m.what, safepath.Printable(rel), err)
 				}
 				if through {
-					return refused("%s: %s leads through a link in a folder Dockmesh can't read; replace the link", m.what, safepath.Printable(rel))
+					return nil, refused("%s: %s leads through a link in a folder Dockmesh can't read; replace the link", m.what, safepath.Printable(rel))
 				}
 			}
 			continue
 		}
 		if foreign(dir, real) {
-			return refused("%s: %s is a link to %s, which belongs to Dockmesh, to another stack or to the container engine; replace the link, or write the path into the compose file if you want it",
+			return nil, refused("%s: %s is a link to %s, which belongs to Dockmesh, to another stack or to the container engine; replace the link, or write the path into the compose file if you want it",
 				m.what, safepath.Printable(rel), safepath.Printable(real))
 		}
 		links[rel] = real
@@ -108,27 +115,30 @@ func foreign(dir, real string) bool {
 	return place.Own || linkguard.Contains(real) || isEnginePath(real) || place.Stack != "" && place.Stack != filepath.Base(dir)
 }
 
-func compareRecorded(stack string, links map[string]string) error {
+func compareRecorded(stack string, links map[string]string) (first []string, err error) {
 	if mountLinkRecords == nil {
-		return nil
+		return nil, nil
 	}
 	recorded, ok, err := mountLinkRecords.Load(stack)
 	if err != nil {
-		return fmt.Errorf("read the links stack %s mounted before: %w", stack, err)
+		return nil, fmt.Errorf("read the links stack %s mounted before: %w", stack, err)
 	}
 	for _, rel := range slices.Sorted(maps.Keys(links)) {
 		if ok && recorded[rel] != links[rel] {
-			return refused("%s is a link to %s that was not there at the last deploy on this host; replace the link, or write the path into the compose file if you want it",
+			return nil, refused("%s is a link to %s that was not there at the last deploy on this host; replace the link, or write the path into the compose file if you want it",
 				safepath.Printable(rel), safepath.Printable(links[rel]))
+		}
+		if !ok {
+			first = append(first, fmt.Sprintf("%s is a link to %s and is mounted from there", safepath.Printable(rel), safepath.Printable(links[rel])))
 		}
 	}
 	// Links of a service or override this deploy leaves out stay known.
 	all := maps.Clone(links)
 	maps.Copy(all, recorded)
 	if ok && maps.Equal(all, recorded) {
-		return nil
+		return nil, nil
 	}
-	return mountLinkRecords.Save(stack, all)
+	return first, mountLinkRecords.Save(stack, all)
 }
 
 type mountSource struct{ what, path string }
@@ -196,7 +206,8 @@ func mountLinksOf(stackDir string, proj *composetypes.Project) []MountLink {
 }
 
 func isEnginePath(real string) bool {
-	for _, p := range enginePaths {
+	rootless, _ := filepath.Glob("/run/user/*/docker.sock")
+	for _, p := range append(rootless, enginePaths...) {
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			p = r
 		}
@@ -210,8 +221,8 @@ func isEnginePath(real string) bool {
 // followLinks resolves rel below dir as far as this process can. Docker
 // resolves the same path as root, so a part that can't be read is no
 // reason to take the path as it is written: unread is the rest from there,
-// relative to dir while the path is still inside it. A missing part has
-// no links behind it.
+// relative to dir. It is an error when the rest can't be asked about: it
+// climbs, or lies outside dir. A missing part has no links behind it.
 func followLinks(dir, rel string) (real, unread string, err error) {
 	real = dir
 	rest := strings.Split(filepath.Clean(rel), string(filepath.Separator))
@@ -228,8 +239,12 @@ func followLinks(dir, rel string) (real, unread string, err error) {
 		next := filepath.Join(real, part)
 		fi, err := os.Lstat(next)
 		if err != nil {
+			missing := errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+			if !missing && (!within(dir, next) || slices.Contains(rest, "..")) {
+				return "", "", fmt.Errorf("a link leads to %s, where Dockmesh can't check it; replace the link, or write the path into the compose file if you want it", safepath.Printable(next))
+			}
 			real = filepath.Join(append([]string{next}, rest...)...)
-			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || !within(dir, next) {
+			if missing {
 				return real, "", nil
 			}
 			unread, err := filepath.Rel(dir, next)
