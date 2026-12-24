@@ -55,7 +55,7 @@ func tarVolume(ctx context.Context, dc *docker.Client, volumeName string) (io.Re
 		Binds:     []string{volumeName + ":/source:ro"},
 		LogConfig: docker.HelperLogConfig,
 	}
-	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
+	resp, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
 	if err != nil {
 		return nil, fmt.Errorf("create helper: %w", err)
 	}
@@ -66,13 +66,13 @@ func tarVolume(ctx context.Context, dc *docker.Client, volumeName string) (io.Re
 		Stderr: true,
 	})
 	if err != nil {
-		_, _ = cli.ContainerRemove(ctx, resp.ID, client.ContainerRemoveOptions{Force: true})
+		docker.RemoveHelper(ctx, cli, resp.ID)
 		return nil, fmt.Errorf("attach helper: %w", err)
 	}
 
 	if _, err := cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
 		hijack.Close()
-		_, _ = cli.ContainerRemove(ctx, resp.ID, client.ContainerRemoveOptions{Force: true})
+		docker.RemoveHelper(ctx, cli, resp.ID)
 		return nil, fmt.Errorf("start helper: %w", err)
 	}
 
@@ -138,15 +138,11 @@ func untarVolume(ctx context.Context, dc *docker.Client, volumeName string, src 
 		Binds:      []string{volumeName + ":/dest"},
 		LogConfig:  docker.HelperLogConfig,
 	}
-	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
+	resp, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
 	if err != nil {
 		return fmt.Errorf("create restore helper: %w", err)
 	}
-	defer func() {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), docker.HelperTimeout)
-		defer cancel()
-		_, _ = cli.ContainerRemove(rctx, resp.ID, client.ContainerRemoveOptions{Force: true})
-	}()
+	defer docker.RemoveHelper(ctx, cli, resp.ID)
 
 	hijack, err := cli.ContainerAttach(ctx, resp.ID, client.ContainerAttachOptions{
 		Stream: true,
@@ -204,7 +200,7 @@ func recoverVolume(ctx context.Context, dc *docker.Client, volumeName string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), docker.HelperTimeout)
 	defer cancel()
 	cli := dc.Raw()
-	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	resp, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:  helperImage,
 			Cmd:    []string{"sh", "-c", agents.VolumeRecoverScript()},
@@ -219,7 +215,7 @@ func recoverVolume(ctx context.Context, dc *docker.Client, volumeName string) {
 		slog.Warn("restore: volume cleanup failed", "volume", volumeName, "err", err)
 		return
 	}
-	defer func() { _, _ = cli.ContainerRemove(ctx, resp.ID, client.ContainerRemoveOptions{Force: true}) }()
+	defer docker.RemoveHelper(ctx, cli, resp.ID)
 	if _, err := cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
 		slog.Warn("restore: volume cleanup failed", "volume", volumeName, "err", err)
 		return
