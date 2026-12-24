@@ -161,18 +161,21 @@ func replace(root *os.Root, name string, src io.Reader, perm fs.FileMode) error 
 	return nil
 }
 
-// leaseWait is longer than Linux lets a lease holder keep a file it was
-// asked to give back (fs.lease-break-time, 45 s).
-const leaseWait = time.Minute
+// leaseWait outlasts the time a kernel NFS server gives its clients to
+// return a delegation (90 s by default).
+const leaseWait = 2 * time.Minute
 
-// WaitLease repeats a non-blocking open while a file server that exports
-// the folder still holds a lease on the file (an NFS delegation, an SMB
-// oplock). A blocking open would wait for it by itself.
-func WaitLease(open func() (*os.File, error)) (*os.File, error) {
+// WaitLease repeats try, a non-blocking open, while a file server that
+// exports the folder still holds a lease on the file (an NFS delegation,
+// an SMB oplock). A blocking open would wait for it by itself.
+func WaitLease(try func() error) error {
 	for deadline := time.Now().Add(leaseWait); ; time.Sleep(20 * time.Millisecond) {
-		f, err := open()
-		if !errors.Is(err, syscall.EAGAIN) || time.Now().After(deadline) {
-			return f, err
+		err := try()
+		if !errors.Is(err, syscall.EAGAIN) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("another program, such as a file server, keeps the file in use: %w", err)
 		}
 	}
 }
@@ -180,8 +183,11 @@ func WaitLease(open func() (*os.File, error)) (*os.File, error) {
 // openChecked opens name with open and refuses anything that isn't a
 // regular file. Opening must not block on a FIFO nobody reads.
 func openChecked(open func(flag int) (*os.File, error), name string) (*os.File, error) {
-	f, err := WaitLease(func() (*os.File, error) { return open(os.O_WRONLY | syscall.O_NONBLOCK) })
-	if err != nil {
+	var f *os.File
+	if err := WaitLease(func() (err error) {
+		f, err = open(os.O_WRONLY | syscall.O_NONBLOCK)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	fi, err := f.Stat()

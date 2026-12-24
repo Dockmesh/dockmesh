@@ -23,10 +23,13 @@ func TestWaitsForLease(t *testing.T) {
 			return err
 		}},
 		"read": {unix.F_WRLCK, func(_ *os.Root, path string) error {
-			f, err := WaitLease(func() (*os.File, error) { return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) })
-			if err == nil {
-				err = f.Close()
-			}
+			err := WaitLease(func() error {
+				f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+				if err != nil {
+					return err
+				}
+				return f.Close()
+			})
 			return err
 		}},
 	} {
