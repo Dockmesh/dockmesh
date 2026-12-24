@@ -11,7 +11,6 @@ import (
 	"github.com/moby/moby/api/types/container"
 
 	"github.com/dockmesh/dockmesh/internal/backup"
-	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/migration"
 	"github.com/dockmesh/dockmesh/internal/rbac"
@@ -245,7 +244,7 @@ func (h *Handlers) requireVolumeNotOwn(w http.ResponseWriter, r *http.Request, h
 	// The Docker client trims the name, so it would be another one than
 	// the one checked here.
 	if strings.TrimSpace(name) != name {
-		writeError(w, http.StatusBadRequest, docker.ErrInvalidVolumeName.Error())
+		writeError(w, http.StatusBadRequest, "invalid volume name")
 		return false
 	}
 	if h.callerIsAdmin(r) {
