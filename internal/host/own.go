@@ -6,8 +6,6 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
-
-	"github.com/dockmesh/dockmesh/internal/docker"
 )
 
 // OwnImagePrefix is the registry path of the server and agent images.
@@ -52,15 +50,15 @@ func (o OwnVolumes) Has(name string) bool { return namedOwnVolumes[name] || o.mo
 func (o OwnVolumes) Project(name string) bool { return o.projects[name] }
 
 // FindOwnVolumes collects the volumes that Dockmesh's own containers in cs
-// mount, whatever they are named. Backup helpers don't count: they mount
-// the user's volume they read or write.
+// mount, whatever they are named. Helpers don't count: they mount the
+// user's volume they read or write.
 func FindOwnVolumes(hostID string, cs []container.Summary) OwnVolumes {
 	o := OwnVolumes{mounted: map[string]bool{}, projects: map[string]bool{}}
 	for _, c := range cs {
 		if !IsOwnContainer(hostID, c) {
 			continue
 		}
-		if c.Labels["dockmesh.component"] == docker.BackupHelperComponent && !isOwnImageOrSelf(hostID, c) {
+		if strings.HasSuffix(c.Labels["dockmesh.component"], "-helper") && !isOwnImageOrSelf(hostID, c) {
 			continue
 		}
 		if p := c.Labels["com.docker.compose.project"]; p != "" {
