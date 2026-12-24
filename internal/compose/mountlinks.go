@@ -61,7 +61,7 @@ func CheckSwarmMountLinks(ctx context.Context, cli *client.Client, proj *compose
 	p.WorkingDir = stackDir
 	hidden := hiddenLinks(ctx, cli, &p)
 	if cli == nil {
-		hidden = func(string, string) (bool, error) { return false, errors.New("Docker is not available") }
+		hidden = func(string, string) (bool, error) { return false, errors.New("no connection to Docker") }
 	}
 	_, _, err := judgeMountLinks(&p, hidden)
 	return err
