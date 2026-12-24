@@ -144,7 +144,7 @@ func (h *Handlers) RemoveVolume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := chi.URLParam(r, "name")
-	if !h.requireVolumeNotOwn(w, r, name) {
+	if !h.requireVolumeNotOwn(w, r, target.ID(), name) {
 		return
 	}
 	force := r.URL.Query().Get("force") == "true"
@@ -175,7 +175,7 @@ func (h *Handlers) BrowseVolume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := chi.URLParam(r, "name")
-	if !h.requireVolumeNotOwn(w, r, name) {
+	if !h.requireVolumeNotOwn(w, r, target.ID(), name) {
 		return
 	}
 	sub := r.URL.Query().Get("path")
@@ -206,7 +206,7 @@ func (h *Handlers) ReadVolumeFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := chi.URLParam(r, "name")
-	if !h.requireVolumeNotOwn(w, r, name) {
+	if !h.requireVolumeNotOwn(w, r, target.ID(), name) {
 		return
 	}
 	sub := r.URL.Query().Get("path")
@@ -242,7 +242,7 @@ func (h *Handlers) DownloadVolumeFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := chi.URLParam(r, "name")
-	if !h.requireVolumeNotOwn(w, r, name) {
+	if !h.requireVolumeNotOwn(w, r, target.ID(), name) {
 		return
 	}
 	sub := r.URL.Query().Get("path")

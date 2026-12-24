@@ -139,7 +139,7 @@ func (h *Handlers) restoreClusterRun(w http.ResponseWriter, r *http.Request, run
 		},
 	}
 	if !h.callerIsAdmin(r) {
-		opts.CheckVolume = h.checkRestoreVolume
+		opts.CheckVolume = h.newOwnVolumeCheck().checkRestore
 	}
 	if run.Restorable() && run.Unverified() && !opts.Replace && !opts.AcceptUnverified {
 		writeUnverified(w)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -304,6 +305,58 @@ func (e *migrationEnv) migrateDB(t *testing.T) *Migration {
 		t.Fatal(err)
 	}
 	return e.wait(t, m.ID)
+}
+
+// The volumes of a migration are checked before its stack is stopped and,
+// since the stack can change until then, again when they are copied.
+func TestMigrationAsksBeforeTheCopy(t *testing.T) {
+	for refuseAt := 1; refuseAt <= 2; refuseAt++ {
+		e := volumeEnv(t)
+		var asked []string
+		e.svc.SetVolumeCheck(func(_ context.Context, hostID, volume, userID string) error {
+			asked = append(asked, hostID+" "+volume+" "+userID)
+			if len(asked) == refuseAt {
+				return errors.New("not for you")
+			}
+			return nil
+		})
+		if m := e.migrateDB(t); m.Status == StatusCompleted || !strings.Contains(m.ErrorMessage, "not for you") {
+			t.Errorf("status %s: %s", m.Status, m.ErrorMessage)
+		}
+		if !slices.Equal(asked, slices.Repeat([]string{"agent0 db_pgdata u1"}, refuseAt)) {
+			t.Errorf("asked %q, want %d times", asked, refuseAt)
+		}
+		e.target.vols.mu.Lock()
+		if len(e.target.vols.vols) != 0 {
+			t.Error("the volume is on the target")
+		}
+		e.target.vols.mu.Unlock()
+	}
+}
+
+// An external volume isn't copied, so nobody needs to be allowed to.
+func TestMigrationDoesNotAskAboutExternalVolumes(t *testing.T) {
+	e := volumeEnv(t)
+	if _, err := e.mgr.Update("db", "services:\n  db:\n    image: postgres\n    volumes: [\"pgdata:/a\", \"shared:/b\"]\nvolumes:\n  pgdata: {}\n  shared: {external: true}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []*fakeVolumes{e.source.vols, e.target.vols} {
+		v.vols["shared"] = &fakeVolume{}
+	}
+	var mu sync.Mutex
+	asked := map[string]bool{}
+	e.svc.SetVolumeCheck(func(_ context.Context, _, volume, _ string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		asked[volume] = true
+		return nil
+	})
+	m := e.migrateDB(t)
+	mu.Lock()
+	defer mu.Unlock()
+	if !asked["db_pgdata"] || asked["shared"] {
+		t.Errorf("asked about %v: %s", asked, m.ErrorMessage)
+	}
 }
 
 func TestMigrationCopiesNamedVolume(t *testing.T) {

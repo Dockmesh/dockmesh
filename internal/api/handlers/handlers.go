@@ -176,6 +176,8 @@ type Handlers struct {
 	attentionCertRoutes func(ctx context.Context) ([]proxy.Route, error)
 	// backupVolumeCheck replaces the volume lookup of backup job writes in tests.
 	backupVolumeCheck func(ctx context.Context, hostID, name string) error
+	// ownVolumeSets replaces how a host's own volumes are listed in tests.
+	ownVolumeSets func(ctx context.Context, hostID string) (host.OwnVolumes, error)
 	// clusterPlan replaces the placement lookup of cluster backup jobs in tests.
 	clusterPlan func(ctx context.Context, in backup.JobInput) (*backup.ClusterPlan, error)
 	// stopCheck replaces the service check of the stop option in tests.

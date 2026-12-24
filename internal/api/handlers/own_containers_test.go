@@ -63,7 +63,7 @@ func TestOwnVolumesNeedAdmin(t *testing.T) {
 			id := ids[tt.user]
 			req = req.WithContext(middleware.WithIdentity(req.Context(), middleware.Identity{UserID: id, Access: e.h.Roles.AccessFor(id)}))
 			rr := httptest.NewRecorder()
-			if got := e.h.requireVolumeNotOwn(rr, req, tt.volume); got != tt.want {
+			if got := e.h.requireVolumeNotOwn(rr, req, "local", tt.volume); got != tt.want {
 				t.Errorf("allowed = %v, want %v (%d)", got, tt.want, rr.Code)
 			}
 		})

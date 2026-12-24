@@ -39,6 +39,7 @@ type Service struct {
 	usage       ContainerUsage
 	volumeIO    func(hostID string) (VolumeIO, error)
 	locks       *stacklock.Locks
+	mayCopy     func(ctx context.Context, hostID, volume, userID string) error
 
 	mu     sync.Mutex
 	active map[string]context.CancelFunc // migration ID → cancel
@@ -555,6 +556,19 @@ func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
 		return err
 	}
 
+	vols, err := s.stackVolumes(ctx, m)
+	if err != nil {
+		return err
+	}
+	for _, v := range vols {
+		if v.external {
+			continue
+		}
+		if err := s.checkCopy(ctx, m, v.name); err != nil {
+			return err
+		}
+	}
+
 	// Images are pulled by the deploy in phaseStarting; count them for progress.
 	proj, err := project(ctx, snap)
 	if err != nil {
@@ -633,6 +647,11 @@ func (s *Service) phaseSyncing(ctx context.Context, m *Migration) error {
 	vols, err := s.volumePlan(ctx, m, source, target)
 	if err != nil || len(vols) == 0 {
 		return err
+	}
+	for _, v := range vols {
+		if err := s.checkCopy(ctx, m, v.name); err != nil {
+			return err
+		}
 	}
 	return s.copyVolumes(ctx, m, target, vols)
 }

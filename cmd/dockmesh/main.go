@@ -914,6 +914,8 @@ func main() {
 		os.Exit(1)
 	}
 	middleware.RBACStore = rolesStore
+	isAdmin := func(userID string) bool { return rolesStore.AccessFor(userID).AllowsGlobally(rbac.PermSystemUpdate) }
+	backupSvc.SetAdminCheck(isAdmin)
 
 	// API tokens for CI/CD (P.11.1). The service is stateless beyond
 	// the DB; Start() just kicks the background last-used-at flusher.
@@ -1209,6 +1211,20 @@ func main() {
 	backupSvc.SetGlobalEnv(globalEnvStore.List)
 	migrationSvc.SetLocks(stackLocks)
 	migrationSvc.SetUsage(metricsCol)
+	migrationSvc.SetVolumeCheck(func(ctx context.Context, hostID, volume, userID string) error {
+		if isAdmin(userID) {
+			return nil
+		}
+		source, err := hostRegistry.Pick(hostID)
+		if err != nil {
+			return err
+		}
+		own, err := host.ListOwnVolumes(ctx, source)
+		if err == nil && own.Has(volume) {
+			err = migration.ErrOwnVolume
+		}
+		return err
+	})
 	migrationSvc.SetVolumeIO(func(id string) (migration.VolumeIO, error) { return backupSvc.VolumeIO(id) })
 	if err := migrationSvc.Start(ctx); err != nil {
 		slog.Warn("migration service start", "err", err)

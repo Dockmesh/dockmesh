@@ -25,7 +25,7 @@ func TestRestoreUnderAnotherNameNeedsSourceEnv(t *testing.T) {
 	})
 	for _, stmt := range []string{
 		`INSERT INTO backup_jobs (id, name, target_type, host_id, sources) VALUES (1, 'web', 'local', 'local', '[]')`,
-		`INSERT INTO backup_runs (id, job_id, job_name, host_id, status, target_path, sources_json) VALUES (6, 1, 'web', 'local', 'success', 'b', '[{"type":"stack","name":"web"}]')`,
+		`INSERT INTO backup_runs (id, job_id, job_name, host_id, status, target_path, sources_json) VALUES (6, 1, 'web', 'local', 'success', 'b', '[{"type":"stack","name":"web","own_volumes":false}]')`,
 	} {
 		if _, err := e.db.Exec(stmt); err != nil {
 			t.Fatal(err)

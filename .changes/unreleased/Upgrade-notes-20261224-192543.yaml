@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: Backup jobs over a volume that Dockmesh's own containers use stop running unless the audit log shows that only admins, signed in themselves, created and changed the job and its target. Admins get a notice; opening the job and saving it as an admin lets it run again. Jobs over other volumes keep running.
+time: 2026-12-24T19:25:43.169654894Z
+custom:
+    Audience: admins
+    Gate: none - seed jobs don't back up a volume of Dockmesh's own containers
+    Id: own-volume-jobs

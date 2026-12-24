@@ -128,7 +128,6 @@ type volumeSpec struct {
 // nodeIDPattern holds Swarm node ids; they become archive entry names.
 var nodeIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
 
-
 // stackVolumeSpecs reads the named volumes of a stack's compose file with
 // the names Swarm gives them.
 func stackVolumeSpecs(ctx context.Context, dir, stack string, env stackEnv) ([]volumeSpec, error) {

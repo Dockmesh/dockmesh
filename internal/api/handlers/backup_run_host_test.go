@@ -2,14 +2,11 @@ package handlers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/mount"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
@@ -121,34 +118,5 @@ func TestAuditArchiveTargetNeedsAdmin(t *testing.T) {
 	}
 	if rr := e.do(http.MethodDelete, "/backups/targets/1", e.login("boss").AccessToken, nil); rr.Code == http.StatusForbidden {
 		t.Errorf("delete audit target as admin: %d %s", rr.Code, rr.Body)
-	}
-}
-
-func TestOwnContainerMounts(t *testing.T) {
-	cs := []container.Summary{
-		{ID: "u1", Image: "postgres:17", Mounts: []container.MountPoint{{Type: mount.TypeVolume, Name: "app-db"}}},
-		{ID: "s1", Image: "ghcr.io/dockmesh/dockmesh:0.5.0", Mounts: []container.MountPoint{
-			{Type: mount.TypeVolume, Name: "dockmesh_data"},
-			{Type: mount.TypeBind, Name: "", Source: "/var/run/docker.sock"},
-		}},
-		{ID: "p1", Image: "caddy:2", Labels: map[string]string{"dockmesh.component": "proxy"}, Mounts: []container.MountPoint{
-			{Type: mount.TypeVolume, Name: "custom-caddy"},
-		}},
-	}
-	for _, tt := range []struct {
-		volume string
-		want   bool
-	}{
-		{"dockmesh_data", true},
-		{"custom-caddy", true},
-		{"app-db", false},
-		{"unused", false},
-	} {
-		if got := ownContainerMounts("local", cs, tt.volume); got != tt.want {
-			t.Errorf("%s: %v, want %v", tt.volume, got, tt.want)
-		}
-	}
-	if err := (&Handlers{}).checkRestoreVolume(context.Background(), "local", "dockmesh-caddy-data"); !errors.Is(err, errOwnVolume) {
-		t.Errorf("known own volume: %v, want errOwnVolume", err)
 	}
 }

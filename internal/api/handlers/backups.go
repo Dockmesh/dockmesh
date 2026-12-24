@@ -94,6 +94,8 @@ func (h *Handlers) CreateBackupJob(w http.ResponseWriter, r *http.Request) {
 		!h.checkStopServices(w, r, nil, in) {
 		return
 	}
+	admin := h.callerIsAdmin(r)
+	in.SavedByAdmin = &admin
 	job, err := h.Backups.CreateJob(r.Context(), in)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -139,8 +141,8 @@ func (h *Handlers) UpdateBackupJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if !h.requireJobAccess(w, r, prev, &in) || !h.checkBackupJobScope(w, r, in) || !h.checkBackupJobPlacement(w, r, prev, in) ||
-		!h.checkStopServices(w, r, prev, in) {
+	if !h.requireJobAccess(w, r, prev, &in) || !h.requireJobNotOwn(w, r, h.newOwnVolumeCheck(), prev) ||
+		!h.checkBackupJobScope(w, r, in) || !h.checkBackupJobPlacement(w, r, prev, in) || !h.checkStopServices(w, r, prev, in) {
 		return
 	}
 	if in.TargetID != prev.TargetID && !h.requireNotAuditTarget(w, r, in.TargetID) {
@@ -150,6 +152,8 @@ func (h *Handlers) UpdateBackupJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	admin := h.callerIsAdmin(r)
+	in.SavedByAdmin = &admin
 	job, err := h.Backups.UpdateJob(r.Context(), id, in)
 	if errors.Is(err, backup.ErrJobNotFound) {
 		writeError(w, http.StatusNotFound, "not found")
@@ -250,6 +254,16 @@ func (h *Handlers) AcceptBackupHostKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := job.ID
+	if job.TargetID > 0 {
+		if !h.revokeApprovals(w, r, job.TargetID) {
+			return
+		}
+	} else if !h.callerIsAdmin(r) {
+		if err := h.Backups.RevokeJobApproval(r.Context(), id); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	err := h.Backups.AcceptHostKey(r.Context(), id)
 	switch {
 	case errors.Is(err, backup.ErrJobNotFound):
@@ -539,12 +553,9 @@ func (h *Handlers) restoreRun(w http.ResponseWriter, r *http.Request, stackOnly 
 		writeError(w, http.StatusBadRequest, "run is not a stack backup")
 		return
 	}
-	if kind == "volume" && req.DestVolume != "" && !h.requireVolumeNotOwn(w, r, req.DestVolume) {
-		return
-	}
 	opts := backup.RestoreOptions{Target: req.DestVolume, HostID: req.HostID, Replace: req.Mode == "replace", AcceptUnverified: req.AcceptUnverified}
 	if !h.callerIsAdmin(r) {
-		opts.CheckVolume = h.checkRestoreVolume
+		opts.CheckVolume = h.newOwnVolumeCheck().checkRestore
 	}
 	if kind == "stack" {
 		opts.Target = req.TargetStack
@@ -713,7 +724,7 @@ func (h *Handlers) syncBackupNameNotice(r *http.Request) {
 // and the caller needs containers.exec on every hook container.
 func (h *Handlers) checkBackupJobScope(w http.ResponseWriter, r *http.Request, in backup.JobInput) bool {
 	if in.ClusterID != "" {
-		if !h.requireSourcesNotOwn(w, r, in.Sources) {
+		if !h.requireSourcesNotOwn(w, r, h.newOwnVolumeCheck(), in.HostID, in.ClusterID, in.Sources) {
 			return false
 		}
 		return h.requireClusterHookExec(w, r, in) && h.requireClusterStopDeploy(w, r, in)
@@ -725,7 +736,7 @@ func (h *Handlers) checkBackupJobScope(w http.ResponseWriter, r *http.Request, i
 	if !h.requireHostAccess(w, r, hostID) {
 		return false
 	}
-	if !h.requireSourcesNotOwn(w, r, in.Sources) {
+	if !h.requireSourcesNotOwn(w, r, h.newOwnVolumeCheck(), in.HostID, in.ClusterID, in.Sources) {
 		return false
 	}
 	hooks := append(slices.Clone(in.PreHooks), in.PostHooks...)
