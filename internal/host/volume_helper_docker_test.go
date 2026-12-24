@@ -61,7 +61,7 @@ func TestDockerVolumeHelpers(t *testing.T) {
 
 	var drivers []string
 	ectx, stop := context.WithCancel(ctx)
-	ev := cli.Events(ectx, client.EventsListOptions{Filters: client.Filters{}.Add("label", "com.dockmesh.helper=volume-browse").Add("event", string(events.ActionCreate))})
+	ev := cli.Events(ectx, client.EventsListOptions{Filters: client.Filters{}.Add("label", docker.BrowseHelperLabel+"="+docker.BrowseHelperValue).Add("event", string(events.ActionCreate))})
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)

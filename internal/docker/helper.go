@@ -250,14 +250,12 @@ func RemoveOrphanHelpers(ctx context.Context, cli HelperSweepAPI, owner string, 
 		if !orphanHelper(c, owner, startedAt) {
 			continue
 		}
-		// A container inherits its image's labels, so an image can carry
-		// the helper label; Dockmesh's helper images don't.
-		img, err := cli.ImageInspect(ctx, c.ImageID)
+		inherited, err := labelFromImage(ctx, cli, c, "dockmesh.component")
 		if err != nil {
 			errs = append(errs, fmt.Errorf("inspect image of helper %s: %w", c.ID, err))
 			continue
 		}
-		if img.Config != nil && img.Config.Labels["dockmesh.component"] != "" {
+		if inherited {
 			continue
 		}
 		if _, err := cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: true}); err != nil {
@@ -267,6 +265,16 @@ func RemoveOrphanHelpers(ctx context.Context, cli HelperSweepAPI, owner string, 
 		removed++
 	}
 	return removed, errors.Join(errs...)
+}
+
+// labelFromImage reports whether c has the label from its image, which
+// Dockmesh's helper images don't carry.
+func labelFromImage(ctx context.Context, cli HelperSweepAPI, c container.Summary, label string) (bool, error) {
+	img, err := cli.ImageInspect(ctx, c.ImageID)
+	if err != nil {
+		return false, err
+	}
+	return img.Config != nil && img.Config.Labels[label] != "", nil
 }
 
 func orphanHelper(c container.Summary, owner string, startedAt time.Time) bool {
@@ -289,17 +297,21 @@ func orphanHelper(c container.Summary, owner string, startedAt time.Time) bool {
 	return false
 }
 
-// BrowseHelperLabel marks the helpers that read volumes for the browser.
-const BrowseHelperLabel = "com.dockmesh.helper"
+// BrowseHelperLabel and BrowseHelperValue mark the helpers that read
+// volumes for the browser. BrowseHelperComponent, missing on those of
+// earlier versions, counts them as Dockmesh's own containers.
+const (
+	BrowseHelperLabel     = "com.dockmesh.helper"
+	BrowseHelperValue     = "volume-browse"
+	BrowseHelperComponent = "volume-browse-helper"
+)
 
-// removeOldBrowseHelpers removes stopped browse helpers. Those of earlier
-// versions kept what they read in their log. The server and an agent can
-// share a daemon and the label names no owner, so only helpers from an
-// hour before this process started count as left behind.
+// removeOldBrowseHelpers removes the stopped browse helpers of earlier
+// versions, which kept what they read in their log.
 func removeOldBrowseHelpers(ctx context.Context, cli HelperSweepAPI, startedAt time.Time) error {
 	list, err := cli.ContainerList(ctx, client.ContainerListOptions{
 		All:     true,
-		Filters: client.Filters{}.Add("label", BrowseHelperLabel+"=volume-browse"),
+		Filters: client.Filters{}.Add("label", BrowseHelperLabel+"="+BrowseHelperValue),
 	})
 	if err != nil {
 		return err
@@ -307,10 +319,16 @@ func removeOldBrowseHelpers(ctx context.Context, cli HelperSweepAPI, startedAt t
 	var errs []error
 	for _, c := range list.Items {
 		stopped := c.State == container.StateExited || c.State == container.StateDead
-		if !stopped || c.Labels["com.docker.compose.project"] != "" || c.Created >= startedAt.Add(-time.Hour).Unix() {
+		// The label names no owner and the server and an agent can share a
+		// daemon, so a new version's helper may still be in use.
+		if !stopped || c.Labels["dockmesh.component"] != "" || c.Labels["com.docker.compose.project"] != "" || c.Created >= startedAt.Unix() {
 			continue
 		}
-		if _, err := cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{}); err != nil {
+		inherited, err := labelFromImage(ctx, cli, c, BrowseHelperLabel)
+		if err == nil && !inherited {
+			_, err = cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{})
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("remove helper %s: %w", c.ID, err))
 		}
 	}
