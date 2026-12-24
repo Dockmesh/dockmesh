@@ -69,6 +69,22 @@ func (s *Service) stackVolumes(ctx context.Context, m *Migration) ([]stackVolume
 	return out, nil
 }
 
+// StackVolumes returns the Docker names of the volumes a migration of the
+// stack copies.
+func (s *Service) StackVolumes(ctx context.Context, stack string) ([]string, error) {
+	vols, err := s.stackVolumes(ctx, &Migration{StackName: stack})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, v := range vols {
+		if !v.external {
+			out = append(out, v.name)
+		}
+	}
+	return out, nil
+}
+
 // volumeToCopy is a volume a migration copies, with the labels the copy
 // gets.
 type volumeToCopy struct {

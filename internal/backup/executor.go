@@ -60,6 +60,8 @@ type Executor struct {
 	runOps sync.Map
 	// after is time.After; tests replace it to wait without sleeping.
 	after func(time.Duration) <-chan time.Time
+	// isAdmin reports whether a user is an admin now, nil until wired.
+	isAdmin atomic.Pointer[func(userID string) bool]
 	// waiting holds the ids of jobs whose run waits for its agent.
 	waiting sync.Map
 }
@@ -239,6 +241,7 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	}
 
 	op.StepStart(StepPrepare, "")
+	var err error
 	var hostTarget hostBackupTarget
 	var plan *ClusterPlan
 	var warns []string
@@ -283,6 +286,15 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 			return fail("resolve host", err), nil, nil
 		}
 		hostTarget = stoppableHost{resolved}
+	}
+	guard := e.newOwnVolumeGuard(job, runID)
+	if plan != nil {
+		err = guard.checkPlan(ctx, plan)
+	} else {
+		err = guard.checkSource(ctx)
+	}
+	if err != nil {
+		return fail("check volumes", err), nil, nil
 	}
 	if job.Encrypt && !canEncrypt(e.secrets) {
 		e.logf(ctx, runID, "error", "%s", ErrEncryptUnavailable)
@@ -395,7 +407,7 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 		_, err = e.streamCluster(ctx, runID, job, plan, progress)
 		scaleBackNow()
 	} else {
-		_, err = e.streamSources(ctx, job.Sources, hostTarget, progress)
+		_, err = e.streamSources(ctx, job.Sources, guardedVolumes{hostTarget, guard, job.HostID}, progress)
 	}
 	if err != nil {
 		stopAbort()
@@ -434,6 +446,7 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	e.logf(ctx, runID, "info", "read back %d bytes, sha256 matches", stored.n)
 	op.StepDone(StepVerify, "checksum matches")
 	e.recordHostKey(ctx, runID, target, loc)
+	guard.finish(ctx)
 	out = runOutcome{status: StatusSuccess, size: stored.n, path: relPath, sum: sum}
 	// Stopped services had no task that could move; where they start
 	// again is not a move during the backup.

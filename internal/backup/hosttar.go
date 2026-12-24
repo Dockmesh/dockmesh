@@ -46,20 +46,10 @@ func tarStackWithVolumes(ctx context.Context, vts volumeTarSource, files *stackh
 	// Without the compose file there is no way to tell which volumes
 	// belong to the stack, and an archive without them would look like a
 	// complete backup.
-	volumes, err := compose.LoadVolumes(ctx, stackDir, stackName, env.Env, env.Override)
+	volumeNames, err := stackVolumeNames(ctx, stackDir, stackName, env)
 	if err != nil {
-		return 0, fmt.Errorf("parse compose to find the stack's volumes: %w", err)
+		return 0, err
 	}
-	var volumeNames []string
-	for key, v := range volumes {
-		// Default compose name is <stack>_<key>; respect explicit name.
-		name := v.Name
-		if name == "" {
-			name = stackName + "_" + key
-		}
-		volumeNames = append(volumeNames, name)
-	}
-	sort.Strings(volumeNames)
 	if len(volumeNames) > 0 && vts == nil {
 		return 0, errors.New("stack has volumes but no host to read them from")
 	}
@@ -115,6 +105,26 @@ func tarStackWithVolumes(ctx context.Context, vts volumeTarSource, files *stackh
 		return total, err
 	}
 	return total, nil
+}
+
+// stackVolumeNames returns the Docker names of the volumes the stack's
+// compose files declare.
+func stackVolumeNames(ctx context.Context, stackDir, stackName string, env stackEnv) ([]string, error) {
+	volumes, err := compose.LoadVolumes(ctx, stackDir, stackName, env.Env, env.Override)
+	if err != nil {
+		return nil, fmt.Errorf("parse compose to find the stack's volumes: %w", err)
+	}
+	var names []string
+	for key, v := range volumes {
+		// Default compose name is <stack>_<key>; respect explicit name.
+		name := v.Name
+		if name == "" {
+			name = stackName + "_" + key
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 // writeStackDir writes the stack directory as stack/<rel> entries.

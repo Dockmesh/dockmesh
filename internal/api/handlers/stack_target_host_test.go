@@ -213,7 +213,7 @@ func TestRecoverKeepsOwnTunnelLabel(t *testing.T) {
 // The project of Dockmesh's own containers stays admin-only on a host the
 // request names, also for callers who may act on every stack.
 func TestOwnProjectOnNamedHostNeedsAdmin(t *testing.T) {
-	const own = ownImagePrefix + "dockmesh-agent:1"
+	const own = host.OwnImagePrefix + "dockmesh-agent:1"
 	body := map[string]any{"target_host_id": "agent1"}
 	tests := []struct {
 		name, path string

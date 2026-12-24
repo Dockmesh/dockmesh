@@ -14,6 +14,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
+	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/hosttags"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 )
@@ -144,11 +145,11 @@ func TestOwnContainerMounts(t *testing.T) {
 		{"app-db", false},
 		{"unused", false},
 	} {
-		if got := ownContainerMounts("local", cs, tt.volume); got != tt.want {
+		if got := host.FindOwnVolumes("local", cs).Has(tt.volume); got != tt.want {
 			t.Errorf("%s: %v, want %v", tt.volume, got, tt.want)
 		}
 	}
-	if err := (&Handlers{}).checkRestoreVolume(context.Background(), "local", "dockmesh-caddy-data"); !errors.Is(err, errOwnVolume) {
+	if err := (&Handlers{}).newOwnVolumeCheck().checkRestore(context.Background(), "local", "dockmesh-caddy-data"); !errors.Is(err, errOwnVolume) {
 		t.Errorf("known own volume: %v, want errOwnVolume", err)
 	}
 }

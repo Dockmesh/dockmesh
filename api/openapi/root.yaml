@@ -294,6 +294,15 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    OwnVolumesUnknown:
+      description: |
+        The containers of the host can't be listed (host offline, Docker not reachable), so it can't be told
+        whether one of Dockmesh's own volumes is involved. Volumes that Dockmesh's own containers mount are
+        for admins only; admins never get this answer.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     Forbidden:
       description: |
         Authenticated but refused: `code` `forbidden` when the caller lacks the permission, `out_of_scope*`

@@ -118,7 +118,7 @@ func (s *store) createJob(ctx context.Context, in JobInput) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	srcs, _ := json.Marshal(in.Sources)
+	srcs := jobSourcesJSON(in.Sources, in.SavedByAdmin)
 	pre, _ := json.Marshal(in.PreHooks)
 	post, _ := json.Marshal(in.PostHooks)
 	res, err := s.db.ExecContext(ctx, `
@@ -126,7 +126,7 @@ func (s *store) createJob(ctx context.Context, in JobInput) (int64, error) {
 			(name, host_id, cluster_id, shared_volumes, stop_services, target_id, target_type, target_config, sources, schedule,
 			 retention_count, retention_days, encrypt, pre_hooks, post_hooks, enabled)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		in.Name, in.HostID, in.ClusterID, sharedJSON(in.SharedVolumes), boolInt(in.StopServices), nullID(in.TargetID), in.TargetType, tcfg, string(srcs), in.Schedule,
+		in.Name, in.HostID, in.ClusterID, sharedJSON(in.SharedVolumes), boolInt(in.StopServices), nullID(in.TargetID), in.TargetType, tcfg, srcs, in.Schedule,
 		in.RetentionCount, in.RetentionDays, boolInt(in.Encrypt),
 		string(pre), string(post), boolInt(in.Enabled))
 	if err != nil {
@@ -143,7 +143,7 @@ func (s *store) updateJob(ctx context.Context, id int64, in JobInput, switched b
 	if err != nil {
 		return err
 	}
-	srcs, _ := json.Marshal(in.Sources)
+	srcs := jobSourcesJSON(in.Sources, in.SavedByAdmin)
 	pre, _ := json.Marshal(in.PreHooks)
 	post, _ := json.Marshal(in.PostHooks)
 	_, err = s.db.ExecContext(ctx, `
@@ -154,7 +154,7 @@ func (s *store) updateJob(ctx context.Context, id int64, in JobInput, switched b
 			target_changed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE target_changed_at END,
 			updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
-		in.Name, in.HostID, in.ClusterID, sharedJSON(in.SharedVolumes), boolInt(in.StopServices), nullID(in.TargetID), in.TargetType, tcfg, string(srcs), in.Schedule,
+		in.Name, in.HostID, in.ClusterID, sharedJSON(in.SharedVolumes), boolInt(in.StopServices), nullID(in.TargetID), in.TargetType, tcfg, srcs, in.Schedule,
 		in.RetentionCount, in.RetentionDays, boolInt(in.Encrypt),
 		string(pre), string(post), boolInt(in.Enabled), switched, id)
 	return err
@@ -245,11 +245,11 @@ func (s *store) listRunLogs(ctx context.Context, runID int64) ([]RunLogEntry, er
 // -----------------------------------------------------------------------------
 
 func (s *store) startRun(ctx context.Context, j *Job) (int64, error) {
-	srcs, _ := json.Marshal(j.Sources)
+	srcs := runSourcesJSON(j.Sources, nil)
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO backup_runs (job_id, job_name, host_id, cluster_id, status, sources_json, encrypted)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		j.ID, j.Name, runHostID(j), j.ClusterID, StatusRunning, string(srcs), boolInt(j.Encrypt))
+		j.ID, j.Name, runHostID(j), j.ClusterID, StatusRunning, srcs, boolInt(j.Encrypt))
 	if err != nil {
 		return 0, err
 	}
@@ -472,7 +472,7 @@ func (s *store) queryRuns(ctx context.Context, query string, args ...any) ([]Run
 			r.PrunedAt = &t
 		}
 		r.Encrypted = encInt == 1
-		_ = json.Unmarshal([]byte(srcs), &r.Sources)
+		r.Sources, _, r.ownVolumes = parseSources(srcs)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -513,7 +513,7 @@ func (s *store) getRun(ctx context.Context, id int64) (*Run, error) {
 	}
 	r.TargetID, r.Location = tid.Int64, unmarshalLocation(tid, loc)
 	r.Encrypted = encInt == 1
-	_ = json.Unmarshal([]byte(srcs), &r.Sources)
+	r.Sources, _, r.ownVolumes = parseSources(srcs)
 	return &r, nil
 }
 
@@ -548,7 +548,7 @@ func (s *store) scanJob(r rowScanner) (*Job, error) {
 		j.CredentialsError = "stored target " + strings.Join(j.unreadable, ", ") + " can't be decrypted (check the secrets key)"
 		slog.Warn("backup job target credentials can't be decrypted", "job", j.Name, "fields", j.unreadable)
 	}
-	_ = json.Unmarshal([]byte(srcs), &j.Sources)
+	j.Sources, j.savedByAdmin, _ = parseSources(srcs)
 	_ = json.Unmarshal([]byte(shared), &j.SharedVolumes)
 	if j.SharedVolumes == nil {
 		j.SharedVolumes = []string{}
@@ -564,6 +564,60 @@ func (s *store) scanJob(r rowScanner) (*Job, error) {
 		j.NextRunAt = &t
 	}
 	return &j, nil
+}
+
+// storedSource is a source as the jobs and runs tables keep it. The flags
+// stay off the API types, so no request can set them.
+type storedSource struct {
+	Source
+	SavedByAdmin *bool `json:"saved_by_admin,omitempty"`
+	OwnVolumes   *bool `json:"own_volumes,omitempty"`
+}
+
+func jobSourcesJSON(sources []Source, savedByAdmin *bool) string {
+	return sourcesJSON(sources, func(s *storedSource) { s.SavedByAdmin = savedByAdmin })
+}
+
+func runSourcesJSON(sources []Source, ownVolumes *bool) string {
+	return sourcesJSON(sources, func(s *storedSource) { s.OwnVolumes = ownVolumes })
+}
+
+func sourcesJSON(sources []Source, set func(*storedSource)) string {
+	out := make([]storedSource, 0, len(sources))
+	for _, src := range sources {
+		st := storedSource{Source: src}
+		set(&st)
+		out = append(out, st)
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+func parseSources(raw string) (sources []Source, savedByAdmin, ownVolumes *bool) {
+	var stored []storedSource
+	_ = json.Unmarshal([]byte(raw), &stored)
+	if stored != nil {
+		sources = make([]Source, 0, len(stored))
+	}
+	for _, st := range stored {
+		sources = append(sources, st.Source)
+		savedByAdmin, ownVolumes = st.SavedByAdmin, st.OwnVolumes
+	}
+	return sources, savedByAdmin, ownVolumes
+}
+
+// setJobSavedByAdmin marks a job without a record as saved by an admin,
+// unless it was saved again since j was read.
+func (s *store) setJobSavedByAdmin(ctx context.Context, j *Job) error {
+	yes := true
+	_, err := s.db.ExecContext(ctx, `UPDATE backup_jobs SET sources = ? WHERE id = ? AND sources = ?`,
+		jobSourcesJSON(j.Sources, &yes), j.ID, jobSourcesJSON(j.Sources, nil))
+	return err
+}
+
+func (s *store) setRunOwnVolumes(ctx context.Context, runID int64, sources []Source, own bool) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE backup_runs SET sources_json = ? WHERE id = ?`, runSourcesJSON(sources, &own), runID)
+	return err
 }
 
 // sharedJSON stores the shared-volume list; never NULL.

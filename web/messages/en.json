@@ -479,6 +479,7 @@
   "apierr_admin_only_deleted_job_runs": "only an admin can access runs of a deleted job",
   "apierr_admin_only_own_containers": "only an admin can change or open a shell in Dockmesh's own containers",
   "apierr_admin_only_own_volumes": "only an admin can access Dockmesh's own volumes",
+  "apierr_own_volumes_unknown": "can't check right now whether one of Dockmesh's own volumes is involved; try again later or ask an admin",
   "apierr_admin_only_restore_leftovers": "only an admin can delete what a system restore kept",
   "apierr_admin_only_system_backup_job": "only an admin can manage the system backup job",
   "apierr_admin_only_system_backup_jobs": "only an admin can manage or run system backup jobs",

@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/host"
 )
 
 // fakeCluster serves a cluster snapshot and the volumes of its member
@@ -279,6 +280,10 @@ func (c clusterHosts) Pick(id string) (hostBackupTarget, error) {
 		return nil, errors.New("unknown host " + id)
 	}
 	return h, nil
+}
+
+func (clusterHosts) OwnVolumes(context.Context, string) (host.OwnVolumes, error) {
+	return host.OwnVolumes{}, nil
 }
 
 func clusterVolumeJob(root string) JobInput {

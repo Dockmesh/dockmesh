@@ -4,14 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/mount"
 
+	"github.com/dockmesh/dockmesh/internal/backup"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 // Dockmesh's own containers are the server (when it runs in a
@@ -19,17 +21,6 @@ import (
 // hold the secret key, the database, the proxy's TLS keys and agent
 // certificates, and stopping one takes Dockmesh down, so only admins act
 // on them and nobody reads their files through the file browser.
-
-// ownImagePrefix is the registry path of the server and agent images.
-const ownImagePrefix = "ghcr.io/dockmesh/"
-
-// ownVolumes hold the proxy's config and ACME/TLS private keys and an
-// agent's client certificate.
-var ownVolumes = map[string]bool{
-	"dockmesh-caddy-data":   true,
-	"dockmesh-caddy-config": true,
-	"dockmesh-agent":        true,
-}
 
 // isOwnContainer reports whether info is one of Dockmesh's own containers
 // on hostID.
@@ -45,17 +36,7 @@ func isOwnContainer(hostID string, info *container.InspectResponse) bool {
 	if info.Config == nil {
 		return false
 	}
-	return info.Config.Labels["dockmesh.component"] != "" || strings.HasPrefix(info.Config.Image, ownImagePrefix)
-}
-
-// isOwnSummary is isOwnContainer for a container list entry.
-func isOwnSummary(hostID string, c container.Summary) bool {
-	if hostID == "local" || hostID == "" {
-		if self := host.SelfContainerID(); self != "" && c.ID == self {
-			return true
-		}
-	}
-	return c.Labels["dockmesh.component"] != "" || strings.HasPrefix(c.Image, ownImagePrefix)
+	return info.Config.Labels["dockmesh.component"] != "" || strings.HasPrefix(info.Config.Image, host.OwnImagePrefix)
 }
 
 // projectHasOwnContainer reports whether the compose project on hostID
@@ -80,7 +61,7 @@ func (h *Handlers) projectHasOwnContainer(ctx context.Context, hostID, project s
 		return true
 	}
 	for _, c := range cs {
-		if c.Labels["com.docker.compose.project"] == project && isOwnSummary(hostID, c) {
+		if c.Labels["com.docker.compose.project"] == project && host.IsOwnContainer(hostID, c) {
 			return true
 		}
 	}
@@ -157,57 +138,154 @@ func (h *Handlers) requireNotOwnContainer(w http.ResponseWriter, r *http.Request
 	return false
 }
 
+// ownVolumeCheck answers for one request which volumes are Dockmesh's own.
+// It lists the containers of each host once.
+type ownVolumeCheck struct {
+	h    *Handlers
+	sets map[string]host.OwnVolumes
+}
+
+func (h *Handlers) newOwnVolumeCheck() *ownVolumeCheck {
+	return &ownVolumeCheck{h: h, sets: map[string]host.OwnVolumes{}}
+}
+
+func (c *ownVolumeCheck) on(ctx context.Context, hostID string) (host.OwnVolumes, error) {
+	hostID = jobHostID(hostID)
+	if set, ok := c.sets[hostID]; ok {
+		return set, nil
+	}
+	list := c.h.listOwnVolumes
+	if c.h.ownVolumeSets != nil {
+		list = c.h.ownVolumeSets
+	}
+	set, err := list(ctx, hostID)
+	if err == nil {
+		c.sets[hostID] = set
+	}
+	return set, err
+}
+
+func (h *Handlers) listOwnVolumes(ctx context.Context, hostID string) (host.OwnVolumes, error) {
+	target, err := h.hostByID(hostID)
+	if err != nil {
+		return host.OwnVolumes{}, err
+	}
+	return host.ListOwnVolumes(ctx, target)
+}
+
+// holds reports whether the volume name on hostID is one of Dockmesh's own.
+func (c *ownVolumeCheck) holds(ctx context.Context, hostID, name string) (bool, error) {
+	if (host.OwnVolumes{}).Has(name) {
+		return true, nil
+	}
+	set, err := c.on(ctx, hostID)
+	return set.Has(name), err
+}
+
+// anyOwn reports whether one of the sources a job on hostID or clusterID
+// backs up holds Dockmesh's own data.
+func (c *ownVolumeCheck) anyOwn(ctx context.Context, hostID, clusterID string, sources []backup.Source) (bool, error) {
+	for _, src := range sources {
+		if src.Type == "volume" && (host.OwnVolumes{}).Has(src.Name) {
+			return true, nil
+		}
+	}
+	if clusterID != "" {
+		plan, err := c.h.planCluster(ctx, backup.JobInput{ClusterID: clusterID, Sources: sources})
+		if err != nil {
+			return false, err
+		}
+		for _, v := range plan.Volumes {
+			for _, cp := range v.Copies {
+				if own, err := c.holds(ctx, cp.HostID, v.Name); own || err != nil {
+					return own, err
+				}
+			}
+		}
+		return false, nil
+	}
+	for _, src := range sources {
+		names := []string{src.Name}
+		if src.Type == "stack" {
+			set, err := c.on(ctx, hostID)
+			if err != nil || set.Project(src.Name) {
+				return err == nil, err
+			}
+			if names, err = c.h.Backups.StackVolumes(ctx, src.Name); errors.Is(err, stacks.ErrNotFound) {
+				continue
+			} else if err != nil {
+				return false, err
+			}
+		}
+		for _, name := range names {
+			if own, err := c.holds(ctx, hostID, name); own || err != nil {
+				return own, err
+			}
+		}
+	}
+	return false, nil
+}
+
+// allow writes the answer and returns false when own data is asked for by
+// a non-admin or it can't be told whether it is.
+func (c *ownVolumeCheck) allow(w http.ResponseWriter, r *http.Request, own bool, err error) bool {
+	switch {
+	case own:
+		c.h.denyPerm(w, r, rbac.PermSystemUpdate, "only an admin can access Dockmesh's own volumes")
+		return false
+	case err != nil:
+		slog.Warn("check for Dockmesh's own volumes", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "can't check right now whether one of Dockmesh's own volumes is involved; try again later or ask an admin")
+		return false
+	}
+	return true
+}
+
 // requireVolumeNotOwn keeps Dockmesh's own volumes (browse, removal,
-// backup source and restore target) to admins.
-func (h *Handlers) requireVolumeNotOwn(w http.ResponseWriter, r *http.Request, name string) bool {
-	if !ownVolumes[name] || h.callerIsAdmin(r) {
+// restore target) to admins.
+func (h *Handlers) requireVolumeNotOwn(w http.ResponseWriter, r *http.Request, hostID, name string) bool {
+	if h.callerIsAdmin(r) {
 		return true
 	}
-	h.denyPerm(w, r, rbac.PermSystemUpdate, "only an admin can access Dockmesh's own volumes")
-	return false
+	c := h.newOwnVolumeCheck()
+	own, err := c.holds(r.Context(), hostID, name)
+	return c.allow(w, r, own, err)
 }
 
 // errOwnVolume refuses a non-admin restore into one of Dockmesh's own
 // volumes.
 var errOwnVolume = errors.New("only an admin can restore into Dockmesh's own volumes")
 
-// checkRestoreVolume refuses the known own volumes and any volume that a
-// Dockmesh container on hostID mounts, such as the server's data volume,
-// whatever it is named. A host whose containers can't be listed refuses,
-// so an unreachable agent doesn't let the restore through unchecked.
-func (h *Handlers) checkRestoreVolume(ctx context.Context, hostID, name string) error {
-	if ownVolumes[name] {
+// checkRestore refuses restoring into one of Dockmesh's own volumes, and
+// into any volume of a host whose containers can't be listed.
+func (c *ownVolumeCheck) checkRestore(ctx context.Context, hostID, name string) error {
+	own, err := c.holds(ctx, hostID, name)
+	if own {
 		return errOwnVolume
-	}
-	target, err := h.hostByID(hostID)
-	if err != nil {
-		return err
-	}
-	cs, err := target.ListContainers(ctx, true)
-	if errors.Is(err, host.ErrNoDocker) {
-		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("check volume %s: %w", name, err)
 	}
-	if ownContainerMounts(hostID, cs, name) {
-		return errOwnVolume
-	}
 	return nil
 }
 
-// ownContainerMounts reports whether one of Dockmesh's own containers in
-// cs mounts the volume name.
-func ownContainerMounts(hostID string, cs []container.Summary, name string) bool {
-	for _, c := range cs {
-		if !isOwnSummary(hostID, c) {
-			continue
-		}
-		for _, m := range c.Mounts {
-			if m.Type == mount.TypeVolume && m.Name == name {
-				return true
-			}
+// errMigrateOwnVolume refuses a non-admin migration that would copy one of
+// Dockmesh's own volumes.
+var errMigrateOwnVolume = errors.New("only an admin can migrate a stack that uses Dockmesh's own volumes")
+
+// checkMigration refuses moving a stack off hostID that would take one of
+// Dockmesh's own volumes along.
+func (c *ownVolumeCheck) checkMigration(ctx context.Context, hostID, stack string) error {
+	names, err := c.h.Migrations.StackVolumes(ctx, stack)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if own, err := c.holds(ctx, hostID, name); err != nil {
+			return fmt.Errorf("check volume %s: %w", name, err)
+		} else if own {
+			return errMigrateOwnVolume
 		}
 	}
-	return false
+	return nil
 }

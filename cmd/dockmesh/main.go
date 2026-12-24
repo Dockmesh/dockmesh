@@ -914,6 +914,9 @@ func main() {
 		os.Exit(1)
 	}
 	middleware.RBACStore = rolesStore
+	backupSvc.SetAdminCheck(func(userID string) bool {
+		return rolesStore.AccessFor(userID).AllowsGlobally(rbac.PermSystemUpdate)
+	})
 
 	// API tokens for CI/CD (P.11.1). The service is stateless beyond
 	// the DB; Start() just kicks the background last-used-at flusher.

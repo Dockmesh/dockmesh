@@ -116,7 +116,7 @@ func (h *Handlers) PreviewBackupJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "cluster_id required: the preview is for cluster jobs")
 		return
 	}
-	if !h.requireClusterJobScope(w, r, in.ClusterID, in.Sources) || !h.requireSourcesNotOwn(w, r, in.Sources) {
+	if !h.requireClusterJobScope(w, r, in.ClusterID, in.Sources) || !h.requireSourcesNotOwn(w, r, h.newOwnVolumeCheck(), "", in.ClusterID, in.Sources) {
 		return
 	}
 	if msg, status := h.clusterSourceProblem(r, in); msg != "" {

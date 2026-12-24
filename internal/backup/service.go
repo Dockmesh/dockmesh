@@ -253,6 +253,9 @@ func (s *Service) UpdateJob(ctx context.Context, id int64, in JobInput) (*Job, e
 	if err := s.store.updateJob(ctx, id, in, prev.TargetID != in.TargetID); err != nil {
 		return nil, err
 	}
+	if in.SavedByAdmin != nil && *in.SavedByAdmin {
+		resolveOwnVolumeNotice(ctx, s.notices, id)
+	}
 	j, err := s.store.getJob(ctx, id)
 	if err != nil {
 		return nil, err
@@ -281,6 +284,9 @@ func (s *Service) SetJobEnabled(ctx context.Context, id int64, enabled bool) (*J
 		return nil, err
 	}
 	j.Enabled = enabled
+	if !enabled {
+		resolveOwnVolumeNotice(ctx, s.notices, id)
+	}
 	_ = s.schedule(j) //nolint:contextcheck // scheduled runs outlive the request
 	return j, nil
 }
@@ -351,7 +357,11 @@ func (s *Service) JobsUsingTarget(ctx context.Context, targetID int64) ([]Job, e
 
 func (s *Service) DeleteJob(ctx context.Context, id int64) error {
 	s.unschedule(id)
-	return s.store.deleteJob(ctx, id)
+	if err := s.store.deleteJob(ctx, id); err != nil {
+		return err
+	}
+	resolveOwnVolumeNotice(ctx, s.notices, id)
+	return nil
 }
 
 // RunNow runs a job and blocks until it finishes.

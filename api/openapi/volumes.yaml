@@ -157,6 +157,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /volumes/{name}/browse/file:
     get:
       operationId: volumes.browse_file
@@ -198,6 +199,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /volumes/{name}/browse/download:
     get:
       operationId: volumes.browse_download
@@ -243,3 +245,4 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}

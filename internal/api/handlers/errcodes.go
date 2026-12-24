@@ -33,6 +33,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"backups not configured", "backups_not_configured"},
 	{"backups unavailable", "backups_unavailable"},
 	{"caddyfile required", "caddyfile_required"},
+	{"can't check right now whether one of Dockmesh's own volumes is involved; try again later or ask an admin", "own_volumes_unknown"},
 	{"cannot read the host's Swarm state", "swarm_state_unreadable"},
 	{"cluster can't be combined with host, host_tag or stack", "cluster_exclusive"},
 	{"cluster_id required: the preview is for cluster jobs", "backup_preview_needs_cluster"},
