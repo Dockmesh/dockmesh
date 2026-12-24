@@ -1101,9 +1101,7 @@ func (e *Executor) sourceSecrets(sources []Source) []string {
 		if src.Type != "stack" {
 			continue
 		}
-		if d, err := e.stacks.Get(src.Name); err == nil && d != nil {
-			out = append(out, operations.EnvValues(d.Env)...)
-		}
+		out = append(out, operations.EnvValues(e.stacks.EnvToMask(src.Name))...)
 	}
 	return out
 }

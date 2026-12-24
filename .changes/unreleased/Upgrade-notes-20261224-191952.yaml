@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: If a stack's .env, compose.yaml or override file is a link into another stack's folder, the stack keeps running, but Dockmesh holds the file back at the next save or deploy until someone who may read the other stack's environment confirms the link on the stack page. A notice names the link. Links into Dockmesh's own folders have to be replaced with regular files. Stacks without such links need nothing.
+body: Stacks keep running, but links in stack folders are checked at the next save, deploy or image update. If .env, compose.yaml or an override file is a link into another stack's folder, someone who may read the other stack's environment confirms it on the stack page; a notice names the link. Until then backups of the stack fail if its compose.yaml uses variables. A mounted path that is a link out of the stack folder is asked about once, and refused if it leads into another stack's folder or Dockmesh's own; write such a path into the compose file instead. Stacks without links need nothing.
 time: 2026-12-24T19:19:52.719016431Z
 custom:
     Audience: all

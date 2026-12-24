@@ -165,9 +165,20 @@ func (m *Manager) Deployed(ctx context.Context, name string) {
 	}
 }
 
-// maxNamedLinks bounds how many replaced links a notice names; a container
-// can plant any number.
+// maxNamedLinks bounds how many links a notice names; a container can plant
+// any number.
 const maxNamedLinks = 10
+
+func nameLinks[T fmt.Stringer](links []T) []string {
+	names := make([]string, 0, maxNamedLinks+1)
+	for _, l := range links[:min(len(links), maxNamedLinks)] {
+		names = append(names, l.String())
+	}
+	if more := len(links) - maxNamedLinks; more > 0 {
+		names = append(names, fmt.Sprintf("… (+%d)", more))
+	}
+	return names
+}
 
 func linksReplacedNoticeKey(stack string) string { return "stacks.links-replaced:" + stack }
 
@@ -178,13 +189,7 @@ func (m *Manager) ReportReplacedLinks(ctx context.Context, name string, links []
 	if len(links) == 0 {
 		return
 	}
-	names := make([]string, 0, maxNamedLinks+1)
-	for _, l := range links[:min(len(links), maxNamedLinks)] {
-		names = append(names, l.String())
-	}
-	if more := len(links) - maxNamedLinks; more > 0 {
-		names = append(names, fmt.Sprintf("… (+%d)", more))
-	}
+	names := nameLinks(links)
 	slog.Warn("replaced links in a stack folder with regular files", "stack", name, "links", names)
 	if m.notices == nil {
 		return
@@ -335,10 +340,14 @@ func linkOf(f *os.File, dir, name string) (*Link, error) {
 	case place.Stack != "" && place.Stack != stack:
 		l.Stack = place.Stack
 		// The meta file holds commands and is written by Dockmesh; there
-		// is no reason to share another stack's.
-		l.Blocked = name == MetaFileName
+		// is no reason to share another stack's. Compose files are shown
+		// to more people than an environment.
+		l.Blocked = name == MetaFileName || name != ".env" && strings.HasPrefix(filepath.Base(real), ".env")
 	}
-	l.Blocked = l.Blocked || neverLinked(name)
+	// Only Dockmesh writes .env.age, so no link in its place is followed.
+	if name == ".env.age" {
+		l.Blocked = true
+	}
 	return l, nil
 }
 

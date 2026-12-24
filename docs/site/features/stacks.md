@@ -92,12 +92,12 @@ A stack file may be a link, for example an `.env` that points to a shared file o
 | The link leads to | What happens |
 |---|---|
 | A file elsewhere on the host | It is used. If the link is new or its target changed, the deploy asks **Stack files changed outside Dockmesh** and names the target. |
-| Another stack's folder | Its content isn't shown, saved or deployed until someone who may deploy this stack and read the other stack's environment confirms the link on the stack page. Links that were there before the update need this once too. |
+| Another stack's folder | Its content isn't shown, saved or deployed until someone who may deploy this stack and read the other stack's environment confirms the link on the stack page. |
 | Dockmesh's own data, configuration or key folders | It is never followed. |
 
-`.env.age` is never read through a link, because only Dockmesh writes it. While a link is held back, the stack keeps running; its page and a notice name the link and its target. To drop the link, replace it with a regular file, on the host or with **Replace links and save** on the stack page.
+`.env.age` is never read through a link, and `.dockmesh.meta.json` never through one into another stack's folder, because only Dockmesh writes them. A compose file is never read through a link to another stack's `.env`. While a link is held back, the stack keeps running; its page and a notice name the link and its target. To drop the link, replace it with a regular file, on the host or with **Replace links and save** on the stack page.
 
-A deploy also refuses a bind mount, config or secret whose path in the stack folder is a link into Dockmesh's own folders or to the files another stack deploys from. If you want such a mount, write the path into the compose file.
+The paths a stack's containers mount are checked too: bind mounts, configs and secrets with `file:`, and volumes with a bind `device`. If such a path in the stack folder is a link into Dockmesh's own folders, another stack's folder or to the Docker socket, deploys, scaling and image updates are refused. For a link that leads elsewhere, the server asks when it is new or its target changed. An agent refuses such a link unless it was there at the first deploy; it can't ask. If you want the mount, write the path into the compose file.
 
 When the stack has a default environment override (Environment tab), the deploy first asks **Deploy with the &lt;env&gt; override?** and names the `compose.<env>.yaml` file it merges over `compose.yaml`. This also applies to **Deploy** in the stack list.
 

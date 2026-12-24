@@ -157,4 +157,21 @@ func TestStackLinksNeedTheOtherStacksReader(t *testing.T) {
 	} else {
 		do("POST", "/s/app/deploy?confirm_external="+tok, deployer, nil, 200)
 	}
+
+	// So is a path the containers mount.
+	if err := os.Remove(env); err != nil {
+		t.Fatal(err)
+	}
+	writeOutside(t, dir, ".env", "")
+	writeOutside(t, dir, "compose.yaml", compose+"    volumes: [\"./conf:/conf\"]\n")
+	if err := os.Symlink(filepath.Dir(shared), filepath.Join(dir, "conf")); err != nil {
+		t.Fatal(err)
+	}
+	rr = do("POST", "/s/app/deploy", deployer, nil, 409)
+	if tok := confirmTokenOf(t, rr); !strings.Contains(rr.Body.String(), `"file":"conf","target":"`+filepath.Dir(shared)) {
+		t.Errorf("mounted link missing: %s", rr.Body)
+	} else {
+		do("POST", "/s/app/deploy?confirm_external="+tok, deployer, nil, 200)
+	}
+	do("POST", "/s/app/deploy", deployer, nil, 200)
 }

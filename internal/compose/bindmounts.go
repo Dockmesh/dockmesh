@@ -349,7 +349,7 @@ func (s *Service) refuseStagedMounts(ctx context.Context, proj *composetypes.Pro
 	if len(staged) > 0 {
 		return ErrStagedMounts
 	}
-	return checkMountLinks(proj)
+	return nil
 }
 
 // adoptStagedBindData moves what running containers wrote into a bind

@@ -51,7 +51,7 @@ func TestApplyStackFiles(t *testing.T) {
 		t.Error("html dir left behind")
 	}
 
-	if err := removeStackFilesManifest(manifests, "web"); err != nil {
+	if err := removeStackJSON(manifests, "web"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(manifests, "web.json")); !os.IsNotExist(err) {

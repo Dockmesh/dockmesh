@@ -254,10 +254,10 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkMountLinks(proj); err != nil {
+	cli := s.docker.Raw()
+	if err := checkMountLinks(ctx, cli, proj); err != nil {
 		return nil, err
 	}
-	cli := s.docker.Raw()
 	result := &DeployResult{
 		Stack:           proj.Name,
 		Warnings:        missingOptional(proj),

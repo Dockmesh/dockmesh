@@ -17021,9 +17021,10 @@ components:
           description: |
             Stack files that are links into another stack's folder nobody
             confirmed, or into Dockmesh's own files. While there are any,
-            `env` stays empty, `compose` too when it is one of them, and
-            saves and deploys answer 409 `stack_links_held`. A save with
-            `force` writes regular files in their place.
+            deploys answer 409 `stack_links_held`. If `compose.yaml` or the
+            environment file is one of them, `env` is empty and so is a held
+            `compose`, and a save that writes the held file answers the same
+            409; with `force` it writes a regular file in its place.
         held_links_token:
           type: string
           description: Confirms `held_links` with `POST /stacks/{name}/links/confirm`; absent when one of them can only be replaced.
@@ -18162,7 +18163,7 @@ components:
                 type: array
                 description: "With `modified_outside`: the changed files that are links, with their targets. With `stack_links_held`: the links that are not followed."
                 items: {$ref: '#/components/schemas/StackLink'}
-              confirm_token: {type: string, description: "With `modified_outside`: send it back as `confirm_external`. With `stack_links_held`: see there."}
+              confirm_token: {type: string, description: "With `modified_outside`: send it back as `confirm_external`. With `stack_links_held`: send it to `POST /stacks/{name}/links/confirm`; empty when a link can only be replaced."}
               settings:
                 type: array
                 description: "With `settings_now_apply`: the settings that start to apply."

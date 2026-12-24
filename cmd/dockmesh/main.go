@@ -646,14 +646,11 @@ func main() {
 
 	system.SetRolePathsFn(serverRolePaths(database, dockerCli, cfg.StacksRoot, filepath.Dir(cfg.DBPath)))
 
-	envFile := serverEnvFile(cfg.DBPath)
 	linkguard.Set(linkguard.Paths{
-		// The agent of this machine keeps its copies of stacks in its own
-		// data dir; the installer leaves links to folders it moved there.
-		StackRoots: []string{cfg.StacksRoot, filepath.Join(stacksdir.AgentDataDir, "stacks")},
+		StackRoots: []string{cfg.StacksRoot},
 		Dirs: []string{cfg.DataDir, realDataDir, filepath.Dir(cfg.DBPath), stacksdir.AgentDataDir,
 			filepath.Dir(layout.ConfigFile), "/etc/dockmesh-agent"},
-		Files: []string{cfg.DBPath, cfg.SecretsPath, cfg.SecretsKeyPath, envFile},
+		Files: []string{cfg.DBPath, cfg.SecretsPath, cfg.SecretsKeyPath, cfg.TLSKeyFile, cfg.AuditGenesisPath, setupEnvFile},
 	})
 	stacksMgr, err := stacks.NewManager(cfg.StacksRoot, secretsSvc)
 	if err != nil {

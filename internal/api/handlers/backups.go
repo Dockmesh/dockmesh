@@ -895,11 +895,7 @@ func (h *Handlers) stackEnvValues(name string) []string {
 	if h.Stacks == nil || name == "" {
 		return nil
 	}
-	d, err := h.Stacks.Get(name)
-	if err != nil || d == nil {
-		return nil
-	}
-	return operations.EnvValues(d.Env)
+	return operations.EnvValues(h.Stacks.EnvToMask(name))
 }
 
 // runTargetsVisible reports whether the caller may see the targets an

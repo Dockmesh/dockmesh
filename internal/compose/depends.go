@@ -296,11 +296,14 @@ func WaitDependencies(ctx context.Context, cli *client.Client, proj *composetype
 	return warnings, nil
 }
 
-// checkBeforeReplace is what a scale or a rolling update of one service
-// needs before it touches a container.
+// checkBeforeReplace is what a scale, an image update or a rolling update
+// of one service needs before it touches a container.
 func checkBeforeReplace(ctx context.Context, cli *client.Client, proj *composetypes.Project, svc composetypes.ServiceConfig) error {
 	if err := checkNetworkMode(svc); err != nil {
 		return fmt.Errorf("service %s: %w", svc.Name, err)
+	}
+	if err := checkMountLinks(ctx, cli, proj); err != nil {
+		return err
 	}
 	warnings, err := WaitDependencies(ctx, cli, proj, svc.Name)
 	for _, w := range warnings {

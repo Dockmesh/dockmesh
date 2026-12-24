@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -521,10 +522,40 @@ func (m *Manager) GetHeld(held *LinkError) *Detail {
 	if err != nil {
 		return d
 	}
-	if b, err := ReadStackFile(filepath.Join(dir, "compose.yaml")); err == nil {
+	recorded, err := m.recordedSums(held.Stack)
+	if err != nil {
+		return d
+	}
+	if b, err := readStackFile(dir, "compose.yaml", recorded); err == nil {
 		d.Compose, d.ComposeVersion = string(b), contentVersion(string(b))
 	}
 	return d
+}
+
+// EnvToMask is the stack's environment for masking its values in the output
+// of commands, also while a link to it is held: running containers may
+// still have the values. It must not be shown, saved or deployed.
+func (m *Manager) EnvToMask(name string) string {
+	dir, err := m.safeDir(name)
+	if err != nil {
+		return ""
+	}
+	recorded, err := m.recordedSums(name)
+	if err != nil {
+		return ""
+	}
+	recorded = maps.Clone(recorded)
+	if recorded == nil {
+		recorded = map[string]string{}
+	}
+	if t, err := readTracked(dir, ".env", recorded); err == nil && t.link != nil {
+		recorded[linkRow+".env"] = t.link.target
+	}
+	env, err := m.readEnvWith(dir, recorded)
+	if err != nil {
+		return ""
+	}
+	return env
 }
 
 // GetOrPlaceholder returns a Detail for a stack name even when the

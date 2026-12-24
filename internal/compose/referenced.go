@@ -17,48 +17,49 @@ import (
 // stackDir with forward slashes. The project is loaded in a private staging
 // copy; each file it needs is read once from stackDir with the checks of a
 // load (regular file inside the folder, size limits), and those bytes are
-// returned, so a deploy uses exactly what was listed.
-func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overrideName string, base, overlay []byte) (map[string][]byte, error) {
+// returned, so a deploy uses exactly what was listed. links are the paths in
+// stackDir the containers mount through a link that leads out of it.
+func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overrideName string, base, overlay []byte) (refs map[string][]byte, links []MountLink, err error) {
 	if err := ValidateEnvironmentName(overrideName); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	live, err := openStackFiles(stackDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer live.Close()
 	staged, cleanup, err := NewStagingDir("", "dockmesh-refs-"+stackName+"-")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer cleanup()
 	own := map[string]bool{"compose.yaml": true, ".env": true}
 	if err := os.WriteFile(filepath.Join(staged, "compose.yaml"), base, 0o600); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if overrideName != "" {
 		if overlay == nil {
-			return nil, fmt.Errorf("%w: compose.%s.yaml", ErrEnvironmentNotFound, overrideName)
+			return nil, nil, fmt.Errorf("%w: compose.%s.yaml", ErrEnvironmentNotFound, overrideName)
 		}
 		name := "compose." + overrideName + ".yaml"
 		own[name] = true
 		if err := os.WriteFile(filepath.Join(staged, name), overlay, 0o600); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	files, err := openStackFiles(staged)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer files.Close()
 	files.from, files.fetched = live, map[string][]byte{}
 	composeFiles := composeFiles(files.dir, overrideName)
 	proj, err := loadUnresolved(ctx, files, composeFiles, stackName, envContent, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := checkProjectFileRefs(files, proj, true); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := map[string][]byte{}
 	for p, b := range files.fetched {
@@ -66,7 +67,7 @@ func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overr
 			out[p] = b
 		}
 	}
-	return out, nil
+	return out, mountLinksOf(stackDir, proj), nil
 }
 
 type stackFilesCtxKey struct{}

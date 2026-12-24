@@ -52,7 +52,7 @@ func referencingStack(t *testing.T) string {
 
 func TestReferencedFiles(t *testing.T) {
 	dir := referencingStack(t)
-	got, err := ReferencedFiles(context.Background(), dir, "refs", "OWN=1\n", "", []byte(referencing), nil)
+	got, _, err := ReferencedFiles(context.Background(), dir, "refs", "OWN=1\n", "", []byte(referencing), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestReferencedFilesRefusesOutside(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := ReferencedFiles(context.Background(), dir, "refs", "", "", []byte(tt.compose), nil); !errors.Is(err, ErrComposeFileRef) {
+			if _, _, err := ReferencedFiles(context.Background(), dir, "refs", "", "", []byte(tt.compose), nil); !errors.Is(err, ErrComposeFileRef) {
 				t.Errorf("err = %v, want a refusal", err)
 			}
 		})
@@ -95,7 +95,7 @@ func TestReferencedFilesRefusesOutside(t *testing.T) {
 // A staging copy with the referenced files loads like the stack folder.
 func TestStagedStackFilesLoad(t *testing.T) {
 	dir := referencingStack(t)
-	files, err := ReferencedFiles(context.Background(), dir, "refs", "OWN=1\n", "", []byte(referencing), nil)
+	files, _, err := ReferencedFiles(context.Background(), dir, "refs", "OWN=1\n", "", []byte(referencing), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestReferencedFilesRefusesFIFO(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := ReferencedFiles(ctx, dir, "refs", "", "", []byte(compose), nil); !errors.Is(err, ErrComposeFileRef) {
+	if _, _, err := ReferencedFiles(ctx, dir, "refs", "", "", []byte(compose), nil); !errors.Is(err, ErrComposeFileRef) {
 		t.Errorf("err = %v, want a refusal", err)
 	}
 }
@@ -162,7 +162,7 @@ func TestReferencedFilesOfOverride(t *testing.T) {
 		"disk.env":     "X=1\n",
 	})
 	overlay := []byte("services:\n  app:\n    extends: {file: base.yaml, service: base}\n")
-	got, err := ReferencedFiles(context.Background(), dir, "refs", "", "prod", []byte("services:\n  app:\n    image: busybox\n"), overlay)
+	got, _, err := ReferencedFiles(context.Background(), dir, "refs", "", "prod", []byte("services:\n  app:\n    image: busybox\n"), overlay)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestReferencedFilesIncludeEnv(t *testing.T) {
 		"sub/inc.yaml": "services:\n  app:\n    image: busybox:${TAG:-latest}\n",
 		"sub/.env":     "TAG=pinned\n",
 	})
-	files, err := ReferencedFiles(context.Background(), dir, "refs", "", "", []byte(compose), nil)
+	files, _, err := ReferencedFiles(context.Background(), dir, "refs", "", "", []byte(compose), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestReferencedFilesRefusesEscapingIncludeEnv(t *testing.T) {
 	if err := os.Symlink(filepath.Join(outside, "secret.env"), filepath.Join(dir, "sub", ".env")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReferencedFiles(context.Background(), dir, "refs", "", "", []byte(compose), nil); !errors.Is(err, ErrComposeFileRef) {
+	if _, _, err := ReferencedFiles(context.Background(), dir, "refs", "", "", []byte(compose), nil); !errors.Is(err, ErrComposeFileRef) {
 		t.Errorf("err = %v, want a refusal", err)
 	}
 }

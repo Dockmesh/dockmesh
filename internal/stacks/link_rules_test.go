@@ -54,12 +54,21 @@ func (x *linkFixture) link(t *testing.T, file, target string) {
 	symlink(t, target, filepath.Join(x.web, file))
 }
 
+func (x *linkFixture) openNotices(t *testing.T) int {
+	t.Helper()
+	var n int
+	if err := x.m.sums.db.QueryRow(`SELECT COUNT(*) FROM notices WHERE key = ? AND resolved_at IS NULL`, linkHeldNoticeKey("web")).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // held checks that nothing gives the linked file's content away and that
 // saves and deploys are refused.
 func (x *linkFixture) held(t *testing.T, file string) *LinkError {
 	t.Helper()
 	var held *LinkError
-	if d, err := x.m.Get("web"); file != MetaFileName && !strings.HasPrefix(file, "compose.p") {
+	if d, err := x.m.Get("web"); file != MetaFileName && file != "compose.prod.yaml" {
 		if !errors.As(err, &held) {
 			t.Fatalf("Get: %+v (%v)", d, err)
 		}
@@ -164,9 +173,8 @@ func TestLinkIntoAnotherStack(t *testing.T) {
 				if got := map[string]string{".env": snap.Detail.Env, "compose.yaml": snap.Detail.Compose}[file]; file != "compose.prod.yaml" && got != content {
 					t.Errorf("the stack holds %q", got)
 				}
-				var open int
-				if err := x.m.sums.db.QueryRow(`SELECT COUNT(*) FROM notices WHERE key = ? AND resolved_at IS NULL`, linkHeldNoticeKey("web")).Scan(&open); err != nil || open != 0 {
-					t.Errorf("%d notices open (%v)", open, err)
+				if open := x.openNotices(t); open != 0 {
+					t.Errorf("%d notices open", open)
 				}
 
 				// New content behind a confirmed link asks like any change.
@@ -253,8 +261,10 @@ func TestLinksFromBeforeTheUpdate(t *testing.T) {
 	shared := filepath.Join(t.TempDir(), "shared.env")
 	write(t, shared, "A=1\n")
 	x.link(t, ".env", shared)
-	if err := x.m.CheckLinks(t.Context()); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := x.m.CheckLinks(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if snap, err := x.m.Snapshot("web"); err != nil || len(snap.Changed) != 0 {
 		t.Fatalf("an old link: %+v (%v)", snap, err)
@@ -277,12 +287,13 @@ func TestLinksFromBeforeTheUpdate(t *testing.T) {
 	if err := x.m.sums.set("web", ".env", sum); err != nil {
 		t.Fatal(err)
 	}
-	if err := x.m.CheckLinks(t.Context()); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := x.m.CheckLinks(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var open int
-	if err := x.m.sums.db.QueryRow(`SELECT COUNT(*) FROM notices WHERE key = ? AND resolved_at IS NULL`, linkHeldNoticeKey("web")).Scan(&open); err != nil || open != 1 {
-		t.Errorf("%d notices after the start (%v)", open, err)
+	if open := x.openNotices(t); open != 1 {
+		t.Errorf("%d notices after two starts", open)
 	}
 	x.held(t, ".env")
 }
@@ -371,5 +382,69 @@ func TestHeldLinkUnderASwap(t *testing.T) {
 	wg.Wait()
 	if reads == 0 {
 		t.Error("no read went through")
+	}
+}
+
+// A path that containers mount through a link is part of the question of a
+// deploy, with its target, and needs a new answer when that changes.
+func TestMountLinksNeedAConfirmation(t *testing.T) {
+	x := newLinkFixture(t, false)
+	snap := func(target string) *Snapshot {
+		t.Helper()
+		s, err := x.m.Snapshot("web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := x.m.AddMountLinks(s, []Link{MountLink("conf", target)}); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	a, b := snap("/srv/a"), snap("/srv/b")
+	if !slices.Equal(a.Changed, []string{"conf"}) || len(a.ChangedLinks()) != 1 || a.ChangedLinks()[0].Target != "/srv/a" {
+		t.Fatalf("changed %v, links %v", a.Changed, a.ChangedLinks())
+	}
+	if a.ChangeToken() == b.ChangeToken() || a.SameFiles(b) || !slices.Equal(a.differing(b), []string{"conf"}) {
+		t.Error("two targets look the same")
+	}
+	if err := x.m.AcceptSnapshot(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	if s := snap("/srv/a"); len(s.Changed) != 0 {
+		t.Errorf("asked again: %v", s.Changed)
+	}
+	if s := snap("/srv/b"); !slices.Equal(s.Changed, []string{"conf"}) {
+		t.Errorf("new target: %v", s.Changed)
+	}
+}
+
+// While .env is held, a confirmed compose.yaml stays visible and the values
+// running containers may have are still known for masking.
+func TestHeldEnvBesideAConfirmedCompose(t *testing.T) {
+	x := newLinkFixture(t, false)
+	x.link(t, "compose.yaml", "../other/compose.yaml")
+	if err := x.m.ConfirmLinks(t.Context(), x.held(t, "compose.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	x.link(t, ".env", "../other/.env")
+	if d := x.m.GetHeld(x.held(t, ".env")); d.Compose != linkCompose {
+		t.Errorf("compose %q", d.Compose)
+	}
+	if env := x.m.EnvToMask("web"); env != otherSecret {
+		t.Errorf("to mask: %q", env)
+	}
+	x.link(t, ".env", filepath.Join(x.data, "x"))
+	write(t, filepath.Join(x.data, "x"), otherSecret)
+	if env := x.m.EnvToMask("web"); env != "" {
+		t.Errorf("read a blocked link: %q", env)
+	}
+}
+
+// Compose files are shown to more people than an environment.
+func TestComposeLinkToAnEnvironment(t *testing.T) {
+	x := newLinkFixture(t, false)
+	x.link(t, "compose.yaml", "../other/.env")
+	if held := x.held(t, "compose.yaml"); held.Token() != "" {
+		t.Error("can be confirmed")
 	}
 }

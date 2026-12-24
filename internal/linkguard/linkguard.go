@@ -61,7 +61,8 @@ var kernelDirs = []string{"/proc", "/sys", "/dev"}
 
 // Locate returns the place of path, which must be free of links, such as
 // one from RealPath. roots are stack roots besides those of Set. Folders
-// are compared by identity too, so a second mount of one is recognised.
+// are compared by identity too, so a second mount of the data folder, of a
+// stack root or of one stack's folder is recognised.
 func Locate(path string, roots ...string) Place {
 	if !filepath.IsAbs(path) {
 		return Place{Own: true}
@@ -101,10 +102,46 @@ func Locate(path string, roots ...string) Place {
 			return Place{Own: true}
 		}
 		if dir == filepath.Dir(dir) {
-			return Place{}
+			return mountedStack(path, stackRoots)
 		}
 		below = filepath.Join(filepath.Base(dir), below)
 	}
+}
+
+// mountedStack looks for a stack folder that is mounted a second time
+// somewhere above path.
+func mountedStack(path string, roots []string) Place {
+	type folder struct {
+		name string
+		info fs.FileInfo
+	}
+	var folders []folder
+	for _, root := range roots {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			if fi, err := e.Info(); err == nil {
+				folders = append(folders, folder{e.Name(), fi})
+			}
+		}
+	}
+	rel := "."
+	for dir := path; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+			for _, f := range folders {
+				if os.SameFile(fi, f.info) {
+					return Place{Stack: f.name, Rel: filepath.ToSlash(rel)}
+				}
+			}
+		}
+		rel = filepath.Join(filepath.Base(dir), rel)
+	}
+	return Place{}
 }
 
 // Contains reports whether one of Dockmesh's own places lies below the

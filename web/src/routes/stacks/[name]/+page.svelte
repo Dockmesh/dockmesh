@@ -1371,10 +1371,8 @@
 
   function showHeldLinks(err: unknown): boolean {
     if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'stack_links_held') return false;
-    if (err.body.stack === name) {
-      heldLinks = err.body.links ?? [];
-      heldLinksToken = String(err.body.confirm_token ?? '');
-    }
+    heldLinks = err.body.links ?? [];
+    heldLinksToken = String(err.body.confirm_token ?? '');
     return true;
   }
 

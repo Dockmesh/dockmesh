@@ -286,7 +286,7 @@ components:
                 type: array
                 description: "With `modified_outside`: the changed files that are links, with their targets. With `stack_links_held`: the links that are not followed."
                 items: {$ref: '#/components/schemas/StackLink'}
-              confirm_token: {type: string, description: "With `modified_outside`: send it back as `confirm_external`. With `stack_links_held`: see there."}
+              confirm_token: {type: string, description: "With `modified_outside`: send it back as `confirm_external`. With `stack_links_held`: send it to `POST /stacks/{name}/links/confirm`; empty when a link can only be replaced."}
               settings:
                 type: array
                 description: "With `settings_now_apply`: the settings that start to apply."

@@ -53,7 +53,7 @@ func (s *Snapshot) ChangeToken() string {
 	}
 	parts := []string{"files", s.Name}
 	for _, f := range s.Changed {
-		parts = append(parts, f, s.sums[f], s.sums[linkRow+f], s.sums[envFileRow+f])
+		parts = append(parts, f, s.sums[f], s.sums[linkRow+f], s.sums[envFileRow+f], s.sums[mountRow+f])
 	}
 	return ConfirmToken(parts...)
 }
@@ -68,7 +68,12 @@ func (s *Snapshot) SameFiles(o *Snapshot) bool {
 // that only one of them read.
 func (s *Snapshot) differing(o *Snapshot) []string {
 	var out []string
-	add := func(row string) { out = append(out, strings.TrimPrefix(strings.TrimPrefix(row, envFileRow), linkRow)) }
+	add := func(row string) {
+		for _, prefix := range []string{envFileRow, linkRow, mountRow} {
+			row = strings.TrimPrefix(row, prefix)
+		}
+		out = append(out, row)
+	}
 	for f, sum := range s.sums {
 		if got, ok := o.sums[f]; !ok || got != sum {
 			add(f)
@@ -236,13 +241,7 @@ func (m *Manager) recordSnapshot(snap *Snapshot) error {
 		if strings.HasPrefix(f, linkRow) {
 			continue
 		}
-		var err error
-		if strings.HasPrefix(f, envFileRow) {
-			err = m.sums.set(snap.Name, f, sum)
-		} else {
-			err = m.sums.setLinked(snap.Name, f, sum, snap.sums[linkRow+f])
-		}
-		if err != nil {
+		if err := m.sums.setLinked(snap.Name, f, sum, snap.sums[linkRow+f]); err != nil {
 			return err
 		}
 	}

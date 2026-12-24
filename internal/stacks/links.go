@@ -70,8 +70,12 @@ func (e *LinkError) Token() string {
 // that is a link; the rest of the row name is the file.
 const linkRow = "@link:"
 
-// linkScanStack and linkScanRow mark that the links set before targets were
-// recorded have been recorded. "@" can't start a stack name.
+// mountRow prefixes the rows with the confirmed target of a path the
+// stack's containers mount through a link.
+const mountRow = "@mount:"
+
+// linkScanStack and linkScanRow mark that CheckLinks has done its first
+// run. "@" can't start a stack name.
 const (
 	linkScanStack = "@links"
 	linkScanRow   = "scanned"
@@ -206,10 +210,7 @@ func (m *Manager) reportHeldLinks(ctx context.Context, held *LinkError) {
 	if m.notices == nil {
 		return
 	}
-	names := make([]string, 0, maxNamedLinks)
-	for _, l := range held.Links[:min(len(held.Links), maxNamedLinks)] {
-		names = append(names, l.String())
-	}
+	names := nameLinks(held.Links)
 	if err := m.notices.Raise(ctx, notices.RaiseInput{
 		Key:      linkHeldNoticeKey(held.Stack),
 		Audience: notices.WithPermission(string(rbac.PermStacksDeploy)),
@@ -229,9 +230,29 @@ func (m *Manager) recordedSums(name string) (map[string]string, error) {
 	return m.sums.get(name)
 }
 
-// neverLinked reports whether file is written by Dockmesh alone, so a link
-// in its place is not followed wherever it leads.
-func neverLinked(file string) bool { return file == ".env.age" }
+// MountLink describes the path file of a stack folder that a container
+// mounts through a link to target.
+func MountLink(file, target string) Link { return *newLink(file, target) }
+
+// AddMountLinks adds the paths a deploy of snap mounts through links to
+// it. A link that is new or leads elsewhere than confirmed is in Changed.
+func (m *Manager) AddMountLinks(snap *Snapshot, links []Link) error {
+	recorded, err := m.recordedSums(snap.Name)
+	if err != nil {
+		return err
+	}
+	for _, l := range links {
+		snap.sums[mountRow+l.File] = l.target
+		if !slices.ContainsFunc(snap.links, func(k Link) bool { return k.File == l.File }) {
+			snap.links = append(snap.links, l)
+		}
+		if m.sums != nil && recorded[mountRow+l.File] != l.target {
+			snap.Changed = append(snap.Changed, l.File)
+		}
+	}
+	slices.Sort(snap.Changed)
+	return nil
+}
 
 // newLink describes a link from file to target in the terms users see.
 func newLink(file, target string) *Link {

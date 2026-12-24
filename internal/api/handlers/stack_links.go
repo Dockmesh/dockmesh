@@ -63,12 +63,10 @@ func (h *Handlers) ConfirmStackLinks(w http.ResponseWriter, r *http.Request) {
 		writeLinksHeld(w, held)
 		return
 	}
+	admin := h.callerIsAdmin(r)
 	for _, l := range held.Links {
-		if h.callerIsAdmin(r) {
-			break
-		}
 		// A folder that is no registered stack has no scope to check.
-		if !h.Stacks.Has(l.Stack) || !h.canReadStackEnv(r, l.Stack) {
+		if !admin && (!h.Stacks.Has(l.Stack) || !h.canReadStackEnv(r, l.Stack)) {
 			h.denyPerm(w, r, rbac.PermContainersEnv, "only someone who may read the environment of the stack a link leads into can confirm it")
 			return
 		}
