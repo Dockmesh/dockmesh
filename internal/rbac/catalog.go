@@ -83,7 +83,7 @@ var Areas = []Area{
 			Perms: []Perm{PermBackupsView}},
 		{Key: "operate", Label: "Operate", Items: []string{"Run jobs now", "Restore a run"},
 			Perms: []Perm{PermBackupsRun, PermBackupsRestore}},
-		{Key: "manage", Label: "Manage", Items: []string{"Create and edit jobs and targets"},
+		{Key: "manage", Label: "Manage", Items: []string{"Create and edit jobs and targets", "Read everything in the backups by choosing their target, including a .env that is stored unencrypted"},
 			Perms: []Perm{PermBackupsCreate, PermBackupsUpdate, PermBackupsDelete}},
 	}},
 	{Key: "alerts", Label: "Alerts", Scoped: true, Levels: []Level{none,

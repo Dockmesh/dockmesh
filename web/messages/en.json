@@ -4166,6 +4166,7 @@
   "rbac_containers": "Containers",
   "rbac_create_and_delete_stacks": "Create and delete stacks",
   "rbac_create_and_edit_jobs_and_targets": "Create and edit jobs and targets",
+  "rbac_read_backup_contents": "Read everything in the backups by choosing their target, including a .env that is stored unencrypted",
   "rbac_create_edit_and_delete_templates": "Create, edit and delete templates",
   "rbac_create_volumes_and_networks": "Create volumes and networks",
   "rbac_create_swarm_clusters": "Create Swarm clusters",

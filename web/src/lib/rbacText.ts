@@ -85,6 +85,7 @@ const TEXTS = new Map<string, () => string>([
   ["Run jobs now", m.rbac_run_jobs_now],
   ["Restore a run", m.rbac_restore_a_run],
   ["Create and edit jobs and targets", m.rbac_create_and_edit_jobs_and_targets],
+  ["Read everything in the backups by choosing their target, including a .env that is stored unencrypted", m.rbac_read_backup_contents],
   ["See rules and alert history", m.rbac_see_rules_and_alert_history],
   ["Edit rules and notification channels", m.rbac_edit_rules_and_notification_channels],
   ["See users, roles and assignments", m.rbac_see_users_roles_and_assignments],
