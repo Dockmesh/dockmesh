@@ -20,6 +20,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/i18n"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/safepath"
 )
 
 // MetaFileName holds a stack's scaling rules, migration hooks and default
@@ -131,16 +132,55 @@ func (m *Manager) Deployed(ctx context.Context, name string) {
 		return
 	}
 	if len(changed) == 0 {
-		m.resolveGitDeployHold(ctx, name)
+		m.resolveNotice(ctx, GitDeployHeldNoticeKey(name))
 	}
 }
 
-func (m *Manager) resolveGitDeployHold(ctx context.Context, name string) {
+// maxNamedLinks bounds how many replaced links a notice names; a container
+// can plant any number.
+const maxNamedLinks = 10
+
+func linksReplacedNoticeKey(stack string) string { return "stacks.links-replaced:" + stack }
+
+// ReportReplacedLinks tells the stack's deployers that a write replaced
+// links in its folder with regular files: some people link .env on
+// purpose, and the file behind the link no longer reaches the stack.
+func (m *Manager) ReportReplacedLinks(ctx context.Context, name string, links []safepath.Replaced) {
+	if len(links) == 0 {
+		return
+	}
+	names := make([]string, 0, maxNamedLinks+1)
+	for _, l := range links[:min(len(links), maxNamedLinks)] {
+		names = append(names, l.String())
+	}
+	if more := len(links) - maxNamedLinks; more > 0 {
+		names = append(names, fmt.Sprintf("… (+%d)", more))
+	}
+	slog.Warn("replaced links in a stack folder with regular files", "stack", name, "links", names)
 	if m.notices == nil {
 		return
 	}
-	if err := m.notices.Resolve(ctx, GitDeployHeldNoticeKey(name)); err != nil {
-		slog.Warn("resolve git deploy held back notice", "stack", name, "err", err)
+	// An open notice is not raised again, so an earlier one goes first.
+	key := linksReplacedNoticeKey(name)
+	m.resolveNotice(ctx, key)
+	if err := m.notices.Raise(ctx, notices.RaiseInput{
+		Key:      key,
+		Audience: notices.WithPermission(string(rbac.PermStacksDeploy)),
+		Severity: notices.SevWarning,
+		Title:    i18n.Msg("notice.links_replaced.title", name),
+		Body:     i18n.Msg("notice.links_replaced.body", strings.Join(names, ", ")),
+		Link:     "/stacks/" + name,
+	}); err != nil {
+		slog.Warn("replaced links notice", "stack", name, "err", err)
+	}
+}
+
+func (m *Manager) resolveNotice(ctx context.Context, key string) {
+	if m.notices == nil {
+		return
+	}
+	if err := m.notices.Resolve(ctx, key); err != nil {
+		slog.Warn("resolve notice", "key", key, "err", err)
 	}
 }
 
@@ -164,7 +204,7 @@ func readTracked(path string) ([]byte, string, error) {
 	if !fi.Mode().IsRegular() || fi.Size() > maxTrackedSize {
 		return nil, unreadableSum, nil
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := safepath.WaitLease(func() (*os.File, error) { return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) })
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, "", nil
 	}
@@ -188,6 +228,21 @@ func readTracked(path string) ([]byte, string, error) {
 	return b, hex.EncodeToString(h[:]), nil
 }
 
+// ReadStackFile returns the content of a stack file. It fails for anything
+// that isn't a regular file, without blocking on a FIFO.
+func ReadStackFile(path string) ([]byte, error) {
+	b, sum, err := readTracked(path)
+	switch {
+	case err != nil:
+		return nil, err
+	case sum == "":
+		return nil, &os.PathError{Op: "read", Path: path, Err: os.ErrNotExist}
+	case sum == unreadableSum:
+		return nil, fmt.Errorf("%s is not a regular file or too large", filepath.Base(path))
+	}
+	return b, nil
+}
+
 // fileSum is the hex SHA-256 of path, or "" when it does not exist.
 func fileSum(path string) (string, error) {
 	_, sum, err := readTracked(path)
@@ -197,6 +252,22 @@ func fileSum(path string) (string, error) {
 // recordSum stores the checksum of a tracked file Dockmesh just wrote or
 // removed.
 func (m *Manager) recordSum(path string) {
+	m.record(path, func() (string, error) { return fileSum(path) })
+}
+
+// recordContent is recordSum for a file Dockmesh wrote data to: a file a
+// container put in its place since then still counts as changed.
+func (m *Manager) recordContent(path string, data []byte) {
+	m.record(path, func() (string, error) {
+		if len(data) > maxTrackedSize {
+			return unreadableSum, nil
+		}
+		h := sha256.Sum256(data)
+		return hex.EncodeToString(h[:]), nil
+	})
+}
+
+func (m *Manager) record(path string, sumOf func() (string, error)) {
 	if m.sums == nil {
 		return
 	}
@@ -208,7 +279,7 @@ func (m *Manager) recordSum(path string) {
 	if !isTracked(file) {
 		return
 	}
-	sum, err := fileSum(abs)
+	sum, err := sumOf()
 	if err == nil {
 		err = m.sums.set(name, file, sum)
 	}
@@ -293,7 +364,7 @@ func (m *Manager) AcceptExternal(ctx context.Context, name string) error {
 	if err := m.recordSums(name); err != nil {
 		return err
 	}
-	m.resolveGitDeployHold(ctx, name)
+	m.resolveNotice(ctx, GitDeployHeldNoticeKey(name))
 	return nil
 }
 

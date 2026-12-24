@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 // MigrationHooks is the migration-specific section from .dockmesh.meta.json.
@@ -30,7 +31,7 @@ func (s *Service) loadHooks(stackName string) (*MigrationHooks, error) {
 		return nil, err
 	}
 	path := filepath.Join(dir, ".dockmesh.meta.json")
-	data, err := os.ReadFile(path)
+	data, err := stacks.ReadStackFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

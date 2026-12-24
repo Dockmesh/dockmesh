@@ -167,8 +167,12 @@ func TestRestoreStackEnvLooseTarget(t *testing.T) {
 				} else if err := os.Chmod(path, 0o644); err != nil {
 					t.Fatal(err)
 				}
-				if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archive, nil, nil, nil, false, &RestoreReport{}); err != nil {
+				report := &RestoreReport{}
+				if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archive, nil, nil, nil, false, report); err != nil {
 					t.Fatal(err)
+				}
+				if warned := strings.Contains(strings.Join(report.Warnings, "\n"), file+" → "+outside); warned != (kind == "symlink") {
+					t.Errorf("warnings = %q", report.Warnings)
 				}
 				if b, err := os.ReadFile(outside); err != nil || string(b) != "keep" {
 					t.Fatalf("file outside the stack = %q, %v", b, err)
@@ -207,5 +211,45 @@ func TestRestoreStackEnvEmptySealed(t *testing.T) {
 	}
 	if d, err := m.Get("web"); err != nil || d.Env != "PW=mine\n" || len(report.Warnings) != 1 {
 		t.Fatalf("env = %+v, %v, warnings %v", d, err, report.Warnings)
+	}
+}
+
+// Links in place of the other files of a restored stack are replaced too,
+// named in the report, and not written through.
+func TestRestoreStackFilesReplaceLinks(t *testing.T) {
+	m, root := envStacks(t, true)
+	if _, err := m.Create("web", "services: {}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	dir, outside := filepath.Join(root, "web"), filepath.Join(t.TempDir(), "host-file")
+	if err := os.WriteFile(filepath.Join(dir, "app.conf"), []byte("backed up"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive := archiveOf(t, root)
+	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"compose.yaml", "app.conf"} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report := &RestoreReport{}
+	if err := (&Service{stacks: m}).restoreStackInto(context.Background(), "web", archive, nil, nil, nil, false, report); err != nil {
+		t.Fatal(err)
+	}
+	for f, want := range map[string]string{"compose.yaml": "services: {}\n", "app.conf": "backed up"} {
+		if b, err := os.ReadFile(filepath.Join(dir, f)); err != nil || string(b) != want {
+			t.Errorf("%s = %q, %v", f, b, err)
+		}
+		if !strings.Contains(strings.Join(report.Warnings, "\n"), f+" → "+outside) {
+			t.Errorf("%s missing in the warnings %q", f, report.Warnings)
+		}
+	}
+	if b, _ := os.ReadFile(outside); string(b) != "keep" {
+		t.Errorf("file outside the stack = %q", b)
 	}
 }

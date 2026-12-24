@@ -20,6 +20,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/dockmesh/dockmesh/internal/safepath"
 )
 
 // Limits of one file set. A set travels inside a single agent frame
@@ -202,7 +204,7 @@ func (m *Manifest) Forget(dirs []string) bool {
 	return len(m.Files)+len(m.Dirs) != before
 }
 
-const tempPrefix = ".dockmesh-tmp-"
+const tempPrefix = safepath.TempPrefix
 
 // EnvTempPattern is the os.CreateTemp pattern for a new .env.age until it
 // is renamed into place.

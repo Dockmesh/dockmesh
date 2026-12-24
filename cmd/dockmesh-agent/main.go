@@ -1365,8 +1365,8 @@ func handleRequest(ctx context.Context, conn *websocket.Conn, cli *client.Client
 	case agents.FrameReqStackSync:
 		var req agents.StackSyncReq
 		_ = json.Unmarshal(f.Payload, &req)
-		err := syncStack(agentStackDirs(), req)
-		respond(conn, f.ID, struct{}{}, err)
+		links, err := syncStack(agentStackDirs(), req)
+		respond(conn, f.ID, agents.StackSyncRes{ReplacedLinks: links}, err)
 
 	case agents.FrameReqStackDelete:
 		var req agents.StackNameReq

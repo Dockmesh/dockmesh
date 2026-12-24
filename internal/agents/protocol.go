@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 )
 
@@ -476,6 +477,11 @@ type StackSyncReq struct {
 	// .env copy when it is empty, even one a container bind-mounts.
 	Env  string `json:"env,omitempty"`
 	Meta string `json:"meta,omitempty"` // .dockmesh.meta.json content
+}
+
+// StackSyncRes lists the links the agent replaced with regular files.
+type StackSyncRes struct {
+	ReplacedLinks []safepath.Replaced `json:"replaced_links,omitempty"`
 }
 
 // HelloPayload is what the agent sends as soon as the WS opens. It tells

@@ -103,7 +103,7 @@ func TestReadCompose(t *testing.T) {
 func TestCopyTreeSiblingsSkipsLinksOutOfRepo(t *testing.T) {
 	clone := repo(t)
 	dst := t.TempDir()
-	if _, err := copyTreeSiblings(openRepo(t, clone), "app", dst); err != nil {
+	if _, _, err := copyTreeSiblings(openRepo(t, clone), "app", dst); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(filepath.Join(dst, "conf", "b.yml")); err != nil || string(b) != "a" {
@@ -126,7 +126,7 @@ func TestCopyTreeSiblingsDoesNotFollowLinksInStackDir(t *testing.T) {
 	if err := os.Symlink(victim, filepath.Join(dst, "conf")); err != nil {
 		t.Skip(err)
 	}
-	_, err := copyTreeSiblings(openRepo(t, clone), "app", dst)
+	_, _, err := copyTreeSiblings(openRepo(t, clone), "app", dst)
 	if err == nil {
 		t.Error("sync wrote through a symlink in the stack dir")
 	}
@@ -150,7 +150,7 @@ func TestCopyTreeSiblingsSkipsFolderMovedToAgent(t *testing.T) {
 	if err := os.Symlink(moved, filepath.Join(dst, "conf")); err != nil {
 		t.Skip(err)
 	}
-	skipped, err := copyTreeSiblings(openRepo(t, clone), "app", dst)
+	skipped, _, err := copyTreeSiblings(openRepo(t, clone), "app", dst)
 	if err != nil || len(skipped) != 1 || skipped[0] != "conf" {
 		t.Fatalf("skipped %v, %v", skipped, err)
 	}
@@ -184,8 +184,15 @@ func TestCopyTreeSiblingsSkipsFolderMovedToAgent(t *testing.T) {
 	if err := os.Symlink("/var/lib/dockmesh-agent/stacks/web/other.conf", filepath.Join(dst, "other.conf")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := copyTreeSiblings(openRepo(t, clone), "app", dst); err == nil {
-		t.Error("a planted link in place of a file was skipped")
+	_, links, err := copyTreeSiblings(openRepo(t, clone), "app", dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(links) != 1 || links[0].File != "other.conf" {
+		t.Errorf("replaced links: %v", links)
+	}
+	if fi, err := os.Lstat(filepath.Join(dst, "other.conf")); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("other.conf is still the link: %v", err)
 	}
 }
 
@@ -248,7 +255,7 @@ func TestCopyTreeSiblingsKeepsDockmeshFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dst, ".dockmesh.meta.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := copyTreeSiblings(openRepo(t, clone), "app", dst); err != nil {
+	if _, _, err := copyTreeSiblings(openRepo(t, clone), "app", dst); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dst, ".dockmesh.meta.json")); string(b) != "{}" {
