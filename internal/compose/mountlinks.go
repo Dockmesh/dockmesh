@@ -59,9 +59,9 @@ func checkMountLinks(ctx context.Context, cli *client.Client, proj *composetypes
 func CheckSwarmMountLinks(ctx context.Context, cli *client.Client, proj *composetypes.Project, stackDir string) error {
 	p := *proj
 	p.WorkingDir = stackDir
-	hidden := hiddenLinks(ctx, cli, &p)
-	if cli == nil {
-		hidden = func(string, string) (bool, error) { return false, errors.New("no connection to Docker") }
+	hidden := func(string, string) (bool, error) { return false, errors.New("no connection to Docker") }
+	if cli != nil {
+		hidden = hiddenLinks(ctx, cli, &p)
 	}
 	_, _, err := judgeMountLinks(&p, hidden)
 	return err
@@ -225,7 +225,7 @@ func StackMountLinks(ctx context.Context, stackDir, stackName, envContent, overr
 		return nil, err
 	}
 	defer files.Close()
-	files.from, files.fetched = live, map[string][]byte{}
+	files.from = live
 	if err := files.root.WriteFile("compose.yaml", base, 0o600); err != nil {
 		return nil, err
 	}

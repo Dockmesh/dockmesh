@@ -54,9 +54,6 @@ type stackFiles struct {
 	// copied from, each read once through its own checks: a load in a
 	// staging copy then never opens a file of the folder itself.
 	from *stackFiles
-	// fetched holds what was copied from from, by path relative to dir
-	// with forward slashes.
-	fetched map[string][]byte
 }
 
 func openStackFiles(dir string) (*stackFiles, error) {
@@ -136,11 +133,7 @@ func (s *stackFiles) fetch(rel string) error {
 			return err
 		}
 	}
-	if err := s.root.WriteFile(rel, b, 0o600); err != nil {
-		return err
-	}
-	s.fetched[filepath.ToSlash(rel)] = b
-	return nil
+	return s.root.WriteFile(rel, b, 0o600)
 }
 
 // checkDir refuses p unless it is a directory inside the folder.
