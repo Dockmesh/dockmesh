@@ -339,7 +339,7 @@ func (h *Handlers) GetScalingRules(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg, err := scaling.LoadRules(dir)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeStackError(w, err)
 		return
 	}
 	if cfg == nil {

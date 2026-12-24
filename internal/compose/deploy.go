@@ -245,10 +245,14 @@ func (s *Service) DeployProject(ctx context.Context, proj *composetypes.Project)
 		return nil, err
 	}
 	cli := s.docker.Raw()
+	links, err := mountLinks(ctx, cli, proj)
+	if err != nil {
+		return nil, err
+	}
 	result := &DeployResult{
 		Stack:           proj.Name,
 		ReplicasIgnored: ignoredReplicas(proj),
-		Warnings:        missingOptional(proj),
+		Warnings:        append(missingOptional(proj), links...),
 		ComposeWarnings: ComposeWarnings(proj),
 	}
 

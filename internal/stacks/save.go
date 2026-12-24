@@ -1,13 +1,14 @@
 package stacks
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -57,6 +58,11 @@ func (m *Manager) Save(name string, in SaveInput) (*Detail, []string, error) {
 	if in.KeepEnv {
 		in.EnvVersion = ""
 	}
+	if !in.Force {
+		if err := m.heldInSave(name, in.KeepEnv); err != nil {
+			return nil, nil, err
+		}
+	}
 	conflict, err := m.findConflict(name, in)
 	if err != nil {
 		return nil, nil, err
@@ -79,6 +85,27 @@ func (m *Manager) Save(name string, in SaveInput) (*Detail, []string, error) {
 	return d, overwritten, nil
 }
 
+// heldInSave refuses a save that would replace a held link: its content was
+// not shown, so the editor holds something else. A forced save replaces it.
+func (m *Manager) heldInSave(name string, keepEnv bool) error {
+	held, err := m.HeldLinks(name)
+	if err != nil || held == nil {
+		// Whatever else is wrong with the files is reported below.
+		return nil //nolint:nilerr // see above
+	}
+	written := []string{"compose.yaml"}
+	if !keepEnv {
+		written = append(written, ".env", ".env.age")
+	}
+	for _, l := range held.Links {
+		if slices.Contains(written, l.File) {
+			m.reportHeldLinks(context.Background(), held)
+			return held
+		}
+	}
+	return nil
+}
+
 // findConflict compares the files on disk with the versions the caller
 // loaded. A file that already holds what is being saved is no conflict.
 func (m *Manager) findConflict(name string, in SaveInput) (*ConflictError, error) {
@@ -94,7 +121,11 @@ func (m *Manager) findConflict(name string, in SaveInput) (*ConflictError, error
 	} else if err != nil {
 		return nil, err
 	}
-	raw, err := ReadStackFile(filepath.Join(dir, "compose.yaml"))
+	recorded, err := m.recordedSums(name)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := readStackFile(dir, "compose.yaml", recorded)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		if !in.Force {
 			return nil, err
@@ -108,7 +139,7 @@ func (m *Manager) findConflict(name string, in SaveInput) (*ConflictError, error
 		files = append(files, "compose.yaml")
 	}
 	if in.EnvVersion != "" {
-		env, err := m.readEnv(dir)
+		env, err := m.readEnvWith(dir, recorded)
 		switch {
 		case err == nil:
 			current.Env, current.EnvVersion = env, contentVersion(env)

@@ -87,6 +87,20 @@ If `compose.yaml`, `.env`, `.env.age`, `.dockmesh.meta.json` or a `compose.<env>
 
 Dockmesh never writes through a link in place of a stack file. A save, a restore or a git sync that finds a symlink in place of a file it writes puts a regular file there, leaves the file behind the link as it is, and names the link in a notice, or for the files of a restore in the restore's warnings. If you link `.env` on purpose, the stack keeps the content it had when you saved it; later changes to the linked file no longer reach the stack. Regular files are rewritten in place, so a container that mounts a single file sees the change.
 
+A stack file may be a link, for example an `.env` that points to a shared file outside the stacks folder. What Dockmesh does with it depends on where the link leads:
+
+| The link leads to | What happens |
+|---|---|
+| A file elsewhere on the host | It is used. If the link is new or its target changed, the deploy asks **Stack files changed outside Dockmesh** and names the target. |
+| Another stack's folder | Its content isn't shown, saved or deployed until someone who may deploy this stack and read the other stack's environment confirms the link on the stack page. |
+| Dockmesh's own data, configuration or key folders | It is never followed. |
+
+`.env.age` is never read through a link, and `.dockmesh.meta.json` never through one into another stack's folder, because only Dockmesh writes them. A compose file is never read through a link to another stack's `.env`. While a link is held back, the stack keeps running; its page and a notice name the link and its target. To drop the link, replace it with a regular file, on the host or with **Replace links and save** on the stack page.
+
+The paths a stack's containers mount are checked too: bind mounts, configs and secrets with `file:`, and volumes with a bind `device`. If such a path in the stack folder is a link into Dockmesh's own folders, another stack's folder or to the Docker socket, deploys, scaling and image updates are refused. For a link that leads elsewhere, the server asks when it is new or its target changed. An agent can't ask: it uses the links that are there at the first deploy, names them in its result, and refuses later ones. A link that Dockmesh can't follow for lack of rights is refused as well. If you want the mount, write the path into the compose file.
+
+These checks happen when Dockmesh creates a container. Docker looks the path up again whenever a container starts, so don't mount the stack folder writable into a container you don't trust.
+
 When the stack has a default environment override (Environment tab), the deploy first asks **Deploy with the &lt;env&gt; override?** and names the `compose.<env>.yaml` file it merges over `compose.yaml`. This also applies to **Deploy** in the stack list.
 
 On the server's host the header shows live progress: pulling, creating, starting, healthcheck, then `deploy ok` or `deploy failed`. Deploys on agent hosts show no phases. A deploy on an agent may take up to 15 minutes, image pulls included.

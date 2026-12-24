@@ -18,6 +18,9 @@ func ServiceContainerConfig(ctx context.Context, cli *client.Client, proj *compo
 	if !ok {
 		return nil, nil, nil, nil, fmt.Errorf("service %q not found in project %s", serviceName, proj.Name)
 	}
+	if err := checkMountLinks(ctx, cli, proj); err != nil {
+		return nil, nil, nil, nil, err
+	}
 	cfg, hostCfg, netCfg, err := joinedContainerConfig(ctx, cli, proj, svc, projectNetworkNames(proj))
 	if err != nil {
 		return nil, nil, nil, nil, err

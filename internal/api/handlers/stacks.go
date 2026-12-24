@@ -311,6 +311,9 @@ func (h *Handlers) RecoverStack(w http.ResponseWriter, r *http.Request) {
 	existingEnv := ""
 	if existing, gerr := h.Stacks.Get(name); gerr == nil {
 		existingEnv = existing.Env
+	} else if errors.Is(gerr, stacks.ErrLinkHeld) {
+		writeStackError(w, gerr)
+		return
 	}
 	detail, err = h.Stacks.Update(name, res.YAML, existingEnv)
 	if errors.Is(err, stacks.ErrNotFound) {
@@ -531,10 +534,21 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 		} else {
 			d.ScalerPaused = v.Pause
 		}
+		// Links in files the page doesn't show, such as an override.
+		if held, err := h.Stacks.HeldLinks(name); err != nil {
+			slog.Warn("held links", "stack", name, "err", err)
+		} else if held != nil {
+			d.HeldLinks, d.HeldLinksToken = held.Links, held.Token()
+		}
 		if !h.canReadStackEnv(r, name) {
 			hideStackEnv(d)
 		}
 		writeJSON(w, http.StatusOK, d)
+		return
+	}
+	var held *stacks.LinkError
+	if errors.As(err, &held) {
+		h.writeHeldStack(w, r, name)
 		return
 	}
 	if !errors.Is(err, stacks.ErrNotFound) {
@@ -559,6 +573,28 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeStackError(w, err)
+}
+
+// writeHeldStack answers with what can be shown of a stack whose links are
+// held: the links and the files that are not affected.
+func (h *Handlers) writeHeldStack(w http.ResponseWriter, r *http.Request, name string) {
+	held, err := h.Stacks.HeldLinks(name)
+	if err != nil {
+		writeStackError(w, err)
+		return
+	}
+	if held == nil {
+		writeError(w, http.StatusConflict, "the stack files changed while they were read; load the stack again")
+		return
+	}
+	d := h.Stacks.GetHeld(held)
+	if d.ModifiedOutside, err = h.Stacks.ModifiedOutside(name); err != nil {
+		slog.Warn("stack file checksums", "stack", name, "err", err)
+	}
+	if !h.canReadStackEnv(r, name) {
+		hideStackEnv(d)
+	}
+	writeJSON(w, http.StatusOK, d)
 }
 
 // canReadStackEnv reports whether the caller may see .env, which usually
@@ -1540,7 +1576,23 @@ func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name strin
 		writeStackError(w, err)
 		return nil, false
 	}
+	override := r.URL.Query().Get("environment")
+	if override == "" {
+		override = snap.ActiveOverride
+	}
+	if err := deploy.AddMountLinks(r.Context(), h.globalVars(), h.Stacks, snap, override); err != nil {
+		writeStackError(w, err)
+		return nil, false
+	}
 	return snap, h.checkChanged(w, r, snap)
+}
+
+// globalVars lists the global variables, nil without a store.
+func (h *Handlers) globalVars() deploy.GlobalVars {
+	if h.GlobalEnv == nil {
+		return nil
+	}
+	return h.GlobalEnv.List
 }
 
 // checkChanged answers 409 when snap has outside changes the request
@@ -1552,6 +1604,7 @@ func (h *Handlers) checkChanged(w http.ResponseWriter, r *http.Request, snap *st
 			"code":  "modified_outside",
 			"stack": snap.Name,
 			"files": snap.Changed,
+			"links": nonNil(snap.ChangedLinks()),
 		})
 		return false
 	}
@@ -1961,7 +2014,10 @@ func composeDeclaresVolumes(compose string) bool {
 }
 
 func writeStackError(w http.ResponseWriter, err error) {
+	var held *stacks.LinkError
 	switch {
+	case errors.As(err, &held):
+		writeLinksHeld(w, held)
 	case errors.Is(err, stacks.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, stacks.ErrExists):

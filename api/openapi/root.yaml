@@ -255,7 +255,7 @@ components:
               - $ref: "#/components/schemas/StackBusyError"
               - $ref: "#/components/schemas/Error"
     StackDeployConflict:
-      description: Stack files (compose.yaml, .env, .dockmesh.meta.json or a compose.<env>.yaml override) changed outside Dockmesh (`modified_outside`; repeat with `confirm_external=1` after reviewing `files`), the stack is on another host (`stack_on_other_host`; `host_id` is set only when the caller may see that host), or another operation is changing the stack (`stack_busy`, with `operation` and `since`; a running migration shows as `migration`). A deploy, deployment rollback or rolling update of a stack whose migration or migration rollback has not finished is refused with `migration_active`. A scale or rolling update is also refused, without one of these codes, while a service it depends on is not ready.
+      description: Stack files (compose.yaml, .env, .dockmesh.meta.json or a compose.<env>.yaml override) changed outside Dockmesh (`modified_outside`; repeat with `confirm_external=1` after reviewing `files`), the stack is on another host (`stack_on_other_host`; `host_id` is set only when the caller may see that host), or another operation is changing the stack (`stack_busy`, with `operation` and `since`; a running migration shows as `migration`). A deploy, deployment rollback or rolling update of a stack whose migration or migration rollback has not finished is refused with `migration_active`. A scale or rolling update is also refused, without one of these codes, while a service it depends on is not ready. Stack files that are links into another stack's folder or into Dockmesh's own are refused with `stack_links_held` and the links in `links`; replace them, or confirm them with `POST /stacks/{name}/links/confirm` when `confirm_token` is not empty.
       content:
         application/json:
           schema:
@@ -263,7 +263,7 @@ components:
             required: [error, code]
             properties:
               error: {type: string}
-              code: {type: string, enum: [modified_outside, stack_on_other_host, stack_busy, migration_active, http_conflict]}
+              code: {type: string, enum: [modified_outside, stack_links_held, stack_on_other_host, stack_busy, migration_active, http_conflict]}
               stack: {type: string}
               host_id: {type: string}
               operation: {type: string, description: "With `stack_busy`: the operation that holds the stack."}
@@ -271,6 +271,11 @@ components:
               files:
                 type: array
                 items: {type: string}
+              links:
+                type: array
+                description: "With `modified_outside`: the changed files that are links, with their targets. With `stack_links_held`: the links that are not followed."
+                items: {$ref: '#/components/schemas/StackLink'}
+              confirm_token: {type: string, description: "With `stack_links_held`: send it to `POST /stacks/{name}/links/confirm`; empty when a link can only be replaced."}
     Unauthorized:
       description: Missing or invalid bearer token.
       content:

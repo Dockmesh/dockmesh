@@ -108,6 +108,9 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 	if err != nil {
 		return nil, err
 	}
+	if err := deploy.AddMountLinks(ctx, g.globals, g.stacks, snap, snap.ActiveOverride); err != nil {
+		return nil, err
+	}
 	if len(snap.Changed) > 0 {
 		if err := g.stacks.CheckGitDeploy(ctx, stackName); err != nil {
 			return nil, err
@@ -141,7 +144,7 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 	}()
 	durationMS := time.Since(start).Milliseconds()
 	// A delete while the deploy ran must not leave a deployment row behind.
-	if _, gerr := g.stacks.Get(stackName); deployErr == nil && gerr != nil {
+	if _, gerr := g.stacks.Get(stackName); deployErr == nil && gerr != nil && !errors.Is(gerr, stacks.ErrLinkHeld) {
 		slog.Warn("git auto-deploy: stack deleted during the deploy", "stack", stackName)
 		return nil, fmt.Errorf("stack %s was deleted during the deploy", stackName)
 	}

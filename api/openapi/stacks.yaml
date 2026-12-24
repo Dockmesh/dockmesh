@@ -329,6 +329,36 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /stacks/{name}/links/confirm:
+    post:
+      operationId: stacks.confirmLinks
+      tags: [stacks]
+      summary: Confirm stack files that are links into other stacks' folders
+      description: |
+        From then on the stack uses the files behind its `held_links`, and
+        whoever may read its environment sees their content. Needs
+        `stacks.deploy` on the stack and the right to read the environment
+        of every stack the links lead into. A link that gets another target
+        later has to be confirmed again. Audited as
+        `stack.accept_external_changes`.
+      parameters:
+        - $ref: "#/components/parameters/StackNamePath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm_token]
+              properties:
+                confirm_token: {type: string, description: The stack's `held_links_token`.}
+      responses:
+        "204": {description: "The links are confirmed, or there were none."}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/StackDeployConflict"}
   /stacks/{name}/discard:
     post:
       operationId: stacks.discard
@@ -2009,6 +2039,14 @@ components:
         force:
           type: boolean
           description: Update only. Save even though a file changed on disk; recorded in the audit log as `stack.force_save`.
+    StackLink:
+      type: object
+      required: [file, target]
+      properties:
+        file: {type: string, description: Path in the stack folder.}
+        target: {type: string, description: The file the link leads to.}
+        stack: {type: string, description: The other stack whose folder holds the target.}
+        blocked: {type: boolean, description: "Set for a link that is never followed: it leads to Dockmesh's own files, or stands for a file only Dockmesh writes."}
     ReplacedLink:
       type: object
       required: [file]
@@ -2042,6 +2080,19 @@ components:
             Only in the answer to a save: links and special files in the stack
             folder the save replaced with regular files or removed. What the links point
             to is not changed. A notice names them too.
+        held_links:
+          type: array
+          items: {$ref: "#/components/schemas/StackLink"}
+          description: |
+            Stack files that are links into another stack's folder nobody
+            confirmed, or into Dockmesh's own files. While there are any,
+            deploys answer 409 `stack_links_held`. If `compose.yaml` or the
+            environment file is one of them, `env` is empty and so is a held
+            `compose`, and a save that writes the held file answers the same
+            409; with `force` it writes a regular file in its place.
+        held_links_token:
+          type: string
+          description: Confirms `held_links` with `POST /stacks/{name}/links/confirm`; absent when one of them can only be replaced.
         scaler_paused: {$ref: "#/components/schemas/ScalerPause"}
         mounts_stack_dir:
           type: boolean

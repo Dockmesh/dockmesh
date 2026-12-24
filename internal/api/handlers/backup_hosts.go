@@ -15,6 +15,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 // BackupHost is a host the caller may create or edit backup jobs on.
@@ -147,7 +148,7 @@ func (h *Handlers) checkBackupJobPlacement(w http.ResponseWriter, r *http.Reques
 func (h *Handlers) stackJobProblem(r *http.Request, stack, hostID string) string {
 	notHere := "stack " + stack + " is not deployed on host " + hostID
 	if h.Stacks != nil {
-		if _, err := h.Stacks.Get(stack); err != nil {
+		if _, err := h.Stacks.Get(stack); err != nil && !errors.Is(err, stacks.ErrLinkHeld) {
 			return notHere
 		}
 	}

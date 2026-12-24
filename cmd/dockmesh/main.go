@@ -46,6 +46,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/invites"
 	"github.com/dockmesh/dockmesh/internal/layout"
 	"github.com/dockmesh/dockmesh/internal/ldapauth"
+	"github.com/dockmesh/dockmesh/internal/linkguard"
 	"github.com/dockmesh/dockmesh/internal/metrics"
 	"github.com/dockmesh/dockmesh/internal/migration"
 	"github.com/dockmesh/dockmesh/internal/notices"
@@ -72,6 +73,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
+	"github.com/dockmesh/dockmesh/internal/stacksdir"
 	"github.com/dockmesh/dockmesh/internal/system"
 	"github.com/dockmesh/dockmesh/internal/telemetry"
 	"github.com/dockmesh/dockmesh/internal/templates"
@@ -639,6 +641,12 @@ func main() {
 
 	system.SetRolePathsFn(serverRolePaths(database, dockerCli, cfg.StacksRoot, filepath.Dir(cfg.DBPath)))
 
+	linkguard.Set(linkguard.Paths{
+		StackRoots: []string{cfg.StacksRoot},
+		Dirs: []string{cfg.DataDir, realDataDir, filepath.Dir(cfg.DBPath), stacksdir.AgentDataDir,
+			filepath.Dir(layout.ConfigFile), "/etc/dockmesh-agent"},
+		Files: []string{cfg.DBPath, cfg.SecretsPath, cfg.SecretsKeyPath, cfg.TLSKeyFile, cfg.AuditGenesisPath, setupEnvFile},
+	})
 	stacksMgr, err := stacks.NewManager(cfg.StacksRoot, secretsSvc)
 	if err != nil {
 		slog.Error("stacks manager init failed", "err", err)
@@ -932,6 +940,9 @@ func main() {
 		return syncStagedMountNotices(ctx, n, hostRegistry)
 	})
 	stacksMgr.SetNotices(noticesSvc)
+	if err := stacksMgr.CheckLinks(ctx); err != nil {
+		slog.Error("record the links in the stack folders; the next start tries again", "err", err)
+	}
 	hostRegistry.SetAfterDeploy(func(ctx context.Context, hostID, stack string, res *compose.DeployResult) {
 		stacksMgr.Deployed(ctx, stack)
 		reportBindCopies(ctx, noticesSvc, hostID, stack, res)

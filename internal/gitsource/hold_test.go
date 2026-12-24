@@ -134,3 +134,56 @@ func TestSyncHoldsCommitWhenStackFilesChangedOutside(t *testing.T) {
 		t.Fatal("commit not copied after confirmation")
 	}
 }
+
+// A sync doesn't read .env through a link into another stack's folder: the
+// merge would write that content into a file of this stack.
+func TestSyncStopsAtAHeldLink(t *testing.T) {
+	ctx := context.Background()
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	mgr, err := stacks.NewManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	mgr.SetSumStore(stacks.NewSumStore(database))
+	repoDir := t.TempDir()
+	repo, err := git.PlainInitWithOptions(repoDir, &git.PlainInitOptions{
+		InitOptions: git.InitOptions{DefaultBranch: plumbing.NewBranchReferenceName("main")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitCompose(t, repo, repoDir, "1")
+	svc := New(database, nil, mgr, t.TempDir(), func(context.Context, string) (any, error) { return nil, nil })
+	if _, err := svc.Configure(ctx, "web", Input{RepoURL: repoDir}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Sync(ctx, "web"); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	if _, err := mgr.Create("other", "services: {}\n", "TOKEN=1\n"); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := mgr.Dir("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := filepath.Join(dir, ".env")
+	if err := os.Remove(env); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../other/.env", env); err != nil {
+		t.Fatal(err)
+	}
+	commitCompose(t, repo, repoDir, "2")
+	if _, err := svc.Sync(ctx, "web"); !errors.Is(err, stacks.ErrLinkHeld) {
+		t.Fatalf("sync over a held link: %v", err)
+	}
+	if target, err := os.Readlink(env); err != nil || target != "../other/.env" {
+		t.Errorf("the link is now %q (%v)", target, err)
+	}
+}
