@@ -36,6 +36,10 @@ const (
 // the checks don't see.
 var ErrComposeFileRef = errors.New("compose file reference refused")
 
+// ErrFileLimit is an ErrComposeFileRef for a stack whose referenced files
+// are too many or too large together.
+var ErrFileLimit = fmt.Errorf("%w: file limit", ErrComposeFileRef)
+
 // errEnvFileInvalid replaces the parser's error, which quotes the line it
 // fails on: that may hold a secret the user is not allowed to read.
 var errEnvFileInvalid = refused("an env_file can't be parsed; every line must be KEY=VALUE")
@@ -149,11 +153,11 @@ func (s *stackFiles) fetch(rel string) error {
 }
 
 // skip notes that the load goes on without the optional file p, which
-// failed with err. It reports false for a path outside the folder and for a
-// load that doesn't copy from one.
+// failed with err. It reports false for a path outside the folder, for a
+// load that doesn't copy from one and once the file limit is reached.
 func (s *stackFiles) skip(p string, err error) bool {
 	rel, relErr := s.rel(p)
-	if s.from == nil || relErr != nil {
+	if s.from == nil || relErr != nil || errors.Is(err, ErrFileLimit) {
 		return false
 	}
 	f := stacks.EnvFile{Err: err}
@@ -227,10 +231,10 @@ func (s *stackFiles) count(n int64) error {
 	s.files++
 	s.total += n
 	if s.files > maxComposeFiles {
-		return refused("more than %d referenced files", maxComposeFiles)
+		return fmt.Errorf("%w: more than %d referenced files", ErrFileLimit, maxComposeFiles)
 	}
 	if s.total > maxComposeReadTotal {
-		return refused("referenced files exceed %d MiB in total", maxComposeReadTotal>>20)
+		return fmt.Errorf("%w: referenced files exceed %d MiB in total", ErrFileLimit, maxComposeReadTotal>>20)
 	}
 	return nil
 }
@@ -417,6 +421,8 @@ func (w *refWalker) includeEnv(file, projectDir, loaderDir string, envFiles []st
 		}
 		if (err == nil && !fi.IsDir()) || (err != nil && !errors.Is(err, fs.ErrNotExist)) {
 			files = append(files, dotEnv)
+		} else if errors.Is(err, fs.ErrNotExist) {
+			w.files.skip(dotEnv, err)
 		}
 	}
 	for _, f := range envFiles {
@@ -642,10 +648,13 @@ func checkProjectFileRefs(files *stackFiles, proj *types.Project, unresolved boo
 			}
 			if err := files.check(abs(ef.Path)); err != nil {
 				missing := errors.Is(err, fs.ErrNotExist)
-				switch {
-				case missing && bool(ef.Required):
-					return files.missing("env_file", abs(ef.Path), useOwnEnv)
-				case !bool(ef.Required) && files.skip(abs(ef.Path), err), missing:
+				if ef.Required {
+					if missing {
+						return files.missing("env_file", abs(ef.Path), useOwnEnv)
+					}
+					return err
+				}
+				if files.skip(abs(ef.Path), err) || missing {
 					continue
 				}
 				return err

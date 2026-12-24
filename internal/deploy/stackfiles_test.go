@@ -15,11 +15,8 @@ import (
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
-// A file the stack reads besides compose.yaml counts as changed until it
-// was confirmed, and again whenever it changes outside Dockmesh, for
-// example through a container that mounts the stack folder.
-func TestReferencedFilesNeedConfirmation(t *testing.T) {
-	ctx := t.Context()
+func newManager(t *testing.T) *stacks.Manager {
+	t.Helper()
 	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -31,6 +28,15 @@ func TestReferencedFilesNeedConfirmation(t *testing.T) {
 	}
 	t.Cleanup(func() { m.Close() })
 	m.SetSumStore(stacks.NewSumStore(database))
+	return m
+}
+
+// A file the stack reads besides compose.yaml counts as changed until it
+// was confirmed, and again whenever it changes outside Dockmesh, for
+// example through a container that mounts the stack folder.
+func TestReferencedFilesNeedConfirmation(t *testing.T) {
+	ctx := t.Context()
+	m := newManager(t)
 	if _, err := m.Create("app", "services:\n  web:\n    image: busybox\n    env_file: ${ENV_FILE}\n", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -80,17 +86,7 @@ func TestReferencedFilesNeedConfirmation(t *testing.T) {
 // and then disappears or can't be read needs a confirmation again. One that
 // never existed doesn't.
 func TestOptionalEnvFileGone(t *testing.T) {
-	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { database.Close() })
-	m, err := stacks.NewManager(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { m.Close() })
-	m.SetSumStore(stacks.NewSumStore(database))
+	m := newManager(t)
 	const composeYAML = "services:\n  web:\n    image: busybox\n    env_file:\n" +
 		"      - {path: ./opt.env, required: false}\n      - {path: ./never.env, required: false}\n      - {path: ./sub/other.env, required: false}\n"
 	if _, err := m.Create("app", composeYAML, ""); err != nil {
@@ -163,17 +159,7 @@ func TestOptionalEnvFileGone(t *testing.T) {
 // A link the containers mount needs a confirmation also when the load
 // refuses an optional file, which a deploy goes on without.
 func TestMountedLinkNextToARefusedFile(t *testing.T) {
-	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { database.Close() })
-	m, err := stacks.NewManager(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { m.Close() })
-	m.SetSumStore(stacks.NewSumStore(database))
+	m := newManager(t)
 	if _, err := m.Create("app", "services:\n  web:\n    image: busybox\n    volumes: [\"./conf:/c\"]\n    env_file: [{path: ./opt.env, required: false}]\n", ""); err != nil {
 		t.Fatal(err)
 	}

@@ -305,7 +305,7 @@ A deploy to an agent carries the other files of the stack directory on the serve
 
 The server reads these files from its stack folder once per deploy, scale or rolling update and deploys from exactly those bytes; an agent gets those bytes with the request and never uses its own copy of them, which a container may have changed. Together they may be at most 2 MiB for an agent host. Dockmesh records their checksums like those of `compose.yaml`: a file nobody confirmed yet, or one that changed outside Dockmesh (for example through a container that mounts the stack folder), makes a deploy from the UI ask first and lists the file (the API answers `409` with `code: modified_outside`). A git auto-deploy is held back with a notice until someone deploys the stack by hand.
 
-An `env_file` with `required: false` may be missing. If you confirmed it once and it then disappears or can't be read, the next deploy or image update asks too, because the containers would start without its variables. A file that never existed is not reported.
+An `env_file` with `required: false` may be missing, and so may the `.env` next to an included file. If you confirmed such a file once and it then disappears or can't be read, the next deploy or image update asks too, because the containers would start without its variables, and the auto-scaler pauses. A file that never existed is not reported.
 
 Agents older than the server refuse such a stack with a message that names the files and asks to update the agent from the **Hosts** page. Until then, move the variables of such an `env_file` into the stack's environment and use `env_file: .env`; this also works while the environment is stored encrypted as `.env.age`.
 

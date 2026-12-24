@@ -13,7 +13,8 @@ import (
 
 // Verdict is what the auto-scaler may do with a stack. Rules is nil when
 // the stack has no enabled rules or Pause is set. Files holds the stack
-// files the verdict was made on; a scale builds from Files.Detail only.
+// files the verdict was made on; a scale builds from Files.Detail and
+// Files.EnvFiles only.
 type Verdict struct {
 	Rules *ScalingConfig
 	Pause *stacks.ScalerPause
@@ -52,10 +53,18 @@ func Check(ctx context.Context, sm *stacks.Manager, name string) (Verdict, error
 	if meta.Scaling == nil || !meta.Scaling.Enabled || len(meta.Scaling.Rules) == 0 {
 		return v, nil
 	}
-	// Without the links the compose file doesn't load; a scale says why.
-	_, links, _ := compose.ReferencedFiles(ctx, dir, name, snap.Detail.Env, "", []byte(snap.Detail.Compose), nil)
+	refs, links, err := compose.ReferencedFiles(ctx, dir, name, snap.Detail.Env, "", []byte(snap.Detail.Compose), nil)
+	if errors.Is(err, compose.ErrFileLimit) {
+		return Verdict{}, err
+	}
 	if err := sm.AddMountLinks(snap, links); err != nil {
 		return Verdict{}, err
+	}
+	// Without files the compose file didn't load; a scale says why.
+	if len(refs) > 0 {
+		if err := sm.AddEnvFiles(snap, refs); err != nil {
+			return Verdict{}, err
+		}
 	}
 	if len(snap.Changed) > 0 {
 		v.Pause = &stacks.ScalerPause{Reason: stacks.PauseModifiedOutside, Files: snap.Changed}

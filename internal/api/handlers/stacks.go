@@ -2374,7 +2374,8 @@ func writeStackError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, stacks.ErrInvalidName),
 		errors.Is(err, stacks.ErrReserved),
-		errors.Is(err, stacks.ErrPathEscape):
+		errors.Is(err, stacks.ErrPathEscape),
+		errors.Is(err, compose.ErrFileLimit):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, err.Error())

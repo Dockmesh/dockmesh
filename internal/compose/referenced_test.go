@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -66,7 +67,7 @@ func TestReferencedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"base.yaml", "db.env", "labels.txt", "sub/inc.yaml"}; !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
+	if want := []string{"base.yaml", "db.env", "labels.txt", "sub/.env", "sub/inc.yaml"}; !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
 		t.Errorf("ReferencedFiles = %q, want %q", slices.Sorted(maps.Keys(got)), want)
 	}
 	if string(got["db.env"].Content) != "DB=pw\n" {
@@ -224,5 +225,38 @@ func TestReferencedFilesRefusesEscapingIncludeEnv(t *testing.T) {
 	}
 	if _, _, err := ReferencedFiles(context.Background(), dir, "refs", "", "", []byte(compose), nil); !errors.Is(err, ErrComposeFileRef) {
 		t.Errorf("err = %v, want a refusal", err)
+	}
+}
+
+// The .env of an included project is optional too, so its absence is
+// listed like that of an optional env_file.
+func TestReferencedFilesMissingIncludeEnv(t *testing.T) {
+	const main = "include: [sub/inc.yaml]\n"
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"compose.yaml": main, "sub/inc.yaml": "services:\n  side:\n    image: busybox\n"})
+	got, _, err := ReferencedFiles(t.Context(), dir, "refs", "", "", []byte(main), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got["sub/.env"].Missing {
+		t.Errorf("sub/.env = %+v, want missing", got["sub/.env"])
+	}
+	writeTree(t, dir, map[string]string{"sub/.env": "A=1\n"})
+	if got, _, err = ReferencedFiles(t.Context(), dir, "refs", "", "", []byte(main), nil); err != nil || string(got["sub/.env"].Content) != "A=1\n" {
+		t.Errorf("sub/.env = %+v, %v", got["sub/.env"], err)
+	}
+}
+
+func TestReferencedFilesLimitAppliesToOptional(t *testing.T) {
+	yaml := "services:\n  app:\n    image: busybox\n    env_file:\n"
+	for i := range maxComposeFiles + 1 {
+		yaml += "      - {path: e" + strconv.Itoa(i) + ", required: false}\n"
+	}
+	dir := t.TempDir()
+	for i := range maxComposeFiles + 1 {
+		writeTree(t, dir, map[string]string{"e" + strconv.Itoa(i): "A=1\n"})
+	}
+	if _, _, err := ReferencedFiles(t.Context(), dir, "refs", "", "", []byte(yaml), nil); !errors.Is(err, ErrFileLimit) || !errors.Is(err, ErrComposeFileRef) {
+		t.Errorf("err = %v, want ErrFileLimit", err)
 	}
 }

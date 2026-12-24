@@ -22,8 +22,7 @@ import (
 // returned, so a deploy uses exactly what was listed. An optional env_file
 // that is missing or can't be read is listed as such. links are the paths in
 // stackDir the containers mount through a link that leads out of it, also
-// with an error about a referenced file: a deploy can go on without an
-// optional one.
+// with an error about a referenced file.
 func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overrideName string, base, overlay []byte) (refs map[string]stacks.EnvFile, links []stacks.Link, err error) {
 	if err := ValidateEnvironmentName(overrideName); err != nil {
 		return nil, nil, err

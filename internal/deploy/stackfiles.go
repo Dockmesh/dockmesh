@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 
@@ -12,11 +13,13 @@ import (
 // AddReferencedFiles reads the files besides compose.yaml, the override and
 // .env that a host deploy of base with the override reads (include,
 // extends, env_file, label_file) into snap, once. Their checksums join
-// those of the tracked files: one nobody confirmed yet, or that changed
-// or disappeared outside Dockmesh (by a container that mounts the stack
-// folder, for example), is in snap.Changed and needs a confirmation. So is a path the
-// containers mount through a link out of the stack folder. A file a load
-// refuses is left out; the deploy reports it.
+// those of the tracked files: one nobody confirmed yet, or that changed or
+// disappeared outside Dockmesh (by a container that mounts the stack
+// folder, for example), is in snap.Changed and needs a confirmation. So is
+// a path the containers mount through a link out of the stack folder. If
+// the load fails, no file is added and the deploy reports why. Only the
+// file limit is an error here: a deploy doesn't notice optional files that
+// were left out because of it.
 func AddReferencedFiles(ctx context.Context, globals GlobalVars, sm *stacks.Manager, snap *stacks.Snapshot, base []byte, override string, overlay []byte) error {
 	env, err := globals.Merge(ctx, snap.Detail.Env)
 	if err != nil {
@@ -29,6 +32,9 @@ func AddReferencedFiles(ctx context.Context, globals GlobalVars, sm *stacks.Mana
 	refs, links, err := compose.ReferencedFiles(ctx, dir, snap.Name, env, override, base, overlay)
 	if lerr := sm.AddMountLinks(snap, links); lerr != nil {
 		return lerr
+	}
+	if errors.Is(err, compose.ErrFileLimit) {
+		return err
 	}
 	if err != nil {
 		return nil //nolint:nilerr // the deploy loads the same files and says what is wrong
@@ -54,16 +60,5 @@ func WithSnapshotFiles(ctx context.Context, snap *stacks.Snapshot) context.Conte
 	if snap == nil {
 		return ctx
 	}
-	return compose.WithStackFiles(ctx, readable(snap.EnvFiles))
-}
-
-// readable is the content of the files that could be read.
-func readable(files map[string]stacks.EnvFile) map[string][]byte {
-	out := map[string][]byte{}
-	for p, f := range files {
-		if !f.Missing && f.Err == nil {
-			out[p] = f.Content
-		}
-	}
-	return out
+	return compose.WithStackFiles(ctx, stacks.ReadableFiles(snap.EnvFiles))
 }
