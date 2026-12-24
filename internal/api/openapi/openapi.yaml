@@ -1663,10 +1663,10 @@ paths:
                 password: {type: string, format: password}
       responses:
         "200":
-          description: Session pair.
+          description: The password was right. With two-factor authentication in Dockmesh, `mfa_required=true` and the client must complete `/auth/mfa`.
           content:
             application/json:
-              schema: {type: object, additionalProperties: true}
+              schema: {$ref: "#/components/schemas/LoginResult"}
         "400":
           description: Invalid body, or the directory entry has no email address (code `ldap_no_email`).
           content:

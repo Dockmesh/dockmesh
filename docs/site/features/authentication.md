@@ -37,7 +37,7 @@ Independent of that policy, Dockmesh limits failed attempts. The per-username co
 | 10 failed password or 2FA attempts for one username within 15 minutes | 15 minutes, that username |
 | 100 failed password sign-ins from one client address within 15 minutes | 15 minutes, that address |
 | 20 failed 2FA codes from one client address within 15 minutes | 15 minutes, that address |
-| 10 failed LDAP sign-ins for one username within 15 minutes | 15 minutes, that username |
+| 10 failed LDAP passwords for one username within 15 minutes | 15 minutes, that username |
 | 100 failed LDAP sign-ins from one client address within 15 minutes | 15 minutes, that address |
 | 5 wrong codes when turning off your own 2FA within 15 minutes | 15 minutes |
 
@@ -80,7 +80,7 @@ From then on, sign-in asks for a code after the password. A code is accepted onl
 
 The TOTP secret is stored unencrypted in the database. Protect the database file and its backups.
 
-Sign-ins through SSO providers don't ask for the Dockmesh second factor. See [SSO](./sso.md#security-notes).
+LDAP sign-ins ask for the code as well, because the directory only checks a password. Since v0.7.0 this also applies to LDAP users who turned 2FA on earlier. Sign-ins through OIDC, SAML and OAuth2 don't ask for the Dockmesh second factor. See [SSO](./sso.md#security-notes).
 
 ## Sign-in options that don't exist
 
