@@ -114,7 +114,7 @@ func (s *Service) MigrateSystemJobPath(ctx context.Context) (from, to string, er
 		Name: j.Name, HostID: j.HostID, TargetType: j.TargetType, TargetConfig: cfg,
 		Sources: j.Sources, Schedule: j.Schedule, RetentionCount: j.RetentionCount,
 		RetentionDays: j.RetentionDays, Encrypt: j.Encrypt, PreHooks: j.PreHooks,
-		PostHooks: j.PostHooks, Enabled: j.Enabled, SavedByAdmin: j.savedByAdmin,
+		PostHooks: j.PostHooks, Enabled: j.Enabled, SavedByAdmin: j.savedByAdmin, approvedOwn: j.approvedOwn,
 	}
 	if err := s.store.updateJob(ctx, j.ID, in, false); err != nil {
 		return "", "", err

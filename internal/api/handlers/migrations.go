@@ -107,19 +107,12 @@ func (h *Handlers) refuseOwnVolumeMigration(w http.ResponseWriter, r *http.Reque
 	if dep == nil || dep.TargetKind == stacks.TargetCluster {
 		return false
 	}
-	return h.writeOwnVolumeMigration(w, r, h.newOwnVolumeCheck().checkMigration(r.Context(), dep.HostID, stack))
-}
-
-func (h *Handlers) writeOwnVolumeMigration(w http.ResponseWriter, r *http.Request, err error) bool {
-	switch {
-	case err == nil:
-		return false
-	case errors.Is(err, errMigrateOwnVolume):
+	err = h.newOwnVolumeCheck().checkMigration(r.Context(), dep.HostID, stack)
+	if errors.Is(err, errMigrateOwnVolume) {
 		h.denyPerm(w, r, rbac.PermSystemUpdate, err.Error())
-	default:
-		writeError(w, http.StatusBadRequest, err.Error())
+		return true
 	}
-	return true
+	return !h.allowOwnVolume(w, r, false, err)
 }
 
 // GetMigration returns the current state of a migration.

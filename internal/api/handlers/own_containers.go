@@ -28,15 +28,11 @@ func isOwnContainer(hostID string, info *container.InspectResponse) bool {
 	if info == nil {
 		return false
 	}
-	if hostID == "local" || hostID == "" {
-		if self := host.SelfContainerID(); self != "" && info.ID == self {
-			return true
-		}
+	c := container.Summary{ID: info.ID}
+	if info.Config != nil {
+		c.Image, c.Labels = info.Config.Image, info.Config.Labels
 	}
-	if info.Config == nil {
-		return false
-	}
-	return info.Config.Labels["dockmesh.component"] != "" || strings.HasPrefix(info.Config.Image, host.OwnImagePrefix)
+	return host.IsOwnContainer(hostID, c)
 }
 
 // projectHasOwnContainer reports whether the compose project on hostID
@@ -226,12 +222,12 @@ func (c *ownVolumeCheck) anyOwn(ctx context.Context, hostID, clusterID string, s
 	return false, nil
 }
 
-// allow writes the answer and returns false when own data is asked for by
+// allowOwnVolume writes the answer and returns false when own data is asked for by
 // a non-admin or it can't be told whether it is.
-func (c *ownVolumeCheck) allow(w http.ResponseWriter, r *http.Request, own bool, err error) bool {
+func (h *Handlers) allowOwnVolume(w http.ResponseWriter, r *http.Request, own bool, err error) bool {
 	switch {
 	case own:
-		c.h.denyPerm(w, r, rbac.PermSystemUpdate, "only an admin can access Dockmesh's own volumes")
+		h.denyPerm(w, r, rbac.PermSystemUpdate, "only an admin can access Dockmesh's own volumes")
 		return false
 	case err != nil:
 		slog.Warn("check for Dockmesh's own volumes", "err", err)
@@ -241,15 +237,21 @@ func (c *ownVolumeCheck) allow(w http.ResponseWriter, r *http.Request, own bool,
 	return true
 }
 
-// requireVolumeNotOwn keeps Dockmesh's own volumes (browse, removal,
-// restore target) to admins.
+// requireVolumeNotOwn keeps browsing and removing Dockmesh's own volumes to
+// admins.
 func (h *Handlers) requireVolumeNotOwn(w http.ResponseWriter, r *http.Request, hostID, name string) bool {
+	// The Docker client trims the name, so it would be another one than
+	// the one checked here.
+	if strings.TrimSpace(name) != name {
+		writeError(w, http.StatusBadRequest, "invalid volume name")
+		return false
+	}
 	if h.callerIsAdmin(r) {
 		return true
 	}
 	c := h.newOwnVolumeCheck()
 	own, err := c.holds(r.Context(), hostID, name)
-	return c.allow(w, r, own, err)
+	return h.allowOwnVolume(w, r, own, err)
 }
 
 // errOwnVolume refuses a non-admin restore into one of Dockmesh's own

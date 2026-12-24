@@ -27,6 +27,13 @@ type VolumeIO interface {
 // it, stacks with named volumes can't migrate.
 func (s *Service) SetVolumeIO(f func(hostID string) (VolumeIO, error)) { s.volumeIO = f }
 
+// SetVolumeCheck wires in whether userID may have a volume of a host copied
+// to another one. It is asked for each volume right before the copy: the
+// stack can change after a drain was started.
+func (s *Service) SetVolumeCheck(f func(ctx context.Context, hostID, volume, userID string) error) {
+	s.mayCopy = f
+}
+
 // stackVolume is a named volume a stack's services mount.
 type stackVolume struct {
 	name       string

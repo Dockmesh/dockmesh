@@ -91,7 +91,11 @@ func (h *Handlers) requireTargetAccess(w http.ResponseWriter, r *http.Request, t
 			return false
 		}
 	}
-	return true
+	if h.callerIsAdmin(r) {
+		return true
+	}
+	held, err := h.Backups.TargetHoldsOwnVolumes(r.Context(), targetID)
+	return h.allowOwnVolume(w, r, held, err)
 }
 
 // isAuditTarget reports whether the audit log is archived to targetID.
@@ -228,7 +232,7 @@ func (h *Handlers) runForAccess(w http.ResponseWriter, r *http.Request, perm rba
 			// it refuses nothing.
 			err = nil
 		}
-		if h.writeArchiveMissing(w, r, run, err) || !h.newOwnVolumeCheck().allow(w, r, own, err) {
+		if h.writeArchiveMissing(w, r, run, err) || !h.allowOwnVolume(w, r, own, err) {
 			return nil, false
 		}
 	}
@@ -242,7 +246,7 @@ func (h *Handlers) requireSourcesNotOwn(w http.ResponseWriter, r *http.Request, 
 		return true
 	}
 	own, err := c.anyOwn(r.Context(), hostID, clusterID, sources)
-	return c.allow(w, r, own, err)
+	return h.allowOwnVolume(w, r, own, err)
 }
 
 // jobForAccess loads the job named by {id} and applies requireJobAccess.

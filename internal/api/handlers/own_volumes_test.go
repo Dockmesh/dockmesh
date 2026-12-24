@@ -151,6 +151,9 @@ func TestMountedOwnVolumesNeedAdmin(t *testing.T) {
 		{"create a volume job", http.MethodPost, "/backups/jobs", "/backups/jobs", ownVolumeJob("volume", "state"), ownVolumeJob("volume", "app")},
 		{"create a stack job", http.MethodPost, "/backups/jobs", "/backups/jobs", ownVolumeJob("stack", "reader"), ownVolumeJob("stack", "plain")},
 		{"create a job for the server's own project", http.MethodPost, "/backups/jobs", "", ownVolumeJob("stack", "server"), nil},
+		{"browse a name Docker trims", http.MethodGet, "/volumes/state%20/browse", "", nil, nil},
+		{"remove a name Docker trims", http.MethodDelete, "/volumes/state%0A", "", nil, nil},
+		{"point an admin's job elsewhere", http.MethodPut, "/backups/jobs/1", "", ownVolumeJob("volume", "app"), nil},
 		{"edit a job", http.MethodPut, "/backups/jobs/1", "/backups/jobs/2", ownVolumeJob("volume", "state"), ownVolumeJob("volume", "app")},
 		{"run a job", http.MethodPost, "/backups/jobs/1/run", "/backups/jobs/2/run", nil, nil},
 		{"change the target of a job", http.MethodDelete, "/backups/targets/1", "/backups/targets/2", nil, nil},
@@ -160,8 +163,12 @@ func TestMountedOwnVolumesNeedAdmin(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			srv.lists = 0
-			if rr := e.do(tt.method, tt.own, keeper, tt.ownBody); rr.Code != http.StatusForbidden {
-				t.Errorf("own volume: %d, want 403: %s", rr.Code, rr.Body)
+			want := http.StatusForbidden
+			if strings.Contains(tt.own, "%") {
+				want = http.StatusBadRequest
+			}
+			if rr := e.do(tt.method, tt.own, keeper, tt.ownBody); rr.Code != want {
+				t.Errorf("own volume: %d, want %d: %s", rr.Code, want, rr.Body)
 			}
 			if srv.lists > 1 {
 				t.Errorf("listed the host's containers %d times", srv.lists)
@@ -196,6 +203,9 @@ func TestOwnVolumesOfUnreadableHost(t *testing.T) {
 			}
 			if rr := e.do(http.MethodPost, "/backups/jobs", keeper, ownVolumeJob("volume", "app")); rr.Code != http.StatusServiceUnavailable {
 				t.Errorf("create job: %d, want 503: %s", rr.Code, rr.Body)
+			}
+			if err := e.h.newOwnVolumeCheck().checkRestore(context.Background(), "local", "dockmesh-caddy-data"); !errors.Is(err, errOwnVolume) {
+				t.Errorf("restore into a volume known by name: %v", err)
 			}
 			err := e.h.newOwnVolumeCheck().checkRestore(context.Background(), "local", "app")
 			if err == nil || errors.Is(err, errOwnVolume) {

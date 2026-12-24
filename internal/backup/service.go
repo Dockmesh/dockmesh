@@ -196,6 +196,7 @@ func (s *Service) CreateJob(ctx context.Context, in JobInput) (*Job, error) {
 	if err := s.attachTarget(ctx, &in, nil); err != nil {
 		return nil, err
 	}
+	in.approvedOwn = s.ownVolumesOf(ctx, in)
 	id, err := s.store.createJob(ctx, in)
 	if err != nil {
 		return nil, err
@@ -250,6 +251,7 @@ func (s *Service) UpdateJob(ctx context.Context, id int64, in JobInput) (*Job, e
 	if err := s.prepareJobSwitch(ctx, prev, in.TargetID); err != nil {
 		return nil, err
 	}
+	in.approvedOwn = s.ownVolumesOf(ctx, in)
 	if err := s.store.updateJob(ctx, id, in, prev.TargetID != in.TargetID); err != nil {
 		return nil, err
 	}
@@ -353,6 +355,12 @@ func (s *Service) checkJobName(ctx context.Context, id int64, in JobInput) error
 // saved target. Changing the target changes where all of them write.
 func (s *Service) JobsUsingTarget(ctx context.Context, targetID int64) ([]Job, error) {
 	return s.store.jobsUsingTarget(ctx, targetID)
+}
+
+// TargetHoldsOwnVolumes reports whether a kept archive on the target is
+// known to hold one of Dockmesh's own volumes.
+func (s *Service) TargetHoldsOwnVolumes(ctx context.Context, targetID int64) (bool, error) {
+	return s.store.keptRunHoldsOwn(ctx, targetID)
 }
 
 func (s *Service) DeleteJob(ctx context.Context, id int64) error {

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/audit"
@@ -52,30 +54,78 @@ func (e *Executor) ownVolumes(ctx context.Context, hostID string) (host.OwnVolum
 	return l.OwnVolumes(ctx, defaultStr(hostID, "local"))
 }
 
-// ownVolumeGuard decides for one run which volumes it may read. Each
-// host's containers are listed once.
+// ownVolumeSets lists the containers of each host once.
+type ownVolumeSets struct {
+	e    *Executor
+	sets map[string]host.OwnVolumes
+}
+
+func (s ownVolumeSets) on(ctx context.Context, hostID string) (host.OwnVolumes, error) {
+	if set, ok := s.sets[hostID]; ok {
+		return set, nil
+	}
+	set, err := s.e.ownVolumes(ctx, hostID)
+	if err == nil {
+		s.sets[hostID] = set
+	}
+	return set, err
+}
+
+// ownProject stands for a compose project of Dockmesh's own containers in
+// the list of what an admin approved; no volume can have that name.
+const ownProject = "@project"
+
+// ownVolumesOf returns Dockmesh's own volumes that a job an admin saves
+// reads, nil when nobody approves them or they can't be told now. The
+// first run records them then.
+func (s *Service) ownVolumesOf(ctx context.Context, in JobInput) *[]string {
+	if in.SavedByAdmin == nil || !*in.SavedByAdmin || in.ClusterID != "" || HasSystemSource(in.Sources) {
+		return nil
+	}
+	set, err := s.exec.ownVolumes(ctx, in.HostID)
+	if err != nil {
+		return nil
+	}
+	own := []string{}
+	for _, src := range in.Sources {
+		names := []string{src.Name}
+		if src.Type == "stack" {
+			if set.Project(src.Name) {
+				own = append(own, ownProject)
+			}
+			if names, err = s.StackVolumes(ctx, src.Name); err != nil {
+				return nil
+			}
+		}
+		for _, name := range names {
+			if set.Has(name) {
+				own = append(own, name)
+			}
+		}
+	}
+	return &own
+}
+
+// ownVolumeGuard decides for one run which volumes it may read.
 type ownVolumeGuard struct {
-	e     *Executor
+	ownVolumeSets
 	job   *Job
 	runID int64
-	sets  map[string]host.OwnVolumes
-	// holds is set once the run reads one of Dockmesh's own volumes.
+	// holds is set once the run reads one of Dockmesh's own volumes, and
+	// own lists those it read.
 	holds bool
+	own   []string
 }
 
 func (e *Executor) newOwnVolumeGuard(job *Job, runID int64) *ownVolumeGuard {
-	return &ownVolumeGuard{e: e, job: job, runID: runID, sets: map[string]host.OwnVolumes{}}
+	return &ownVolumeGuard{ownVolumeSets: ownVolumeSets{e, map[string]host.OwnVolumes{}}, job: job, runID: runID}
 }
 
-func (g *ownVolumeGuard) on(ctx context.Context, hostID string) (host.OwnVolumes, error) {
-	if set, ok := g.sets[hostID]; ok {
-		return set, nil
+func (g *ownVolumeGuard) check(ctx context.Context, plan *ClusterPlan) error {
+	if plan != nil {
+		return g.checkPlan(ctx, plan)
 	}
-	set, err := g.e.ownVolumes(ctx, hostID)
-	if err == nil {
-		g.sets[hostID] = set
-	}
-	return set, err
+	return g.checkSource(ctx)
 }
 
 // checkVolume refuses volume name on hostID unless it is an ordinary one
@@ -86,7 +136,7 @@ func (g *ownVolumeGuard) checkVolume(ctx context.Context, hostID, name string) e
 	if err == nil && !set.Has(name) {
 		return nil
 	}
-	return g.admit(ctx, err)
+	return g.admit(ctx, name, err)
 }
 
 // checkSource is checkVolume for the job's source, before any hook runs.
@@ -103,7 +153,7 @@ func (g *ownVolumeGuard) checkSource(ctx context.Context) error {
 			if err == nil && !set.Project(src.Name) {
 				continue
 			}
-			if err := g.admit(ctx, err); err != nil {
+			if err := g.admit(ctx, ownProject, err); err != nil {
 				return err
 			}
 		}
@@ -122,9 +172,10 @@ func (g *ownVolumeGuard) checkPlan(ctx context.Context, plan *ClusterPlan) error
 	return nil
 }
 
-// admit lets a job an admin saved go on and marks the run, so its archive
-// stays with admins. listErr is why the host's containers can't be listed.
-func (g *ownVolumeGuard) admit(ctx context.Context, listErr error) error {
+// admit lets a job go on that an admin saved while it read name already,
+// and marks the run, so its archive stays with admins. listErr is why the
+// host's containers can't be listed.
+func (g *ownVolumeGuard) admit(ctx context.Context, name string, listErr error) error {
 	byAdmin, err := g.e.savedByAdmin(ctx, g.job)
 	if err != nil {
 		return fmt.Errorf("check who saved the job: %w", err)
@@ -135,6 +186,14 @@ func (g *ownVolumeGuard) admit(ctx context.Context, listErr error) error {
 		}
 		g.e.raiseOwnVolumeNotice(ctx, g.job)
 		return ErrOwnVolumeJob
+	}
+	if listErr == nil {
+		named := slices.ContainsFunc(g.job.Sources, func(s Source) bool { return s.Type == "volume" && s.Name == name })
+		if approved := g.job.approvedOwn; approved != nil && !named && !slices.Contains(*approved, name) {
+			g.e.raiseOwnVolumeNotice(ctx, g.job)
+			return ErrOwnVolumeJob
+		}
+		g.own = append(g.own, name)
 	}
 	if g.holds {
 		return nil
@@ -149,6 +208,12 @@ func (g *ownVolumeGuard) admit(ctx context.Context, listErr error) error {
 // finish records that a completed archive holds none of Dockmesh's own
 // volumes. Without the record the archive is checked when it is opened.
 func (g *ownVolumeGuard) finish(ctx context.Context) {
+	if g.job.savedByAdmin != nil && *g.job.savedByAdmin && g.job.approvedOwn == nil && g.job.ClusterID == "" {
+		approved := append([]string{}, g.own...)
+		if err := g.e.store.approveJob(ctx, g.job, &approved); err != nil {
+			slog.Warn("backup record the own volumes of a job", "job", g.job.Name, "err", err)
+		}
+	}
 	if !g.holds {
 		if err := g.e.store.setRunOwnVolumes(ctx, g.runID, g.job.Sources, false); err != nil {
 			slog.Warn("backup record run volumes", "run", g.runID, "err", err)
@@ -157,7 +222,7 @@ func (g *ownVolumeGuard) finish(ctx context.Context) {
 	resolveOwnVolumeNotice(ctx, g.e.notices, g.job.ID)
 }
 
-// guardedVolumes checks each volume before it is read from src.
+// guardedVolumes checks each volume before it is read.
 type guardedVolumes struct {
 	hostBackupTarget
 	guard  *ownVolumeGuard
@@ -173,7 +238,9 @@ func (v guardedVolumes) VolumeTar(ctx context.Context, name string) (io.ReadClos
 
 // savedByAdmin reports whether an admin set up the job as it is. For a job
 // last saved before this was recorded, the audit log decides: everyone who
-// created or changed it under its name has to be an admin.
+// created or changed it under its name or changed its target has to be an
+// admin, and none of it was done with an API token, whose rights can be
+// narrower than its owner's.
 func (e *Executor) savedByAdmin(ctx context.Context, job *Job) (bool, error) {
 	if job.savedByAdmin != nil {
 		return *job.savedByAdmin, nil
@@ -195,18 +262,21 @@ func (e *Executor) savedByAdmin(ctx context.Context, job *Job) (bool, error) {
 		return false, nil
 	}
 	// Kept, so the answer outlives the audit entries and the account.
-	if err := e.store.setJobSavedByAdmin(ctx, job); err != nil {
+	if err := e.store.approveJob(ctx, job, nil); err != nil {
 		slog.Warn("backup record who saved a job", "job", job.Name, "err", err)
 	}
 	return true, nil
 }
 
 // jobAuthors returns the users the audit log names for creating or
-// changing the job under its current name.
+// changing the job under its current name or changing its target, "" for an
+// API token.
 func (s *store) jobAuthors(ctx context.Context, job *Job) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT ts, COALESCE(user_id, '') FROM audit_log WHERE action IN (?, ?) AND target = ?`,
-		audit.ActionBackupJobCreate, audit.ActionBackupJobUpdate, "backup:"+job.Name)
+		SELECT ts, COALESCE(user_id, ''), COALESCE(details, '') FROM audit_log
+		WHERE action IN (?, ?) AND target = ? OR action = ? AND target = ?`,
+		audit.ActionBackupJobCreate, audit.ActionBackupJobUpdate, "backup:"+job.Name,
+		audit.ActionBackupTargetUpdate, fmt.Sprintf("backup-target:%d", job.TargetID))
 	if err != nil {
 		return nil, err
 	}
@@ -214,14 +284,17 @@ func (s *store) jobAuthors(ctx context.Context, job *Job) ([]string, error) {
 	var out []string
 	for rows.Next() {
 		var ts any
-		var id string
-		if err := rows.Scan(&ts, &id); err != nil {
+		var id, details string
+		if err := rows.Scan(&ts, &id, &details); err != nil {
 			return nil, err
 		}
 		// Entries from before the job was created are about another job
 		// that had its name.
 		if at, ok := ts.(time.Time); ok && at.Before(job.CreatedAt) {
 			continue
+		}
+		if strings.Contains(details, `"api_token_id"`) {
+			id = ""
 		}
 		out = append(out, id)
 	}
@@ -277,6 +350,7 @@ func (s *Service) RunHoldsOwnVolumes(ctx context.Context, run *Run) (bool, error
 	if hostID == "" && job != nil {
 		hostID = job.HostID
 	}
+	sets := ownVolumeSets{s.exec, map[string]host.OwnVolumes{}}
 	type copyOn struct{ hostID, volume string }
 	var copies []copyOn
 	src := run.Sources[0]
@@ -292,7 +366,7 @@ func (s *Service) RunHoldsOwnVolumes(ctx context.Context, run *Run) (bool, error
 	case src.Type == "volume":
 		copies = append(copies, copyOn{hostID, src.Name})
 	case src.Type == "stack":
-		set, err := s.exec.ownVolumes(ctx, hostID)
+		set, err := sets.on(ctx, hostID)
 		if err != nil {
 			return false, err
 		}
@@ -307,22 +381,22 @@ func (s *Service) RunHoldsOwnVolumes(ctx context.Context, run *Run) (bool, error
 			copies = append(copies, copyOn{hostID, n})
 		}
 	}
-	own := false
-	sets := map[string]host.OwnVolumes{}
 	for _, c := range copies {
-		set, ok := sets[c.hostID]
-		if !ok {
-			if set, err = s.exec.ownVolumes(ctx, c.hostID); err != nil {
-				return false, err
-			}
-			sets[c.hostID] = set
+		set, err := sets.on(ctx, c.hostID)
+		if err != nil {
+			return false, err
 		}
-		own = own || set.Has(c.volume)
+		if !set.Has(c.volume) {
+			continue
+		}
+		// Only a yes is kept: Dockmesh may have used other volumes when the
+		// archive was made.
+		if err := s.store.setRunOwnVolumes(ctx, run.ID, run.Sources, true); err != nil {
+			slog.Warn("backup record run volumes", "run", run.ID, "err", err)
+		}
+		return true, nil
 	}
-	if err := s.store.setRunOwnVolumes(ctx, run.ID, run.Sources, own); err != nil {
-		slog.Warn("backup record run volumes", "run", run.ID, "err", err)
-	}
-	return own, nil
+	return false, nil
 }
 
 // StackVolumes returns the Docker names of the volumes a backup of the

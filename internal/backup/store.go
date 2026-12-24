@@ -118,7 +118,7 @@ func (s *store) createJob(ctx context.Context, in JobInput) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	srcs := jobSourcesJSON(in.Sources, in.SavedByAdmin)
+	srcs := jobSourcesJSON(in.Sources, in.SavedByAdmin, in.approvedOwn)
 	pre, _ := json.Marshal(in.PreHooks)
 	post, _ := json.Marshal(in.PostHooks)
 	res, err := s.db.ExecContext(ctx, `
@@ -143,7 +143,7 @@ func (s *store) updateJob(ctx context.Context, id int64, in JobInput, switched b
 	if err != nil {
 		return err
 	}
-	srcs := jobSourcesJSON(in.Sources, in.SavedByAdmin)
+	srcs := jobSourcesJSON(in.Sources, in.SavedByAdmin, in.approvedOwn)
 	pre, _ := json.Marshal(in.PreHooks)
 	post, _ := json.Marshal(in.PostHooks)
 	_, err = s.db.ExecContext(ctx, `
@@ -472,7 +472,9 @@ func (s *store) queryRuns(ctx context.Context, query string, args ...any) ([]Run
 			r.PrunedAt = &t
 		}
 		r.Encrypted = encInt == 1
-		r.Sources, _, r.ownVolumes = parseSources(srcs)
+		var flags storedSource
+		r.Sources, flags = parseSources(srcs)
+		r.ownVolumes = flags.OwnVolumes
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -513,7 +515,9 @@ func (s *store) getRun(ctx context.Context, id int64) (*Run, error) {
 	}
 	r.TargetID, r.Location = tid.Int64, unmarshalLocation(tid, loc)
 	r.Encrypted = encInt == 1
-	r.Sources, _, r.ownVolumes = parseSources(srcs)
+	var flags storedSource
+	r.Sources, flags = parseSources(srcs)
+	r.ownVolumes = flags.OwnVolumes
 	return &r, nil
 }
 
@@ -548,7 +552,9 @@ func (s *store) scanJob(r rowScanner) (*Job, error) {
 		j.CredentialsError = "stored target " + strings.Join(j.unreadable, ", ") + " can't be decrypted (check the secrets key)"
 		slog.Warn("backup job target credentials can't be decrypted", "job", j.Name, "fields", j.unreadable)
 	}
-	j.Sources, j.savedByAdmin, _ = parseSources(srcs)
+	var flags storedSource
+	j.Sources, flags = parseSources(srcs)
+	j.savedByAdmin, j.approvedOwn = flags.SavedByAdmin, flags.ApprovedOwn
 	_ = json.Unmarshal([]byte(shared), &j.SharedVolumes)
 	if j.SharedVolumes == nil {
 		j.SharedVolumes = []string{}
@@ -566,53 +572,67 @@ func (s *store) scanJob(r rowScanner) (*Job, error) {
 	return &j, nil
 }
 
-// storedSource is a source as the jobs and runs tables keep it. The flags
-// stay off the API types, so no request can set them.
+// storedSource is a source as the jobs and runs tables keep it, with what
+// Dockmesh recorded about the job or the run. The flags stay off the API
+// types, so no request can set them, and in this column, so a server that
+// goes back to an earlier version of its release line still reads it.
 type storedSource struct {
 	Source
-	SavedByAdmin *bool `json:"saved_by_admin,omitempty"`
-	OwnVolumes   *bool `json:"own_volumes,omitempty"`
+	SavedByAdmin *bool     `json:"saved_by_admin,omitempty"`
+	ApprovedOwn  *[]string `json:"approved_own,omitempty"`
+	OwnVolumes   *bool     `json:"own_volumes,omitempty"`
 }
 
-func jobSourcesJSON(sources []Source, savedByAdmin *bool) string {
-	return sourcesJSON(sources, func(s *storedSource) { s.SavedByAdmin = savedByAdmin })
+func jobSourcesJSON(sources []Source, savedByAdmin *bool, approvedOwn *[]string) string {
+	return sourcesJSON(sources, storedSource{SavedByAdmin: savedByAdmin, ApprovedOwn: approvedOwn})
 }
 
 func runSourcesJSON(sources []Source, ownVolumes *bool) string {
-	return sourcesJSON(sources, func(s *storedSource) { s.OwnVolumes = ownVolumes })
+	return sourcesJSON(sources, storedSource{OwnVolumes: ownVolumes})
 }
 
-func sourcesJSON(sources []Source, set func(*storedSource)) string {
+func sourcesJSON(sources []Source, flags storedSource) string {
 	out := make([]storedSource, 0, len(sources))
 	for _, src := range sources {
-		st := storedSource{Source: src}
-		set(&st)
-		out = append(out, st)
+		flags.Source = src
+		out = append(out, flags)
 	}
 	b, _ := json.Marshal(out)
 	return string(b)
 }
 
-func parseSources(raw string) (sources []Source, savedByAdmin, ownVolumes *bool) {
+// parseSources returns the sources and the flags all of them carry.
+func parseSources(raw string) (sources []Source, flags storedSource) {
 	var stored []storedSource
 	_ = json.Unmarshal([]byte(raw), &stored)
 	if stored != nil {
 		sources = make([]Source, 0, len(stored))
 	}
 	for _, st := range stored {
-		sources = append(sources, st.Source)
-		savedByAdmin, ownVolumes = st.SavedByAdmin, st.OwnVolumes
+		sources, flags = append(sources, st.Source), st
 	}
-	return sources, savedByAdmin, ownVolumes
+	return sources, flags
 }
 
-// setJobSavedByAdmin marks a job without a record as saved by an admin,
-// unless it was saved again since j was read.
-func (s *store) setJobSavedByAdmin(ctx context.Context, j *Job) error {
+// approveJob marks a job as saved by an admin with the own volumes in
+// approved, unless it was saved again since j was read.
+func (s *store) approveJob(ctx context.Context, j *Job, approved *[]string) error {
 	yes := true
 	_, err := s.db.ExecContext(ctx, `UPDATE backup_jobs SET sources = ? WHERE id = ? AND sources = ?`,
-		jobSourcesJSON(j.Sources, &yes), j.ID, jobSourcesJSON(j.Sources, nil))
+		jobSourcesJSON(j.Sources, &yes, approved), j.ID, jobSourcesJSON(j.Sources, j.savedByAdmin, j.approvedOwn))
+	if err == nil {
+		j.savedByAdmin, j.approvedOwn = &yes, approved
+	}
 	return err
+}
+
+// keptRunHoldsOwn reports whether an archive on the target is known to
+// hold one of Dockmesh's own volumes.
+func (s *store) keptRunHoldsOwn(ctx context.Context, targetID int64) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM backup_runs WHERE target_id = ? AND pruned_at IS NULL
+		AND status = ? AND sources_json LIKE '%"own_volumes":true%'`, targetID, StatusSuccess).Scan(&n)
+	return n > 0, err
 }
 
 func (s *store) setRunOwnVolumes(ctx context.Context, runID int64, sources []Source, own bool) error {

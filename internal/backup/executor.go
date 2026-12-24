@@ -241,7 +241,6 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	}
 
 	op.StepStart(StepPrepare, "")
-	var err error
 	var hostTarget hostBackupTarget
 	var plan *ClusterPlan
 	var warns []string
@@ -288,12 +287,7 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 		hostTarget = stoppableHost{resolved}
 	}
 	guard := e.newOwnVolumeGuard(job, runID)
-	if plan != nil {
-		err = guard.checkPlan(ctx, plan)
-	} else {
-		err = guard.checkSource(ctx)
-	}
-	if err != nil {
+	if err := guard.check(ctx, plan); err != nil {
 		return fail("check volumes", err), nil, nil
 	}
 	if job.Encrypt && !canEncrypt(e.secrets) {

@@ -16,7 +16,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
-// ownHost is a fakeHost whose server container mounts the volume "data".
+// ownHost is a fakeHost whose server container mounts the volume mounts.
 type ownHost struct {
 	*fakeHost
 	mounts  string
@@ -107,7 +107,7 @@ func TestScheduledRunOfOwnVolume(t *testing.T) {
 				addAudit(t, svc, "bob", audit.ActionBackupJobCreate, job.Name, job.CreatedAt.Add(-time.Hour))
 				savedBefore(t, svc, job, tt.users...)
 			}
-			// Twice, as after a restart: the outcome doesn't change.
+			// The second run relies on what the first one recorded.
 			for i := 0; i < 2; i++ {
 				svc.runScheduled(job.ID, job.Name)
 				runs, err := svc.ListRuns(ctx, 1)
@@ -179,6 +179,84 @@ func TestSavingAsAdminAllowsTheJob(t *testing.T) {
 	}
 	if run, err := svc.RunNow(ctx, job.ID); err != nil || run.Status != StatusSuccess {
 		t.Fatalf("%+v, %v", run, err)
+	}
+}
+
+// Earlier changes to the target or through an API token don't count as an
+// admin's.
+func TestJobAuthorsBeforeTheRecord(t *testing.T) {
+	for name, stmt := range map[string]string{
+		"token":  `INSERT INTO audit_log (ts, user_id, action, target, details) VALUES (?, 'root', 'backup.job_update', 'backup:copy', '{"api_token_id":3}')`,
+		"target": `INSERT INTO audit_log (ts, user_id, action, target) VALUES (?, 'bob', 'backup.target_update', 'backup-target:1')`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, _, root := newOwnTest(t)
+			job, err := svc.CreateJob(t.Context(), volumeJob("copy", root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			savedBefore(t, svc, job, "root")
+			if ok, err := svc.exec.savedByAdmin(t.Context(), &Job{Name: job.Name, CreatedAt: job.CreatedAt, TargetID: job.TargetID}); !ok || err != nil {
+				t.Fatalf("admin's job: %v (%v)", ok, err)
+			}
+			if _, err := svc.store.db.Exec(stmt, time.Now().Add(time.Second).UTC()); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := svc.exec.savedByAdmin(t.Context(), &Job{Name: job.Name, CreatedAt: job.CreatedAt, TargetID: job.TargetID}); ok || err != nil {
+				t.Errorf("counts as an admin's: %v (%v)", ok, err)
+			}
+		})
+	}
+}
+
+// An admin approves the own volumes the stack had at the save, not those
+// someone adds to its compose file later.
+func TestApprovalEndsWithTheStacksVolumes(t *testing.T) {
+	const with, without = "services:\n  a:\n    image: nginx\nvolumes:\n  x:\n    name: data\n    external: true\n", "services:\n  a:\n    image: nginx\n"
+	for _, tt := range []struct {
+		name, atSave, later string
+		listErr             error
+		runs                bool
+	}{
+		{"had it", with, with, nil, true},
+		{"added later", without, with, nil, false},
+		{"not known at the save", with, with, errors.New("timeout"), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, h, root := newOwnTest(t)
+			mgr, err := stacks.NewManager(t.TempDir(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mgr.Close()
+			svc.stacks, svc.exec.stacks = mgr, mgr
+			if _, err := mgr.Create("web", tt.atSave, ""); err != nil {
+				t.Fatal(err)
+			}
+			in := volumeJob("copy", root)
+			in.Sources, in.SavedByAdmin = []Source{{Type: "stack", Name: "web"}}, ptr(true)
+			h.listErr = tt.listErr
+			job, err := svc.CreateJob(t.Context(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.listErr = nil
+			if _, err := mgr.Update("web", tt.later, ""); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				run, err := svc.RunNow(t.Context(), job.ID)
+				if err != nil || (run.Status == StatusSuccess) != tt.runs {
+					t.Fatalf("%+v, %v, want success %v", run, err, tt.runs)
+				}
+			}
+			if ownNoticeOpen(t, svc, job.ID) == tt.runs {
+				t.Error("the notice doesn't fit the outcome")
+			}
+			if job, _ = svc.GetJob(t.Context(), job.ID); job.approvedOwn == nil {
+				t.Error("the approved volumes are not recorded")
+			}
+		})
 	}
 }
 

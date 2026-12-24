@@ -49,10 +49,14 @@ type Job struct {
 	// savedByAdmin says whether an admin saved the job last, nil for jobs
 	// last saved before this was recorded.
 	savedByAdmin *bool
-	LastRunAt    *time.Time `json:"last_run_at,omitempty"`
-	NextRunAt    *time.Time `json:"next_run_at,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	// approvedOwn are Dockmesh's own volumes the job read when an admin
+	// saved it, nil when that isn't known. Others can change a stack's
+	// volumes later.
+	approvedOwn *[]string
+	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
+	NextRunAt   *time.Time `json:"next_run_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 	// RunsAtPreviousLocation is set in the answer to a save that moved the
 	// job to another target: the kept archives that stay where they were
 	// written and remain restorable from there.
@@ -83,6 +87,7 @@ type JobInput struct {
 	// SavedByAdmin is set by the API handlers from the caller. Only jobs
 	// an admin saved may read Dockmesh's own volumes.
 	SavedByAdmin *bool `json:"-"`
+	approvedOwn  *[]string
 }
 
 // Source describes one thing to back up.

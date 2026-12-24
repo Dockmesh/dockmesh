@@ -227,6 +227,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"out of scope: your role does not include this volume", "out_of_scope_role_volume"},
 	{"parallelism must be >= 0", "parallelism_negative"},
 	{"path is required", "path_is_required"},
+	{"invalid volume name", "invalid_volume_name"},
 	{"provider not found", "provider_not_found"},
 	{"proxy not configured", "proxy_not_configured"},
 	{"read body", "read_body"},

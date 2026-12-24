@@ -13134,7 +13134,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "503":
-          description: Host offline, or its agent can't remove volumes yet.
+          description: Host offline, its agent can't remove volumes yet, or its containers can't be listed to check for Dockmesh's own volumes (non-admins only).
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
