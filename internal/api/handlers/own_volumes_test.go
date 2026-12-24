@@ -73,6 +73,7 @@ func newOwnVolumeEnv(t *testing.T) (*authzEnv, *serverHost) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = mgr.Close() })
 	for name, compose := range map[string]string{
 		"plain":  "services:\n  a:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data: {}\n",
 		"reader": "services:\n  a:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data:\n    name: state\n    external: true\n",
