@@ -73,3 +73,38 @@ func TestReferencedFilesNeedConfirmation(t *testing.T) {
 		t.Errorf("changed outside: changed %v", snap.Changed)
 	}
 }
+
+// A link the containers mount needs a confirmation also when the load
+// refuses an optional file, which a deploy goes on without.
+func TestMountedLinkNextToARefusedFile(t *testing.T) {
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	m, err := stacks.NewManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	m.SetSumStore(stacks.NewSumStore(database))
+	if _, err := m.Create("app", "services:\n  web:\n    image: busybox\n    volumes: [\"./conf:/c\"]\n    env_file: [{path: ./opt.env, required: false}]\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := m.Dir("app")
+	for name, target := range map[string]string{"conf": t.TempDir(), "opt.env": "/etc/hostname"} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := m.Snapshot("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AddReferencedFiles(t.Context(), nil, m, snap, []byte(snap.Detail.Compose), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(snap.Changed, []string{"conf"}) {
+		t.Errorf("changed %v", snap.Changed)
+	}
+}

@@ -27,18 +27,13 @@ func AddReferencedFiles(ctx context.Context, globals GlobalVars, sm *stacks.Mana
 		return err
 	}
 	refs, links, err := compose.ReferencedFiles(ctx, dir, snap.Name, env, override, base, overlay)
+	if lerr := sm.AddMountLinks(snap, links); lerr != nil {
+		return lerr
+	}
 	if err != nil {
 		return nil //nolint:nilerr // the deploy loads the same files and says what is wrong
 	}
-	mounted := make([]stacks.Link, 0, len(links))
-	for _, l := range links {
-		mounted = append(mounted, stacks.MountLink(l.Path, l.Target))
-	}
-	if err := sm.AddMountLinks(snap, mounted); err != nil {
-		return err
-	}
 	if len(refs) == 0 {
-		snap.Changed = slices.Compact(snap.Changed)
 		return nil
 	}
 	files := maps.Clone(snap.EnvFiles)

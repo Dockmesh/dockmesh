@@ -90,13 +90,13 @@ func TestMountLinks(t *testing.T) {
 			"secret": {WorkingDir: web, Secrets: composetypes.Secrets{"s": {File: link}}},
 			"volume": {WorkingDir: web, Volumes: composetypes.Volumes{"v": {DriverOpts: map[string]string{"type": "none", "o": "bind", "device": link}}}},
 		} {
-			if _, err := judgeMountLinks(proj, noHidden); errors.Is(err, ErrComposeFileRef) != tt.refused || !tt.refused && err != nil {
+			if _, _, err := judgeMountLinks(proj, noHidden); errors.Is(err, ErrComposeFileRef) != tt.refused || !tt.refused && err != nil {
 				t.Errorf("%s through a link to %s: %v, want refused %v", kind, tt.target, err, tt.refused)
 			}
 		}
 	}
 	// A path the author wrote out is their choice.
-	if _, err := judgeMountLinks(binding(web, filepath.Join(base, "dm/stacks/other")), noHidden); err != nil {
+	if _, _, err := judgeMountLinks(binding(web, filepath.Join(base, "dm/stacks/other")), noHidden); err != nil {
 		t.Errorf("written out: %v", err)
 	}
 }
@@ -120,7 +120,7 @@ func TestMountLinksInUnreadableFolder(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(priv, 0o700) })
 	for _, through := range []bool{true, false} {
 		asked := ""
-		_, err := judgeMountLinks(binding(web, filepath.Join(web, "conf")), func(_, rel string) (bool, error) {
+		_, _, err := judgeMountLinks(binding(web, filepath.Join(web, "conf")), func(_, rel string) (bool, error) {
 			asked = rel
 			return through, nil
 		})
@@ -128,14 +128,14 @@ func TestMountLinksInUnreadableFolder(t *testing.T) {
 			t.Errorf("link %v: %v, asked about %q", through, err, asked)
 		}
 	}
-	if _, err := judgeMountLinks(binding(web, filepath.Join(web, "conf")), func(string, string) (bool, error) { return false, errors.New("no Docker") }); err == nil {
+	if _, _, err := judgeMountLinks(binding(web, filepath.Join(web, "conf")), func(string, string) (bool, error) { return false, errors.New("no Docker") }); err == nil {
 		t.Error("passed without an answer")
 	}
 
 	// A rest that climbs is another file for Docker than for whoever reads
 	// the path.
 	relink(t, "priv/x/../.env", filepath.Join(web, "conf"))
-	if _, err := judgeMountLinks(binding(web, filepath.Join(web, "conf")), func(string, string) (bool, error) { return false, nil }); !errors.Is(err, ErrComposeFileRef) {
+	if _, _, err := judgeMountLinks(binding(web, filepath.Join(web, "conf")), func(string, string) (bool, error) { return false, nil }); !errors.Is(err, ErrComposeFileRef) {
 		t.Errorf("climbs behind an unreadable folder: %v", err)
 	}
 
@@ -146,7 +146,7 @@ func TestMountLinksInUnreadableFolder(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(data, 0o755) })
 	relink(t, filepath.Join(data, "keys/x"), filepath.Join(web, "conf"))
-	if _, err := judgeMountLinks(binding(web, filepath.Join(web, "conf")), nil); !errors.Is(err, ErrComposeFileRef) {
+	if _, _, err := judgeMountLinks(binding(web, filepath.Join(web, "conf")), nil); !errors.Is(err, ErrComposeFileRef) {
 		t.Errorf("into an unreadable folder: %v", err)
 	}
 }
@@ -171,15 +171,18 @@ func TestMountLinksAreRecorded(t *testing.T) {
 	link := filepath.Join(web, "l")
 	deploy := func(want bool) {
 		t.Helper()
-		if _, err := judgeMountLinks(binding(web, link), nil); errors.Is(err, ErrComposeFileRef) == want || want && err != nil {
+		if _, err := mountLinks(t.Context(), nil, binding(web, link)); errors.Is(err, ErrComposeFileRef) == want || want && err != nil {
 			t.Errorf("deploy: %v, want ok %v", err, want)
 		}
 	}
 	relink(t, filepath.Join(base, "shared"), link)
-	if first, err := judgeMountLinks(binding(web, link), nil); err != nil || len(first) != 1 {
+	if err := checkMountLinks(t.Context(), nil, binding(web, link)); err != nil || len(mem) != 0 {
+		t.Errorf("a check before the first deploy: %v, recorded %v", err, mem)
+	}
+	if first, err := mountLinks(t.Context(), nil, binding(web, link)); err != nil || len(first) != 1 {
 		t.Errorf("the first deploy says %v (%v)", first, err)
 	}
-	if again, err := judgeMountLinks(binding(web, link), nil); err != nil || len(again) != 0 {
+	if again, err := mountLinks(t.Context(), nil, binding(web, link)); err != nil || len(again) != 0 {
 		t.Errorf("the next deploy says %v (%v)", again, err)
 	}
 	relink(t, filepath.Join(base, "shared/f"), link)

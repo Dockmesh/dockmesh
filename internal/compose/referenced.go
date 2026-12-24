@@ -8,6 +8,8 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+
+	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 // ReferencedFiles returns the files besides compose.yaml, the override and
@@ -18,8 +20,10 @@ import (
 // copy; each file it needs is read once from stackDir with the checks of a
 // load (regular file inside the folder, size limits), and those bytes are
 // returned, so a deploy uses exactly what was listed. links are the paths in
-// stackDir the containers mount through a link that leads out of it.
-func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overrideName string, base, overlay []byte) (refs map[string][]byte, links []MountLink, err error) {
+// stackDir the containers mount through a link that leads out of it, also
+// with an error about a referenced file: a deploy can go on without an
+// optional one.
+func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overrideName string, base, overlay []byte) (refs map[string][]byte, links []stacks.Link, err error) {
 	if err := ValidateEnvironmentName(overrideName); err != nil {
 		return nil, nil, err
 	}
@@ -58,8 +62,9 @@ func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overr
 	if err != nil {
 		return nil, nil, err
 	}
+	links = mountLinksOf(stackDir, proj)
 	if err := checkProjectFileRefs(files, proj, true); err != nil {
-		return nil, nil, err
+		return nil, links, err
 	}
 	out := map[string][]byte{}
 	for p, b := range files.fetched {
@@ -67,7 +72,7 @@ func ReferencedFiles(ctx context.Context, stackDir, stackName, envContent, overr
 			out[p] = b
 		}
 	}
-	return out, mountLinksOf(stackDir, proj), nil
+	return out, links, nil
 }
 
 type stackFilesCtxKey struct{}

@@ -251,6 +251,7 @@ func (m *Manager) AddMountLinks(snap *Snapshot, links []Link) error {
 		}
 	}
 	slices.Sort(snap.Changed)
+	snap.Changed = slices.Compact(snap.Changed)
 	return nil
 }
 

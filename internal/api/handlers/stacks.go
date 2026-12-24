@@ -600,7 +600,7 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 		if d.ModifiedOutside, err = h.Stacks.ModifiedOutside(name); err != nil {
 			slog.Warn("stack file checksums", "stack", name, "err", err)
 		}
-		if v, err := scaling.Check(h.Stacks, name); err != nil {
+		if v, err := scaling.Check(r.Context(), h.Stacks, name); err != nil {
 			slog.Warn("auto-scaling check", "stack", name, "err", err)
 		} else {
 			d.ScalerPaused = v.Pause
