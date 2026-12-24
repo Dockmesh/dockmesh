@@ -4780,6 +4780,7 @@
   "stacks_d_files_not_sent": "Dateien neben compose.yaml wurden nicht kopiert",
   "stacks_d_files_not_sent_detail": "{count} Dateien blieben auf dem Server: dieser Agent erhält nur compose.yaml und .env. Agent aktualisieren, damit sie kopiert werden.",
   "stacks_d_files_kept": "{count} Stack-Dateien auf dem Host unverändert gelassen",
+  "stacks_d_links_replaced": "Links im Stack-Ordner wurden durch Dateien ersetzt",
   "stacks_d_files_skipped": "{count} Dateien auf dem Server wurden nicht kopiert",
   "stacks_d_files_more": "und {count} weitere.",
   "stacks_d_deploy_warnings": "Mit Hinweisen deployt",

@@ -46,5 +46,6 @@ coverage.txt
 # we can A/B-compare while the new ones bed in, not for repo history.
 /.github/shots-old/
 /web/src/lib/paraglide/
+/web/project.inlang/cache/
 __pycache__/
 /compose-corpus-report/

@@ -163,7 +163,7 @@ func newMigrationEnv(t *testing.T) *migrationEnv {
 	if err := os.WriteFile(filepath.Join(dir, "compose.prod.yaml"), []byte("services:\n  web:\n    image: nginx:prod\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := scaling.SaveMeta(dir, &scaling.MetaFile{ActiveEnvironment: "prod"}); err != nil {
+	if _, err := scaling.SaveMeta(dir, &scaling.MetaFile{ActiveEnvironment: "prod"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := mgr.AcceptExternal(context.Background(), "web"); err != nil {

@@ -27,6 +27,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/migration"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/scaling"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
@@ -1872,7 +1873,7 @@ func (h *Handlers) syncStackToAgent(ctx context.Context, hostID, name, compose, 
 	// Read optional .dockmesh.meta.json from the stack dir.
 	var meta string
 	if dir, err := h.Stacks.Dir(name); err == nil {
-		if b, err := os.ReadFile(filepath.Join(dir, ".dockmesh.meta.json")); err == nil {
+		if b, err := stacks.ReadStackFile(filepath.Join(dir, stacks.MetaFileName)); err == nil {
 			meta = string(b)
 		}
 	}
@@ -1883,13 +1884,37 @@ func (h *Handlers) syncStackToAgent(ctx context.Context, hostID, name, compose, 
 	ctx, cancel := mirrorContext(ctx)
 	go func() {
 		defer cancel()
-		if _, err := ag.Request(ctx, agents.Frame{
+		res, err := ag.Request(ctx, agents.Frame{
 			Type:    agents.FrameReqStackSync,
 			Payload: mustJSON(req),
-		}); err != nil {
+		})
+		if err != nil {
 			slog.Warn("stack sync to agent", "stack", name, "agent", hostID, "err", err)
+			return
 		}
+		h.Stacks.ReportReplacedLinks(ctx, name, agentReplacedLinks(ag.Name, res.Data))
 	}()
+}
+
+// maxAgentLinks is how many files a stack sync writes.
+const maxAgentLinks = 2
+
+// agentReplacedLinks reads the links an agent replaced in its copy of a
+// stack, with the host's name in the file. What an agent sends is checked:
+// only the names of the files a sync writes are taken over.
+func agentReplacedLinks(agentName string, raw json.RawMessage) []safepath.Replaced {
+	var res agents.StackSyncRes
+	if json.Unmarshal(raw, &res) != nil || len(res.ReplacedLinks) > maxAgentLinks {
+		return nil
+	}
+	var out []safepath.Replaced
+	for _, l := range res.ReplacedLinks {
+		if l.File != "compose.yaml" && l.File != stacks.MetaFileName {
+			continue
+		}
+		out = append(out, safepath.Replaced{File: l.File + " (" + agentName + ")", Target: safepath.Printable(l.Target)})
+	}
+	return out
 }
 
 // agentMirrorTimeout bounds a background stack sync on an agent.
