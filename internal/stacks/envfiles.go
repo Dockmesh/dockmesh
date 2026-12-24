@@ -68,7 +68,8 @@ func (m *Manager) AddEnvFiles(snap *Snapshot, files map[string]EnvFile) error {
 	return nil
 }
 
-// ConfirmedEnvFiles lists the env files confirmed for Swarm deploys.
+// ConfirmedEnvFiles lists the referenced files of a stack that a deploy
+// confirmed.
 func (m *Manager) ConfirmedEnvFiles(name string) ([]string, error) {
 	if m.sums == nil {
 		return nil, nil

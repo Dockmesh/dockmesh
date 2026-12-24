@@ -56,6 +56,7 @@ func Check(ctx context.Context, sm *stacks.Manager, name string) (Verdict, error
 		return v, nil
 	}
 	refs, links, err := compose.ReferencedFiles(ctx, dir, name, snap.Detail.Env, "", []byte(snap.Detail.Compose), nil)
+	// Any other error means the compose file didn't load; a scale says why.
 	if errors.Is(err, compose.ErrFileLimit) {
 		return Verdict{}, err
 	}

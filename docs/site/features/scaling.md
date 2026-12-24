@@ -85,7 +85,7 @@ curl -X PUT -H "Authorization: Bearer $DOCKMESH_TOKEN" \
 
 The auto-scaler builds new replicas from the files on disk with nobody there to review them, so it pauses a stack while:
 
-- a stack file (`compose.yaml`, `.env`, `.dockmesh.meta.json` a `compose.<env>.yaml` override, or a file such as an `env_file` that a deploy confirmed) was changed or removed outside Dockmesh,
+- a stack file (`compose.yaml`, `.env`, `.dockmesh.meta.json`, a `compose.<env>.yaml` override, or a file such as an `env_file` that a deploy confirmed) was changed or removed outside Dockmesh,
 - the stack's default environment override was never confirmed by a manual deploy, or
 - the stored rules are invalid.
 
