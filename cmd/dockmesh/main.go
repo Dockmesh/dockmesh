@@ -565,6 +565,10 @@ func main() {
 		os.Exit(1)
 	}
 	defer dockerCli.Close()
+	defer func() {
+		cancel()
+		docker.WaitHelpers(docker.HelperStopWait)
+	}()
 	if !dockerCli.Connected() {
 		slog.Warn("docker daemon not reachable yet — container endpoints will return 503 until it comes up",
 			"err", dockerCli.LastError())
