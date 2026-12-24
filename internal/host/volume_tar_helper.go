@@ -45,8 +45,7 @@ func tarVolumeHelper(ctx context.Context, dc *docker.Client, volumeName string) 
 			Labels:       docker.BackupHelperLabels(docker.HelperOwnerServer),
 		},
 		HostConfig: &container.HostConfig{
-			Binds:     []string{volumeName + ":/source:ro"},
-			LogConfig: docker.HelperLogConfig,
+			Binds: []string{volumeName + ":/source:ro"},
 		},
 	})
 	if err != nil {
