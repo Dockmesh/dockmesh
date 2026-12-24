@@ -254,14 +254,12 @@ func (h *Handlers) AcceptBackupHostKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := job.ID
-	if !h.callerIsAdmin(r) {
-		var err error
-		if job.TargetID > 0 {
-			err = h.Backups.RevokeApprovals(r.Context(), job.TargetID)
-		} else {
-			err = h.Backups.RevokeJobApproval(r.Context(), id)
+	if job.TargetID > 0 {
+		if !h.revokeApprovals(w, r, job.TargetID) {
+			return
 		}
-		if err != nil {
+	} else if !h.callerIsAdmin(r) {
+		if err := h.Backups.RevokeJobApproval(r.Context(), id); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
