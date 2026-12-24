@@ -10,13 +10,13 @@ require (
 	github.com/XSAM/otelsql v0.44.0
 	github.com/beevik/etree v1.8.1
 	github.com/cloudsoda/go-smb2 v0.0.0-20261029174947-95daac2ef783
-	github.com/compose-spec/compose-go/v2 v2.17.0
+	github.com/compose-spec/compose-go/v2 v2.18.0
 	github.com/containerd/errdefs v1.0.0
 	github.com/containerd/platforms v1.0.0-rc.5
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/crewjam/saml v0.6.3
 	github.com/distribution/reference v0.6.0
-	github.com/docker/cli v29.10.1+incompatible
+	github.com/docker/cli v29.10.2+incompatible
 	github.com/docker/compose/v5 v5.8.1
 	github.com/felixge/httpsnoop v1.1.0
 	github.com/fsnotify/fsnotify v1.10.1
@@ -32,8 +32,8 @@ require (
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/moby/docker-image-spec v1.3.1
-	github.com/moby/moby/api v1.57.0
-	github.com/moby/moby/client v0.6.3
+	github.com/moby/moby/api v1.57.1
+	github.com/moby/moby/client v0.6.4
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/pkg/sftp v1.13.13
