@@ -92,6 +92,7 @@ type Service struct {
 	auth         authResolver
 	stacks       *stacks.Manager
 	history      deployRecorder
+	globals      deploy.GlobalVars
 	rollbackKeep int
 
 	locks     *stacklock.Locks
@@ -109,6 +110,10 @@ func NewService(dockerCli *docker.Client, db *sql.DB) *Service {
 // SetLocks replaces the updater's own stack locks with the ones deploys,
 // scaling and rolling updates share.
 func (s *Service) SetLocks(l *stacklock.Locks) { s.locks = l }
+
+// SetGlobalEnv wires in the global variables a deploy fills into the
+// stack files.
+func (s *Service) SetGlobalEnv(f deploy.GlobalVars) { s.globals = f }
 
 // SetMigrating makes updates and rollbacks of stack containers refuse a
 // stack with an unfinished migration: its rollback would undo the swap.
@@ -571,7 +576,7 @@ func (s *Service) stackTarget(ctx context.Context, info *container.InspectRespon
 	if err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
-	if err := deploy.AddMountLinks(ctx, nil, s.stacks, snap, snap.Detail.Compose, snap.ActiveOverride); err != nil {
+	if err := deploy.AddMountLinks(ctx, s.globals, s.stacks, snap, snap.Detail.Compose, snap.ActiveOverride); err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
 	confirmed, err := stacks.RequireConfirmed(ctx, snap)

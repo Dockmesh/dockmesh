@@ -193,8 +193,7 @@ func mountSources(proj *composetypes.Project) []mountSource {
 // link out of it. Files of services aren't looked at: a deploy can go on
 // without an optional one.
 func StackMountLinks(ctx context.Context, stackDir, stackName, envContent, overrideName string, base []byte) ([]stacks.Link, error) {
-	paths, err := composeFilesWithOverride(stackDir, overrideName)
-	if err != nil {
+	if _, err := composeFilesWithOverride(stackDir, overrideName); err != nil {
 		return nil, err
 	}
 	live, err := openStackFiles(stackDir)
@@ -212,12 +211,13 @@ func StackMountLinks(ctx context.Context, stackDir, stackName, envContent, overr
 		return nil, err
 	}
 	defer files.Close()
+	files.from, files.fetched = live, map[string][]byte{}
 	if err := files.root.WriteFile("compose.yaml", base, 0o600); err != nil {
 		return nil, err
 	}
 	if overrideName != "" {
 		name := "compose." + overrideName + ".yaml"
-		overlay, err := live.root.ReadFile(name)
+		overlay, err := live.read(filepath.Join(live.dir, name))
 		if err != nil {
 			return nil, err
 		}
@@ -226,10 +226,6 @@ func StackMountLinks(ctx context.Context, stackDir, stackName, envContent, overr
 		}
 	}
 	proj, err := loadUnresolved(ctx, files, composeFiles(files.dir, overrideName), stackName, envContent, false)
-	if err != nil && overrideName != "" {
-		// A deploy with an override reads included files from the folder.
-		proj, err = loadUnresolved(ctx, live, paths, stackName, envContent, false)
-	}
 	if err != nil {
 		return nil, err
 	}

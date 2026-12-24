@@ -1145,6 +1145,7 @@ func main() {
 	migrationSvc := migration.NewService(database, hostRegistry, stacksMgr, deployStore)
 	migrationSvc.SetGlobalEnv(globalEnvStore.List)
 	backupSvc.SetGlobalEnv(globalEnvStore.List)
+	updaterSvc.SetGlobalEnv(globalEnvStore.List)
 	migrationSvc.SetLocks(stackLocks)
 	migrationSvc.SetUsage(metricsCol)
 	migrationSvc.SetVolumeIO(func(id string) (migration.VolumeIO, error) { return backupSvc.VolumeIO(id) })

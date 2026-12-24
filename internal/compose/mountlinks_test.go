@@ -5,6 +5,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"syscall"
 	"testing"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
@@ -211,5 +213,72 @@ func TestReplacingAServiceChecksMountLinks(t *testing.T) {
 	}
 	if _, _, _, _, err := ServiceContainerConfig(t.Context(), nil, proj, "a"); !errors.Is(err, ErrComposeFileRef) {
 		t.Errorf("container config: %v", err)
+	}
+}
+
+// A deploy loads a staging copy; the check still has to look at the links
+// of the stack folder.
+func TestMountLinksOfAStagedProject(t *testing.T) {
+	base, web := mountFixture(t)
+	relink(t, filepath.Join(base, "dm/data"), filepath.Join(web, "conf"))
+	staged, cleanup, err := NewStagingDir("", "links-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if err := os.WriteFile(filepath.Join(staged, "compose.yaml"), []byte("services: {a: {image: x, volumes: ['./conf:/c']}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := LoadProject(t.Context(), staged, "web", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	RebaseStagedPaths(proj, staged, web)
+	if err := checkMountLinks(t.Context(), nil, proj); !errors.Is(err, ErrComposeFileRef) {
+		t.Errorf("a link to Dockmesh's own folder: %v", err)
+	}
+}
+
+// A rollback with an override reads included files from the stack folder,
+// but the compose file is the earlier one.
+func TestStackMountLinksWithInclude(t *testing.T) {
+	base, web := mountFixture(t)
+	for _, l := range []string{"old", "new", "part/inc", "over"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(web, l)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		relink(t, filepath.Join(base, "shared"), filepath.Join(web, l))
+	}
+	for f, content := range map[string]string{
+		"compose.yaml":      "include: [part/inc.yaml]\nservices: {a: {image: x, volumes: ['./new:/c']}}\n",
+		"compose.prod.yaml": "services: {a: {volumes: ['./over:/o']}}\n",
+		"part/inc.yaml":     "services: {b: {image: x, volumes: ['./inc:/c']}}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(web, f), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	earlier := []byte("include: [part/inc.yaml]\nservices: {a: {image: x, volumes: ['./old:/c']}}\n")
+	links, err := StackMountLinks(t.Context(), web, "web", "", "prod", earlier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range links {
+		got = append(got, l.File)
+	}
+	slices.Sort(got)
+	if want := []string{"old", "over", "part/inc"}; !slices.Equal(got, want) {
+		t.Errorf("links %v, want %v", got, want)
+	}
+}
+
+func TestStackMountLinksRefusesAFIFOOverride(t *testing.T) {
+	_, web := mountFixture(t)
+	if err := syscall.Mkfifo(filepath.Join(web, "compose.prod.yaml"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StackMountLinks(t.Context(), web, "web", "", "prod", []byte("services: {a: {image: x}}\n")); !errors.Is(err, ErrComposeFileRef) {
+		t.Errorf("got %v", err)
 	}
 }
