@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/dockmesh/dockmesh/internal/i18n"
 	"github.com/dockmesh/dockmesh/internal/linkguard"
@@ -253,7 +254,10 @@ func (t tracked) target() string {
 // judged by where the opened file lies, so nothing can change between the
 // check and the read. recorded holds the confirmed links, nil for none.
 func readTracked(dir, name string, recorded map[string]string) (tracked, error) {
-	for range maxMoved {
+	for i := range maxMoved {
+		// A rename in progress still leads to the old file, for as long as
+		// a busy system keeps it waiting.
+		time.Sleep(time.Duration(i) * 5 * time.Millisecond)
 		t, err := readTrackedOnce(dir, name, recorded)
 		if !errors.Is(err, linkguard.ErrMoved) {
 			return t, err
