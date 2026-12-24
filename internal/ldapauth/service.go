@@ -513,8 +513,9 @@ func (s *Service) TestConnection(ctx context.Context, providerID int64) error {
 	return nil
 }
 
-// LoginResult is a completed LDAP sign-in. RekeyedUser is set when it
-// moved an account from its DN to the immutable subject.
+// LoginResult is an LDAP sign-in: a session, or the MFA challenge of a user
+// with a second factor. RekeyedUser is set when the sign-in moved an
+// account from its DN to the immutable subject.
 type LoginResult struct {
 	*auth.LoginResult
 	RekeyedUser string `json:"-"`
@@ -595,7 +596,7 @@ func (s *Service) Authenticate(ctx context.Context, slug, username, password str
 	if err != nil {
 		return nil, err
 	}
-	lr, err := s.auth.StartSessionForSSO(ctx, *user, userAgent, ip)
+	lr, err := s.auth.StartSessionForDirectory(ctx, *user, userAgent, ip)
 	if err != nil {
 		return nil, err
 	}

@@ -46,7 +46,7 @@ curl -s -X POST https://dockmesh.example.com/api/v1/auth/mfa \
   -d '{"mfa_token":"...","code":"123456"}'
 ```
 
-The MFA token is valid for five minutes. `code` accepts a TOTP code or a recovery code.
+`POST /api/v1/auth/ldap/{slug}/login` answers the same way. The MFA token is valid for five minutes. `code` accepts a TOTP code or a recovery code.
 
 ### Sessions, refresh and logout
 
