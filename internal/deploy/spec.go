@@ -14,6 +14,18 @@ import (
 // GlobalVars lists the global environment variables; nil means none.
 type GlobalVars func(context.Context) ([]globalenv.Var, error)
 
+// Merge is MergeGlobalEnv with the variables g lists now.
+func (g GlobalVars) Merge(ctx context.Context, stackEnv string) (string, error) {
+	if g == nil {
+		return stackEnv, nil
+	}
+	vars, err := g(ctx)
+	if err != nil {
+		return "", fmt.Errorf("read global environment: %w", err)
+	}
+	return MergeGlobalEnv(vars, stackEnv)
+}
+
 // Spec is what a deploy hands to the host: the compose file with the
 // stack's active override merged in and the .env behind the globals.
 type Spec struct {

@@ -554,17 +554,9 @@ func (m *Manager) GetOrPlaceholder(name string) *Detail {
 	return &Detail{Name: name, Status: "needs_recovery"}
 }
 
-// readEnv prefers the encrypted `.env.age` when it exists (and decrypts
+// readEnvWith prefers the encrypted `.env.age` when it exists (and decrypts
 // via the secrets service) and falls back to plaintext `.env` for
 // backward compatibility.
-func (m *Manager) readEnv(dir string) (string, error) {
-	recorded, err := m.recordedSums(filepath.Base(dir))
-	if err != nil {
-		return "", err
-	}
-	return m.readEnvWith(dir, recorded)
-}
-
 func (m *Manager) readEnvWith(dir string, recorded map[string]string) (string, error) {
 	if ct, err := readStackFile(dir, ".env.age", recorded); err == nil {
 		if m.secrets == nil || !m.secrets.Enabled() {

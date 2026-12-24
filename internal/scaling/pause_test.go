@@ -81,6 +81,15 @@ func TestCheck(t *testing.T) {
 			saveMeta(t, m, dir, validRules)
 			outside(t, dir, "compose.yaml", "services: {web: {image: x, privileged: true}}\n")
 		}, false, stacks.PauseModifiedOutside},
+		{"mounted link nobody confirmed", func(t *testing.T, m *stacks.Manager, dir string) {
+			if _, err := m.Update("app", "services: {web: {image: x, volumes: ['./conf:/c']}}\n", ""); err != nil {
+				t.Fatal(err)
+			}
+			saveMeta(t, m, dir, validRules)
+			if err := os.Symlink(t.TempDir(), filepath.Join(dir, "conf")); err != nil {
+				t.Fatal(err)
+			}
+		}, false, stacks.PauseModifiedOutside},
 		{"override file added outside", func(t *testing.T, m *stacks.Manager, dir string) {
 			saveMeta(t, m, dir, validRules)
 			outside(t, dir, "compose.x.yaml", "services: {web: {privileged: true}}\n")
@@ -111,7 +120,7 @@ func TestCheck(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m, _, dir := scalingEnv(t)
 			tt.setup(t, m, dir)
-			v, err := Check(m, "app")
+			v, err := Check(t.Context(), m, "app")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -68,7 +68,7 @@ func (e *LinkError) Token() string {
 		}
 		parts = append(parts, l.File, l.target, l.sum)
 	}
-	return ConfirmToken(parts...)
+	return confirmToken(parts...)
 }
 
 // linkRow prefixes the sum rows with the confirmed target of a stack file
@@ -256,6 +256,7 @@ func (m *Manager) AddMountLinks(snap *Snapshot, links []Link) error {
 		}
 	}
 	slices.Sort(snap.Changed)
+	snap.Changed = slices.Compact(snap.Changed)
 	return nil
 }
 
@@ -286,9 +287,8 @@ var tokenKey = func() []byte {
 	return k
 }()
 
-// ConfirmToken is a keyed checksum over parts, for a 409 whose retry must
-// confirm exactly what it listed.
-func ConfirmToken(parts ...string) string {
+// confirmToken is a keyed checksum over parts.
+func confirmToken(parts ...string) string {
 	h := hmac.New(sha256.New, tokenKey)
 	for _, p := range parts {
 		_, _ = fmt.Fprintf(h, "%d:", len(p))

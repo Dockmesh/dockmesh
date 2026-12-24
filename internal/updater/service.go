@@ -571,7 +571,7 @@ func (s *Service) stackTarget(ctx context.Context, info *container.InspectRespon
 	if err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
-	if err := deploy.AddMountLinks(ctx, nil, s.stacks, snap, snap.ActiveOverride); err != nil {
+	if err := deploy.AddMountLinks(ctx, nil, s.stacks, snap, snap.Detail.Compose, snap.ActiveOverride); err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
 	confirmed, err := stacks.RequireConfirmed(ctx, snap)

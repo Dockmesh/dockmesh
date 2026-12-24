@@ -2426,6 +2426,10 @@ components:
           type: array
           description: Stack files changed outside Dockmesh since they were last confirmed.
           items: {type: string}
+        modified_links:
+          type: array
+          items: {$ref: "#/components/schemas/StackLink"}
+          description: The files of `modified_outside` that are links, with their targets.
         changed_outside:
           type: array
           description: Services of the stack on the cluster changed outside Dockmesh; a deploy overwrites them only with `overwrite_outside`.

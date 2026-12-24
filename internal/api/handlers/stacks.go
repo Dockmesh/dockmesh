@@ -529,7 +529,7 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 		if d.ModifiedOutside, err = h.Stacks.ModifiedOutside(name); err != nil {
 			slog.Warn("stack file checksums", "stack", name, "err", err)
 		}
-		if v, err := scaling.Check(h.Stacks, name); err != nil {
+		if v, err := scaling.Check(r.Context(), h.Stacks, name); err != nil {
 			slog.Warn("auto-scaling check", "stack", name, "err", err)
 		} else {
 			d.ScalerPaused = v.Pause
@@ -1571,17 +1571,25 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 // confirmation. A caller that builds containers from the files must use
 // the returned ones, not a later read of the directory.
 func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name string) (*stacks.Snapshot, bool) {
+	return h.checkStackFor(w, r, name, func(snap *stacks.Snapshot) (string, string) {
+		if env := r.URL.Query().Get("environment"); env != "" {
+			return snap.Detail.Compose, env
+		}
+		return snap.Detail.Compose, snap.ActiveOverride
+	})
+}
+
+// checkStackFor is checkStack for a deploy of the compose file and override
+// that deployed returns.
+func (h *Handlers) checkStackFor(w http.ResponseWriter, r *http.Request, name string, deployed func(*stacks.Snapshot) (compose, override string)) (*stacks.Snapshot, bool) {
 	snap, err := h.Stacks.Snapshot(name)
 	if err != nil {
 		writeStackError(w, err)
 		return nil, false
 	}
-	override := r.URL.Query().Get("environment")
-	if override == "" {
-		override = snap.ActiveOverride
-	}
-	if err := deploy.AddMountLinks(r.Context(), h.globalVars(), h.Stacks, snap, override); err != nil {
-		writeStackError(w, err)
+	base, override := deployed(snap)
+	if err := deploy.AddMountLinks(r.Context(), h.globalVars(), h.Stacks, snap, base, override); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return nil, false
 	}
 	return snap, h.checkChanged(w, r, snap)

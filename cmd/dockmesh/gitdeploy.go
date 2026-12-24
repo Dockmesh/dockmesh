@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
@@ -108,14 +107,11 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 	if err != nil {
 		return nil, err
 	}
-	if err := deploy.AddMountLinks(ctx, g.globals, g.stacks, snap, snap.ActiveOverride); err != nil {
+	if err := deploy.AddMountLinks(ctx, g.globals, g.stacks, snap, snap.Detail.Compose, snap.ActiveOverride); err != nil {
 		return nil, err
 	}
 	if len(snap.Changed) > 0 {
-		if err := g.stacks.CheckGitDeploy(ctx, stackName); err != nil {
-			return nil, err
-		}
-		return nil, fmt.Errorf("%w: %s", stacks.ErrModifiedOutside, strings.Join(snap.Changed, ", "))
+		return nil, g.stacks.HoldGitDeploy(ctx, stackName, snap.Changed)
 	}
 	detail := snap.Detail
 	dir, err := g.stacks.Dir(stackName)

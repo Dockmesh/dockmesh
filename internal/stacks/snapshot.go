@@ -132,7 +132,7 @@ func (m *Manager) Snapshot(name string) (*Snapshot, error) {
 	return snap, nil
 }
 
-// envFrom is readEnv on bytes already read.
+// envFrom is readEnvWith on bytes already read.
 func (m *Manager) envFrom(age, plain []byte) (string, error) {
 	if age != nil {
 		if m.secrets == nil || !m.secrets.Enabled() {
