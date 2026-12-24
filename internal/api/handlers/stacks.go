@@ -1571,7 +1571,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 // confirmation. A caller that builds containers from the files must use
 // the returned ones, not a later read of the directory.
 func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name string) (*stacks.Snapshot, bool) {
-	return h.checkStackFor(w, r, name, func(snap *stacks.Snapshot) (string, string) {
+	return h.checkStackFor(w, r, name, h.globalVars(), func(snap *stacks.Snapshot) (string, string) {
 		if env := r.URL.Query().Get("environment"); env != "" {
 			return snap.Detail.Compose, env
 		}
@@ -1580,15 +1580,15 @@ func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name strin
 }
 
 // checkStackFor is checkStack for a deploy of the compose file and override
-// that deployed returns.
-func (h *Handlers) checkStackFor(w http.ResponseWriter, r *http.Request, name string, deployed func(*stacks.Snapshot) (compose, override string)) (*stacks.Snapshot, bool) {
+// that deployed returns, filled in with globals and the stack's .env.
+func (h *Handlers) checkStackFor(w http.ResponseWriter, r *http.Request, name string, globals deploy.GlobalVars, deployed func(*stacks.Snapshot) (compose, override string)) (*stacks.Snapshot, bool) {
 	snap, err := h.Stacks.Snapshot(name)
 	if err != nil {
 		writeStackError(w, err)
 		return nil, false
 	}
 	base, override := deployed(snap)
-	if err := deploy.AddMountLinks(r.Context(), h.globalVars(), h.Stacks, snap, base, override); err != nil {
+	if err := deploy.AddMountLinks(r.Context(), globals, h.Stacks, snap, base, override); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return nil, false
 	}

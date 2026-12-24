@@ -193,7 +193,8 @@ func (h *Handlers) allowStackRebuild(w http.ResponseWriter, r *http.Request, con
 		h.denyPerm(w, r, rbac.PermStacksDeploy, "updating a container of stack "+stack+" needs the stacks.deploy permission")
 		return nil, false
 	}
-	snap, ok := h.checkStack(w, r, stack)
+	// Only what the updater builds from: compose.yaml and .env.
+	snap, ok := h.checkStackFor(w, r, stack, nil, func(snap *stacks.Snapshot) (string, string) { return snap.Detail.Compose, "" })
 	if !ok {
 		return nil, false
 	}
