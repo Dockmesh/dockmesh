@@ -237,7 +237,14 @@ func readTracked(path string) ([]byte, string, error) {
 // ReadStackFile returns the content of a stack file. It fails for anything
 // that isn't a regular file, without blocking on a FIFO.
 func ReadStackFile(path string) ([]byte, error) {
-	b, sum, err := readTracked(path)
+	var (
+		b   []byte
+		sum string
+	)
+	err := safepath.WaitLease(func() (err error) {
+		b, sum, err = readTracked(path)
+		return err
+	})
 	switch {
 	case err != nil:
 		return nil, err
