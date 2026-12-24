@@ -1,3 +1,0 @@
-kind: Security
-body: Saving, restoring or syncing a stack never writes through a link in the stack folder, on the server and on agents. A link in place of a stack file is replaced by a regular file, the file behind it stays unchanged, and a notice names the link
-time: 2026-12-23T11:15:00.000000000Z
