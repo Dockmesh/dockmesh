@@ -1,0 +1,3 @@
+kind: Security
+body: The short-lived helper containers behind the volume browser and volume downloads no longer write file content to Docker's container log
+time: 2026-12-24T19:04:18.990065766Z
