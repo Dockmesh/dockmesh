@@ -642,6 +642,15 @@ func (e *Executor) streamSources(ctx context.Context, sources []Source, hostTarg
 func (e *Executor) stackEnv(ctx context.Context, dir, name string) (stackEnv, error) {
 	var out stackEnv
 	detail, err := e.stacks.Get(name)
+	var held *stacks.LinkError
+	if errors.As(err, &held) {
+		// The archive stores links as links, so only the variables are
+		// missing here; without any in the compose file nothing depends
+		// on them.
+		if d := e.stacks.GetHeld(held); d.Compose != "" && !strings.Contains(d.Compose, "$") {
+			detail, err = d, nil
+		}
+	}
 	if err != nil {
 		return out, fmt.Errorf("read stack %s: %w", name, err)
 	}
@@ -1102,9 +1111,7 @@ func (e *Executor) sourceSecrets(sources []Source) []string {
 		if src.Type != "stack" {
 			continue
 		}
-		if d, err := e.stacks.Get(src.Name); err == nil && d != nil {
-			out = append(out, operations.EnvValues(d.Env)...)
-		}
+		out = append(out, operations.EnvValues(e.stacks.EnvToMask(src.Name))...)
 	}
 	return out
 }

@@ -184,7 +184,7 @@ func (h *Handlers) checkBackupJobPlacement(w http.ResponseWriter, r *http.Reques
 func (h *Handlers) stackJobProblem(r *http.Request, stack, hostID string) string {
 	notHere := "stack " + stack + " is not deployed on host " + hostID
 	if h.Stacks != nil {
-		if _, err := h.Stacks.Get(stack); err != nil {
+		if _, err := h.Stacks.Get(stack); err != nil && !errors.Is(err, stacks.ErrLinkHeld) {
 			return notHere
 		}
 	}

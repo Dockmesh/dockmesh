@@ -322,6 +322,10 @@ func NewRouter(h *handlers.Handlers, authSvc *auth.Service, webFS fs.FS, metrics
 				r.Post("/stacks/{name}/env-import", h.ImportStackEnv)
 			})
 			r.Group(func(r chi.Router) {
+				r.Use(middleware.RequirePerm(rbac.PermStacksDeploy))
+				r.Post("/stacks/{name}/links/confirm", h.ConfirmStackLinks)
+			})
+			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequirePerm(rbac.PermStacksDelete))
 				r.Delete("/stacks/{name}", h.DeleteStack)
 				r.Get("/stacks/{name}/cleanup-preview", h.CleanupPreview)

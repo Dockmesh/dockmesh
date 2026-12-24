@@ -76,7 +76,7 @@ func Resolve(ctx context.Context, globals GlobalVars, dir, name, baseCompose, st
 	if err != nil {
 		return Spec{}, fmt.Errorf("environment %s: %w", spec.Override, err)
 	}
-	refs, err := compose.ReferencedFiles(ctx, dir, name, spec.Env, spec.Override, []byte(baseCompose), overlay)
+	refs, _, err := compose.ReferencedFiles(ctx, dir, name, spec.Env, spec.Override, []byte(baseCompose), overlay)
 	if err != nil {
 		return Spec{}, fmt.Errorf("environment %s: %w", spec.Override, err)
 	}

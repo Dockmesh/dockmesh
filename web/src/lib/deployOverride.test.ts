@@ -4,7 +4,7 @@ import { ApiError, type Confirmations } from '$lib/api';
 const answers: boolean[] = [];
 vi.mock('$lib/stores/confirm.svelte', () => ({ confirm: { ask: vi.fn(async () => answers.shift() ?? false) } }));
 
-const { retryConfirmed } = await import('./deployOverride');
+const { changedFiles, retryConfirmed } = await import('./deployOverride');
 
 const outside = (token: string, stack = 'app') =>
   new ApiError('changed', 409, { code: 'modified_outside', stack, files: ['db.env'], confirm_token: token });
@@ -59,5 +59,13 @@ describe('retryConfirmed', () => {
     const s = server(outside('a'), outside('a'));
     await expect(retryConfirmed('app', askExternal, s.call)).rejects.toThrow('changed');
     expect(s.sent).toHaveLength(2);
+  });
+});
+
+describe('changedFiles', () => {
+  it('names the target of a file that is a link', () => {
+    const links = [{ file: '.env', target: '/srv/shared.env' }];
+    expect(changedFiles(['compose.yaml', '.env'], links)).toBe('compose.yaml, .env → /srv/shared.env');
+    expect(changedFiles(['compose.yaml'])).toBe('compose.yaml');
   });
 });

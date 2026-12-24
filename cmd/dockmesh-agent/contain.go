@@ -11,6 +11,9 @@ import (
 	"strings"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/layout"
+	"github.com/dockmesh/dockmesh/internal/linkguard"
 	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/stackfiles"
 	"github.com/dockmesh/dockmesh/internal/stackhelper"
@@ -43,6 +46,41 @@ func (d stackDirs) home(name string) string {
 }
 
 func (d stackDirs) all() []string { return append([]string{d.current}, d.earlier...) }
+
+// guardOwnPaths names the folders a deploy refuses to mount through a link:
+// the agent's and those of a server on the same machine.
+func guardOwnPaths(data string, dirs stackDirs) {
+	linkguard.Set(linkguard.Paths{
+		StackRoots: append(dirs.all(), filepath.Join(data, "stacks")),
+		Dirs:       []string{data, defaultDataDir, legacyDataDir, filepath.Dir(agentEnvFile), layout.ConfigDir},
+	})
+	compose.SetMountLinkRecords(mountedLinks{filepath.Join(data, stackLinksDir)})
+}
+
+const stackLinksDir = "stacklinks"
+
+// mountedLinks keeps the links each stack mounted at its last deploy in one
+// file per stack, out of reach of the stack's containers.
+type mountedLinks struct{ dir string }
+
+func (l mountedLinks) Load(stack string) (map[string]string, bool, error) {
+	b, err := os.ReadFile(filepath.Join(l.dir, stack+".json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	links := map[string]string{}
+	if err := json.Unmarshal(b, &links); err != nil {
+		return nil, false, err
+	}
+	return links, true, nil
+}
+
+func (l mountedLinks) Save(stack string, links map[string]string) error {
+	return writeStackJSON(l.dir, stack, links)
+}
 
 func isDir(p string) bool {
 	fi, err := os.Lstat(p)
@@ -262,7 +300,7 @@ func applyStackFiles(dirs stackDirs, manifestDir, name string, set *stackfiles.S
 	if err != nil {
 		return rep, err
 	}
-	if err := writeStackFilesManifest(manifestDir, name, next); err != nil {
+	if err := writeStackJSON(manifestDir, name, next); err != nil {
 		return rep, fmt.Errorf("record stack files: %w", err)
 	}
 	return rep, nil
@@ -289,11 +327,12 @@ func parseStackFilesManifest(name string, b []byte) *stackfiles.Manifest {
 	return &m
 }
 
-func writeStackFilesManifest(dir, name string, m *stackfiles.Manifest) error {
+// writeStackJSON writes v to the file of stack name in dir.
+func writeStackJSON(dir, name string, v any) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	b, err := json.Marshal(m)
+	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
@@ -313,7 +352,7 @@ func writeStackFilesManifest(dir, name string, m *stackfiles.Manifest) error {
 	return os.Rename(tmp.Name(), filepath.Join(dir, name+".json"))
 }
 
-func removeStackFilesManifest(dir, name string) error {
+func removeStackJSON(dir, name string) error {
 	if err := stacks.ValidateName(name); err != nil {
 		return err
 	}

@@ -623,7 +623,10 @@ func (s *Service) sync(ctx context.Context, stackName string, firstSync bool) (*
 		// records the result as written by Dockmesh, which would hide
 		// changes made outside it from the deploy check.
 		if s.stacks != nil {
-			if _, gerr := s.stacks.Get(stackName); gerr == nil {
+			if _, gerr := s.stacks.Get(stackName); errors.Is(gerr, stacks.ErrLinkHeld) {
+				s.recordSyncError(ctx, stackName, gerr)
+				return nil, gerr
+			} else if gerr == nil {
 				if err := s.stacks.CheckGitDeploy(ctx, stackName); err != nil {
 					s.recordSyncError(ctx, stackName, err)
 					return nil, err
@@ -962,7 +965,9 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 	}
 	compose, envFromRepo := src.compose, src.env
 	var links []safepath.Replaced
-	if _, err := s.stacks.Get(stackName); err != nil {
+	if _, err := s.stacks.Get(stackName); errors.Is(err, stacks.ErrLinkHeld) {
+		return drift, created, err
+	} else if err != nil {
 		// First sync — seed both compose + .env straight from the repo.
 		// The merger still runs to surface compose `${VAR}` that the
 		// repo's .env doesn't cover (catches drift in fresh repos too).
@@ -985,6 +990,8 @@ func (s *Service) copyIntoStack(cloneDir, pathInRepo, stackName string, firstSyn
 		stackEnv := ""
 		if detail, derr := s.stacks.Get(stackName); derr == nil {
 			stackEnv = detail.Env
+		} else if errors.Is(derr, stacks.ErrLinkHeld) {
+			return drift, created, derr
 		}
 		merged, d := mergeEnvFiles(stackEnv, envFromRepo, string(compose))
 		drift = d

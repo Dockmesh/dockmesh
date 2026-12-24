@@ -1037,6 +1037,7 @@ export interface SwarmPreview {
   external_networks: string[];
   objects: SwarmObjectPlan[];
   modified_outside: string[];
+  modified_links?: StackLink[];
   confirm_token?: string;
   plan_hash?: string;
   prune?: SwarmPrune;
@@ -1174,6 +1175,15 @@ export interface ReplacedLink {
   target?: string;
 }
 
+// A stack file that is a link, with the file it leads to. stack names the
+// other stack whose folder holds that file; a blocked link is never followed.
+export interface StackLink {
+  file: string;
+  target: string;
+  stack?: string;
+  blocked?: boolean;
+}
+
 export interface StackDetail {
   name: string;
   compose: string;
@@ -1184,6 +1194,8 @@ export interface StackDetail {
   status?: 'ok' | 'needs_recovery';
   modified_outside?: string[];
   replaced_links?: ReplacedLink[];
+  held_links?: StackLink[];
+  held_links_token?: string;
   scaler_paused?: ScalerPause;
   writable_stack_dir_mounts?: StackDirMount[];
   swarm_name_warnings?: string[];
@@ -3173,6 +3185,12 @@ export const api = {
         `/stacks/${encodeURIComponent(name)}/env-reading`,
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reading }) }
       ),
+    confirmLinks: (name: string, token: string) =>
+      request<void>(`/stacks/${encodeURIComponent(name)}/links/confirm`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm_token: token })
+      }),
     importEnvPreview: (name: string, content: string) =>
       request<EnvImportPreview>(`/stacks/${encodeURIComponent(name)}/env-import`, {
         method: 'POST',

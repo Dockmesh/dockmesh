@@ -60,7 +60,7 @@ func (h *Handlers) clusterSourceProblem(r *http.Request, in backup.JobInput) (st
 	case "stack":
 		notHere := "stack " + src.Name + " is not deployed on cluster " + in.ClusterID
 		if h.Stacks != nil {
-			if _, err := h.Stacks.Get(src.Name); err != nil {
+			if _, err := h.Stacks.Get(src.Name); err != nil && !errors.Is(err, stacks.ErrLinkHeld) {
 				return notHere, http.StatusBadRequest
 			}
 		}

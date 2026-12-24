@@ -117,7 +117,7 @@ func (c *Controller) loop(ctx context.Context) {
 
 func (c *Controller) tick(ctx context.Context) {
 	for _, s := range c.stacks.List() {
-		v, err := Check(c.stacks, s.Name)
+		v, err := Check(ctx, c.stacks, s.Name)
 		if err != nil {
 			slog.Debug("scaling: check stack", "stack", s.Name, "err", err)
 			continue
@@ -366,7 +366,7 @@ func CheckedScale(sm *stacks.Manager, locks *stacklock.Locks, deployments *stack
 		if d == nil || d.Status != "deployed" || d.TargetKind != stacks.TargetHost || stacklock.Host(d.HostID) != t.LockKey().Target {
 			return fmt.Errorf("%w: stack %s is not deployed there", errCountChanged, stack)
 		}
-		v, err := Check(sm, stack)
+		v, err := Check(ctx, sm, stack)
 		if err != nil {
 			return err
 		}

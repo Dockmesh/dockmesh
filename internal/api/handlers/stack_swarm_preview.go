@@ -38,6 +38,8 @@ type swarmPreviewResponse struct {
 	// writes them; never a value.
 	Objects         []swarmObjectPlan `json:"objects"`
 	ModifiedOutside []string          `json:"modified_outside"`
+	// ModifiedLinks are the files of ModifiedOutside that are links.
+	ModifiedLinks []stacks.Link `json:"modified_links"`
 	// ConfirmToken is what a deploy sends as confirm_external to confirm
 	// exactly the ModifiedOutside files with the content shown here.
 	ConfirmToken string `json:"confirm_token,omitempty"`
@@ -111,6 +113,7 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		ExternalNetworks: []string{},
 		Objects:          []swarmObjectPlan{},
 		ModifiedOutside:  nonNil(snap.Changed),
+		ModifiedLinks:    nonNil(snap.ChangedLinks()),
 		ConfirmToken:     snap.ChangeToken(),
 		ChangedOutside:   []swarmChangedService{},
 	}

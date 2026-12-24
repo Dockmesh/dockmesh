@@ -155,7 +155,7 @@ func RemoveHelper(ctx context.Context, cli HelperRemoveAPI, id string) {
 	defer helpers.removed(id)
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), HelperTimeout)
 	defer cancel()
-	if _, err := cli.ContainerRemove(rctx, id, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
+	if _, err := cli.ContainerRemove(rctx, id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
 		slog.Warn("remove helper container", "id", id, "err", err)
 	}
 }

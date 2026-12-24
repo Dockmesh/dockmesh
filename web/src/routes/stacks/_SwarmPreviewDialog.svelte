@@ -2,6 +2,7 @@
   import { api, ApiError, type Cluster, type SwarmDeployResult, type SwarmPreview, type SwarmPreviewFinding } from '$lib/api';
   import { Button, Modal } from '$lib/components/ui';
   import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-svelte';
+  import { changedFiles } from '$lib/deployOverride';
   import { m } from '$lib/paraglide/messages.js';
   import SwarmChangeList from '$lib/components/SwarmChangeList.svelte';
 
@@ -246,7 +247,7 @@
       {#if preview.modified_outside.length > 0}
         <div class="flex items-start gap-2 text-xs text-[var(--color-warning-400)]">
           <AlertTriangle class="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          {m.stacks_swp_modified({ files: preview.modified_outside.join(', ') })}
+          {m.stacks_swp_modified({ files: changedFiles(preview.modified_outside, preview.modified_links) })}
         </div>
       {/if}
 

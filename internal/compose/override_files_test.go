@@ -18,7 +18,7 @@ func TestOverrideWithStackFolderFiles(t *testing.T) {
 		"compose.yaml": base, "compose.prod.yaml": overlay,
 		"app.env": "APP=1\n", "prod.env": "PROD=1\n", "labels": "team=ops\n",
 	})
-	refs, err := ReferencedFiles(ctx, dir, "app", ownEnvContent, "prod", []byte(base), []byte(overlay))
+	refs, _, err := ReferencedFiles(ctx, dir, "app", ownEnvContent, "prod", []byte(base), []byte(overlay))
 	if err != nil {
 		t.Fatal(err)
 	}

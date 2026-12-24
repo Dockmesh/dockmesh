@@ -671,7 +671,7 @@ func checksumState(run *backup.Run) string {
 func (h *Handlers) requireStackRestoreTarget(w http.ResponseWriter, r *http.Request, stack, hostID string) bool {
 	perm := rbac.PermStacksCreate
 	if h.Stacks != nil {
-		if _, err := h.Stacks.Get(stack); err == nil {
+		if _, err := h.Stacks.Get(stack); err == nil || errors.Is(err, stacks.ErrLinkHeld) {
 			perm = rbac.PermStacksUpdate
 		}
 	}
@@ -906,11 +906,7 @@ func (h *Handlers) stackEnvValues(name string) []string {
 	if h.Stacks == nil || name == "" {
 		return nil
 	}
-	d, err := h.Stacks.Get(name)
-	if err != nil || d == nil {
-		return nil
-	}
-	return operations.EnvValues(d.Env)
+	return operations.EnvValues(h.Stacks.EnvToMask(name))
 }
 
 // runTargetsVisible reports whether the caller may see the targets an

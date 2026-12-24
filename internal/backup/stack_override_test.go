@@ -1,8 +1,10 @@
 package backup
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/globalenv"
 	"github.com/dockmesh/dockmesh/internal/scaling"
 	"github.com/dockmesh/dockmesh/internal/secrets"
+	"github.com/dockmesh/dockmesh/internal/stackhelper"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
@@ -99,5 +102,52 @@ func TestStackBackupFollowsDeployedOverride(t *testing.T) {
 				t.Fatalf("volumes %v (passed %v), want %v", got, res.Passed, tt.want)
 			}
 		})
+	}
+}
+
+// A link into another stack's folder is archived as a link, and stops the
+// backup only when the compose file needs the variables behind it.
+func TestStackBackupWithAHeldLink(t *testing.T) {
+	const secret = "of-the-other-stack"
+	for compose, ok := range map[string]bool{
+		"services:\n  app:\n    image: nginx\n":        true,
+		"services:\n  app:\n    image: nginx:${TAG}\n": false,
+	} {
+		mgr, err := stacks.NewManager(t.TempDir(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer mgr.Close()
+		if _, err := mgr.Create("web", compose, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mgr.Create("other", compose, "TOKEN="+secret+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := mgr.Dir("web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../other/.env", filepath.Join(dir, ".env")); err != nil {
+			t.Fatal(err)
+		}
+		env, err := (&Executor{stacks: mgr}).stackEnv(t.Context(), dir, "web")
+		if (err == nil) != ok || env.Env != "" {
+			t.Errorf("%q: env %q (%v), want ok %v", compose, env.Env, err, ok)
+		}
+		var names []string
+		if err := (*stackhelper.Helper)(nil).Walk(t.Context(), mgr.Root(), dir, func(hdr *tar.Header, r io.Reader) error {
+			names = append(names, hdr.Name+hdr.Linkname)
+			if r == nil {
+				return nil
+			}
+			b, err := io.ReadAll(r)
+			if bytes.Contains(b, []byte(secret)) {
+				t.Errorf("%s holds the other stack's value", hdr.Name)
+			}
+			return err
+		}); err != nil || !slices.Contains(names, ".env../other/.env") {
+			t.Errorf("archive holds %v (%v)", names, err)
+		}
 	}
 }

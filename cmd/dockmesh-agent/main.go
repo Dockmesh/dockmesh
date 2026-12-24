@@ -131,6 +131,7 @@ func main() {
 		slog.Error("data dir", "err", err)
 		os.Exit(1)
 	}
+	guardOwnPaths(cfg.dataDir, agentStackDirs())
 	agentLayout = detectLayout(cfg.dataDir)
 	legacyOpenBinDir(cfg.dataDir)
 
@@ -1504,7 +1505,8 @@ func handleRequest(ctx context.Context, conn *websocket.Conn, cli *client.Client
 		_ = json.Unmarshal(f.Payload, &req)
 		err := deleteStack(ctx, stackhelper.New(cli), agentStackDirs(), req.Name)
 		if err == nil {
-			err = removeStackFilesManifest(filepath.Join(dataDir(), stackFilesDir), req.Name)
+			err = errors.Join(removeStackJSON(filepath.Join(dataDir(), stackFilesDir), req.Name),
+				removeStackJSON(filepath.Join(dataDir(), stackLinksDir), req.Name))
 		}
 		respond(conn, f.ID, struct{}{}, err)
 
