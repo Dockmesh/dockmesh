@@ -103,7 +103,7 @@ func (s *Service) RenderInstallScript() ([]byte, error) {
 	return []byte(out), nil
 }
 
-// InstallHandler serves the generic installer and the agent binaries on
+// InstallHandler serves the installer and the agent binaries on
 // the agent listener. Every request counts against the per-IP limiter:
 // the routes are public and a binary download is the most expensive thing
 // the listener does for an unauthenticated client.

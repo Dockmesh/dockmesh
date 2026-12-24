@@ -65,7 +65,7 @@ func TestInstallHandler(t *testing.T) {
 	}
 }
 
-func TestRenderInstallScriptGeneric(t *testing.T) {
+func TestRenderInstallScript(t *testing.T) {
 	svc, mgr := newTestService(t)
 	setupInstallAssets(t)
 	out, err := svc.RenderInstallScript()

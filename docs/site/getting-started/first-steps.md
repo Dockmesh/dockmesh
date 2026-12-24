@@ -12,7 +12,7 @@ How you get the first admin account depends on how you installed:
 | Install method | First admin |
 |---|---|
 | Installer script | You created it in the setup wizard at `/setup`. It takes you to the sign-in page at the base URL when it is done. |
-| Setup file (`DOCKMESH_SETUP_FILE`, `setup apply`, `init`) | The admin named in the file; `init --yes` wrote the generated password to the file it names (`/root/dockmesh-admin-password` by default). |
+| Setup file (`DOCKMESH_SETUP_FILE`, `setup apply`) | The admin named in the file. Installs made with `dockmesh init --yes` before 0.7.0: the generated password is in the file it named (`/root/dockmesh-admin-password` by default). |
 | From source | You created it with `./dockmesh admin create --username <name> --role admin` before the first start, or in the setup wizard at `/setup`. |
 
 If you lose the admin password, reset it on the server:

@@ -989,10 +989,7 @@ func main() {
 	})
 	hostRegistry.SetOnInterrupted(reportInterrupted(noticesSvc, auditSvc))
 	noticesSvc.Register("api-tokens.legacy", apiTokensSvc.SyncLegacyNotice)
-	// Raised by 0.6 for each use of the installer on the web port, which is gone.
-	noticesSvc.Register("agents.web-port-install", func(ctx context.Context, n *notices.Service) error {
-		return n.Resolve(ctx, "agents.web-port-install")
-	})
+	noticesSvc.Register(webPortInstallNoticeKey, resolveWebPortInstallNotice)
 	proxySvc.SetNotices(noticesSvc)
 	clustersSvc := clusters.New(database, hostRegistry)
 	clustersSvc.SetAudit(auditSvc)
