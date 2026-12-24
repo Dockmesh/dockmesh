@@ -240,6 +240,35 @@ func TestTargetChangeEndsTheApproval(t *testing.T) {
 	}
 }
 
+// Trusting another host key changes where the archives go, too.
+func TestHostKeyOfAJobEndsTheApproval(t *testing.T) {
+	for _, target := range []any{nil, 1} {
+		for user, kept := range map[string]bool{"keeper": false, "boss": true} {
+			e, _ := newOwnVolumeEnv(t)
+			e.router.Group(func(r chi.Router) {
+				r.Use(middleware.NewAuth(e.h.Auth))
+				r.With(middleware.RequirePerm(rbac.PermBackupsUpdate)).Post("/jobs/{id}/accept-host-key", e.h.AcceptBackupHostKey)
+			})
+			if _, err := e.db.Exec(`INSERT INTO backup_targets (id, name, type) VALUES (1, 't', 'sftp')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.db.Exec(`INSERT INTO backup_jobs (id, name, target_type, target_id, sources) VALUES (1, 'j', 'sftp', ?, '[{"type":"stack","name":"plain","saved_by_admin":true}]')`, target); err != nil {
+				t.Fatal(err)
+			}
+			if rr := e.do(http.MethodPost, "/jobs/1/accept-host-key", e.login(user).AccessToken, nil); rr.Code != http.StatusConflict {
+				t.Errorf("target %v, %s: %d: %s", target, user, rr.Code, rr.Body)
+			}
+			var sources string
+			if err := e.db.QueryRow(`SELECT sources FROM backup_jobs WHERE id = 1`).Scan(&sources); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(sources, `"saved_by_admin":true`); got != kept {
+				t.Errorf("target %v, %s: job sources %s", target, user, sources)
+			}
+		}
+	}
+}
+
 // A host whose containers can't be listed refuses non-admins, not admins.
 func TestOwnVolumesOfUnreadableHost(t *testing.T) {
 	for _, listErr := range []error{errors.New("timeout"), host.ErrNoDocker, host.ErrAgentOffline} {

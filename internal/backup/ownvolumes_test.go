@@ -21,11 +21,15 @@ type ownHost struct {
 	*fakeHost
 	mounts  string
 	listErr error
+	onList  func()
 }
 
 func (o *ownHost) Pick(string) (hostBackupTarget, error) { return o.fakeHost, nil }
 
 func (o *ownHost) OwnVolumes(context.Context, string) (host.OwnVolumes, error) {
+	if o.onList != nil {
+		o.onList()
+	}
 	return host.FindOwnVolumes("fake", []container.Summary{{
 		ID: "s", Image: host.OwnImagePrefix + "dockmesh:1", Mounts: []container.MountPoint{{Type: mount.TypeVolume, Name: o.mounts}},
 	}}), o.listErr
@@ -155,6 +159,34 @@ func TestAdminJobKeepsRunning(t *testing.T) {
 			t.Fatal(err)
 		}
 		svc.SetAdminCheck(func(string) bool { return false })
+	}
+}
+
+// A run whose target someone else changes while it starts must not write
+// there on the approval it read before.
+func TestApprovalRevokedWhileTheRunStarts(t *testing.T) {
+	svc, h, root := newOwnTest(t)
+	ctx := context.Background()
+	in := volumeJob("copy", root)
+	in.SavedByAdmin = ptr(true)
+	job, err := svc.CreateJob(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.onList = func() {
+		if err := svc.RevokeJobApproval(ctx, job.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	run, err := svc.RunNow(ctx, job.ID)
+	if err != nil || run.Status != StatusFailed || !strings.Contains(run.Error, ErrOwnVolumeJob.Error()) {
+		t.Fatalf("%+v, %v", run, err)
+	}
+	if n := len(archives(t, root)); n != 0 {
+		t.Errorf("%d archives written", n)
+	}
+	if !ownNoticeOpen(t, svc, job.ID) {
+		t.Error("no notice")
 	}
 }
 

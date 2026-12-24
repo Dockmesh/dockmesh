@@ -259,6 +259,9 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	if err != nil {
 		return fail("build target", err), nil, nil
 	}
+	if err := guard.recheck(ctx); err != nil {
+		return fail("check volumes", err), nil, nil
+	}
 	op.StepDone(StepPrepare, "")
 
 	// Pre-hooks typically stop or lock a service, so once one of them has
