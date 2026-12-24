@@ -10,6 +10,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/migration"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/stacks"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -47,6 +48,9 @@ func (h *Handlers) InitiateMigration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.refuseOwnProject(w, r, req.TargetHostID, name) {
+		return
+	}
+	if h.refuseOwnVolumeMigration(w, r, name) {
 		return
 	}
 	snap, ok := h.checkStack(w, r, name)
@@ -87,6 +91,28 @@ func (h *Handlers) InitiateMigration(w http.ResponseWriter, r *http.Request) {
 		"hooks_digest": req.ConfirmHooks,
 	})
 	writeJSON(w, http.StatusAccepted, m)
+}
+
+// refuseOwnVolumeMigration answers a non-admin whose migration of stack
+// would copy one of Dockmesh's own volumes, or when that can't be told.
+func (h *Handlers) refuseOwnVolumeMigration(w http.ResponseWriter, r *http.Request, stack string) bool {
+	if h.callerIsAdmin(r) || h.Deployments == nil {
+		return false
+	}
+	dep, err := h.Deployments.Get(r.Context(), stack)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return true
+	}
+	if dep == nil || dep.TargetKind == stacks.TargetCluster {
+		return false
+	}
+	err = h.newOwnVolumeCheck().checkMigration(r.Context(), dep.HostID, stack)
+	if errors.Is(err, errMigrateOwnVolume) {
+		h.denyPerm(w, r, rbac.PermSystemUpdate, err.Error())
+		return true
+	}
+	return !h.allowOwnVolume(w, r, false, err)
 }
 
 // GetMigration returns the current state of a migration.
@@ -259,6 +285,9 @@ func (h *Handlers) PreflightMigration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.refuseOwnProject(w, r, req.TargetHostID, name) {
+		return
+	}
+	if h.refuseOwnVolumeMigration(w, r, name) {
 		return
 	}
 	result, err := h.Migrations.Preflight(r.Context(), name, req.TargetHostID)

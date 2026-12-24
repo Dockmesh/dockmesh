@@ -37,6 +37,7 @@ type Service struct {
 	usage       ContainerUsage
 	volumeIO    func(hostID string) (VolumeIO, error)
 	locks       *stacklock.Locks
+	mayCopy     func(ctx context.Context, hostID, volume, userID string) error
 
 	mu     sync.Mutex
 	active map[string]context.CancelFunc // migration ID → cancel
@@ -575,6 +576,14 @@ func (s *Service) phaseSyncing(ctx context.Context, m *Migration) error {
 	vols, err := s.volumePlan(ctx, m, source, target)
 	if err != nil || len(vols) == 0 {
 		return err
+	}
+	for _, v := range vols {
+		if s.mayCopy == nil {
+			break
+		}
+		if err := s.mayCopy(ctx, m.SourceHostID, v.name, m.InitiatedBy); err != nil {
+			return err
+		}
 	}
 	return s.copyVolumes(ctx, m, target, vols)
 }

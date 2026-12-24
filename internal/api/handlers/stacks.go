@@ -1208,7 +1208,7 @@ func (h *Handlers) filterDiscovered(r *http.Request, in []adopt.DiscoveredStack)
 
 func discoveredOwn(d adopt.DiscoveredStack) bool {
 	for _, s := range d.Services {
-		if isOwnSummary(d.HostID, container.Summary{ID: s.ContainerID, Image: s.Image}) {
+		if host.IsOwnContainer(d.HostID, container.Summary{ID: s.ContainerID, Image: s.Image}) {
 			return true
 		}
 	}

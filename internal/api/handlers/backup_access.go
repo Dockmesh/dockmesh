@@ -73,12 +73,17 @@ func (h *Handlers) requireTargetAccess(w http.ResponseWriter, r *http.Request, t
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return false
 	}
+	own := h.newOwnVolumeCheck()
 	for i := range jobs {
-		if !h.requireJobAccess(w, r, &jobs[i], nil) {
+		if !h.requireJobAccess(w, r, &jobs[i], nil) || !h.requireSourcesNotOwn(w, r, own, jobs[i].HostID, jobs[i].Sources) {
 			return false
 		}
 	}
-	return true
+	if h.callerIsAdmin(r) {
+		return true
+	}
+	held, err := h.Backups.TargetHoldsOwnVolumes(r.Context(), targetID)
+	return h.allowOwnVolume(w, r, held, err)
 }
 
 // isAuditTarget reports whether the audit log is archived to targetID.
@@ -205,21 +210,28 @@ func (h *Handlers) runForAccess(w http.ResponseWriter, r *http.Request, perm rba
 	if !h.requireRunAccess(w, r, run, perm) {
 		return nil, false
 	}
-	if !h.requireSourcesNotOwn(w, r, run.Sources) {
-		return nil, false
+	if !h.callerIsAdmin(r) {
+		own, err := h.Backups.RunHoldsOwnVolumes(r.Context(), run)
+		if perm == rbac.PermBackupsView || perm == rbac.PermBackupsDelete {
+			// These don't open the archive, so not being able to look into
+			// it refuses nothing.
+			err = nil
+		}
+		if h.writeArchiveMissing(w, r, run, err) || !h.allowOwnVolume(w, r, own, err) {
+			return nil, false
+		}
 	}
 	return run, true
 }
 
-// requireSourcesNotOwn keeps runs and jobs that back up Dockmesh's own
-// volumes to admins: their archives hold the proxy's TLS keys.
-func (h *Handlers) requireSourcesNotOwn(w http.ResponseWriter, r *http.Request, sources []backup.Source) bool {
-	for _, src := range sources {
-		if src.Type == "volume" && !h.requireVolumeNotOwn(w, r, src.Name) {
-			return false
-		}
+// requireSourcesNotOwn keeps jobs that back up Dockmesh's own volumes to
+// admins.
+func (h *Handlers) requireSourcesNotOwn(w http.ResponseWriter, r *http.Request, c *ownVolumeCheck, hostID string, sources []backup.Source) bool {
+	if backup.HasSystemSource(sources) || h.callerIsAdmin(r) {
+		return true
 	}
-	return true
+	own, err := c.anyOwn(r.Context(), hostID, sources)
+	return h.allowOwnVolume(w, r, own, err)
 }
 
 // jobForAccess loads the job named by {id} and applies requireJobAccess.
@@ -241,7 +253,7 @@ func (h *Handlers) jobForAccess(w http.ResponseWriter, r *http.Request) (*backup
 	if !h.requireJobAccess(w, r, job, nil) {
 		return nil, false
 	}
-	if !h.requireSourcesNotOwn(w, r, job.Sources) {
+	if !h.requireSourcesNotOwn(w, r, h.newOwnVolumeCheck(), job.HostID, job.Sources) {
 		return nil, false
 	}
 	return job, true
