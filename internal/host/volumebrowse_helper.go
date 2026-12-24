@@ -272,7 +272,9 @@ func helperContainerConfig(volumeName, script string) (*container.Config, *conta
 		AttachStdout: true,
 		AttachStderr: true,
 		Labels: map[string]string{
-			docker.BrowseHelperLabel: "volume-browse",
+			docker.BrowseHelperLabel: docker.BrowseHelperValue,
+			docker.LabelManaged:      "true",
+			"dockmesh.component":     docker.BrowseHelperComponent,
 		},
 	}
 	hostCfg := &container.HostConfig{

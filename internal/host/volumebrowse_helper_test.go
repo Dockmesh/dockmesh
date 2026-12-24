@@ -194,6 +194,9 @@ func TestParseHelperListing(t *testing.T) {
 
 func TestHelperContainerConfig(t *testing.T) {
 	cfg, hostCfg := helperContainerConfig("pgdata", "true")
+	if cfg.Labels["dockmesh.component"] == "" {
+		t.Error("the helper doesn't count as one of Dockmesh's own containers")
+	}
 	if cfg.Image != helperImage || !strings.Contains(helperImage, "@sha256:") {
 		t.Errorf("image = %q, want a digest-pinned image", cfg.Image)
 	}

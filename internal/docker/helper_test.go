@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -222,18 +223,21 @@ func TestHelpersWriteNoLog(t *testing.T) {
 func TestRemoveOldBrowseHelpers(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
 	old := start.Unix() - 7200
-	browse := map[string]string{BrowseHelperLabel: "volume-browse"}
-	f := &fakeSweep{items: []container.Summary{
-		{ID: "left", Labels: browse, State: container.StateExited, Created: old},
-		{ID: "recent", Labels: browse, State: container.StateExited, Created: start.Unix() - 60},
-		{ID: "running", Labels: browse, State: container.StateRunning, Created: old},
-		{ID: "not started", Labels: browse, State: container.StateCreated, Created: old},
-		{ID: "project", Labels: map[string]string{BrowseHelperLabel: "volume-browse", "com.docker.compose.project": "app"}, State: container.StateExited, Created: old},
+	browse := map[string]string{BrowseHelperLabel: BrowseHelperValue}
+	f := &fakeSweep{imageLabels: map[string]map[string]string{"labelled": browse}, items: []container.Summary{
+		{ID: "left", ImageID: "alpine", Labels: browse, State: container.StateExited, Created: old},
+		{ID: "just before the update", ImageID: "alpine", Labels: browse, State: container.StateExited, Created: start.Unix() - 60},
+		{ID: "since the start", ImageID: "alpine", Labels: browse, State: container.StateExited, Created: start.Unix()},
+		{ID: "new version", ImageID: "alpine", Labels: map[string]string{BrowseHelperLabel: BrowseHelperValue, "dockmesh.component": BrowseHelperComponent}, State: container.StateExited, Created: old},
+		{ID: "from an image", ImageID: "labelled", Labels: browse, State: container.StateExited, Created: old},
+		{ID: "running", ImageID: "alpine", Labels: browse, State: container.StateRunning, Created: old},
+		{ID: "not started", ImageID: "alpine", Labels: browse, State: container.StateCreated, Created: old},
+		{ID: "project", ImageID: "alpine", Labels: map[string]string{BrowseHelperLabel: BrowseHelperValue, "com.docker.compose.project": "app"}, State: container.StateExited, Created: old},
 	}}
 	if err := removeOldBrowseHelpers(t.Context(), f, start); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.removed) != 1 || f.removed[0] != "left" {
+	if !slices.Equal(f.removed, []string{"left", "just before the update"}) {
 		t.Errorf("removed %v", f.removed)
 	}
 }

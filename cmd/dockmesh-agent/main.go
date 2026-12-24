@@ -842,7 +842,7 @@ func runVolumeExportStream(conn *websocket.Conn, cli *client.Client, open agents
 			AttachStderr: true,
 		},
 		HostConfig: &container.HostConfig{
-			Binds:     []string{volumeName + ":/source:ro"},
+			Binds: []string{volumeName + ":/source:ro"},
 		},
 	})
 	if err != nil {
@@ -904,7 +904,7 @@ func runVolumeImportStream(conn *websocket.Conn, cli *client.Client, open agents
 			StdinOnce:   true,
 		},
 		HostConfig: &container.HostConfig{
-			Binds:     []string{volumeName + ":/dest"},
+			Binds: []string{volumeName + ":/dest"},
 		},
 	})
 	if err != nil {
@@ -948,7 +948,7 @@ func recoverVolume(cli *client.Client, volumeName string) {
 			Cmd:    []string{"sh", "-c", agents.VolumeRecoverScript()},
 		},
 		HostConfig: &container.HostConfig{
-			Binds:     []string{volumeName + ":/dest"},
+			Binds: []string{volumeName + ":/dest"},
 		},
 	})
 	if err != nil {
