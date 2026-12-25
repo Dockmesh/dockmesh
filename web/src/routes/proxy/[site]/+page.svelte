@@ -47,6 +47,7 @@
   let fieldErrors = $state<Record<string, string>>({});
   let saveErr = $state('');
   let saving = $state(false);
+  // Kept here so the lock survives a tab change.
   let pathsSaving = $state(false);
   let loadSeq = 0;
   let writes = 0;

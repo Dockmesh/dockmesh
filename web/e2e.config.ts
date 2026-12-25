@@ -18,6 +18,7 @@ export default defineConfig({
   globalSetup: './tests/global-setup.ts',
   fullyParallel: false,
   workers: 1,
+  retries: 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { baseURL, trace: 'retain-on-failure' },
   projects: [

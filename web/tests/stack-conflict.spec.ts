@@ -1,5 +1,6 @@
-// A save over a compose.yaml that changed on disk is refused and offers a
-// diff. Needs DOCKMESH_STACKS_ROOT of the instance on this machine.
+// Loading and saving compose.yaml: no edits while a request runs, and a save
+// over a file changed on disk is refused with a diff. Tests that write to disk
+// need DOCKMESH_STACKS_ROOT of the instance on this machine.
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,11 +11,14 @@ const original = 'services:\n  web:\n    image: busybox:1\n';
 const onDisk = 'services:\n  web:\n    image: busybox:disk\n';
 const mine = 'services:\n  web:\n    image: busybox:mine\n';
 
-async function createStack(page: Page, name: string) {
+async function authorization(page: Page) {
   const login = await page.request.post('/api/v1/auth/login', { data: { username: ADMIN, password: password() } });
-  const { access_token: token } = await login.json();
+  return { Authorization: `Bearer ${(await login.json()).access_token}` };
+}
+
+async function createStack(page: Page, name: string) {
   const res = await page.request.post('/api/v1/stacks', {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: await authorization(page),
     data: { name, compose: original }
   });
   expect(res.ok(), await res.text()).toBeTruthy();
@@ -116,7 +120,8 @@ test('a failed reload keeps the files and the edit', async ({ page }, info) => {
   await expect(page.locator('.stk-toolbar').getByRole('button', { name: /^(Save|Speichern)$/ })).toBeEnabled();
 });
 
-// Forcing it there would write the files of the first stack into the second.
+// Overwriting from the second stack's page would write the first stack's files
+// into it.
 test('a refused save asks nothing on the page of another stack', async ({ page }, info) => {
   test.skip(!root, 'needs DOCKMESH_STACKS_ROOT');
   const first = `first-${info.project.name}-${Date.now()}`;
@@ -124,9 +129,8 @@ test('a refused save asks nothing on the page of another stack', async ({ page }
   await signIn(page, ADMIN);
   await createStack(page, first);
   await createStack(page, second);
-  const login = await page.request.post('/api/v1/auth/login', { data: { username: ADMIN, password: password() } });
   const deps = await page.request.put(`/api/v1/stacks/${first}/dependencies`, {
-    headers: { Authorization: `Bearer ${(await login.json()).access_token}` },
+    headers: await authorization(page),
     data: { depends_on: [second] }
   });
   expect(deps.ok(), await deps.text()).toBeTruthy();
