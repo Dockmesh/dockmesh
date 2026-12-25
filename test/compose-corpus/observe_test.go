@@ -104,6 +104,19 @@ func TestSharedNamespaceHostName(t *testing.T) {
 	}
 }
 
+func TestTextReplacesLongerIDFirst(t *testing.T) {
+	short := parse(t, `{"Id":"ffff","Config":{"Labels":{"com.docker.compose.service":"app"}}}`)
+	long := parse(t, `{"Id":"`+testID+`","Config":{"Labels":{"com.docker.compose.service":"gateway"}}}`)
+	// Map iteration order differs between runs, so one pass could pass by luck.
+	for range 100 {
+		n := &normaliser{project: "cc-x"}
+		n.observe([]map[string]any{short, long}, nil, nil)
+		if got := n.text("container:" + testID + " ffff"); got != "container:<gateway> <app>" {
+			t.Fatalf("text = %q", got)
+		}
+	}
+}
+
 func TestIpamComparesOnlyNamedSubnets(t *testing.T) {
 	resolved := &resolvedProject{}
 	if err := json.Unmarshal([]byte(`{"name":"cc-x","networks":{"six":{"name":"cc-x_six","ipam":{"config":[{"subnet":"fd00::/64"}]}}}}`), resolved); err != nil {
