@@ -1,0 +1,3 @@
+kind: Security
+body: "Previews in the volume browser and volume downloads no longer leave file content in Docker's container log. They run through a short-lived helper container, and Docker kept the content in that container's log until the helper was removed. Update the agents too. If your Docker sends container logs elsewhere (journald, syslog or a log collector), look there for content of earlier previews and downloads; Dockmesh can't remove those copies"
+time: 2026-12-25T11:12:00.000000000Z

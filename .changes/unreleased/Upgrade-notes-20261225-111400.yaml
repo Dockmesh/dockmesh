@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: "If the Dockmesh server runs in a container with a named volume: a backup job that reads this volume, or another volume of Dockmesh's own containers, stops at its next run unless the audit log shows that only admins, signed in themselves, set up the job and its target. A notice names the job. To keep it, open it as an admin, check what it backs up and where to, and save it. Jobs over other volumes keep running"
+time: 2026-12-25T11:14:00.000000000Z
+custom:
+    Audience: "admins"
+    Gate: "none - seed jobs don't back up a volume of Dockmesh's own containers"
+    Id: "own-volume-jobs"
