@@ -229,9 +229,12 @@
   let envVersion = '';
   // The files can't be edited until they are loaded and while they are saved:
   // the answer replaces what the editors hold, or marks it as saved.
-  let filesLoaded = $state(false);
+  let filesOf = $state(''); // the stack whose files the editors hold
+  let filesLoading = $state(false);
   let saving = $state(false);
-  const filesLocked = $derived(saving || !filesLoaded);
+  const filesLocked = $derived(saving || filesLoading || filesOf !== name);
+  let loadSeq = 0;
+  let saves = 0;
   let saveConflict = $state<{ files: string[]; current: StackDetail; deployAfter: boolean } | null>(null);
 
   type TabKey = 'overview' | 'compose' | 'environment' | 'logs' | 'history' | 'settings';
@@ -1232,20 +1235,26 @@
     }
   }
 
-  async function load() {
+  async function load(): Promise<void> {
+    const seq = ++loadSeq;
+    const stack = name;
+    const savesBefore = saves;
     loading = true;
-    filesLoaded = false;
+    filesLoading = true;
     externalChange = null;
-    dirty = false;
     loadGitSource();
     loadDeps();
     loadEnvs();
     try {
-      const detail = await api.stacks.get(name);
+      const detail = await api.stacks.get(stack);
+      if (seq !== loadSeq) return;
+      if (savesBefore !== saves) return load(); // may be from before the save
       compose = detail.compose;
       env = detail.env ?? '';
       setLoadedVersions(detail);
-      filesLoaded = true;
+      dirty = false;
+      filesOf = stack;
+      filesLoading = false;
       envHidden = !!detail.env_hidden;
       modifiedOutside = detail.modified_outside ?? [];
       heldLinks = detail.held_links ?? [];
@@ -1268,17 +1277,21 @@
         latestBackupRun = null;
       }
       await loadTarget();
-      if (cluster) return;
+      if (cluster || seq !== loadSeq) return;
       try {
-        services = await api.stacks.status(name, stackHost);
+        services = await api.stacks.status(stack, stackHost);
       } catch {
         services = [];
       }
       await loadReplicaCounts();
     } catch (err) {
+      if (seq !== loadSeq) return;
       toast.error(m.stacks_d_load_failed(), err instanceof ApiError ? err.message : undefined);
     } finally {
-      loading = false;
+      if (seq === loadSeq) {
+        loading = false;
+        filesLoading = false;
+      }
     }
   }
 
@@ -1346,13 +1359,19 @@
   }
 
   async function save(opts: { force?: boolean; deployAfter?: boolean } = {}): Promise<boolean> {
-    if (anyBusy) return false;
+    if (anyBusy || filesLocked) return false;
+    const stack = name;
     busy = true;
     saving = true;
     try {
-      const res = await stackOps.run(stackHost, name, () =>
-        api.stacks.update(name, compose, env || undefined, { composeVersion, envVersion, force: opts.force })
+      const res = await stackOps.run(stackHost, stack, () =>
+        api.stacks.update(stack, compose, env || undefined, { composeVersion, envVersion, force: opts.force })
       );
+      // The page shows another stack by now; its files stay untouched.
+      if (stack !== name) return false;
+      saves++;
+      compose = res.compose;
+      env = res.env ?? '';
       setLoadedVersions(res);
       modifiedOutside = res.modified_outside ?? [];
       void refreshComposeWarnings();
@@ -1364,7 +1383,9 @@
       }
       return true;
     } catch (err) {
-      if (showHeldLinks(err)) {
+      if (stack !== name) {
+        toast.error(m.stacks_d_save_failed(), stack);
+      } else if (showHeldLinks(err)) {
         void replaceHeldLinks(!!opts.deployAfter);
       } else if (err instanceof ApiError && err.status === 409 && err.body?.code === 'stack_modified_on_disk') {
         saveConflict = { files: err.body.files ?? [], current: err.body.current, deployAfter: !!opts.deployAfter };
@@ -1386,6 +1407,7 @@
   }
 
   async function replaceHeldLinks(deployAfter: boolean) {
+    const stack = name;
     const ok = await confirm.ask({
       title: m.stacks_d_links_replace_title(),
       message: m.stacks_d_links_replace_message({ links: formatLinks(heldLinks) }),
@@ -1393,7 +1415,7 @@
       confirmLabel: m.stacks_d_links_replace_confirm(),
       danger: true
     });
-    if (!ok || !(await save({ force: true }))) return;
+    if (!ok || stack !== name || !(await save({ force: true }))) return;
     composeEditing = false;
     await load();
     if (deployAfter && canDeploy) await deploy();
@@ -1516,11 +1538,15 @@
   async function recoverFromContainers() {
     if (recoverBusy || anyBusy) return;
     recoverBusy = true;
+    const stack = name;
     try {
-      const res = await api.stacks.recover(name);
+      const res = await api.stacks.recover(stack);
+      if (stack !== name) return;
+      saves++;
       compose = res.stack.compose;
       env = res.stack.env ?? '';
       setLoadedVersions(res.stack);
+      filesOf = stack;
       stackStatus = 'ok';
       recoverWarnings = res.warnings ?? [];
       const cc = res.recovered_from?.container_count ?? 0;
@@ -1533,6 +1559,7 @@
   }
   async function restoreFromBackup() {
     if (restoreBusy || anyBusy || !latestBackupRun) return;
+    const stack = name;
     // Without a recorded checksum the server only merges, once confirmed.
     const unverified = !latestBackupRun.sha256;
     if (!(await confirm.ask({
@@ -1544,12 +1571,15 @@
     }))) return;
     restoreBusy = true;
     try {
-      const res = await api.backups.restoreStack(latestBackupRun.id, { target_stack: name, mode: unverified ? 'merge' : 'replace', accept_unverified: unverified });
+      const res = await api.backups.restoreStack(latestBackupRun.id, { target_stack: stack, mode: unverified ? 'merge' : 'replace', accept_unverified: unverified });
       // Pull the freshly restored compose back into the editor.
-      const detail = await api.stacks.get(name);
+      const detail = await api.stacks.get(stack);
+      if (stack !== name) return;
+      saves++;
       compose = detail.compose;
       env = detail.env ?? '';
       setLoadedVersions(detail);
+      filesOf = stack;
       stackStatus = detail.status === 'needs_recovery' ? 'needs_recovery' : 'ok';
       recoverWarnings = res.warnings ?? [];
       toast.success(m.stacks_d_restored(), m.stacks_d_restored_detail({ files: res.files_restored.length, volumes: res.volumes_restored.length }));
@@ -1629,6 +1659,7 @@
 
   $effect(() => {
     if (name) {
+      saveConflict = null;
       load();
       stream.start();
     }
@@ -2253,7 +2284,7 @@
         <span class="dm-mono stk-file">compose.yaml{#if dirty}<span class="stk-unsaved">{m.stacks_d_unsaved()}</span>{/if}</span>
         <span class="dm-sp"></span>
         {#if !composeEditing}
-          {#if canWrite}<button type="button" class="dm-btn" onclick={startComposeEdit} disabled={!filesLoaded}><Pencil size={13} /> {m.common_edit()}</button>{/if}
+          {#if canWrite}<button type="button" class="dm-btn" onclick={startComposeEdit} disabled={filesLocked}><Pencil size={13} /> {m.common_edit()}</button>{/if}
         {:else}
           <button type="button" class="dm-btn dm-btn-ghost" onclick={() => { composeEditing = false; }} disabled={anyBusy}>{m.common_cancel()}</button>
           <button type="button" class="dm-btn" onclick={saveCompose} disabled={anyBusy || !dirty}><Save size={13} /> {m.common_save()}</button>
@@ -2280,7 +2311,7 @@
           {#if envShowSecrets}<EyeOff size={13} /> {m.stacks_d_hide_secrets()}{:else}<Eye size={13} /> {m.stacks_d_show_secrets()}{/if}
         </button>
         {#if canWrite}
-          <button type="button" class="dm-btn" disabled={dirty} title={dirty ? m.stacks_d_env_import_save_first() : undefined} onclick={() => (showEnvImport = true)}><Upload size={13} /> {m.stacks_d_env_import()}</button>
+          <button type="button" class="dm-btn" disabled={dirty || filesLocked} title={dirty ? m.stacks_d_env_import_save_first() : undefined} onclick={() => (showEnvImport = true)}><Upload size={13} /> {m.stacks_d_env_import()}</button>
           <button type="button" class="dm-btn" onclick={envAddRow} disabled={filesLocked}><Plus size={13} /> {m.stacks_d_add_variable()}</button>
         {/if}
         {#if dirty}<button type="button" class="dm-btn dm-btn-primary" onclick={() => save()} disabled={anyBusy}><Save size={13} /> {m.common_save()}</button>{/if}

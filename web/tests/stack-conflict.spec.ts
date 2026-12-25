@@ -89,3 +89,61 @@ test('compose.yaml takes no edits while it is loaded or saved', async ({ page },
   release();
   await expect(page.locator('.stk-yaml-view')).toContainText('busybox:mine');
 });
+
+test('a failed reload keeps the files and the edit', async ({ page }, info) => {
+  test.skip(!root, 'needs DOCKMESH_STACKS_ROOT');
+  const name = `reload-${info.project.name}-${Date.now()}`;
+  await signIn(page, ADMIN);
+  await createStack(page, name);
+  await page.goto(`/stacks/${name}`);
+  await page.getByRole('tab', { name: 'Compose' }).click();
+  await page.locator('.stk-toolbar').getByRole('button', { name: /^(Edit|Bearbeiten)$/ }).click();
+  const editor = page.getByLabel('compose.yaml');
+  await editor.fill(mine);
+
+  await page.route(`**/api/v1/stacks/${name}`, (route) => route.fulfill({ status: 502, body: 'bad gateway' }));
+  // The server ignores changes to a file for a moment after writing it itself.
+  const reload = page.getByRole('button', { name: /^(Reload|Neu laden)$/ });
+  await expect(async () => {
+    writeFileSync(join(root!, name, 'compose.yaml'), onDisk);
+    await expect(reload).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  const failed = page.waitForResponse((r) => r.url().endsWith(`/stacks/${name}`) && r.status() === 502);
+  await reload.click();
+  await failed;
+  await expect(editor).toBeEditable();
+  await expect(editor).toHaveValue(mine);
+  await expect(page.locator('.stk-toolbar').getByRole('button', { name: /^(Save|Speichern)$/ })).toBeEnabled();
+});
+
+// Forcing it there would write the files of the first stack into the second.
+test('a refused save asks nothing on the page of another stack', async ({ page }, info) => {
+  test.skip(!root, 'needs DOCKMESH_STACKS_ROOT');
+  const first = `first-${info.project.name}-${Date.now()}`;
+  const second = `second-${info.project.name}-${Date.now()}`;
+  await signIn(page, ADMIN);
+  await createStack(page, first);
+  await createStack(page, second);
+  const login = await page.request.post('/api/v1/auth/login', { data: { username: ADMIN, password: password() } });
+  const deps = await page.request.put(`/api/v1/stacks/${first}/dependencies`, {
+    headers: { Authorization: `Bearer ${(await login.json()).access_token}` },
+    data: { depends_on: [second] }
+  });
+  expect(deps.ok(), await deps.text()).toBeTruthy();
+
+  await page.goto(`/stacks/${first}`);
+  await page.getByRole('tab', { name: 'Compose' }).click();
+  await page.locator('.stk-toolbar').getByRole('button', { name: /^(Edit|Bearbeiten)$/ }).click();
+  await page.getByLabel('compose.yaml').fill(mine);
+  writeFileSync(join(root!, first, 'compose.yaml'), onDisk);
+  const release = await holdAnswer(page, `**/api/v1/stacks/${first}`, 'PUT');
+  const refused = page.waitForResponse((r) => r.request().method() === 'PUT' && r.status() === 409);
+  await page.locator('.stk-toolbar').getByRole('button', { name: /^(Save|Speichern)$/ }).click();
+  await page.getByRole('tab', { name: /^(Overview|Übersicht)/ }).click();
+  await page.getByRole('link', { name: second }).click();
+  await page.waitForURL(`**/stacks/${second}`);
+  release();
+  await refused;
+  await expect(page.getByText(/^(Save failed|Speichern fehlgeschlagen)$/)).toBeVisible();
+  await expect(page.getByTestId('save-conflict')).toBeHidden();
+});

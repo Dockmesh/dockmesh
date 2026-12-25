@@ -1,5 +1,6 @@
 // Paths tab: add, edit and delete path routes; the table shows them in
-// the order Caddy applies them, before and after saving.
+// the order Caddy applies them, before and after saving. Paths and options
+// are locked while a save is running.
 import { test, expect, type Page } from '@playwright/test';
 import { ADMIN, holdAnswer, password, signIn } from './env';
 
@@ -78,6 +79,9 @@ test('paths and options take no edits while they are saved', async ({ page }, in
   const paths = page.locator('section', { has: page.getByTestId('paths-save') }).last();
   let release = await holdAnswer(page, '**/api/v1/proxy/routes/*', 'PUT');
   await page.getByTestId('paths-save').click();
+  await expect(paths).toHaveAttribute('inert');
+  await page.getByRole('tab').first().click();
+  await page.getByRole('tab', { name: /^(Paths|Pfade)/ }).click();
   await expect(paths).toHaveAttribute('inert');
   release();
   await expect(paths).not.toHaveAttribute('inert');
