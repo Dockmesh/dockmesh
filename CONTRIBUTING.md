@@ -40,7 +40,7 @@ current `main`.
 
 | Job | What it runs |
 |---|---|
-| `changelog` | validates the changelog fragments and that `CHANGELOG.md` matches them |
+| `changelog` | validates the changelog fragments and that `CHANGELOG.md` matches them; after setting the `no-changelog` label, re-run the failed jobs |
 | `migrations` | merged migrations stay unchanged and new ones are timestamped |
 | `go test` | `go test -race ./...` in five shards (includes the OpenAPI drift and bundle tests) |
 | `integration` | backup targets against real SMB, SFTP, WebDAV and S3 servers |
@@ -128,6 +128,17 @@ govulncheck ./...
 every flow in English and German; run `npx playwright install chromium`
 in `web/` once first. It is not part of the required checks. The journeys
 in `web/e2e-lab` run against real machines; see the README there.
+
+### Reliable tests
+
+A test that fails at random gets fixed, not repeated: CI has no automatic
+retries, and a weekly run repeats the tests in random order to find such
+tests early. Wait for the event you need (a channel, a poll until the state is
+there) or use a fake clock instead of sleeping for a fixed time. Every test
+uses its own port (`127.0.0.1:0`), folder (`t.TempDir()`) and fixed input, and
+ends the goroutines it started. If a test uses goroutines, timers or the
+network, run `go test -race -shuffle=on -count=20` on its package before you
+open the PR. Ask first whether the product has the race: if so, fix it there.
 
 ## Translations
 
