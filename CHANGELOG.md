@@ -33,6 +33,26 @@ from this file by `scripts/relmanifest`, so it follows a strict format:
 Entries for the next release are the fragments in `.changes/unreleased/`; `changie batch`
 moves them into a release section.
 
+## [0.6.5] - 2026-12-25 [security]
+
+Dockmesh 0.6.5 is a security release. It matters to you if
+
+- people sign in through LDAP and turned on two-factor authentication in Dockmesh: the LDAP password alone was enough to sign them in, or
+- the Dockmesh server runs in a container with a named volume, and users who aren't admins may browse volumes, manage backups or migrate stacks: they could read the server's data. Installations made with the install script or the compose file from the repository are not affected.
+
+Both fixes are in the server. A smaller fix for volume previews and downloads concerns all installations and is in the agents too, so update the server and then the agents (Hosts → Upgrade).
+
+
+### Security
+
+- GHSA-7pqh-qx32-m42m (high): LDAP users who turned on two-factor authentication in Dockmesh are asked for the code when they sign in. Before, the LDAP password alone was enough. Affects 0.3.0 to 0.6.4
+- GHSA-rq9r-xxc8-xfmr (moderate): Every volume that one of Dockmesh's own containers mounts, such as the data volume of a server that runs in a container, can only be browsed, downloaded, removed, backed up or migrated by an admin, whatever its name. Before, this covered only the volumes of the proxy and the agent, so other users with rights on volumes, backups or migrations could read the server's data. Affects 0.6.4 and earlier
+- Previews in the volume browser and volume downloads no longer leave file content in Docker's container log. They run through a short-lived helper container, and Docker kept the content in that container's log until the helper was removed. Update the agents too. If your Docker sends container logs elsewhere (journald, syslog or a log collector), look there for content of earlier previews and downloads; Dockmesh can't remove those copies
+
+### Upgrade notes
+
+- If you sign in through LDAP and turned on two-factor authentication in Dockmesh, you are asked for the code from now on: use your authenticator app or a recovery code. If you have lost both, an admin can turn off 2FA for you on the user's **Sessions & 2FA** tab. If you are the only admin, first create a local admin on the server with `sudo -u dockmesh dockmesh admin create --username <name> --role admin`, restart the service with `sudo systemctl restart dockmesh`, and sign in with it. Open sessions keep running <!-- ldap-second-factor -->
+- **Admins:** If the Dockmesh server runs in a container with a named volume: a backup job that reads this volume, or another volume of Dockmesh's own containers, stops at its next run unless the audit log shows that only admins, signed in themselves, set up the job and its target. A notice names the job. To keep it, open it as an admin, check what it backs up and where to, and save it. Jobs over other volumes keep running <!-- own-volume-jobs -->
 ## [0.6.4] - 2026-12-24 [security]
 
 Dockmesh 0.6.4 is a security release with one more fix. It matters to you if a container can write to its own stack folder on the host, for example because the stack mounts `.` or the whole folder: code in such a container could make Dockmesh overwrite other files, such as another stack's `compose.yaml` or the database. Containers that mount only a subfolder, named volumes, or the folder read-only can't reach files outside the stack this way (up to 0.3.3, a subfolder that a Git source writes to is affected too). Update the server and then the agents (Hosts → Upgrade); an agent that isn't updated still writes its copy of the stack files the old way.

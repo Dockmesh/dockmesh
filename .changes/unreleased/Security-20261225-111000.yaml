@@ -1,3 +1,0 @@
-kind: Security
-body: "GHSA-7pqh-qx32-m42m (high): LDAP users who turned on two-factor authentication in Dockmesh are asked for the code when they sign in. Before, the LDAP password alone was enough. Affects 0.3.0 to 0.6.4"
-time: 2026-12-25T11:10:00.000000000Z

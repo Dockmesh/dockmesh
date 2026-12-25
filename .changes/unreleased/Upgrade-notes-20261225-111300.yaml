@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: "If you sign in through LDAP and turned on two-factor authentication in Dockmesh, you are asked for the code from now on: use your authenticator app or a recovery code. If you have lost both, an admin can turn off 2FA for you on the user's **Sessions & 2FA** tab. If you are the only admin, first create a local admin on the server with `sudo -u dockmesh dockmesh admin create --username <name> --role admin`, restart the service with `sudo systemctl restart dockmesh`, and sign in with it. Open sessions keep running"
-time: 2026-12-25T11:13:00.000000000Z
-custom:
-    Audience: "all"
-    Gate: "none - no API answer, file or notice changes on upgrade; only the sign-in of LDAP users with a second factor"
-    Id: "ldap-second-factor"
