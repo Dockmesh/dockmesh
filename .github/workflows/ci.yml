@@ -134,7 +134,13 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: fetch the base commit
         if: ${{ !cancelled() && env.BASE_SHA != '' }}
-        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+        run: |
+          # On a PR the event's base commit can be older than the one merged here.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            BASE_SHA=$(git rev-parse HEAD^1)
+            echo "BASE_SHA=$BASE_SHA" >> "$GITHUB_ENV"
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
 
       - name: changelog fragments
         if: ${{ !cancelled() && env.BASE_SHA != '' }}
@@ -174,11 +180,11 @@ jobs:
         run: |
           dir=internal/db/migrations/
           # Installs record a migration by file name: a renamed one runs again.
-          changed=$(git diff --no-renames --name-only --diff-filter=DMT HEAD^1 HEAD -- "$dir")
+          changed=$(git diff --no-renames --name-only --diff-filter=DMT "$BASE_SHA" HEAD -- "$dir")
           if [ -n "$changed" ]; then
             echo "::error::merged migrations must not be edited, renamed or removed:"; echo "$changed"; exit 1
           fi
-          bad=$(git diff --no-renames --name-only --diff-filter=A HEAD^1 HEAD -- "$dir" |
+          bad=$(git diff --no-renames --name-only --diff-filter=A "$BASE_SHA" HEAD -- "$dir" |
             grep -Ev "^${dir}[0-9]{14}_[a-z0-9_]+\.sql$" || true)
           if [ -n "$bad" ]; then
             echo "::error::new migrations are named YYYYMMDDHHMMSS_<slug>.sql (make migration name=<slug>):"; echo "$bad"; exit 1
