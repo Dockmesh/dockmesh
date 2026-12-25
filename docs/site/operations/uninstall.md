@@ -49,7 +49,8 @@ The script refuses a data root that is not a plain absolute path, has a symlink 
 `--purge`, or answering yes to the data directory question, removes only the files Dockmesh writes, from the data root and from `/var/lib/dockmesh` (macOS: `/usr/local/var/dockmesh`), where setup keeps its state before the wizard has chosen the data root:
 
 - the database with its WAL, SHM and pre-migration and pre-update snapshots
-- `secrets.env`, the age key `secrets.age-key` with its key history, `audit-genesis.sha256`, `audit-chain.key` and the agent and web certificates and keys
+- `secrets.env`, the age key `secrets.age-key` with its key history, `audit-genesis.sha256`, `audit-chain.key` and the agent and web certificates and keys, also the ones `dockmesh ca rotate` replaced
+- `proxy-secrets/` with DNS provider credentials and uploaded certificates. A `dockmesh-proxy` container that keeps running can't read them again after a restart
 - the scanner, Git and proxy socket caches in `data/`, the update, agent release, setup and restore staging directories, and `dockmesh.env`
 - every stack directory that holds only `compose.yaml`, `compose.<environment>.yaml`, `.env`, `.env.age`, `.dockmesh.meta.json` and empty directories
 
@@ -115,7 +116,7 @@ sudo dockmesh-agent uninstall
 
 It lists what it removes and what it keeps, then asks before it changes anything:
 
-- **Removed:** the `dockmesh-agent` service and its updater units, the binary (`/usr/local/bin/dockmesh-agent`, and `<data>/bin` of agents in the old layout), `/etc/dockmesh-agent` with `agent.env`, and the agent's certificate, key, staging and update files in its data directory.
+- **Removed:** the `dockmesh-agent` service and its updater units, the binary (`/usr/local/bin/dockmesh-agent`, and `<data>/bin` of agents in the old layout), `/etc/dockmesh-agent` with `agent.env`, and the agent's certificate, key, staging and update files and its records of deployed stacks in its data directory.
 - **Kept:** the stacks directory and the `dockmesh-agent` user. Drop-in files you wrote for the service (`dockmesh-agent.service.d`) are kept as well.
 - **Never touched:** containers, volumes, images and Docker itself. Stacks keep running; manage them with `docker compose` in `<stacks dir>/<stack>`.
 
