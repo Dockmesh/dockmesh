@@ -90,7 +90,7 @@ func TestDockerStackBackupRestoreForeignOwned(t *testing.T) {
 	}
 	s := &Service{stacks: m, docker: docker.Wrap(cli)}
 	report := &RestoreReport{}
-	if err := s.restoreStackInto(context.Background(), "db2", &archive, nil, nil, nil, false, report); err != nil {
+	if err := s.restoreStackInto(context.Background(), "db2", &archive, nil, nil, false, report); err != nil {
 		t.Fatal(err)
 	}
 	if len(report.Warnings) != 0 {
