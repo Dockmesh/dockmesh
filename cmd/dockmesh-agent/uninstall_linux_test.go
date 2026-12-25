@@ -6,10 +6,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dockmesh/dockmesh/internal/layout/layouttest"
 )
 
 type fakeHost struct {
@@ -66,6 +69,8 @@ func (h *fakeHost) managed(data string) {
 	h.file(filepath.Join(data, agentNameFile), "edge-1\n")
 	h.file(filepath.Join(data, "staging", "web-123", "compose.yaml"), "x")
 	h.file(filepath.Join(data, "update", "running"), "v1")
+	h.file(filepath.Join(data, stackFilesDir, "web.json"), "{}")
+	h.file(filepath.Join(data, stackLinksDir, "web.json"), "{}")
 	h.file(filepath.Join(data, "stacks", "web", "compose.yaml"), "x")
 	h.file(filepath.Join(data, "stacks", "web", ".dockmesh.meta.json"), "{}")
 	h.dir(filepath.Join(data, "stacks", "web", "data"))
@@ -130,7 +135,7 @@ func TestUninstallDefaultKeepsStacksAndUser(t *testing.T) {
 		"  remove  dockmesh-agent.service, dockmesh-agent-update.path/.service\n",
 		"  remove  /usr/local/bin/dockmesh-agent\n",
 		"  remove  /etc/dockmesh-agent\n",
-		"  remove  certificate and key, staging/, update/, stackfiles/ in /var/lib/dockmesh-agent\n",
+		"  remove  certificate and key, staging/, update/, stackfiles/, stacklinks/ in /var/lib/dockmesh-agent\n",
 		"  keep    /var/lib/dockmesh-agent/stacks (2 stacks): kept by default, use --purge to remove\n",
 		"  keep    user dockmesh-agent: kept by default, use --purge to remove\n",
 		"! 2 containers of Dockmesh stacks are running. They keep running.\n",
@@ -138,7 +143,7 @@ func TestUninstallDefaultKeepsStacksAndUser(t *testing.T) {
 		"ok  The agent is removed. Delete edge-1 in Dockmesh: Hosts › edge-1 › Maintenance › Revoke.\n",
 	)
 	for _, gone := range []string{agentUnitFile, managedPathUnit, managedServiceUnit, pathBinary, "/etc/dockmesh-agent",
-		defaultDataDir + "/agent.key", defaultDataDir + "/staging", defaultDataDir + "/update", managedStateDir} {
+		defaultDataDir + "/agent.key", defaultDataDir + "/staging", defaultDataDir + "/update", defaultDataDir + "/stackfiles", defaultDataDir + "/stacklinks", managedStateDir} {
 		if h.exists(gone) {
 			t.Errorf("%s is still there", gone)
 		}
@@ -153,6 +158,26 @@ func TestUninstallDefaultKeepsStacksAndUser(t *testing.T) {
 	}
 	if !slices.Contains(h.calls, "disable --now dockmesh-agent.service dockmesh-agent-update.path dockmesh-agent-update.service") {
 		t.Errorf("units not disabled: %v", h.calls)
+	}
+}
+
+// A name the agent uses in its data dir but uninstall doesn't know is left
+// behind, and --purge keeps the data dir and the user because of it.
+func TestUninstallKnowsTheAgentsDataDir(t *testing.T) {
+	isDataDir := regexp.MustCompile(`(^|\.)(data(Dir(\(\))?)?|DataDir|defaultDataDir|legacyDataDir)$`).MatchString
+	// planBinary and planStacks remove these.
+	known := slices.Concat(agentDataFiles, agentDataDirs, []string{"bin", "stacks"})
+	found := map[string]bool{}
+	for _, n := range layouttest.DataNames(t, isDataDir, ".") {
+		found[n.Value] = true
+		if !slices.Contains(known, n.Value) {
+			t.Errorf("%s: %q is in the data dir, but uninstall doesn't remove it; add it to agentDataDirs or agentDataFiles", n.Pos, n.Value)
+		}
+	}
+	for _, d := range append([]string{"stacks"}, agentDataDirs...) {
+		if !found[d] {
+			t.Errorf("the search for data dir names missed %q", d)
+		}
 	}
 }
 

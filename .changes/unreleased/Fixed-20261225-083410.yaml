@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`uninstall.sh --purge` removes the agent certificates and keys that `dockmesh ca rotate` replaced, instead of keeping them as files Dockmesh didn''t write'
+time: 2026-12-25T08:34:10.573931351Z

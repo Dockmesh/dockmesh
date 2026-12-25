@@ -124,6 +124,7 @@ The server writes its log to stdout and stderr, so on Linux read it with `journa
 | `/var/lib/dockmesh-agent/stacks/<stack>/` | Mirror of stacks deployed to this host: `compose.yaml`, `.dockmesh.meta.json` and the other files of the stack directory on the server, plus relative bind-mount data. `DOCKMESH_STACKS_DIR` in `agent.env` puts new stacks elsewhere |
 | `/var/lib/dockmesh-agent/staging/` | Temporary deploy directories |
 | `/var/lib/dockmesh-agent/stackfiles/` | One record per stack of the files the agent wrote into its stack directory, so a later deploy replaces or removes only those |
+| `/var/lib/dockmesh-agent/stacklinks/` | One record per stack of the links out of its directory that its last deploy mounted, so a later deploy notices a new or changed one. `{}` for a stack without such links |
 | `/usr/local/bin/dockmesh-agent` | Agent binary, owned by root and replaced only by the root updater (old one kept as `dockmesh-agent.prev`); on legacy agents a copy refreshed at every service start |
 | `/var/lib/dockmesh-agent/update/` | Managed agents: release staged for the root updater, its `request`, `pending` and `result.json`, and `running` (the version that connected last) |
 | `/var/lib/dockmesh-agent-update/` | Managed agents: the root updater's own working directory (root only) |

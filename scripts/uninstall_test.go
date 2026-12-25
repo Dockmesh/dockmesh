@@ -5,11 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/config"
+	"github.com/dockmesh/dockmesh/internal/layout/layouttest"
 	"github.com/dockmesh/dockmesh/internal/setup"
 )
 
@@ -198,6 +200,9 @@ func TestUninstallPurge(t *testing.T) {
 		"dm-root/data/audit-chain.key":                                  "k",
 		"dm-root/data/agents-ca.crt":                                    "c",
 		"dm-root/data/agents-ca.key":                                    "k",
+		"dm-root/data/agents-ca.key.old":                                "k",
+		"dm-root/data/agents-server.crt.old":                            "c",
+		"dm-root/data/proxy-secrets/dns-1-api_token":                    "token",
 		"dm-root/data/ui-server.crt":                                    "c",
 		"dm-root/data/grype-db/5/vulnerability.db":                      "v",
 		"dm-root/data/git-cache/web/.git/HEAD":                          "ref",
@@ -622,6 +627,50 @@ purge_summary`
 				}
 			}
 		})
+	}
+}
+
+// A name the server uses in its data dirs but purge_class doesn't know is
+// kept by --purge as "not written by Dockmesh".
+func TestPurgeKnowsTheServersDataDir(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	isDataDir := regexp.MustCompile(`(?i)(^|\.)data(dir|abs)?(\(\))?$|^filepath\.Dir\(.*(dbPath|adminSocketDir)\)$`).MatchString
+	names := map[string]string{}
+	for _, n := range layouttest.DataNames(t, isDataDir, "../cmd/dockmesh", "../internal") {
+		names[n.Value] = n.Pos
+	}
+	paths := reflect.ValueOf(config.ResolvePaths(func(k string) string {
+		if k == "DOCKMESH_DATA_DIR" {
+			return "/root-dir"
+		}
+		return ""
+	}))
+	for i := range paths.NumField() {
+		if rel, err := filepath.Rel("/root-dir", paths.Field(i).String()); err == nil && rel != "." {
+			names[strings.TrimPrefix(rel, "data/")] = "config.Paths." + paths.Type().Field(i).Name
+		}
+	}
+	for _, n := range []string{"agent-release", "backup-spool", "caddy-admin", "proxy-secrets", "git-cache", "grype-db", "update", "dockmesh.db"} {
+		if names[n] == "" {
+			t.Errorf("the search for data dir names missed %q", n)
+		}
+	}
+	// purge_dir handles data/ and stacks/ itself; ".." leads to dockmesh.env.
+	for _, n := range []string{"data", "stacks", ".."} {
+		delete(names, n)
+	}
+	for n, pos := range names {
+		out, err := exec.Command("bash", "-c", purgeScript(t, `PURGE_DB_NAME=dockmesh.db
+purge_class "$1" 1 0
+purge_class "$1" 0 1`), "uninstall-test", n).CombinedOutput()
+		if err != nil {
+			t.Fatalf("purge_class %s: %v\n%s", n, err, out)
+		}
+		if len(out) == 0 {
+			t.Errorf("%s: %q is in the data dir, but uninstall.sh --purge doesn't know it; add it to purge_class", pos, n)
+		}
 	}
 }
 
