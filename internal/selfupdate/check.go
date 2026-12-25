@@ -256,11 +256,7 @@ func (c *Checker) tick(ctx context.Context) error {
 	if !c.settings.GetBool("update_check_enabled", true) {
 		return nil
 	}
-	err := c.CheckNow(ctx)
-	if err != nil {
-		slog.Warn("selfupdate: check failed", "err", err)
-	}
-	return err
+	return c.CheckNow(ctx)
 }
 
 // Channel returns the configured update channel.
@@ -279,6 +275,14 @@ var errNotStored = errors.New("store the result")
 // now" button). Never panics; errors are recorded on the Checker and
 // surfaced via Status().Error.
 func (c *Checker) CheckNow(ctx context.Context) error {
+	err := c.check(ctx)
+	if err != nil {
+		slog.Warn("selfupdate: check failed", "err", err)
+	}
+	return err
+}
+
+func (c *Checker) check(ctx context.Context) error {
 	var rel *ghRelease
 	if c.Channel() == ChannelPrerelease {
 		var rels []ghRelease
