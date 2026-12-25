@@ -368,11 +368,16 @@ func busyStore(t *testing.T) (*Store, *sql.DB, string) {
 	return NewStore(impatient), database, "m1"
 }
 
-func TestRolledBackStatusSurvivesBusyDatabase(t *testing.T) {
-	store, database, id := busyStore(t)
+func shortStatusRetries(t *testing.T) {
+	t.Helper()
 	saved := statusRetryDelays
 	statusRetryDelays = []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, time.Second}
 	t.Cleanup(func() { statusRetryDelays = saved })
+}
+
+func TestRolledBackStatusSurvivesBusyDatabase(t *testing.T) {
+	store, database, id := busyStore(t)
+	shortStatusRetries(t)
 	ctx := context.Background()
 
 	tx, err := database.BeginTx(ctx, nil)
@@ -397,6 +402,48 @@ func TestRolledBackStatusSurvivesBusyDatabase(t *testing.T) {
 	}
 	if m.Status != StatusRolledBack {
 		t.Fatalf("status = %s, want %s", m.Status, StatusRolledBack)
+	}
+}
+
+func TestFinalStatusSurvivesBusyDatabase(t *testing.T) {
+	shortStatusRetries(t)
+	for _, tt := range []struct {
+		name  string
+		write func(ctx context.Context, store *Store)
+		query string
+		want  string
+	}{
+		{"failed migration", func(ctx context.Context, store *Store) {
+			(&Service{store: store}).recordFailed(ctx, "m1", "preflight", "no space")
+		}, `SELECT status || ' ' || phase FROM migrations WHERE id = 'm1'`, "failed preflight"},
+		{"completed drain", func(ctx context.Context, store *Store) {
+			NewDrainOrchestrator(nil, NewDrainStore(store.db)).setStatus(ctx, "d1", DrainCompleted)
+		}, `SELECT status FROM drains WHERE id = 'd1'`, DrainCompleted},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store, database, id := busyStore(t)
+			ctx := context.Background()
+			if err := NewDrainStore(database).Create(ctx, &Drain{ID: "d1", SourceHostID: "agent0", Status: DrainExecuting}); err != nil {
+				t.Fatal(err)
+			}
+			tx, err := database.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE migrations SET phase = phase WHERE id = ?`, id); err != nil {
+				t.Fatal(err)
+			}
+			release := time.AfterFunc(200*time.Millisecond, func() { _ = tx.Commit() })
+			defer release.Stop()
+			tt.write(ctx, store)
+			var got string
+			if err := database.QueryRow(tt.query).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Fatalf("recorded %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

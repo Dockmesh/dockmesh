@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/db"
 	"github.com/google/uuid"
 )
 
@@ -152,7 +153,7 @@ func (o *DrainOrchestrator) Execute(ctx context.Context, drain *Drain, userID st
 		"id", drain.ID, "host", drain.SourceHostID,
 		"stacks", len(drain.Plan))
 
-	_ = o.drainStore.UpdateStatus(ctx, drain.ID, DrainExecuting)
+	o.setStatus(ctx, drain.ID, DrainExecuting)
 
 	for _, entry := range drain.Plan {
 		if !o.wait(ctx, drain.ID) {
@@ -183,8 +184,18 @@ func (o *DrainOrchestrator) Execute(ctx context.Context, drain *Drain, userID st
 		}
 	}
 
-	_ = o.drainStore.UpdateStatus(ctx, drain.ID, DrainCompleted)
+	o.setStatus(ctx, drain.ID, DrainCompleted)
 	slog.Info("drain completed", "id", drain.ID)
+}
+
+const statusBusyWait = time.Minute
+
+// setStatus records the drain's status. A lost one would show a drain that
+// is over or paused as running, so it waits for a busy database.
+func (o *DrainOrchestrator) setStatus(ctx context.Context, id, status string) {
+	if err := db.RetryBusy(ctx, statusBusyWait, func() error { return o.drainStore.UpdateStatus(ctx, id, status) }); err != nil {
+		slog.Error("drain status not recorded", "id", id, "status", status, "err", err)
+	}
 }
 
 // await polls migration id until it is terminal and returns its status,
@@ -225,7 +236,7 @@ func (o *DrainOrchestrator) wait(ctx context.Context, drainID string) bool {
 	resumed := o.pauseCh
 	o.mu.Unlock()
 
-	_ = o.drainStore.UpdateStatus(ctx, drainID, DrainPaused)
+	o.setStatus(ctx, drainID, DrainPaused)
 	slog.Info("drain paused", "id", drainID)
 	select {
 	case <-resumed:
@@ -238,7 +249,7 @@ func (o *DrainOrchestrator) wait(ctx context.Context, drainID string) bool {
 	if aborted {
 		return false
 	}
-	_ = o.drainStore.UpdateStatus(ctx, drainID, DrainExecuting)
+	o.setStatus(ctx, drainID, DrainExecuting)
 	return true
 }
 
@@ -248,7 +259,7 @@ func (o *DrainOrchestrator) stopped(ctx context.Context, drainID string) {
 	if ctx.Err() != nil {
 		return
 	}
-	_ = o.drainStore.UpdateStatus(ctx, drainID, DrainAborted)
+	o.setStatus(ctx, drainID, DrainAborted)
 	slog.Info("drain aborted", "id", drainID)
 }
 
