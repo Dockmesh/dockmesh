@@ -1,12 +1,10 @@
 package host
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -268,11 +266,15 @@ func shellEscape(s string) string {
 func helperContainerConfig(volumeName, script string) (*container.Config, *container.HostConfig) {
 	pids := int64(helperPidsLimit)
 	cfg := &container.Config{
-		Image:      helperImage,
-		Entrypoint: []string{"/bin/sh", "-c"},
-		Cmd:        []string{script},
+		Image:        helperImage,
+		Entrypoint:   []string{"/bin/sh", "-c"},
+		Cmd:          []string{script},
+		AttachStdout: true,
+		AttachStderr: true,
 		Labels: map[string]string{
-			"com.dockmesh.helper": "volume-browse",
+			docker.BrowseHelperLabel: docker.BrowseHelperValue,
+			docker.LabelManaged:      "true",
+			"dockmesh.component":     docker.BrowseHelperComponent,
 		},
 	}
 	hostCfg := &container.HostConfig{
@@ -297,54 +299,69 @@ func helperContainerConfig(volumeName, script string) (*container.Config, *conta
 	return cfg, hostCfg
 }
 
+// startVolumeHelper runs script in a helper container with the volume
+// mounted and attaches to its output, which has no other way out: the
+// container writes no log. The caller closes the stream and removes the
+// container.
+func startVolumeHelper(ctx context.Context, cli *client.Client, volumeName, script string) (string, client.ContainerAttachResult, error) {
+	var attach client.ContainerAttachResult
+	if err := ensureBrowseHelperImage(ctx, cli); err != nil {
+		return "", attach, err
+	}
+	cfg, hostCfg := helperContainerConfig(volumeName, script)
+	created, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
+	if err != nil {
+		return "", attach, fmt.Errorf("volume helper: create: %w", err)
+	}
+	attach, err = cli.ContainerAttach(ctx, created.ID, client.ContainerAttachOptions{Stream: true, Stdout: true, Stderr: true})
+	if err != nil {
+		docker.RemoveHelper(ctx, cli, created.ID)
+		return "", attach, fmt.Errorf("volume helper: attach: %w", err)
+	}
+	if _, err := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+		attach.Close()
+		docker.RemoveHelper(ctx, cli, created.ID)
+		return "", attach, fmt.Errorf("volume helper: start: %w", err)
+	}
+	return created.ID, attach, nil
+}
+
 // dockerHelperRunner runs a script in a throwaway helper container with
 // the volume mounted, collects its output and removes the container.
 func dockerHelperRunner(cli *client.Client, volumeName string) helperRunner {
 	return func(ctx context.Context, script string, limit int64) (helperResult, error) {
-		if err := ensureBrowseHelperImage(ctx, cli); err != nil {
+		id, attach, err := startVolumeHelper(ctx, cli, volumeName, script)
+		if err != nil {
 			return helperResult{}, err
 		}
-
-		cfg, hostCfg := helperContainerConfig(volumeName, script)
-		createResp, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
-		if err != nil {
-			return helperResult{}, fmt.Errorf("volume helper: create: %w", err)
-		}
-		defer docker.RemoveHelper(ctx, cli, createResp.ID)
-
-		if _, err := cli.ContainerStart(ctx, createResp.ID, client.ContainerStartOptions{}); err != nil {
-			return helperResult{}, fmt.Errorf("volume helper: start: %w", err)
-		}
+		defer docker.RemoveHelper(ctx, cli, id)
+		defer attach.Close()
 
 		waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		var exitCode int64
-		wait := cli.ContainerWait(waitCtx, createResp.ID, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
+		// Reads of the stream don't end with the context.
+		defer context.AfterFunc(waitCtx, attach.Close)()
+
+		// Output past the limit is read and dropped: left unread, it would
+		// block the script.
+		stdout, stderr := &cappedBuffer{max: int(limit)}, &cappedBuffer{max: 4096}
+		_, copyErr := stdcopy.StdCopy(stdout, stderr, attach.Reader)
+		if err := waitCtx.Err(); err != nil {
+			return helperResult{}, fmt.Errorf("volume helper: wait: %w", err)
+		}
+		if copyErr != nil {
+			return helperResult{}, fmt.Errorf("volume helper: stream: %w", copyErr)
+		}
+
+		wait := cli.ContainerWait(waitCtx, id, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
 		select {
 		case err := <-wait.Error:
-			if err != nil {
-				return helperResult{}, fmt.Errorf("volume helper: wait: %w", err)
-			}
+			return helperResult{}, fmt.Errorf("volume helper: wait: %w", err)
 		case st := <-wait.Result:
 			if st.Error != nil {
 				return helperResult{}, fmt.Errorf("volume helper: wait: %s", st.Error.Message)
 			}
-			exitCode = st.StatusCode
+			return helperResult{stdout: stdout.String(), stderr: stderr.String(), exitCode: st.StatusCode}, nil
 		}
-
-		logs, err := cli.ContainerLogs(ctx, createResp.ID, client.ContainerLogsOptions{
-			ShowStdout: true,
-			ShowStderr: true,
-		})
-		if err != nil {
-			return helperResult{}, fmt.Errorf("volume helper: logs: %w", err)
-		}
-		defer logs.Close()
-
-		var stdout, stderr bytes.Buffer
-		if _, err := stdcopy.StdCopy(&stdout, &stderr, io.LimitReader(logs, limit)); err != nil {
-			return helperResult{}, fmt.Errorf("volume helper: stream: %w", err)
-		}
-		return helperResult{stdout: stdout.String(), stderr: stderr.String(), exitCode: exitCode}, nil
 	}
 }

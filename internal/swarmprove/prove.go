@@ -136,7 +136,6 @@ func readFiles(ctx context.Context, cli API, dir string) (cert, key []byte, err 
 			CapDrop:        []string{"ALL"},
 			SecurityOpt:    []string{"no-new-privileges"},
 			ReadonlyRootfs: true,
-			LogConfig:      docker.HelperLogConfig,
 		},
 	})
 	if err != nil {
