@@ -39,8 +39,8 @@ type ldapLoginRequest struct {
 }
 
 // LDAPLogin verifies a username+password pair against the named LDAP
-// provider and, on success, mints a Dockmesh session pair the SPA can
-// use exactly like a local login.
+// provider and, on success, answers like a local login: a session pair, or
+// an MFA challenge for a user with a second factor.
 func (h *Handlers) LDAPLogin(w http.ResponseWriter, r *http.Request) {
 	if h.LDAP == nil {
 		writeError(w, http.StatusServiceUnavailable, "ldap not configured")
@@ -104,6 +104,7 @@ func (h *Handlers) LDAPLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.ldapLimits.finish(att, false)
+	// A sign-in that still needs the second factor is audited by LoginMFA.
 	if res.User != nil {
 		h.audit(r, "auth.sso_login", res.User.ID, map[string]string{"provider": slug, "kind": "ldap"})
 	}
