@@ -37,3 +37,17 @@ export function trackCreatedHosts(page: Page): (request: APIRequestContext) => P
     for (const id of ids) await request.delete(`/api/v1/agents/${id}`, { headers: { Authorization: `Bearer ${token}` } });
   };
 }
+
+// holdAnswer lets the requests of one method through to the server but keeps
+// their answers back until the returned function is called.
+export async function holdAnswer(page: Page, url: string, method: string): Promise<() => void> {
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route(url, async (route) => {
+    if (route.request().method() !== method) return route.fallback();
+    const response = await route.fetch();
+    await gate;
+    return route.fulfill({ response });
+  });
+  return release;
+}

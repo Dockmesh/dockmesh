@@ -47,6 +47,10 @@
   let fieldErrors = $state<Record<string, string>>({});
   let saveErr = $state('');
   let saving = $state(false);
+  // Kept here so the lock survives a tab change.
+  let pathsSaving = $state(false);
+  let loadSeq = 0;
+  let writes = 0;
   const changed = $derived(changedGroups(form, base));
 
   const canUpdate = $derived(allowed('proxy.update'));
@@ -58,12 +62,16 @@
   });
 
   async function load() {
+    const seq = ++loadSeq;
+    const before = writes;
     try {
       const [routes, events, list] = await Promise.all([
         api.proxy.listRoutes() as Promise<Site[]>,
         api.proxy.acmeEvents().catch(() => [] as ACMEEvent[]),
         api.operations.list({ kind: 'proxy.site', limit: 30 }).catch(() => [] as Operation[])
       ]);
+      // A list read before a write that has ended since would bring the old site back.
+      if (seq !== loadSeq || before !== writes) return;
       const s = routes.find((r) => r.host === host) ?? null;
       const clean = changedGroups(form, base).length === 0;
       site = s;
@@ -79,13 +87,15 @@
     } catch (e) {
       toast.error(m.proxy_site_load_failed(), (e as Error).message);
     } finally {
-      loading = false;
+      if (seq === loadSeq) loading = false;
     }
   }
   $effect(() => {
     void host;
     preview = null;
     previewErr = '';
+    site = null;
+    loading = true;
     form = toForm(null);
     base = toForm(null);
     untrack(load);
@@ -129,11 +139,14 @@
 
   async function saveOptions() {
     if (!site) return;
+    const saved = host;
     saving = true;
     fieldErrors = {};
     saveErr = '';
     try {
       const updated = (await api.proxy.updateRoute(site.id, site.upstream, site.tls_mode, undefined, withTLSRefs(toPayload(form), site.tls_mode, site.options?.https))) as Site;
+      if (host !== saved) return; // the page shows another site by now
+      writes++;
       site = { ...site, ...updated };
       base = toForm(updated.options);
       form = toForm(updated.options);
@@ -141,6 +154,10 @@
       toast.success(m.proxy_options_saved(), site.host);
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : m.proxy_saving_failed();
+      if (host !== saved) {
+        toast.error(m.proxy_options_not_saved(), saved);
+        return;
+      }
       const fe = parseFieldError(msg);
       if (fe) fieldErrors = { [fe.field]: fe.message };
       else saveErr = msg;
@@ -161,6 +178,7 @@
     const next = !site.enabled;
     try {
       await api.proxy.setRouteEnabled(site.id, next);
+      writes++;
       toast.success(next ? m.proxy_site_enabled() : m.proxy_site_disabled(), site.host);
       await load();
     } catch (err) {
@@ -374,15 +392,18 @@
     </div>
 
     {:else if tab === 'paths'}
-      <PathsTab {site} readonly={!canUpdate} onoptions={() => (tab = 'options')} onsaved={(u) => {
+      <PathsTab {site} readonly={!canUpdate} bind:saving={pathsSaving} onoptions={() => (tab = 'options')} onsaved={(u) => {
+        if (u.host !== host) return;
         const clean = changed.length === 0;
+        writes++;
         site = { ...site!, ...u };
         base = toForm(u.options);
         if (clean) form = toForm(u.options);
         resetPreview();
       }} />
     {:else if tab === 'options'}
-      <section>
+      <!-- The answer of a save replaces the form, so nothing may be edited meanwhile. -->
+      <section inert={saving}>
         <div class="sec-h">
           <span class="dm-sub">
             {canUpdate
@@ -413,7 +434,7 @@
   {/if}
 </section>
 
-<SiteModal bind:open={showEdit} editing={site} onsaved={() => { resetPreview(); load(); }} />
+<SiteModal bind:open={showEdit} editing={site} onsaved={() => { writes++; resetPreview(); load(); }} />
 
 <style>
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
