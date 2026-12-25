@@ -1,12 +1,17 @@
 package selfupdate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
 	"github.com/dockmesh/dockmesh/internal/notifications"
@@ -183,6 +188,106 @@ func TestSwitchingBackToStableHidesCachedCandidate(t *testing.T) {
 	}
 	if s := c.Status(); s.UpdateAvailable || s.LatestVersion != "" {
 		t.Errorf("stable channel still offers the candidate: %+v", s)
+	}
+}
+
+// A result that can't be stored as a whole must not look like a successful
+// check, or a new release stays hidden until the next one.
+func TestCheckNowReportsLostWrite(t *testing.T) {
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	ctx := context.Background()
+	for _, key := range []string{"update_last_check", "update_latest_version", "update_release_url", "update_release_notes", "update_published_at", keyManifest} {
+		t.Run(key, func(t *testing.T) {
+			if _, err := database.Exec(`DELETE FROM settings WHERE key LIKE 'update_%'`); err != nil {
+				t.Fatal(err)
+			}
+			st := settings.NewStore(database)
+			latest := ghRelease{TagName: "v0.6.3", HTMLURL: "https://github.com/Dockmesh/dockmesh/releases/tag/v0.6.3", Body: "old", PublishedAt: time.Unix(1, 0)}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(latest)
+			}))
+			defer srv.Close()
+			c := New(st, "v0.6.2")
+			c.apiBase = srv.URL
+			if err := c.CheckNow(ctx); err != nil {
+				t.Fatal(err)
+			}
+			before := c.Status()
+
+			latest = ghRelease{TagName: "v0.6.4", HTMLURL: "https://github.com/Dockmesh/dockmesh/releases/tag/v0.6.4", Body: "new", PublishedAt: time.Unix(2, 0)}
+			if _, err := database.Exec(`CREATE TRIGGER lost BEFORE INSERT ON settings WHEN NEW.key = '` + key + `'
+				BEGIN SELECT RAISE(ABORT, 'write lost'); END`); err != nil {
+				t.Fatal(err)
+			}
+			err := c.CheckNow(ctx)
+			if _, derr := database.Exec(`DROP TRIGGER lost`); derr != nil {
+				t.Fatal(derr)
+			}
+			if err == nil {
+				t.Error("the check counts as successful")
+			}
+			got := c.Status()
+			if !strings.Contains(got.Error, "write lost") {
+				t.Errorf("status error = %q, want the failed write", got.Error)
+			}
+			got.Error = ""
+			if !reflect.DeepEqual(got, before) {
+				t.Errorf("stored in part:\n got %+v\nwant %+v", got, before)
+			}
+
+			if err := c.CheckNow(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Status(); got.LatestVersion != "v0.6.4" || got.ReleaseNotes != "new" || got.Error != "" {
+				t.Errorf("the next check did not recover: %+v", got)
+			}
+		})
+	}
+}
+
+func TestLostWriteIsLoggedAndRetriedSoon(t *testing.T) {
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	var logged bytes.Buffer
+	saved := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(saved) })
+
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(ghRelease{TagName: "v0.6.4"})
+	}))
+	defer srv.Close()
+	c := New(settings.NewStore(database), "v0.6.3")
+	c.apiBase = srv.URL
+	ctx := context.Background()
+
+	if _, err := database.Exec(`CREATE TRIGGER lost BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'write lost'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.nextWait(c.tick(ctx)); got != storeRetryInterval {
+		t.Errorf("wait after a lost write = %s, want %s", got, storeRetryInterval)
+	}
+	if !strings.Contains(logged.String(), "check failed") || !strings.Contains(logged.String(), "write lost") {
+		t.Errorf("the lost write is not in the log: %s", logged.String())
+	}
+	if _, err := database.Exec(`DROP TRIGGER lost`); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.nextWait(c.tick(ctx)); got != defaultCheckInterval {
+		t.Errorf("wait after a stored check = %s, want %s", got, defaultCheckInterval)
+	}
+	status = http.StatusForbidden
+	if got := c.nextWait(c.tick(ctx)); got != defaultCheckInterval {
+		t.Errorf("wait after GitHub refused = %s, want %s", got, defaultCheckInterval)
 	}
 }
 

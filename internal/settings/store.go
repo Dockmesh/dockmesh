@@ -6,6 +6,8 @@ package settings
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"maps"
 	"os"
 	"sync"
 )
@@ -107,19 +109,40 @@ func (s *Store) GetBool(key string, def bool) bool {
 	return v == "true" || v == "1" || v == "yes"
 }
 
+const upsertSQL = `
+	INSERT INTO settings (key, value, updated_at)
+	VALUES (?, ?, CURRENT_TIMESTAMP)
+	ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`
+
 // Set writes a setting to DB + cache.
 func (s *Store) Set(ctx context.Context, key, value string) error {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO settings (key, value, updated_at)
-		VALUES (?, ?, CURRENT_TIMESTAMP)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`,
-		key, value)
-	if err != nil {
+	if _, err := s.db.ExecContext(ctx, upsertSQL, key, value); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	s.cache[key] = value
 	s.mu.Unlock()
+	return nil
+}
+
+// SetAll writes all values to DB + cache, or none of them.
+func (s *Store) SetAll(ctx context.Context, values map[string]string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for k, v := range values {
+		if _, err := tx.ExecContext(ctx, upsertSQL, k, v); err != nil {
+			return fmt.Errorf("%s: %w", k, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.Copy(s.cache, values)
 	return nil
 }
 

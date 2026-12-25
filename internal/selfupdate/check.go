@@ -7,6 +7,7 @@ package selfupdate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -42,6 +43,10 @@ const (
 	defaultCheckInterval = 2 * time.Hour
 	minCheckInterval     = 15 * time.Minute // don't hammer GitHub
 	maxCheckInterval     = 7 * 24 * time.Hour
+
+	// storeRetryInterval is the wait after a check whose result could not
+	// be stored: the release may be new, and GitHub just answered.
+	storeRetryInterval = 5 * time.Minute
 
 	// How long to wait after boot before the first check. Gives the
 	// server time to finish startup without blocking on a slow GitHub
@@ -200,19 +205,26 @@ func (c *Checker) run(ctx context.Context) {
 		return
 	}
 
-	c.tick(ctx)
+	err := c.tick(ctx)
 	// Re-read the interval every loop so a settings change takes effect
 	// on the next cycle without a restart. No ticker because the
 	// interval is mutable.
 	for {
-		interval := c.pollInterval()
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(interval):
-			c.tick(ctx)
+		case <-time.After(c.nextWait(err)):
+			err = c.tick(ctx)
 		}
 	}
+}
+
+// nextWait is the time from a check that ended with err to the next one.
+func (c *Checker) nextWait(err error) time.Duration {
+	if errors.Is(err, errNotStored) {
+		return storeRetryInterval
+	}
+	return c.pollInterval()
 }
 
 // pollInterval reads the current polling cadence from settings, clamped
@@ -240,13 +252,15 @@ func (c *Checker) pollInterval() time.Duration {
 	return d
 }
 
-func (c *Checker) tick(ctx context.Context) {
+func (c *Checker) tick(ctx context.Context) error {
 	if !c.settings.GetBool("update_check_enabled", true) {
-		return
+		return nil
 	}
-	if err := c.CheckNow(ctx); err != nil {
+	err := c.CheckNow(ctx)
+	if err != nil {
 		slog.Warn("selfupdate: check failed", "err", err)
 	}
+	return err
 }
 
 // Channel returns the configured update channel.
@@ -256,6 +270,9 @@ func (c *Checker) Channel() string {
 	}
 	return ChannelStable
 }
+
+// errNotStored marks a check that found a release but could not store it.
+var errNotStored = errors.New("store the result")
 
 // CheckNow performs an immediate GitHub Releases lookup and persists
 // the result to settings. Safe to call from an HTTP handler ("Check
@@ -295,12 +312,18 @@ func (c *Checker) CheckNow(ctx context.Context) error {
 	if !rel.PublishedAt.IsZero() {
 		published = rel.PublishedAt.UTC().Format(time.RFC3339)
 	}
-	_ = c.settings.Set(ctx, "update_last_check", now)
-	_ = c.settings.Set(ctx, "update_latest_version", rel.TagName)
-	_ = c.settings.Set(ctx, "update_release_url", rel.HTMLURL)
-	_ = c.settings.Set(ctx, "update_release_notes", notes)
-	_ = c.settings.Set(ctx, "update_published_at", published)
-	_ = c.settings.Set(ctx, keyManifest, c.fetchManifest(ctx, *rel))
+	if err := c.settings.SetAll(ctx, map[string]string{
+		"update_last_check":     now,
+		"update_latest_version": rel.TagName,
+		"update_release_url":    rel.HTMLURL,
+		"update_release_notes":  notes,
+		"update_published_at":   published,
+		keyManifest:             c.fetchManifest(ctx, *rel),
+	}); err != nil {
+		err = fmt.Errorf("%w: %w", errNotStored, err)
+		c.recordErr(err)
+		return err
+	}
 
 	c.recordErr(nil)
 	updateAvailable := isNewer(c.current, rel.TagName) || isDevVersion(c.current)

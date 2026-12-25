@@ -404,7 +404,7 @@ func (s *Service) run(ctx context.Context, migrationID string, release func()) {
 
 	for _, p := range phases {
 		if ctx.Err() != nil {
-			_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, p.status, "cancelled")
+			s.recordFailed(ctx, m.ID, p.status, "cancelled")
 			return
 		}
 		_ = s.store.UpdateStatus(ctx, m.ID, p.status, p.status, "")
@@ -422,7 +422,7 @@ func (s *Service) run(ctx context.Context, migrationID string, release func()) {
 				release()
 				s.rollback(context.WithoutCancel(ctx), m, targetMayRun(p.status), reason)
 			} else {
-				_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, p.status, reason)
+				s.recordFailed(ctx, m.ID, p.status, reason)
 			}
 			if s.notifs != nil {
 				_, _ = s.notifs.Emit(context.Background(), notifications.EmitInput{
@@ -817,6 +817,14 @@ func (s *Service) hostKnown(ctx context.Context, id string) (bool, error) {
 	return false, nil
 }
 
+// recordFailed ends migration id as failed. Without that record the stack
+// counts as migrating until the server restarts.
+func (s *Service) recordFailed(ctx context.Context, id, phase, msg string) {
+	if err := s.store.updateStatusRetry(ctx, id, StatusFailed, phase, msg); err != nil {
+		slog.Error("migration failed, but the result could not be recorded", "id", id, "phase", phase, "err", err)
+	}
+}
+
 // rollback restarts the source stack after a failed or completed
 // migration, stopping the target first when it may run the stack. reason
 // is why, kept in the record. While a host is offline the migration stays
@@ -833,19 +841,19 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 	source, err := s.pickOnline(ctx, m.SourceHostID, 0)
 	if err != nil {
 		slog.Error("rollback: source host unavailable", "err", err)
-		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note("source host unavailable: "+err.Error()))
+		s.recordFailed(ctx, m.ID, "rollback", note("source host unavailable: "+err.Error()))
 		return
 	}
 	dctx, spec, err := s.rollbackSpec(ctx, m, source)
 	if errors.Is(err, stacks.ErrModifiedOutside) {
 		slog.Error("rollback: stack files changed outside Dockmesh", "err", err)
-		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback",
+		s.recordFailed(ctx, m.ID, "rollback",
 			note("source not restarted: "+err.Error()+"; review the files and deploy the stack on "+m.SourceHostID))
 		return
 	}
 	if err != nil {
 		slog.Error("rollback: stack read failed", "err", err)
-		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note("stack read failed: "+err.Error()))
+		s.recordFailed(ctx, m.ID, "rollback", note("stack read failed: "+err.Error()))
 		return
 	}
 	// The source's volumes stay on disk until purge-source, so a restart
@@ -859,7 +867,7 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 		if err != nil {
 			msg = "nothing undone: " + err.Error()
 		}
-		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note(msg))
+		s.recordFailed(ctx, m.ID, "rollback", note(msg))
 		return
 	}
 	needTarget := stopTarget || len(p.CreatedVolumes) > 0
@@ -886,7 +894,7 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 		if err != nil {
 			msg = "nothing undone: " + err.Error()
 		}
-		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note(msg))
+		s.recordFailed(ctx, m.ID, "rollback", note(msg))
 		return
 	}
 	if needTarget {
@@ -935,12 +943,12 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 		if err != nil {
 			msg = "source not restarted: " + err.Error()
 		}
-		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note(msg))
+		s.recordFailed(ctx, m.ID, "rollback", note(msg))
 		return
 	}
 	if _, err := source.DeployStack(dctx, m.StackName, spec.Compose, spec.Env); err != nil {
 		slog.Error("rollback: restart source failed", "err", err)
-		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note("source restart failed: "+err.Error()))
+		s.recordFailed(ctx, m.ID, "rollback", note("source restart failed: "+err.Error()))
 		return
 	}
 	p.Undo = append(p.Undo, UndoRestartSource)
@@ -948,7 +956,9 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 	// Reassert deployment ownership on source, clearing any lingering
 	// target-side record from the completed migration.
 	if s.deployments != nil {
-		_ = s.deployments.Set(ctx, m.StackName, m.SourceHostID, "deployed")
+		if err := s.deployments.Set(ctx, m.StackName, m.SourceHostID, "deployed"); err != nil {
+			slog.Error("rollback: stack restored on source, but its host could not be recorded", "id", m.ID, "stack", m.StackName, "err", err)
+		}
 	}
 	final := note("stack restored on the source")
 	if err := s.store.updateStatusRetry(ctx, m.ID, StatusRolledBack, "rollback", final); err != nil {

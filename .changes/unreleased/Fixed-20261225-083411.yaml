@@ -1,0 +1,3 @@
+kind: Fixed
+body: A stack migration, rollback or host drain that ends while the database is busy keeps trying to store its final status, and logs it when that fails, instead of staying "running"
+time: 2026-12-25T08:34:11.501024814Z

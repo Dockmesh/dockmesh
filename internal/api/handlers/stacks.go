@@ -2123,15 +2123,19 @@ func (h *Handlers) deployStackOnce(r *http.Request, target host.Host, snap *stac
 		return err
 	}
 	if h.Deployments != nil {
-		_ = h.Deployments.Set(r.Context(), name, target.ID(), "deployed")
+		if err := h.Deployments.Set(r.Context(), name, target.ID(), "deployed"); err != nil {
+			slog.Warn("set stack deployment", "stack", name, "host", target.ID(), "err", err)
+		}
 	}
 	if h.DeployHistory != nil {
 		services := make([]stacks.DeployHistoryService, 0, len(res.Services))
 		for _, s := range res.Services {
 			services = append(services, stacks.DeployHistoryService{Service: s.Name, Image: s.Image})
 		}
-		_, _ = h.DeployHistory.Record(r.Context(), name, target.ID(), detail.Compose,
-			"auto-deployed as dependency", middleware.UserID(r.Context()), services)
+		if _, err := h.DeployHistory.Record(r.Context(), name, target.ID(), detail.Compose,
+			"auto-deployed as dependency", middleware.UserID(r.Context()), services); err != nil {
+			slog.Warn("record deploy history", "stack", name, "err", err)
+		}
 	}
 	h.syncStackToAgent(r.Context(), target.ID(), name, detail.Compose, detail.Env)
 	return nil

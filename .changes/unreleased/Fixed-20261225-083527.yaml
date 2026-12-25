@@ -1,0 +1,3 @@
+kind: Fixed
+body: A server update check whose result can't be stored fails with the reason in **Settings → Updates** and the log, keeps the previous result complete and runs again after 5 minutes. Before, it could store part of the result and call it a success
+time: 2026-12-25T08:35:27.93271784Z
