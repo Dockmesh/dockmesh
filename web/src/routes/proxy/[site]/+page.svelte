@@ -86,7 +86,7 @@
     } catch (e) {
       toast.error(m.proxy_site_load_failed(), (e as Error).message);
     } finally {
-      loading = false;
+      if (seq === loadSeq) loading = false;
     }
   }
   $effect(() => {

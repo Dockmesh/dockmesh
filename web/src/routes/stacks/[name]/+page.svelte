@@ -1418,7 +1418,7 @@
     if (!ok || stack !== name || !(await save({ force: true }))) return;
     composeEditing = false;
     await load();
-    if (deployAfter && canDeploy) await deploy();
+    if (stack === name && deployAfter && canDeploy) await deploy();
   }
 
   async function confirmHeldLinks() {
@@ -2287,9 +2287,9 @@
           {#if canWrite}<button type="button" class="dm-btn" onclick={startComposeEdit} disabled={filesLocked}><Pencil size={13} /> {m.common_edit()}</button>{/if}
         {:else}
           <button type="button" class="dm-btn dm-btn-ghost" onclick={() => { composeEditing = false; }} disabled={anyBusy}>{m.common_cancel()}</button>
-          <button type="button" class="dm-btn" onclick={saveCompose} disabled={anyBusy || !dirty}><Save size={13} /> {m.common_save()}</button>
+          <button type="button" class="dm-btn" onclick={saveCompose} disabled={anyBusy || filesLocked || !dirty}><Save size={13} /> {m.common_save()}</button>
           {#if canDeploy}
-            <button type="button" class="dm-btn dm-btn-primary" onclick={saveAndRedeploy} disabled={anyBusy || !dirty}><Play size={13} /> {m.stacks_d_save_deploy()}</button>
+            <button type="button" class="dm-btn dm-btn-primary" onclick={saveAndRedeploy} disabled={anyBusy || filesLocked || !dirty}><Play size={13} /> {m.stacks_d_save_deploy()}</button>
           {/if}
         {/if}
       </div>
@@ -2314,7 +2314,7 @@
           <button type="button" class="dm-btn" disabled={dirty || filesLocked} title={dirty ? m.stacks_d_env_import_save_first() : undefined} onclick={() => (showEnvImport = true)}><Upload size={13} /> {m.stacks_d_env_import()}</button>
           <button type="button" class="dm-btn" onclick={envAddRow} disabled={filesLocked}><Plus size={13} /> {m.stacks_d_add_variable()}</button>
         {/if}
-        {#if dirty}<button type="button" class="dm-btn dm-btn-primary" onclick={() => save()} disabled={anyBusy}><Save size={13} /> {m.common_save()}</button>{/if}
+        {#if dirty}<button type="button" class="dm-btn dm-btn-primary" onclick={() => save()} disabled={anyBusy || filesLocked}><Save size={13} /> {m.common_save()}</button>{/if}
       </div>
 
       {#if envRows.length === 0}
