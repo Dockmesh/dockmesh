@@ -41,6 +41,10 @@ type Service struct {
 	locks       *stacklock.Locks
 	mayCopy     func(ctx context.Context, hostID, volume, userID string) error
 
+	// runs counts the running migrations, rollbacks and late cleanups;
+	// tests wait for them.
+	runs sync.WaitGroup
+
 	mu     sync.Mutex
 	active map[string]context.CancelFunc // migration ID → cancel
 	// hooks are the commands confirmed for each active migration; the
@@ -200,7 +204,7 @@ func (s *Service) Recover(ctx context.Context) {
 			// The phase doesn't tell where a manual rollback of a completed
 			// migration stood; stopping a target that never ran the stack
 			// does nothing.
-			go s.rollback(ctx, m, true, "server restarted during the migration")
+			s.runs.Go(func() { s.rollback(ctx, m, true, "server restarted during the migration") })
 		}
 	}
 }
@@ -344,7 +348,7 @@ func (s *Service) initiate(ctx context.Context, stackName, from, targetHostID, u
 	s.snaps[m.ID] = snap
 	s.mu.Unlock()
 	launched = true
-	go s.run(mctx, m.ID, release) //nolint:gosec,contextcheck // the migration outlives the request that started it
+	s.runs.Go(func() { s.run(mctx, m.ID, release) }) //nolint:contextcheck // the migration outlives the request that started it
 
 	return m, nil
 }
@@ -965,7 +969,7 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 		slog.Error("rollback: stack restored on source, but the result could not be recorded", "migration", m.ID, "err", err)
 	}
 	if cleanLater {
-		go s.cleanTargetLater(ctx, m, final)
+		s.runs.Go(func() { s.cleanTargetLater(ctx, m, final) })
 	}
 }
 
@@ -1085,6 +1089,6 @@ func (s *Service) Rollback(ctx context.Context, migrationID string) error {
 	if !claimed {
 		return fmt.Errorf("migration %s is already being rolled back", m.ID)
 	}
-	go s.rollback(context.WithoutCancel(ctx), m, true, "")
+	s.runs.Go(func() { s.rollback(context.WithoutCancel(ctx), m, true, "") })
 	return nil
 }

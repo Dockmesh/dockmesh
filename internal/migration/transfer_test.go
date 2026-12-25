@@ -500,6 +500,7 @@ func TestRestartDuringCopyCleansTarget(t *testing.T) {
 	e.source.deployed = false
 	for i := 0; i < 2; i++ {
 		svc := NewService(e.db, fakeHosts{"agent0": e.source, "agent1": e.target}, e.mgr, stacks.NewDeploymentStore(e.db))
+		waitForRuns(t, svc)
 		if err := svc.Start(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -583,6 +584,7 @@ func TestStartCompletesCommittedMigration(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		svc := NewService(e.db, fakeHosts{"agent0": e.source, "agent1": e.target}, e.mgr, stacks.NewDeploymentStore(e.db))
+		waitForRuns(t, svc)
 		if err := svc.Start(ctx); err != nil {
 			t.Fatal(err)
 		}

@@ -147,6 +147,21 @@ type migrationEnv struct {
 	source, target *fakeHost
 }
 
+// waitForRuns makes the test end only after everything svc runs in the
+// background, which uses the database and the shortened delays.
+func waitForRuns(t *testing.T, svc *Service) {
+	t.Helper()
+	t.Cleanup(func() {
+		done := make(chan struct{})
+		go func() { svc.runs.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Error("a migration still runs after the test")
+		}
+	})
+}
+
 func newMigrationEnv(t *testing.T) *migrationEnv {
 	t.Helper()
 	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -190,6 +205,7 @@ func newMigrationEnv(t *testing.T) *migrationEnv {
 		target: &fakeHost{id: "agent1"},
 	}
 	e.svc = NewService(database, fakeHosts{"agent0": e.source, "agent1": e.target}, mgr, deps)
+	waitForRuns(t, e.svc)
 	e.svc.SetGlobalEnv(func(context.Context) ([]globalenv.Var, error) {
 		return []globalenv.Var{{Key: "GLOBAL", Value: "g"}}, nil
 	})
