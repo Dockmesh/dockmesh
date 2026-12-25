@@ -1,8 +1,7 @@
 name: repeat tests
 
-# Runs the Go tests and the Playwright flows many times, in random order and
-# with little CPU, to find tests that fail at random before they stop a PR.
-# Not a required check; a red run names the test and the shuffle seed.
+# Repeats the Go tests (random order, two CPUs) and the Playwright flows to
+# find tests that fail at random before they stop a PR. Not a required check.
 on:
   schedule:
     - cron: '0 4 * * 0'
@@ -26,13 +25,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: handlers 1, group: handlers, rounds: 5}
-          - {name: handlers 2, group: handlers, rounds: 5}
-          - {name: other packages 1, group: rest, rounds: 5}
-          - {name: other packages 2, group: rest, rounds: 5}
+          - {name: handlers 1, group: handlers}
+          - {name: handlers 2, group: handlers}
+          - {name: other packages 1, group: rest}
+          - {name: other packages 2, group: rest}
     env:
       GOMAXPROCS: 2
-      ROUNDS: ${{ github.event_name == 'pull_request' && 1 || matrix.rounds }}
+      ROUNDS: ${{ github.event_name == 'pull_request' && 1 || 5 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

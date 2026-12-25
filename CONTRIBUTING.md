@@ -131,14 +131,15 @@ in `web/e2e-lab` run against real machines; see the README there.
 
 ### Reliable tests
 
-A test that fails at random gets fixed, not repeated: CI has no automatic
-retries, and a weekly run repeats the tests in random order to find such
-tests early. Wait for the event you need (a channel, a poll until the state is
-there) or use a fake clock instead of sleeping for a fixed time. Every test
-uses its own port (`127.0.0.1:0`), folder (`t.TempDir()`) and fixed input, and
-ends the goroutines it started. If a test uses goroutines, timers or the
-network, run `go test -race -shuffle=on -count=20` on its package before you
-open the PR. Ask first whether the product has the race: if so, fix it there.
+A test that fails at random gets fixed, not repeated: CI has no automatic test
+retries, and a weekly run repeats the tests, the Go ones in random order, to
+find such tests early. Wait for the event you need (a channel, a poll until
+the state is there) or use a fake clock instead of sleeping for a fixed time.
+Every test uses its own port (`127.0.0.1:0`), folder (`t.TempDir()`) and fixed
+input, and ends the goroutines it started. If a test uses goroutines, timers
+or the network, run `go test -race -shuffle=on -count=20` on its package
+before you open the PR. Ask first whether the product has the race: if so, fix
+it there.
 
 ## Translations
 

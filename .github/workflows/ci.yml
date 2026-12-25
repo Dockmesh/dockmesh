@@ -38,16 +38,23 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - if: github.event_name == 'pull_request'
+        id: base
+        run: echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
       - if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
-          # Without a token it compares with git. The API it would ask
-          # otherwise doesn't always have the diff of a PR at hand.
+          # An empty token compares with git; the API for the files of a PR
+          # fails at times. The event's base commit can be older than the one
+          # the PR is merged with here.
           token: ''
+          base: ${{ steps.base.outputs.sha }}
           filters: |
             ci: &ci
               - .github/workflows/ci.yml
+              - scripts/retry.sh
             go:
               - *ci
               - '**/*.go'
@@ -166,11 +173,11 @@ jobs:
         run: |
           dir=internal/db/migrations/
           # Installs record a migration by file name: a renamed one runs again.
-          changed=$(git diff --no-renames --name-only --diff-filter=DMT "$BASE_SHA" HEAD -- "$dir")
+          changed=$(git diff --no-renames --name-only --diff-filter=DMT HEAD^1 HEAD -- "$dir")
           if [ -n "$changed" ]; then
             echo "::error::merged migrations must not be edited, renamed or removed:"; echo "$changed"; exit 1
           fi
-          bad=$(git diff --no-renames --name-only --diff-filter=A "$BASE_SHA" HEAD -- "$dir" |
+          bad=$(git diff --no-renames --name-only --diff-filter=A HEAD^1 HEAD -- "$dir" |
             grep -Ev "^${dir}[0-9]{14}_[a-z0-9_]+\.sql$" || true)
           if [ -n "$bad" ]; then
             echo "::error::new migrations are named YYYYMMDDHHMMSS_<slug>.sql (make migration name=<slug>):"; echo "$bad"; exit 1
@@ -411,11 +418,11 @@ jobs:
           go-version-file: go.mod
       - run: scripts/retry.sh go mod download
       # Built with the job's toolchain, as prebuilt binaries can lag go.mod.
+      - run: scripts/retry.sh go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
       # Only issues added since the branch left main count; only-new-issues
       # reads the PR patch, which GitHub does not serve past 20 000 lines.
       # The push that creates a branch has no before commit; its code is
       # already linted where it came from.
-      - run: scripts/retry.sh go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           install-mode: none
