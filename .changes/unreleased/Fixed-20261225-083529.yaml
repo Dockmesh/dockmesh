@@ -1,3 +1,3 @@
 kind: Fixed
 body: '`dockmesh-agent uninstall` also removes the agent''s records of the links stacks mount, so `--purge` no longer keeps the data directory and the `dockmesh-agent` user because of them'
-time: 2026-12-25T08:35:27.502718302Z
+time: 2026-12-25T08:35:29.502718302Z
