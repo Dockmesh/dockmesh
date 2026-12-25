@@ -38,6 +38,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /backups/jobs/{id}:
     parameters:
       - $ref: "#/components/parameters/IntIDPath"
@@ -80,6 +81,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
     delete:
       operationId: backups.delete_job
       tags: [backups]
@@ -91,6 +93,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /backups/jobs/{id}/review/{mode}:
     post:
       operationId: backups.acknowledge_review
@@ -118,6 +121,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /backups/jobs/{id}/accept-host-key:
     post:
       operationId: backups.accept_host_key
@@ -142,6 +146,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /backups/jobs/{id}/run:
     post:
       operationId: backups.run_job
@@ -165,6 +170,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /backups/schedule:
     get:
       operationId: backups.schedule_info
@@ -280,6 +286,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /backups/runs/{id}/restore:
     post:
       operationId: backups.restore_run
@@ -340,6 +347,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /backups/runs/{id}/verify:
     post:
       operationId: backups.verify_run
@@ -379,6 +387,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/BackupVerifyResult"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /restore/system:
     get:
       operationId: restore.system_staged
@@ -670,6 +679,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
     delete:
       operationId: backups.delete_target
       tags: [backups]
@@ -686,6 +696,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /backups/targets/{id}/test:
     post:
       operationId: backups.test_target
@@ -730,6 +741,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
   /backups/targets/test-config:
     post:
       operationId: backups.test_target_config
@@ -934,6 +946,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/OwnVolumesUnknown"}
 components:
   schemas:
     BackupSource:

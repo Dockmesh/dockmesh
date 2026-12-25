@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -71,6 +72,14 @@ func newAuthzEnv(t *testing.T) *authzEnv {
 		Hosts:     host.NewRegistry(nil, nil),
 
 		mfaDisableLimiter: ratelimit.New(5, time.Minute, time.Minute),
+	}
+	// Without a Docker daemon in the test, a host runs nothing.
+	h.ownVolumeSets = func(ctx context.Context, hostID string) (host.OwnVolumes, error) {
+		set, err := h.listOwnVolumes(ctx, hostID)
+		if errors.Is(err, host.ErrNoDocker) || errors.Is(err, host.ErrAgentOffline) || errors.Is(err, host.ErrUnknownHost) {
+			return host.OwnVolumes{}, nil
+		}
+		return set, err
 	}
 	r := chi.NewRouter()
 	r.Group(func(r chi.Router) {

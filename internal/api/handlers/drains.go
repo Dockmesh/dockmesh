@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -123,6 +124,7 @@ func (h *Handlers) ExecuteDrain(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserID(r.Context())
 	// Checked on the plan that runs: targets and stacks can change
 	// between two plans.
+	own := h.newOwnVolumeCheck()
 	authorize := func(entries []migration.PlanEntry) error {
 		if d := h.drainHooksDenial(r, hostID, entries); d != nil {
 			return d
@@ -130,9 +132,24 @@ func (h *Handlers) ExecuteDrain(w http.ResponseWriter, r *http.Request) {
 		if d := h.drainMovesDenial(r, hostID, entries); d != nil {
 			return d
 		}
+		if h.callerIsAdmin(r) {
+			return nil
+		}
+		for _, e := range entries {
+			if e.TargetHostID == "" {
+				continue
+			}
+			if err := own.checkMigration(r.Context(), hostID, e.StackName); err != nil {
+				return fmt.Errorf("stack %s: %w", e.StackName, err)
+			}
+		}
 		return nil
 	}
 	d, err := h.Drains.Execute(r.Context(), hostID, userID, req.ConfirmHooks, authorize)
+	if errors.Is(err, migration.ErrOwnVolume) {
+		h.denyPerm(w, r, rbac.PermSystemUpdate, err.Error())
+		return
+	}
 	var denied *drainDenial
 	if errors.As(err, &denied) {
 		h.writeDrainDenial(w, r, denied)

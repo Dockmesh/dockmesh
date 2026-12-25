@@ -139,6 +139,9 @@ func (h *Handlers) UpdateBackupTarget(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !h.revokeApprovals(w, r, id) {
+		return
+	}
 	t, err := h.BackupTargets.Update(r.Context(), id, in)
 	if errors.Is(err, targets.ErrCredentialsUnreadable) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -290,6 +293,9 @@ func (h *Handlers) AcceptBackupTargetHostKey(w http.ResponseWriter, r *http.Requ
 	if !h.requireTargetAccess(w, r, id) {
 		return
 	}
+	if !h.revokeApprovals(w, r, id) {
+		return
+	}
 	err = h.BackupTargets.AcceptHostKey(r.Context(), id, h.Notices)
 	switch {
 	case errors.Is(err, targets.ErrNoPendingHostKey):
@@ -401,4 +407,17 @@ func buildTargetFromInput(typ string, cfg any) (targets.Target, error) {
 		return targets.NewWebDAV(cfg)
 	}
 	return nil, fmt.Errorf("unknown target type: %s", typ)
+}
+
+// revokeApprovals ends what an admin approved for the jobs of a target that
+// someone else changes.
+func (h *Handlers) revokeApprovals(w http.ResponseWriter, r *http.Request, id int64) bool {
+	if h.Backups == nil || h.callerIsAdmin(r) {
+		return true
+	}
+	if err := h.Backups.RevokeApprovals(r.Context(), id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return false
+	}
+	return true
 }
