@@ -55,9 +55,12 @@ test('a save over a file changed on disk shows a diff and both choices work', as
   writeFileSync(file, original);
   await page.goto(`/stacks/${name}`);
   await editAndSave(page, file);
+  // The stack stays locked until the answer, which is later than the write.
+  const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.ok());
   await page.getByTestId('save-conflict-force').click();
+  await saved;
   await expect(page.getByTestId('save-conflict')).toBeHidden();
-  await expect.poll(() => readFileSync(file, 'utf8')).toBe(mine);
+  expect(readFileSync(file, 'utf8')).toBe(mine);
 
   writeFileSync(file, original);
   await page.goto(`/stacks/${name}`);
