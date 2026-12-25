@@ -365,7 +365,10 @@ func TestHeldLinkUnderASwap(t *testing.T) {
 		}
 	})
 	reads := 0
-	for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); {
+	// Reads that meet the link are refused. With little CPU that can be all
+	// of them for a while, so go on until one went through.
+	start := time.Now()
+	for time.Since(start) < 500*time.Millisecond || (reads == 0 && time.Since(start) < 30*time.Second) {
 		if d, err := x.m.Get("web"); err == nil {
 			reads++
 			if d.Env == otherSecret {
