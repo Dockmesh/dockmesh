@@ -15,6 +15,8 @@ import (
 	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
+
+	"github.com/dockmesh/dockmesh/internal/docker"
 )
 
 // TestDockerVolumeHelpers reads a volume through the helper container, as
