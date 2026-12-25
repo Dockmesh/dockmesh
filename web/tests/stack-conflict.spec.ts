@@ -3,7 +3,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ADMIN, password, signIn } from './env';
+import { ADMIN, holdAnswer, password, signIn } from './env';
 
 const root = process.env.DOCKMESH_STACKS_ROOT;
 const original = 'services:\n  web:\n    image: busybox:1\n';
@@ -62,4 +62,30 @@ test('a save over a file changed on disk shows a diff and both choices work', as
   await expect(page.getByTestId('save-conflict')).toBeHidden();
   await expect(page.getByLabel('compose.yaml')).toHaveValue(mine);
   expect(readFileSync(file, 'utf8')).toBe(onDisk);
+});
+
+// The answers replace what the editor holds or mark it as saved, so typing
+// before they arrive would lose the text, or save over a newer file.
+test('compose.yaml takes no edits while it is loaded or saved', async ({ page }, info) => {
+  const name = `held-${info.project.name}-${Date.now()}`;
+  await signIn(page, ADMIN);
+  await createStack(page, name);
+  const toolbar = page.locator('.stk-toolbar');
+  const editor = page.getByLabel('compose.yaml');
+
+  let release = await holdAnswer(page, `**/api/v1/stacks/${name}`, 'GET');
+  await page.goto(`/stacks/${name}`);
+  await page.getByRole('tab', { name: 'Compose' }).click();
+  const edit = toolbar.getByRole('button', { name: /^(Edit|Bearbeiten)$/ });
+  await expect(edit).toBeDisabled();
+  release();
+  await edit.click();
+  await expect(editor).toHaveValue(original);
+  await editor.fill(mine);
+
+  release = await holdAnswer(page, `**/api/v1/stacks/${name}`, 'PUT');
+  await toolbar.getByRole('button', { name: /^(Save|Speichern)$/ }).click();
+  await expect(editor).not.toBeEditable();
+  release();
+  await expect(page.locator('.stk-yaml-view')).toContainText('busybox:mine');
 });

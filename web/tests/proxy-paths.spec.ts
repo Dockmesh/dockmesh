@@ -1,7 +1,7 @@
 // Paths tab: add, edit and delete path routes; the table shows them in
 // the order Caddy applies them, before and after saving.
 import { test, expect, type Page } from '@playwright/test';
-import { ADMIN, password, signIn } from './env';
+import { ADMIN, holdAnswer, password, signIn } from './env';
 
 async function token(page: Page): Promise<string> {
   const login = await page.request.post('/api/v1/auth/login', { data: { username: ADMIN, password: password() } });
@@ -12,6 +12,14 @@ async function storedPaths(page: Page, host: string) {
   const res = await page.request.get('/api/v1/proxy/routes', { headers: { Authorization: `Bearer ${await token(page)}` } });
   const site = (await res.json()).find((r: { host: string }) => r.host === host);
   return (site.paths as { match: { type: string; path: string }; action: string }[]).map((p) => `${p.match.type} ${p.match.path} ${p.action}`);
+}
+
+async function createSite(page: Page, host: string) {
+  const res = await page.request.post('/api/v1/proxy/routes', {
+    headers: { Authorization: `Bearer ${await token(page)}` },
+    data: { host, upstream: '10.0.0.5:8080', tls_mode: 'auto' }
+  });
+  expect(res.ok(), await res.text()).toBeTruthy();
 }
 
 async function addPath(page: Page, type: 'prefix' | 'exact', path: string) {
@@ -27,11 +35,7 @@ const rowPaths = (page: Page) => page.getByTestId('path-row').locator('[data-tes
 test('paths are added, edited, deleted and shown in Caddy order', async ({ page }, info) => {
   const host = `paths-${info.project.name}-${Date.now()}.example.com`;
   await signIn(page, ADMIN);
-  const res = await page.request.post('/api/v1/proxy/routes', {
-    headers: { Authorization: `Bearer ${await token(page)}` },
-    data: { host, upstream: '10.0.0.5:8080', tls_mode: 'auto' }
-  });
-  expect(res.ok(), await res.text()).toBeTruthy();
+  await createSite(page, host);
 
   await page.goto(`/proxy/${host}?tab=paths`);
   await expect(page.getByTestId('paths-empty')).toBeVisible();
@@ -60,4 +64,32 @@ test('paths are added, edited, deleted and shown in Caddy order', async ({ page 
   await page.getByTestId('paths-save').click();
   await expect(page.getByTestId('path-editor').locator('.ferr')).toBeVisible();
   await expect.poll(() => storedPaths(page, host)).toEqual(['prefix /ords/r redirect', 'prefix /ords proxy']);
+});
+
+// The answer of a save replaces what the page shows: an edit made before it
+// arrives would be gone without a word.
+test('paths and options take no edits while they are saved', async ({ page }, info) => {
+  const host = `held-${info.project.name}-${Date.now()}.example.com`;
+  await signIn(page, ADMIN);
+  await createSite(page, host);
+
+  await page.goto(`/proxy/${host}?tab=paths`);
+  await addPath(page, 'prefix', '/ords');
+  const paths = page.locator('section', { has: page.getByTestId('paths-save') }).last();
+  let release = await holdAnswer(page, '**/api/v1/proxy/routes/*', 'PUT');
+  await page.getByTestId('paths-save').click();
+  await expect(paths).toHaveAttribute('inert');
+  release();
+  await expect(paths).not.toHaveAttribute('inert');
+  await expect.poll(() => rowPaths(page)).toEqual(['/ords']);
+
+  await page.goto(`/proxy/${host}?tab=options`);
+  const options = page.locator('section', { has: page.locator('#o-fl') }).last();
+  await options.locator('#o-fl').check();
+  release = await holdAnswer(page, '**/api/v1/proxy/routes/*', 'PUT');
+  await options.getByRole('button', { name: /^(Save options|Optionen speichern)$/ }).click();
+  await expect(options).toHaveAttribute('inert');
+  release();
+  await expect(options).not.toHaveAttribute('inert');
+  await expect(options.locator('#o-fl')).toBeChecked();
 });

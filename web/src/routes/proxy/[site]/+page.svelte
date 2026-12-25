@@ -47,6 +47,7 @@
   let fieldErrors = $state<Record<string, string>>({});
   let saveErr = $state('');
   let saving = $state(false);
+  let saves = 0;
   const changed = $derived(changedGroups(form, base));
 
   const canUpdate = $derived(allowed('proxy.update'));
@@ -58,12 +59,15 @@
   });
 
   async function load() {
+    const before = saves;
     try {
       const [routes, events, list] = await Promise.all([
         api.proxy.listRoutes() as Promise<Site[]>,
         api.proxy.acmeEvents().catch(() => [] as ACMEEvent[]),
         api.operations.list({ kind: 'proxy.site', limit: 30 }).catch(() => [] as Operation[])
       ]);
+      // Read before a save that has ended since: it would bring the old site back.
+      if (before !== saves) return;
       const s = routes.find((r) => r.host === host) ?? null;
       const clean = changedGroups(form, base).length === 0;
       site = s;
@@ -134,6 +138,7 @@
     saveErr = '';
     try {
       const updated = (await api.proxy.updateRoute(site.id, site.upstream, site.tls_mode, undefined, withTLSRefs(toPayload(form), site.tls_mode, site.options?.https))) as Site;
+      saves++;
       site = { ...site, ...updated };
       base = toForm(updated.options);
       form = toForm(updated.options);
@@ -376,13 +381,15 @@
     {:else if tab === 'paths'}
       <PathsTab {site} readonly={!canUpdate} onoptions={() => (tab = 'options')} onsaved={(u) => {
         const clean = changed.length === 0;
+        saves++;
         site = { ...site!, ...u };
         base = toForm(u.options);
         if (clean) form = toForm(u.options);
         resetPreview();
       }} />
     {:else if tab === 'options'}
-      <section>
+      <!-- The answer of a save replaces the form, so nothing may be edited meanwhile. -->
+      <section inert={saving}>
         <div class="sec-h">
           <span class="dm-sub">
             {canUpdate

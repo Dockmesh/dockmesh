@@ -292,7 +292,8 @@
   </div>
 {/snippet}
 
-<section class="paths">
+<!-- The answer of a save replaces the rows, so nothing may be edited meanwhile. -->
+<section class="paths" inert={saving}>
   <div class="sec-h">
     <span class="dm-sub">{m.proxy_paths_intro()} <a class="docs" href={docsUrl('features/reverse-proxy#path-routes')} target="_blank" rel="noopener">{m.proxy_paths_docs()}</a></span>
     <span class="dm-sp"></span>

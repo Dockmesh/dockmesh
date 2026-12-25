@@ -227,6 +227,11 @@
   // them so the server can refuse one over a file that changed on disk.
   let composeVersion = '';
   let envVersion = '';
+  // The files can't be edited until they are loaded and while they are saved:
+  // the answer replaces what the editors hold, or marks it as saved.
+  let filesLoaded = $state(false);
+  let saving = $state(false);
+  const filesLocked = $derived(saving || !filesLoaded);
   let saveConflict = $state<{ files: string[]; current: StackDetail; deployAfter: boolean } | null>(null);
 
   type TabKey = 'overview' | 'compose' | 'environment' | 'logs' | 'history' | 'settings';
@@ -1229,6 +1234,7 @@
 
   async function load() {
     loading = true;
+    filesLoaded = false;
     externalChange = null;
     dirty = false;
     loadGitSource();
@@ -1239,6 +1245,7 @@
       compose = detail.compose;
       env = detail.env ?? '';
       setLoadedVersions(detail);
+      filesLoaded = true;
       envHidden = !!detail.env_hidden;
       modifiedOutside = detail.modified_outside ?? [];
       heldLinks = detail.held_links ?? [];
@@ -1341,6 +1348,7 @@
   async function save(opts: { force?: boolean; deployAfter?: boolean } = {}): Promise<boolean> {
     if (anyBusy) return false;
     busy = true;
+    saving = true;
     try {
       const res = await stackOps.run(stackHost, name, () =>
         api.stacks.update(name, compose, env || undefined, { composeVersion, envVersion, force: opts.force })
@@ -1365,6 +1373,7 @@
       }
       return false;
     } finally {
+      saving = false;
       busy = false;
     }
   }
@@ -2244,7 +2253,7 @@
         <span class="dm-mono stk-file">compose.yaml{#if dirty}<span class="stk-unsaved">{m.stacks_d_unsaved()}</span>{/if}</span>
         <span class="dm-sp"></span>
         {#if !composeEditing}
-          {#if canWrite}<button type="button" class="dm-btn" onclick={startComposeEdit}><Pencil size={13} /> {m.common_edit()}</button>{/if}
+          {#if canWrite}<button type="button" class="dm-btn" onclick={startComposeEdit} disabled={!filesLoaded}><Pencil size={13} /> {m.common_edit()}</button>{/if}
         {:else}
           <button type="button" class="dm-btn dm-btn-ghost" onclick={() => { composeEditing = false; }} disabled={anyBusy}>{m.common_cancel()}</button>
           <button type="button" class="dm-btn" onclick={saveCompose} disabled={anyBusy || !dirty}><Save size={13} /> {m.common_save()}</button>
@@ -2256,7 +2265,7 @@
       {#if !composeEditing}
         <pre class="stk-yaml-view">{#each composeLines as line, i (i)}<div class="stk-yaml-line">{@html highlightYamlLine(line) || '&nbsp;'}</div>{/each}</pre>
       {:else}
-        <textarea class="dm-editor stk-yaml" bind:value={compose} oninput={() => (dirty = true)} spellcheck="false" aria-label="compose.yaml"></textarea>
+        <textarea class="dm-editor stk-yaml" bind:value={compose} oninput={() => (dirty = true)} readonly={filesLocked} spellcheck="false" aria-label="compose.yaml"></textarea>
       {/if}
     {/if}
 
@@ -2272,7 +2281,7 @@
         </button>
         {#if canWrite}
           <button type="button" class="dm-btn" disabled={dirty} title={dirty ? m.stacks_d_env_import_save_first() : undefined} onclick={() => (showEnvImport = true)}><Upload size={13} /> {m.stacks_d_env_import()}</button>
-          <button type="button" class="dm-btn" onclick={envAddRow}><Plus size={13} /> {m.stacks_d_add_variable()}</button>
+          <button type="button" class="dm-btn" onclick={envAddRow} disabled={filesLocked}><Plus size={13} /> {m.stacks_d_add_variable()}</button>
         {/if}
         {#if dirty}<button type="button" class="dm-btn dm-btn-primary" onclick={() => save()} disabled={anyBusy}><Save size={13} /> {m.common_save()}</button>{/if}
       </div>
@@ -2281,7 +2290,7 @@
         <div class="dm-tbl"><div class="dm-empty">{m.stacks_d_no_env_before()} <code>${'{KEY}'}</code> {m.stacks_d_no_env_after()}</div></div>
       {:else}
         {@const ecols = 'minmax(160px, 0.9fr) minmax(200px, 1.6fr) minmax(120px, 0.8fr) 88px'}
-        <div class="dm-tbl">
+        <div class="dm-tbl" inert={filesLocked}>
           <div class="dm-tr dm-th" style="grid-template-columns: {ecols}"><span>{m.common_key()}</span><span>{m.common_value()}</span><span>{m.stacks_d_used_by()}</span><span></span></div>
           {#each envRows as row (row.idx)}
             {@const isSec = isSecretKey(row.key) || (!!row.multiline && row.value.split('\n').some((l) => isSecretKey(l.split('=')[0])))}
