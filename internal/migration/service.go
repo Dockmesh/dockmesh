@@ -310,7 +310,7 @@ func (s *Service) initiate(ctx context.Context, stackName, from, targetHostID, u
 	s.hooks[m.ID] = hooks
 	s.mu.Unlock()
 	launched = true
-	s.runs.Go(func() { s.run(mctx, m.ID, release) }) //nolint:contextcheck // the migration outlives the request that started it
+	s.runs.Go(func() { s.run(mctx, m.ID, release) })
 
 	return m, nil
 }
