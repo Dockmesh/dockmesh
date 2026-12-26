@@ -3,9 +3,17 @@
 	// Globally-mounted dialog for `confirm.ask(opts)`. One dialog at a time.
 	import Modal from './Modal.svelte';
 	import { confirm } from '$lib/stores/confirm.svelte';
+	import { afterNavigate } from '$app/navigation';
 
 	let open = $state(false);
 	let typed = $state('');
+
+	afterNavigate(({ from, to }) => {
+		// Volumes and images of several hosts differ only in ?host=.
+		const target = (url?: URL) => url && `${url.pathname} ${url.searchParams.get('host') ?? ''}`;
+		if (from && target(from.url) !== target(to?.url)) confirm.leave();
+	});
+
 	$effect(() => {
 		open = confirm.current !== null;
 		if (confirm.current) typed = '';

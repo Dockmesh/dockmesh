@@ -4,7 +4,7 @@
   import { goto } from '$app/navigation';
   import { untrack } from 'svelte';
   import HookCommandsConfirm from '$lib/components/HookCommandsConfirm.svelte';
-  import { api, ApiError, runRestorable, type ScalerPause, type StackDetail, type ScaleCheck, type PreflightResult, type Migration, type DeployHistoryEntry, type StackDependencies, type StackEnvironments, type StackFileNote, type StackDirMount, type StackLink, type SwarmChanges, type SwarmService, type UnfinishedOp } from '$lib/api';
+  import { api, ApiError, runRestorable, type ScalerPause, type StackDetail, type ScaleCheck, type PreflightResult, type Migration, type Confirmations, type DeployHistoryEntry, type StackDependencies, type StackEnvironments, type StackFileNote, type StackDirMount, type StackLink, type SwarmChanges, type SwarmService, type UnfinishedOp } from '$lib/api';
   import { Button, Badge, Skeleton, Modal } from '$lib/components/ui';
   import StatusChip, { type Tone } from '$lib/components/ui/StatusChip.svelte';
   import Tabs, { type TabItem } from '$lib/components/ui/Tabs.svelte';
@@ -167,15 +167,16 @@
   let followingFile = $state(false);
 
   async function followFileReplicas() {
+    const stack = name;
     const ok = await confirm.ask({
       title: m.stacks_d_replicas_follow_title(),
       message: m.stacks_d_replicas_follow_message(),
       confirmLabel: m.stacks_d_replicas_follow(),
     });
-    if (!ok) return;
+    if (!ok || stack !== name) return;
     followingFile = true;
     try {
-      await api.stacks.followFileReplicas(name);
+      await api.stacks.followFileReplicas(stack);
       toast.success(m.stacks_d_replicas_follow_done());
       await load();
     } catch (err) {
@@ -191,15 +192,16 @@
   let switchingEnvReading = $state(false);
 
   async function switchEnvReading() {
+    const stack = name;
     const ok = await confirm.ask({
       title: m.stacks_d_env_reading_switch_title(),
       message: m.stacks_d_env_reading_switch_message({ keys: envReadingKeys.join(', ') }),
       confirmLabel: m.stacks_d_env_reading_switch(),
     });
-    if (!ok) return;
+    if (!ok || stack !== name) return;
     switchingEnvReading = true;
     try {
-      await api.stacks.setEnvReading(name, 'compose');
+      await api.stacks.setEnvReading(stack, 'compose');
       toast.success(m.stacks_d_env_reading_switched());
       await load();
     } catch (err) {
@@ -210,17 +212,22 @@
   }
 
   // An action built from stack files changed outside Dockmesh needs an
-  // explicit OK; it returns the answer's confirm_token, '' when refused.
-  async function confirmExternalChanges(err: unknown): Promise<string> {
+  // explicit OK; it returns the answer's confirm_token, '' when refused or
+  // when the page no longer shows the stack.
+  async function confirmExternalChanges(err: unknown, stack: string): Promise<string> {
+    if (stack !== name) return '';
     if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'modified_outside') return '';
     const files = changedFiles(err.body.files ?? [], err.body.links) || m.stacks_ext_files_fallback();
     const ok = await confirm.ask({
       title: m.stacks_ext_title(),
-      message: m.stacks_ext_message({ files, name: err.body.stack ?? name }),
+      message: m.stacks_ext_message({ files, name: err.body.stack ?? stack }),
       body: m.stacks_d_ext_body(),
       confirmLabel: m.stacks_ext_confirm(), danger: true,
     });
-    return ok ? String(err.body.confirm_token ?? '') : '';
+    return ok && stack === name ? String(err.body.confirm_token ?? '') : '';
+  }
+  function confirmedCall<T>(stack: string, call: (c: Confirmations) => Promise<T>): Promise<T> {
+    return retryConfirmed(stack, (err) => confirmExternalChanges(err, stack), call);
   }
   let dirty = $state(false);
   // The versions of compose.yaml and .env the editor holds; a save sends
@@ -723,14 +730,16 @@
 
   async function doRollback() {
     if (!rollbackEntry) return;
+    const [stack, host] = [name, stackHost];
     rollbackBusy = true;
     try {
       const entryId = rollbackEntry.id;
-      const res = await retryConfirmed(name, confirmExternalChanges, (c) => api.stacks.rollback(name, entryId, stackHost, c));
+      const res = await confirmedCall(stack, (c) => api.stacks.rollback(stack, entryId, host, c));
       toast.success(
         m.stacks_d_rolled_back({ version: res.rolled_back_to }),
         m.stacks_d_services_redeployed({ count: res.result.services.length })
       );
+      if (stack !== name) return;
       showRollbackConfirm = false;
       rollbackEntry = null;
       // Reload everything that moved.
@@ -956,13 +965,15 @@
     showRolling = true;
   }
   async function doRolling() {
+    const [stack, host, service] = [name, stackHost, rollingTarget];
     rollingBusy = true;
     rollingErr = null;
     try {
       const opts = { order: rollingOrder, parallelism: rollingParallel, failure_action: rollingFailure };
-      const res = await retryConfirmed(name, confirmExternalChanges, (c) => api.stacks.rollingUpdate(name, rollingTarget, opts, stackHost, c));
+      const res = await confirmedCall(stack, (c) => api.stacks.rollingUpdate(stack, service, opts, host, c));
+      toast.success(m.stacks_d_rolling_done(), `${m.stacks_d_rolling_detail({ service, updated: res.updated, total: res.total_replicas })}${res.rolled_back ? m.stacks_d_rolled_back_suffix() : ''}`);
+      if (stack !== name) return;
       modifiedOutside = [];
-      toast.success(m.stacks_d_rolling_done(), `${m.stacks_d_rolling_detail({ service: rollingTarget, updated: res.updated, total: res.total_replicas })}${res.rolled_back ? m.stacks_d_rolled_back_suffix() : ''}`);
       showRolling = false;
       await loadReplicaCounts();
       await refreshStatus();
@@ -996,11 +1007,13 @@
   }
 
   async function doScale() {
+    const [stack, host, service, replicas, force] = [name, stackHost, scaleTarget, scaleValue, scaleForce];
     scaleBusy = true;
     try {
-      const res = await retryConfirmed(name, confirmExternalChanges, (c) => api.stacks.scale(name, scaleTarget, scaleValue, scaleForce, stackHost, c));
+      const res = await confirmedCall(stack, (c) => api.stacks.scale(stack, service, replicas, force, host, c));
+      toast.success(m.stacks_d_scaled(), `${service}: ${res.previous} → ${res.current}`);
+      if (stack !== name) return;
       modifiedOutside = [];
-      toast.success(m.stacks_d_scaled(), `${scaleTarget}: ${res.previous} → ${res.current}`);
       showScale = false;
       await loadReplicaCounts();
       await refreshStatus();
@@ -1051,18 +1064,20 @@
   }
 
   async function startMigration() {
+    const [stack, target] = [name, migrateTarget];
     migrateBusy = true;
     try {
       const hooks = migrateHooksConfirmed ? migratePreflight?.hooks?.digest : undefined;
-      const mig = await retryConfirmed(name, confirmExternalChanges, (c) => api.migrations.initiate(name, migrateTarget, c, hooks));
+      const mig = await confirmedCall(stack, (c) => api.migrations.initiate(stack, target, c, hooks));
+      toast.success(m.stacks_d_migration_started(), `${stack} → ${target}`);
+      if (stack !== name) return;
       activeMigration = mig;
       showMigrate = false;
-      toast.success(m.stacks_d_migration_started(), `${name} → ${migrateTarget}`);
       pollMigration(mig.id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.body?.code === 'hooks_unconfirmed') {
         toast.error(m.stacks_d_migration_failed(), m.migration_hooks_changed());
-        runPreflight();
+        if (stack === name) runPreflight();
       } else {
         toast.error(m.stacks_d_migration_failed(), err instanceof ApiError ? err.message : undefined);
       }
@@ -1222,12 +1237,13 @@
   }
 
   async function disconnectGit() {
-    if (!(await confirm.ask({ title: m.stacks_d_disconnect_title(), message: m.stacks_d_disconnect_message(), body: m.stacks_d_disconnect_body(), confirmLabel: m.stacks_d_disconnect() }))) return;
+    const stack = name;
+    if (!(await confirm.ask({ title: m.stacks_d_disconnect_title(), message: m.stacks_d_disconnect_message(), body: m.stacks_d_disconnect_body(), confirmLabel: m.stacks_d_disconnect() })) || stack !== name) return;
     gitBusy = true;
     try {
-      await api.stacks.deleteGitSource(name);
+      await api.stacks.deleteGitSource(stack);
       toast.success(m.stacks_d_git_disconnected());
-      gitSource = null;
+      if (stack === name) gitSource = null;
     } catch (err) {
       toast.error(m.stacks_d_disconnect_failed(), err instanceof ApiError ? err.message : undefined);
     } finally {
@@ -1278,11 +1294,9 @@
       }
       await loadTarget();
       if (cluster || seq !== loadSeq) return;
-      try {
-        services = await api.stacks.status(stack, stackHost);
-      } catch {
-        services = [];
-      }
+      const live = await api.stacks.status(stack, stackHost).catch(() => []);
+      if (seq !== loadSeq) return;
+      services = live;
       await loadReplicaCounts();
     } catch (err) {
       if (seq !== loadSeq) return;
@@ -1314,10 +1328,12 @@
       everDeployed = !!d;
       homeHostId = d?.host_id || entry?.target_host || null;
       cluster = d?.target_kind === 'cluster' ? { id: d.target_id, name: d.target_name || d.target_id, deployedAt: d.deployed_at } : null;
-    } catch {
-      /* keep the last known target */
+      targetLoaded = true;
+    } catch (err) {
+      if (stack !== name) return;
+      // Without a known target, a deploy could start a second copy elsewhere.
+      if (!targetLoaded) toast.error(m.stacks_d_load_failed(), err instanceof ApiError ? err.message : undefined);
     }
-    targetLoaded = true;
     if (cluster) services = [];
     await Promise.all([loadSwarmServices(), loadSwarmChanges()]);
   }
@@ -1333,13 +1349,19 @@
 
   async function refreshStatus() {
     if (cluster) return loadSwarmServices();
+    const stack = name;
+    const host = stackHost;
+    const current = () => stack === name && host === stackHost && !cluster;
     try {
-      services = await api.stacks.status(name, stackHost);
+      const got = await api.stacks.status(stack, host);
+      if (current()) services = got;
     } catch { /* ignore */ }
+    if (!current()) return;
     try {
-      unfinished = await api.stacks.unfinished(name, stackHost);
+      const got = await api.stacks.unfinished(stack, host);
+      if (current()) unfinished = got;
     } catch {
-      unfinished = null;
+      if (current()) unfinished = null;
     }
   }
 
@@ -1422,6 +1444,7 @@
   }
 
   async function confirmHeldLinks() {
+    const [stack, token] = [name, heldLinksToken];
     const ok = await confirm.ask({
       title: m.stacks_d_links_confirm_title(),
       message: m.stacks_d_links_confirm_message({ links: formatLinks(heldLinks) }),
@@ -1429,9 +1452,9 @@
       confirmLabel: m.stacks_d_links_confirm(),
       danger: true
     });
-    if (!ok) return;
+    if (!ok || stack !== name) return;
     try {
-      await api.stacks.confirmLinks(name, heldLinksToken);
+      await api.stacks.confirmLinks(stack, token);
     } catch (err) {
       toast.error(m.stacks_d_links_confirm_failed(), err instanceof ApiError ? err.message : undefined);
     }
@@ -1465,17 +1488,17 @@
       showSwarmPreview = true;
       return;
     }
+    const [stack, host] = [name, stackHost];
+    const hostName = hosts.selected?.name ?? m.common_local();
     busy = true;
     try {
-      if (!(await confirmWritableMounts(name, writableMounts))) return;
-      const environment = await confirmOverride(name);
-      if (environment === null) return;
-      const res = await stackOps.run(stackHost, name, () =>
-        retryConfirmed(name, confirmExternalChanges, (c) => api.stacks.deploy(name, stackHost, environment || undefined, c, recreate))
+      if (!(await confirmWritableMounts(stack, writableMounts)) || stack !== name) return;
+      const environment = await confirmOverride(stack);
+      if (environment === null || stack !== name) return;
+      const res = await stackOps.run(host, stack, () =>
+        confirmedCall(stack, (c) => api.stacks.deploy(stack, host, environment || undefined, c, recreate))
       );
-      modifiedOutside = [];
-      if (scalerPaused && scalerPaused.reason !== 'invalid_rules') scalerPaused = null;
-      toast.success(m.stacks_deployed(), m.stacks_d_deployed_on({ count: res.services.length, host: hosts.selected?.name ?? m.common_local() }));
+      toast.success(m.stacks_deployed(), m.stacks_d_deployed_on({ count: res.services.length, host: hostName }));
       if (res.compose_warnings?.length) {
         toast.warning(m.stacks_d_compose_ignored({ count: res.compose_warnings.length }), summarizeKeyWarnings(res.compose_warnings));
       }
@@ -1486,6 +1509,9 @@
       if (files?.kept?.length) toast.warning(m.stacks_d_files_kept({ count: files.kept.length }), fileNotes(files.kept));
       if (files?.skipped?.length) toast.warning(m.stacks_d_files_skipped({ count: files.skipped.length }), fileNotes(files.skipped));
       if (res.warnings?.length) toast.warning(m.stacks_d_deploy_warnings(), res.warnings.join('; '));
+      if (stack !== name) return;
+      modifiedOutside = [];
+      if (scalerPaused && scalerPaused.reason !== 'invalid_rules') scalerPaused = null;
       if (envDisabledKeys.length) toast.info(m.stacks_d_env_disabled_deploy({ count: envDisabledKeys.length }), envDisabledKeys.join(', '));
       await refreshStatus();
       // If the user has opened History at least once, freshen it so
@@ -1500,10 +1526,11 @@
 
   async function stop() {
     if (anyBusy) return;
+    const [stack, host] = [name, stackHost];
     busy = true;
     try {
-      await stackOps.run(stackHost, name, () => api.stacks.stop(name, stackHost));
-      services = [];
+      await stackOps.run(host, stack, () => api.stacks.stop(stack, host));
+      if (stack === name) services = [];
       toast.info(m.stacks_stopped_toast());
     } catch (err) {
       toast.error(m.stacks_stop_failed(), err instanceof ApiError ? err.message : undefined);
@@ -1593,17 +1620,18 @@
     }
   }
   async function discardGhost() {
+    const stack = name;
     if (!(await confirm.ask({
       title: m.stacks_d_discard_title({ name }),
       message: m.stacks_d_discard_message(),
       body: m.stacks_d_discard_body(),
       confirmLabel: m.stacks_d_discard(),
       danger: true
-    }))) return;
+    })) || stack !== name) return;
     try {
-      await api.stacks.discard(name);
-      toast.success(m.stacks_d_discarded(), name);
-      goto('/stacks');
+      await api.stacks.discard(stack);
+      toast.success(m.stacks_d_discarded(), stack);
+      if (stack === name) goto('/stacks');
     } catch (err) {
       toast.error(m.stacks_d_discard_failed(), err instanceof ApiError ? err.message : String(err));
     }
@@ -1655,6 +1683,18 @@
     const open = showSwarmPreview || showKeepLive;
     if (swarmDialogWasOpen && !open) untrack(() => loadTarget());
     swarmDialogWasOpen = open;
+  });
+  function closeDialogs() {
+    showDelete = showSwarmPreview = showKeepLive = showImages = false;
+    showYaml = showRollbackConfirm = showDepsEditor = showEnvImport = false;
+    showScale = showRolling = showMigrate = showGitDialog = false;
+  }
+  $effect(() => {
+    void name;
+    targetLoaded = false;
+    homeHostId = null;
+    cluster = null;
+    closeDialogs();
   });
   function openDelete() {
     if (!anyBusy) showDelete = true;
@@ -1714,7 +1754,7 @@
     if (canDeploy && cluster) out.push({ label: m.cl_img_check(), icon: RefreshCw, onclick: () => (showImages = true) });
     if (allowed('stacks.delete')) {
       out.push({ separator: true });
-      out.push({ label: m.stacks_d_delete_stack(), icon: Trash2, danger: true, disabled: anyBusy, onclick: openDelete });
+      out.push({ label: m.stacks_d_delete_stack(), icon: Trash2, danger: true, disabled: anyBusy || !targetLoaded, onclick: openDelete });
     }
     return out;
   });
@@ -1765,13 +1805,14 @@
     return operations.get(svcOps[service]);
   }
   async function updateImage(s: { service: string; container_id: string; image: string }) {
+    const stack = name;
     const ok = await confirm.ask({
       title: m.stacks_d_update_title({ service: s.service }),
       message: m.stacks_d_update_message({ image: s.image, service: s.service }),
       body: m.stacks_d_update_body(),
       confirmLabel: m.updates_update()
     });
-    if (!ok) return;
+    if (!ok || stack !== name) return;
     const since = Date.now();
     const req = api.containers.doUpdate(s.container_id);
     const op = await operations.find(opRef.container(s.container_id), 'image.update', since);
@@ -1859,7 +1900,7 @@
               {/if}
             </small>
           </span>
-          <span><Button variant="secondary" size="sm" onclick={restoreFromBackup} loading={restoreBusy} disabled={restoreBusy || !latestBackupRun}><History size={13} /> {m.stacks_d_restore()}</Button></span>
+          <span><Button variant="secondary" size="sm" onclick={restoreFromBackup} loading={restoreBusy} disabled={restoreBusy || latestBackupRun?.stack !== name}><History size={13} /> {m.stacks_d_restore()}</Button></span>
         </div>
         <div class="dm-tr" style="grid-template-columns: minmax(0, 1fr) 150px">
           <span class="dm-nm"><span class="dm-t">{m.stacks_d_remove_record()}</span><small>{m.stacks_d_remove_record_desc()}</small></span>
@@ -2565,7 +2606,7 @@
             {/if}
           </div>
           <div>
-            <button type="button" class="dm-btn dm-btn-danger" onclick={openDelete} disabled={anyBusy}><Trash2 size={13} /> {m.stacks_d_delete_stack()}</button>
+            <button type="button" class="dm-btn dm-btn-danger" onclick={openDelete} disabled={anyBusy || !targetLoaded}><Trash2 size={13} /> {m.stacks_d_delete_stack()}</button>
           </div>
         </div>
       </div>

@@ -83,7 +83,7 @@
 
   $effect(() => {
     void param;
-    untrack(() => { loading = true; loadAll(); });
+    untrack(() => { assignOpen = false; loading = true; loadAll(); });
   });
   $effect(() => {
     pageContext.set(isNew ? m.users_new_role() : role?.display ?? param);
@@ -122,10 +122,11 @@
 
   async function remove() {
     if (!role) return;
-    if (!(await confirm.ask({ title: m.users_role_delete_title({ name: role.display }), message: m.users_role_delete_message(), confirmLabel: m.common_delete(), danger: true }))) return;
+    const r = role;
+    if (!(await confirm.ask({ title: m.users_role_delete_title({ name: r.display }), message: m.users_role_delete_message(), confirmLabel: m.common_delete(), danger: true }))) return;
     try {
-      await api.roles.delete(role.name);
-      toast.success(m.users_role_deleted(), role.display);
+      await api.roles.delete(r.name);
+      toast.success(m.users_role_deleted(), r.display);
       goto('/users?tab=roles');
     } catch (err) {
       toast.error(m.users_role_delete_failed(), err instanceof ApiError ? err.message : undefined);

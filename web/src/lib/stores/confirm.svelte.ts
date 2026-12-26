@@ -36,13 +36,16 @@ interface PendingRequest extends ConfirmOptions {
 
 function createConfirmStore() {
 	let current = $state<PendingRequest | null>(null);
+	let visit = 0;
 
 	async function ask(opts: ConfirmOptions): Promise<boolean> {
+		const asked = visit;
 		// Queue: if a dialog is already open, wait for it to resolve
 		// before opening another. Rare in practice.
 		while (current !== null) {
 			await new Promise((r) => setTimeout(r, 50));
 		}
+		if (asked !== visit) return false;
 		return new Promise<boolean>((resolve) => {
 			current = { ...opts, resolve };
 		});
@@ -61,7 +64,12 @@ function createConfirmStore() {
 		},
 		ask,
 		accept: () => close(true),
-		reject: () => close(false)
+		reject: () => close(false),
+		// The user went to another page: what the dialogs asked about is gone.
+		leave: () => {
+			visit++;
+			close(false);
+		}
 	};
 }
 
