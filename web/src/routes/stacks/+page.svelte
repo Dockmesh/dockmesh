@@ -19,7 +19,7 @@
   import { Plus, Terminal, AlertTriangle, ArrowRight, FileCode2 } from 'lucide-svelte';
   import DeleteStackDialog from './_DeleteStackDialog.svelte';
   import { m } from '$lib/paraglide/messages.js';
-  import { confirmOverride, confirmWritableMounts } from '$lib/deployOverride';
+  import { changedFiles, confirmOverride, confirmWritableMounts } from '$lib/deployOverride';
   import { summarizeKeyWarnings } from '$lib/composeWarnings';
   import { fmtDateTime } from '$lib/i18n';
 
@@ -440,7 +440,7 @@
 
   async function confirmExternalChanges(err: unknown, name: string): Promise<boolean> {
     if (!(err instanceof ApiError) || err.status !== 409 || err.body?.code !== 'modified_outside') return false;
-    const files: string = (err.body.files as string[] | undefined)?.join(', ') || m.stacks_ext_files_fallback();
+    const files: string = changedFiles(err.body.files ?? [], err.body.links) || m.stacks_ext_files_fallback();
     return confirm.ask({
       title: m.stacks_ext_title(),
       message: m.stacks_ext_message({ files, name }),

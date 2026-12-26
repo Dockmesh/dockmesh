@@ -1,4 +1,4 @@
-import { api, type StackDirMount } from '$lib/api';
+import { api, type StackDirMount, type StackLink } from '$lib/api';
 import { confirm } from '$lib/stores/confirm.svelte';
 import { m } from '$lib/paraglide/messages.js';
 
@@ -17,6 +17,17 @@ export async function confirmOverride(name: string): Promise<string | null> {
     confirmLabel: m.stacks_override_confirm({ env: active })
   });
   return ok ? active : null;
+}
+
+// formatLinks lists links as "file → target".
+export function formatLinks(links: StackLink[]): string {
+  return links.map((l) => `${l.file} → ${l.target}`).join(', ');
+}
+
+// changedFiles lists the files changed outside Dockmesh, a link with the
+// file it leads to.
+export function changedFiles(files: string[], links: StackLink[] = []): string {
+  return files.map((f) => formatLinks(links.filter((l) => l.file === f)) || f).join(', ');
 }
 
 // formatMounts lists mounts as "service: source → target".

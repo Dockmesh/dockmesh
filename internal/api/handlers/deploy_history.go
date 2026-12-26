@@ -140,7 +140,7 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 	if h.refuseMigrating(w, r, name) {
 		return
 	}
-	snap, ok := h.checkStack(w, r, name)
+	snap, ok := h.checkStackFor(w, r, name, h.globalVars(), func(*stacks.Snapshot) (string, string) { return entry.ComposeYAML, entry.Environment })
 	if !ok {
 		return
 	}

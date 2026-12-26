@@ -1,11 +1,13 @@
 package scaling
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 
+	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
@@ -23,7 +25,7 @@ type Verdict struct {
 // changed outside Dockmesh, the default override was not confirmed by a
 // manual deploy or the rules don't validate: a replica is built from the
 // files on disk with nobody there to review them.
-func Check(sm *stacks.Manager, name string) (Verdict, error) {
+func Check(ctx context.Context, sm *stacks.Manager, name string) (Verdict, error) {
 	dir, err := sm.Dir(name)
 	if err != nil {
 		return Verdict{}, err
@@ -49,6 +51,11 @@ func Check(sm *stacks.Manager, name string) (Verdict, error) {
 	}
 	if meta.Scaling == nil || !meta.Scaling.Enabled || len(meta.Scaling.Rules) == 0 {
 		return v, nil
+	}
+	// Without the links the compose file doesn't load; a scale says why.
+	links, _ := compose.StackMountLinks(ctx, dir, name, snap.Detail.Env, "", []byte(snap.Detail.Compose))
+	if err := sm.AddMountLinks(snap, links); err != nil {
+		return Verdict{}, err
 	}
 	if len(snap.Changed) > 0 {
 		v.Pause = &stacks.ScalerPause{Reason: stacks.PauseModifiedOutside, Files: snap.Changed}

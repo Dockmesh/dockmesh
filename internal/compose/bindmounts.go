@@ -106,6 +106,7 @@ func RebaseStagedPaths(proj *composetypes.Project, stagingDir, stackDir string) 
 		c.File = rebase(c.File, "secret "+name+": file")
 		proj.Secrets[name] = c
 	}
+	proj.WorkingDir = stackDir
 	return warnings
 }
 

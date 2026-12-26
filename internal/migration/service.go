@@ -441,13 +441,18 @@ func (s *Service) phasePreflight(ctx context.Context, m *Migration) error {
 
 // checkFiles refuses stack files changed outside Dockmesh after the
 // migration was started; Initiate's caller confirms them up front.
-func (s *Service) checkFiles(name string) error {
-	changed, err := s.stacks.ModifiedOutside(name)
+func (s *Service) checkFiles(ctx context.Context, name string) error {
+	snap, err := s.stacks.Snapshot(name) //nolint:contextcheck // the notice about held links is raised also for a cancelled request
 	if err != nil {
 		return err
 	}
-	if len(changed) > 0 {
-		return fmt.Errorf("%w: %s", stacks.ErrModifiedOutside, strings.Join(changed, ", "))
+	if len(snap.Changed) == 0 {
+		if err := deploy.AddMountLinks(ctx, s.globals, s.stacks, snap, snap.Detail.Compose, snap.ActiveOverride); err != nil {
+			return err
+		}
+	}
+	if len(snap.Changed) > 0 {
+		return fmt.Errorf("%w: %s", stacks.ErrModifiedOutside, strings.Join(snap.Changed, ", "))
 	}
 	return nil
 }
@@ -475,7 +480,7 @@ func (s *Service) spec(ctx context.Context, name string, target host.Host) (depl
 
 func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
 	slog.Info("migration prepare", "id", m.ID)
-	if err := s.checkFiles(m.StackName); err != nil {
+	if err := s.checkFiles(ctx, m.StackName); err != nil {
 		return err
 	}
 	if _, err := s.spec(ctx, m.StackName, nil); err != nil {
@@ -641,7 +646,7 @@ func (s *Service) phaseStarting(ctx context.Context, m *Migration) error {
 	if err != nil {
 		return fmt.Errorf("target host: %w", err)
 	}
-	if err := s.checkFiles(m.StackName); err != nil {
+	if err := s.checkFiles(ctx, m.StackName); err != nil {
 		return err
 	}
 	spec, err := s.spec(ctx, m.StackName, target)
@@ -757,7 +762,7 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback", note("source host unavailable: "+err.Error()))
 		return
 	}
-	if err := s.checkFiles(m.StackName); err != nil {
+	if err := s.checkFiles(ctx, m.StackName); err != nil {
 		slog.Error("rollback: stack files changed outside Dockmesh", "err", err)
 		_ = s.store.UpdateStatus(ctx, m.ID, StatusFailed, "rollback",
 			note("source not restarted: "+err.Error()+"; review the files and deploy the stack on "+m.SourceHostID))

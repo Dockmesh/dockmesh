@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -114,6 +115,10 @@ type Detail struct {
 	// ReplacedLinks are the links this save replaced with regular files
 	// or removed.
 	ReplacedLinks []safepath.Replaced `json:"replaced_links,omitempty"`
+	// HeldLinks are the links that keep the stack from being used, and
+	// HeldLinksToken confirms them when all of them can be.
+	HeldLinks      []Link `json:"held_links,omitempty"`
+	HeldLinksToken string `json:"held_links_token,omitempty"`
 	// Status is "ok" when compose.yaml exists and is non-empty.
 	// "needs_recovery" means the stack record exists (filesystem entry
 	// or deployment row) but the compose file is empty / missing — the
@@ -448,19 +453,25 @@ func (m *Manager) DirExists(name string) bool {
 	return !errors.Is(err, os.ErrNotExist)
 }
 
+// Get reads compose.yaml and the environment. Links that are held return a
+// *LinkError; GetHeld has what can be shown of such a stack.
 func (m *Manager) Get(name string) (*Detail, error) {
 	dir, err := m.safeDir(name)
 	if err != nil {
 		return nil, err
 	}
-	compose, err := ReadStackFile(filepath.Join(dir, "compose.yaml"))
+	recorded, err := m.recordedSums(name)
+	if err != nil {
+		return nil, err
+	}
+	compose, err := readStackFile(dir, "compose.yaml", recorded)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	envStr, err := m.readEnv(dir)
+	envStr, err := m.readEnvWith(dir, recorded)
 	if err != nil {
 		return nil, err
 	}
@@ -478,6 +489,50 @@ func (m *Manager) Get(name string) (*Detail, error) {
 		d.Status = "needs_recovery"
 	}
 	return d, nil
+}
+
+// GetHeld is the Detail of a stack whose links are held: the files that are
+// not affected, without the environment.
+func (m *Manager) GetHeld(held *LinkError) *Detail {
+	d := &Detail{Name: held.Stack, HeldLinks: held.Links, HeldLinksToken: held.Token()}
+	dir, err := m.safeDir(held.Stack)
+	if err != nil {
+		return d
+	}
+	recorded, err := m.recordedSums(held.Stack)
+	if err != nil {
+		return d
+	}
+	if b, err := readStackFile(dir, "compose.yaml", recorded); err == nil {
+		d.Compose, d.ComposeVersion = string(b), contentVersion(string(b))
+	}
+	return d
+}
+
+// EnvToMask is the stack's environment for masking its values in the output
+// of commands, also while a link to it is held: running containers may
+// still have the values. It must not be shown, saved or deployed.
+func (m *Manager) EnvToMask(name string) string {
+	dir, err := m.safeDir(name)
+	if err != nil {
+		return ""
+	}
+	recorded, err := m.recordedSums(name)
+	if err != nil {
+		return ""
+	}
+	recorded = maps.Clone(recorded)
+	if recorded == nil {
+		recorded = map[string]string{}
+	}
+	if t, err := readTracked(dir, ".env", recorded); err == nil && t.link != nil {
+		recorded[linkRow+".env"] = t.link.target
+	}
+	env, err := m.readEnvWith(dir, recorded)
+	if err != nil {
+		return ""
+	}
+	return env
 }
 
 // GetOrPlaceholder returns a Detail for a stack name even when the
@@ -499,12 +554,11 @@ func (m *Manager) GetOrPlaceholder(name string) *Detail {
 	return &Detail{Name: name, Status: "needs_recovery"}
 }
 
-// readEnv prefers the encrypted `.env.age` when it exists (and decrypts
+// readEnvWith prefers the encrypted `.env.age` when it exists (and decrypts
 // via the secrets service) and falls back to plaintext `.env` for
 // backward compatibility.
-func (m *Manager) readEnv(dir string) (string, error) {
-	agePath := filepath.Join(dir, ".env.age")
-	if ct, err := ReadStackFile(agePath); err == nil {
+func (m *Manager) readEnvWith(dir string, recorded map[string]string) (string, error) {
+	if ct, err := readStackFile(dir, ".env.age", recorded); err == nil {
 		if m.secrets == nil || !m.secrets.Enabled() {
 			return "", fmt.Errorf("found .env.age but secrets service is disabled")
 		}
@@ -517,7 +571,7 @@ func (m *Manager) readEnv(dir string) (string, error) {
 		return "", err
 	}
 	// Legacy plaintext fallback.
-	b, err := ReadStackFile(filepath.Join(dir, ".env"))
+	b, err := readStackFile(dir, ".env", recorded)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -646,6 +700,9 @@ func (m *Manager) update(name, compose string, env *string) (*Detail, error) {
 	m.stacks[name] = &Stack{Name: name, ComposePath: composePath}
 	m.mu.Unlock()
 	_ = m.watcher.Add(dir)
+	if held, err := m.HeldLinks(name); err == nil && held == nil {
+		m.resolveNotice(context.Background(), linkHeldNoticeKey(name))
+	}
 	return d, nil
 }
 
@@ -678,6 +735,10 @@ func (m *Manager) ReencryptAllBetween(oldSvc, newSvc *secrets.Service) (n int, u
 		}
 		ct, err := ReadStackFile(agePath)
 		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if errors.Is(err, ErrLinkHeld) {
+			unreadable = append(unreadable, "stack "+e.Name()+" (.env.age is a link)")
 			continue
 		}
 		if err != nil {
@@ -722,11 +783,11 @@ func (m *Manager) replaceEnv(path string, ct []byte) error {
 			return err
 		}
 		if len(recorded) > 0 {
-			before, err := fileSum(path)
+			before, err := readTracked(filepath.Dir(path), ".env.age", recorded)
 			if err != nil {
 				return err
 			}
-			clean = before == recorded[".env.age"] && before != unreadableSum
+			clean = !before.differs(".env.age", recorded)
 		}
 	}
 	m.markSelfWrite(path)
@@ -751,6 +812,10 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return ErrNotFound
 	}
+	realDir := dir
+	if r, err := filepath.EvalSymlinks(m.rootAbs); err == nil {
+		realDir = filepath.Join(r, name)
+	}
 	if err := m.files.RemoveAll(ctx, m.rootAbs, dir); err != nil {
 		return err
 	}
@@ -761,9 +826,15 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 		if err := m.sums.deleteStack(name); err != nil {
 			slog.Warn("forget stack file checksums", "stack", name, "err", err)
 		}
+		for _, d := range []string{dir, realDir} {
+			if err := m.sums.forgetLinksInto(d); err != nil {
+				slog.Warn("forget links into the stack folder", "stack", name, "err", err)
+			}
+		}
 	}
 	m.resolveNotice(ctx, GitDeployHeldNoticeKey(name))
 	m.resolveNotice(ctx, linksReplacedNoticeKey(name))
+	m.resolveNotice(ctx, linkHeldNoticeKey(name))
 	return nil
 }
 

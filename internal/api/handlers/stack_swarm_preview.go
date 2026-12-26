@@ -35,6 +35,8 @@ type swarmPreviewResponse struct {
 	Networks         []network.CreateRequest `json:"networks"`
 	ExternalNetworks []string                `json:"external_networks"`
 	ModifiedOutside  []string                `json:"modified_outside"`
+	// ModifiedLinks are the files of ModifiedOutside that are links.
+	ModifiedLinks []stacks.Link `json:"modified_links"`
 	// ChangedOutside are the stack's services on the cluster changed
 	// outside Dockmesh; a deploy overwrites them only when confirmed.
 	ChangedOutside        []swarmChangedService `json:"changed_outside"`
@@ -104,6 +106,7 @@ func (h *Handlers) SwarmPreview(w http.ResponseWriter, r *http.Request) {
 		Networks:         []network.CreateRequest{},
 		ExternalNetworks: []string{},
 		ModifiedOutside:  nonNil(snap.Changed),
+		ModifiedLinks:    nonNil(snap.ChangedLinks()),
 		ChangedOutside:   []swarmChangedService{},
 	}
 	if out.Deployable && len(b.req.ContainerOptions()) > 0 && (h.Hosts != nil || h.SwarmOps != nil) {

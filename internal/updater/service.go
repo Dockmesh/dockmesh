@@ -31,6 +31,7 @@ import (
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/migration"
@@ -568,6 +569,10 @@ func (s *Service) stackTarget(ctx context.Context, info *container.InspectRespon
 	service := info.Config.Labels[compose.LabelService]
 	snap, err := s.stacks.Snapshot(stack)
 	if err != nil {
+		return nil, fmt.Errorf("load stack %s: %w", stack, err)
+	}
+	// The new container is built from compose.yaml and .env alone.
+	if err := deploy.AddMountLinks(ctx, nil, s.stacks, snap, snap.Detail.Compose, ""); err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
 	confirmed, err := stacks.RequireConfirmed(ctx, snap)

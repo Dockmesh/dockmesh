@@ -50,6 +50,10 @@ type stackFiles struct {
 	root  *os.Root
 	files int
 	total int64
+	// from, when set, is the stack folder that files missing in dir are
+	// copied from, each read once through its own checks: a load in a
+	// staging copy then never opens a file of the folder itself.
+	from *stackFiles
 }
 
 func openStackFiles(dir string) (*stackFiles, error) {
@@ -93,6 +97,12 @@ func (s *stackFiles) stat(p string) (string, fs.FileInfo, error) {
 		return "", nil, err
 	}
 	fi, err := s.root.Stat(rel)
+	if errors.Is(err, fs.ErrNotExist) && s.from != nil {
+		if err := s.fetch(rel); err != nil {
+			return "", nil, err
+		}
+		fi, err = s.root.Stat(rel)
+	}
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", nil, err
@@ -108,11 +118,36 @@ func (s *stackFiles) stat(p string) (string, fs.FileInfo, error) {
 	return rel, fi, nil
 }
 
+// fetch copies rel from the stack folder into dir. A file the folder
+// doesn't have stays missing.
+func (s *stackFiles) fetch(rel string) error {
+	b, err := s.from.read(filepath.Join(s.from.dir, rel))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if d := filepath.Dir(rel); d != "." {
+		if err := s.root.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	return s.root.WriteFile(rel, b, 0o600)
+}
+
 // checkDir refuses p unless it is a directory inside the folder.
 func (s *stackFiles) checkDir(p string) error {
 	rel, err := s.rel(p)
 	if err != nil {
 		return err
+	}
+	if s.from != nil {
+		if fi, err := s.from.root.Stat(rel); err == nil && fi.IsDir() {
+			if err := s.root.MkdirAll(rel, 0o700); err != nil {
+				return err
+			}
+		}
 	}
 	fi, err := s.root.Stat(rel)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -343,9 +378,16 @@ func (w *refWalker) includeEnv(file, projectDir, loaderDir string, envFiles []st
 	if len(envFiles) == 0 {
 		dotEnv := filepath.Join(projectDir, ".env")
 		// compose-go reads the .env of an included project when it exists
-		// and is not a directory; a symlink leaving the folder is refused
-		// by check below.
-		if fi, err := os.Stat(dotEnv); err == nil && !fi.IsDir() {
+		// and is not a directory; one that can't be stat'ed is passed on so
+		// check below refuses it. A staging copy is filled from the stack
+		// folder, so that is where it has to exist.
+		fi, err := os.Stat(dotEnv)
+		if w.files.from != nil {
+			if rel, relErr := w.files.rel(dotEnv); relErr == nil {
+				fi, err = w.files.from.root.Stat(rel)
+			}
+		}
+		if (err == nil && !fi.IsDir()) || (err != nil && !errors.Is(err, fs.ErrNotExist)) {
 			files = append(files, dotEnv)
 		}
 	}

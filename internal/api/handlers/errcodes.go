@@ -53,6 +53,8 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"resolve dependencies failed", "dependencies_resolve_failed"},
 	{"load cluster failed", "cluster_load_failed"},
 	{"environment not found", "environment_not_found"},
+	{"only someone who may read the environment of the stack a link leads into can confirm it", "stack_link_confirm_denied"},
+	{"the stack files changed while they were read; load the stack again", "stack_files_changing"},
 	{"confirming the trust root failed", "cluster_trust_root_confirm_failed"},
 	{"fingerprint required", "fingerprint_required"},
 	{"cannot read the cluster's Swarm state", "cluster_swarm_unreadable"},

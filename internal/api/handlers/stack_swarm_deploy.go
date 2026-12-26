@@ -19,6 +19,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/swarm"
+	"github.com/moby/moby/client"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/audit"
@@ -95,6 +96,19 @@ func (h *Handlers) buildSwarm(ctx context.Context, name string, snap *stacks.Sna
 	}
 	b := &swarmBuild{env: env, plan: swarmconvert.NewPlan(project, unresolved, name)}
 	b.plan.Refusals = append(b.plan.Refusals, reservedSwarmLabels(unresolved)...)
+	dir, err := h.Stacks.Dir(name)
+	if err != nil {
+		return nil, err
+	}
+	var cli *client.Client
+	if h.Docker != nil && h.Docker.Connected() {
+		cli = h.Docker.Raw()
+	}
+	if err := compose.CheckSwarmMountLinks(ctx, cli, project, dir); errors.Is(err, compose.ErrComposeFileRef) {
+		b.plan.Refusals = append(b.plan.Refusals, swarmconvert.Finding{Key: "volumes", Message: err.Error()})
+	} else if err != nil {
+		return nil, err
+	}
 	if b.plan.Result == nil || len(b.plan.Refusals) > 0 {
 		return b, nil
 	}

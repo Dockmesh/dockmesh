@@ -16,8 +16,10 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/dockmesh/dockmesh/internal/i18n"
+	"github.com/dockmesh/dockmesh/internal/linkguard"
 	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/safepath"
@@ -85,6 +87,27 @@ func (s *SumStore) deleteStack(stack string) error {
 	return err
 }
 
+// setLinked records a file with the target of the link it is, "" for a
+// regular file.
+func (s *SumStore) setLinked(stack, file, sum, target string) error {
+	if err := s.set(stack, file, sum); err != nil {
+		return err
+	}
+	if target == "" {
+		return s.deleteRow(stack, linkRow+file)
+	}
+	return s.set(stack, linkRow+file, target)
+}
+
+// forgetLinksInto drops the confirmed links into the folder dir, so a new
+// stack of that name is not read through one confirmed for the old stack.
+func (s *SumStore) forgetLinksInto(dir string) error {
+	prefix := dir + string(filepath.Separator)
+	_, err := s.db.Exec(`DELETE FROM stack_file_sums
+		WHERE substr(file, 1, length(?)) = ? AND substr(sum, 1, length(?)) = ?`, linkRow, linkRow, prefix, prefix)
+	return err
+}
+
 // SetSumStore enables tracking of changes made outside Dockmesh.
 func (m *Manager) SetSumStore(s *SumStore) { m.sums = s }
 
@@ -103,6 +126,12 @@ func (m *Manager) CheckGitDeploy(ctx context.Context, name string) error {
 	if err != nil || len(changed) == 0 {
 		return err
 	}
+	return m.HoldGitDeploy(ctx, name, changed)
+}
+
+// HoldGitDeploy refuses an automatic deploy because of the changed files,
+// with the notice CheckGitDeploy raises.
+func (m *Manager) HoldGitDeploy(ctx context.Context, name string, changed []string) error {
 	files := strings.Join(changed, ", ")
 	if m.notices != nil {
 		if nerr := m.notices.Raise(ctx, notices.RaiseInput{
@@ -133,12 +162,24 @@ func (m *Manager) Deployed(ctx context.Context, name string) {
 	}
 	if len(changed) == 0 {
 		m.resolveNotice(ctx, GitDeployHeldNoticeKey(name))
+		m.resolveNotice(ctx, linkHeldNoticeKey(name))
 	}
 }
 
-// maxNamedLinks bounds how many replaced links a notice names; a container
-// can plant any number.
+// maxNamedLinks bounds how many links a notice names; a container can plant
+// any number.
 const maxNamedLinks = 10
+
+func nameLinks[T fmt.Stringer](links []T) []string {
+	names := make([]string, 0, maxNamedLinks+1)
+	for _, l := range links[:min(len(links), maxNamedLinks)] {
+		names = append(names, l.String())
+	}
+	if more := len(links) - maxNamedLinks; more > 0 {
+		names = append(names, fmt.Sprintf("… (+%d)", more))
+	}
+	return names
+}
 
 func linksReplacedNoticeKey(stack string) string { return "stacks.links-replaced:" + stack }
 
@@ -149,13 +190,7 @@ func (m *Manager) ReportReplacedLinks(ctx context.Context, name string, links []
 	if len(links) == 0 {
 		return
 	}
-	names := make([]string, 0, maxNamedLinks+1)
-	for _, l := range links[:min(len(links), maxNamedLinks)] {
-		names = append(names, l.String())
-	}
-	if more := len(links) - maxNamedLinks; more > 0 {
-		names = append(names, fmt.Sprintf("… (+%d)", more))
-	}
+	names := nameLinks(links)
 	slog.Warn("replaced links in a stack folder with regular files", "stack", name, "links", names)
 	if m.notices == nil {
 		return
@@ -191,75 +226,171 @@ const maxTrackedSize = 16 << 20
 
 const unreadableSum = "unreadable"
 
-// readTracked returns the content of path and its hex SHA-256, nil and ""
-// when it does not exist.
-func readTracked(path string) ([]byte, string, error) {
+// tracked is one read of a stack file.
+type tracked struct {
+	data []byte
+	// sum is the hex SHA-256 of the content, "" for a missing file.
+	sum string
+	// link is set when the file is a link, or lies behind one.
+	link *Link
+	// held is set for a link that may not be used; data is nil then.
+	held bool
+}
+
+// differs reports whether the file changed since recorded was written: its
+// content, or where it leads.
+func (t tracked) differs(file string, recorded map[string]string) bool {
+	return t.sum != recorded[file] || t.sum == unreadableSum || t.target() != recorded[linkRow+file]
+}
+
+func (t tracked) target() string {
+	if t.link == nil {
+		return ""
+	}
+	return t.link.target
+}
+
+// readTracked reads the file name of the stack directory dir. A link is
+// judged by where the opened file lies, so nothing can change between the
+// check and the read. recorded holds the confirmed links, nil for none.
+func readTracked(dir, name string, recorded map[string]string) (tracked, error) {
+	for i := range maxMoved {
+		// A rename in progress still leads to the old file, for as long as
+		// a busy system keeps it waiting.
+		time.Sleep(time.Duration(i) * 5 * time.Millisecond)
+		t, err := readTrackedOnce(dir, name, recorded)
+		if !errors.Is(err, linkguard.ErrMoved) {
+			return t, err
+		}
+	}
+	return tracked{}, &os.PathError{Op: "read", Path: filepath.Join(dir, name), Err: linkguard.ErrMoved}
+}
+
+// maxMoved bounds the retries when a file is replaced while it is read.
+const maxMoved = 10
+
+func readTrackedOnce(dir, name string, recorded map[string]string) (tracked, error) {
+	path := filepath.Join(dir, name)
 	fi, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, "", nil
+		return tracked{}, nil
 	}
 	if err != nil {
-		return nil, "", err
+		return tracked{}, err
 	}
 	if !fi.Mode().IsRegular() || fi.Size() > maxTrackedSize {
-		return nil, unreadableSum, nil
+		return tracked{sum: unreadableSum}, nil
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, "", nil
+		return tracked{}, nil
 	}
 	if err != nil {
-		return nil, "", err
+		return tracked{}, err
 	}
 	defer f.Close()
 	if fi, err := f.Stat(); err != nil {
-		return nil, "", err
+		return tracked{}, err
 	} else if !fi.Mode().IsRegular() {
-		return nil, unreadableSum, nil
+		return tracked{sum: unreadableSum}, nil
+	}
+	t := tracked{}
+	if t.link, err = linkOf(f, dir, name); err != nil {
+		return tracked{}, err
+	}
+	if t.link != nil && t.link.Blocked {
+		t.sum, t.held = unreadableSum, true
+		return t, nil
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxTrackedSize+1))
 	if err != nil {
-		return nil, "", err
+		return tracked{}, err
 	}
 	if len(b) > maxTrackedSize {
-		return nil, unreadableSum, nil
+		t.sum = unreadableSum
+		return t, nil
 	}
 	h := sha256.Sum256(b)
-	return b, hex.EncodeToString(h[:]), nil
+	t.sum = hex.EncodeToString(h[:])
+	if t.link != nil && t.link.Stack != "" && recorded[linkRow+name] != t.link.target {
+		t.link.sum, t.held = t.sum, true
+		return t, nil
+	}
+	t.data = b
+	return t, nil
+}
+
+// linkOf returns the link that led to f, opened as the file name of the
+// stack directory dir, and nil when f is that file itself.
+func linkOf(f *os.File, dir, name string) (*Link, error) {
+	real, err := linkguard.RealPath(f, filepath.Join(dir, name))
+	if err != nil {
+		return nil, err
+	}
+	if real == filepath.Join(dir, name) {
+		return nil, nil
+	}
+	root, stack := filepath.Dir(dir), filepath.Base(dir)
+	if r, err := filepath.EvalSymlinks(root); err == nil && real == filepath.Join(r, stack, name) {
+		return nil, nil
+	}
+	l := newLink(name, real)
+	place := linkguard.Locate(real, root)
+	switch {
+	case place.Own:
+		l.Blocked = true
+	case place.Stack == stack && place.Rel == name:
+		return nil, nil
+	case place.Stack != "" && place.Stack != stack:
+		l.Stack = place.Stack
+		// The meta file holds commands and is written by Dockmesh; there
+		// is no reason to share another stack's. Compose files are shown
+		// to more people than an environment.
+		l.Blocked = name == MetaFileName || name != ".env" && strings.HasPrefix(filepath.Base(real), ".env")
+	}
+	// Only Dockmesh writes .env.age, so no link in its place is followed.
+	if name == ".env.age" {
+		l.Blocked = true
+	}
+	return l, nil
 }
 
 // ReadStackFile returns the content of a stack file. It fails for anything
-// that isn't a regular file, without blocking on a FIFO.
+// that isn't a regular file, without blocking on a FIFO, and with a
+// *LinkError for a link into another stack's folder or Dockmesh's own.
 func ReadStackFile(path string) ([]byte, error) {
-	var (
-		b   []byte
-		sum string
-	)
+	return readStackFile(filepath.Dir(path), filepath.Base(path), nil)
+}
+
+func readStackFile(dir, name string, recorded map[string]string) ([]byte, error) {
+	var t tracked
 	err := safepath.WaitLease(func() (err error) {
-		b, sum, err = readTracked(path)
+		t, err = readTracked(dir, name, recorded)
 		return err
 	})
 	switch {
 	case err != nil:
 		return nil, err
-	case sum == "":
-		return nil, &os.PathError{Op: "read", Path: path, Err: os.ErrNotExist}
-	case sum == unreadableSum:
-		return nil, fmt.Errorf("%s is not a regular file or too large", filepath.Base(path))
+	case t.held:
+		return nil, &LinkError{Stack: filepath.Base(dir), Links: []Link{*t.link}}
+	case t.sum == "":
+		return nil, &os.PathError{Op: "read", Path: filepath.Join(dir, name), Err: os.ErrNotExist}
+	case t.sum == unreadableSum:
+		return nil, fmt.Errorf("%s is not a regular file or too large", name)
 	}
-	return b, nil
-}
-
-// fileSum is the hex SHA-256 of path, or "" when it does not exist.
-func fileSum(path string) (string, error) {
-	_, sum, err := readTracked(path)
-	return sum, err
+	return t.data, nil
 }
 
 // recordSum stores the checksum of a tracked file Dockmesh just wrote or
 // removed.
 func (m *Manager) recordSum(path string) {
-	m.record(path, func() (string, error) { return fileSum(path) })
+	m.record(path, func() (string, error) {
+		t, err := readTracked(filepath.Dir(path), filepath.Base(path), nil)
+		if err == nil && t.link != nil {
+			err = errors.New("a link took the place of the file")
+		}
+		return t.sum, err
+	})
 }
 
 // recordContent is recordSum for a file Dockmesh wrote data to: a file a
@@ -288,7 +419,7 @@ func (m *Manager) record(path string, sumOf func() (string, error)) {
 	}
 	sum, err := sumOf()
 	if err == nil {
-		err = m.sums.set(name, file, sum)
+		err = m.sums.setLinked(name, file, sum, "")
 	}
 	if err != nil {
 		slog.Warn("record stack file checksum", "stack", name, "file", file, "err", err)
@@ -353,11 +484,11 @@ func (m *Manager) ModifiedOutside(name string) ([]string, error) {
 	}
 	var changed []string
 	for _, f := range files {
-		sum, err := fileSum(filepath.Join(dir, f))
+		t, err := readTracked(dir, f, recorded)
 		if err != nil {
 			return nil, err
 		}
-		if sum != recorded[f] || sum == unreadableSum {
+		if t.differs(f, recorded) {
 			changed = append(changed, f)
 		}
 	}
@@ -392,11 +523,14 @@ func (m *Manager) recordSums(name string) error {
 		return err
 	}
 	for _, f := range files {
-		sum, err := fileSum(filepath.Join(dir, f))
+		t, err := readTracked(dir, f, recorded)
 		if err != nil {
 			return err
 		}
-		if err := m.sums.set(name, f, sum); err != nil {
+		if t.held {
+			continue
+		}
+		if err := m.sums.setLinked(name, f, t.sum, t.target()); err != nil {
 			return err
 		}
 	}
@@ -445,11 +579,14 @@ func (m *Manager) backfillSums(name string) error {
 		if _, ok := recorded[f]; ok {
 			continue
 		}
-		sum, err := fileSum(filepath.Join(dir, f))
+		t, err := readTracked(dir, f, recorded)
 		if err != nil {
 			return err
 		}
-		if err := m.sums.set(name, f, sum); err != nil {
+		if t.held {
+			continue
+		}
+		if err := m.sums.setLinked(name, f, t.sum, t.target()); err != nil {
 			return err
 		}
 	}
@@ -478,11 +615,11 @@ func (m *Manager) WriteFile(name, file string, write func() error) error {
 			return err
 		}
 		if len(recorded) > 0 {
-			before, err := fileSum(path)
+			before, err := readTracked(dir, file, recorded)
 			if err != nil {
 				return err
 			}
-			clean = before == recorded[file] && before != unreadableSum
+			clean = !before.differs(file, recorded)
 		}
 	}
 	m.markSelfWrite(path)
@@ -519,11 +656,11 @@ func (m *Manager) overrideSum(name, override string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum, err := fileSum(filepath.Join(dir, "compose."+override+".yaml"))
+	t, err := readTracked(dir, "compose."+override+".yaml", nil)
 	if err != nil {
 		return "", err
 	}
-	return override + ":" + sum, nil
+	return override + ":" + t.sum, nil
 }
 
 // RecordOverride stores the override a manual deploy applied.

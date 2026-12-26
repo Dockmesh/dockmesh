@@ -269,7 +269,7 @@ func TestAdoptStackDataKeepsServerFiles(t *testing.T) {
 	sentSum := hex.EncodeToString(h[:])
 	writeManifest := func() {
 		t.Helper()
-		if err := writeStackFilesManifest(filepath.Join(agentData, stackFilesDir), "sent", &stackfiles.Manifest{
+		if err := writeStackJSON(filepath.Join(agentData, stackFilesDir), "sent", &stackfiles.Manifest{
 			Files: map[string]string{"config/app.conf": sentSum, "grown/app.conf": sentSum}, Dirs: []string{"config", "grown"},
 		}); err != nil {
 			t.Fatal(err)

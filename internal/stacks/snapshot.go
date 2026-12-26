@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -32,11 +31,13 @@ type Snapshot struct {
 	// Dockmesh recorded.
 	Changed []string
 	sums    map[string]string
+	links   []Link
 }
 
 // Snapshot reads the tracked files of stack name once and compares them
 // with the recorded checksums. A stack without any recorded checksum is
-// recorded as it is now, as ModifiedOutside does.
+// recorded as it is now, as ModifiedOutside does. Links that are held
+// return a *LinkError and raise a notice.
 func (m *Manager) Snapshot(name string) (*Snapshot, error) {
 	dir, err := m.safeDir(name)
 	if err != nil {
@@ -54,19 +55,28 @@ func (m *Manager) Snapshot(name string) (*Snapshot, error) {
 	}
 	snap := &Snapshot{Name: name, sums: map[string]string{}}
 	content := map[string][]byte{}
+	var held []Link
 	read := func(f string) ([]byte, error) {
-		b, sum, err := readTracked(filepath.Join(dir, f))
+		t, err := readTracked(dir, f, recorded)
 		if err != nil {
 			return nil, err
 		}
-		if sum == unreadableSum && slices.Contains(trackedFiles, f) {
+		if t.held {
+			held = append(held, *t.link)
+			return nil, nil
+		}
+		if t.sum == unreadableSum && slices.Contains(trackedFiles, f) {
 			return nil, fmt.Errorf("%s of stack %s is not a regular file or too large", f, name)
 		}
-		snap.sums[f] = sum
-		if m.sums != nil && len(recorded) > 0 && (sum != recorded[f] || sum == unreadableSum) {
+		snap.sums[f] = t.sum
+		if t.link != nil {
+			snap.sums[linkRow+f] = t.link.target
+			snap.links = append(snap.links, *t.link)
+		}
+		if m.sums != nil && len(recorded) > 0 && t.differs(f, recorded) {
 			snap.Changed = append(snap.Changed, f)
 		}
-		return b, nil
+		return t.data, nil
 	}
 	for _, f := range trackedFiles {
 		if content[f], err = read(f); err != nil {
@@ -88,6 +98,11 @@ func (m *Manager) Snapshot(name string) (*Snapshot, error) {
 		if snap.ActiveOverride != "" && f == "compose."+snap.ActiveOverride+".yaml" {
 			snap.OverrideFile = b
 		}
+	}
+	if len(held) > 0 {
+		err := &LinkError{Stack: name, Links: held}
+		m.reportHeldLinks(context.Background(), err)
+		return nil, err
 	}
 	sort.Strings(snap.Changed)
 	if m.sums != nil && len(recorded) == 0 {
@@ -117,7 +132,7 @@ func (m *Manager) Snapshot(name string) (*Snapshot, error) {
 	return snap, nil
 }
 
-// envFrom is readEnv on bytes already read.
+// envFrom is readEnvWith on bytes already read.
 func (m *Manager) envFrom(age, plain []byte) (string, error) {
 	if age != nil {
 		if m.secrets == nil || !m.secrets.Enabled() {
@@ -147,7 +162,10 @@ func (m *Manager) recordSnapshot(snap *Snapshot) error {
 		return nil
 	}
 	for f, sum := range snap.sums {
-		if err := m.sums.set(snap.Name, f, sum); err != nil {
+		if strings.HasPrefix(f, linkRow) {
+			continue
+		}
+		if err := m.sums.setLinked(snap.Name, f, sum, snap.sums[linkRow+f]); err != nil {
 			return err
 		}
 	}
