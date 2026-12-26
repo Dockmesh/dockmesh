@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"syscall"
@@ -40,4 +42,27 @@ func TestIsConnectError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWebDAVConnectErrors(t *testing.T) {
+	status := http.StatusUnauthorized
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	defer srv.Close()
+	dav, err := NewWebDAV(map[string]any{"url": srv.URL, "username": "u", "password": "wrong"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string, want bool) {
+		t.Helper()
+		_, rerr := dav.Read(t.Context(), "a")
+		derr := dav.Delete(t.Context(), "a")
+		if rerr == nil || derr == nil || IsConnectError(rerr) != want || IsConnectError(derr) != want {
+			t.Fatalf("%s: read %v (%v), delete %v (%v), want %v", when, rerr, IsConnectError(rerr), derr, IsConnectError(derr), want)
+		}
+	}
+	check("sign-in refused", true)
+	status = http.StatusLocked
+	check("file locked", false)
+	srv.Close()
+	check("server down", true)
 }

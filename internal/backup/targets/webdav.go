@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"path"
 	"sync"
 
@@ -98,7 +99,13 @@ func walkWebDAV(client *gowebdav.Client, dir, base string, out *[]Entry) {
 }
 
 func (w *WebDAV) Delete(ctx context.Context, p string) error {
-	return w.client.Remove(path.Join(w.cfg.Path, p))
+	err := w.client.Remove(path.Join(w.cfg.Path, p))
+	if gowebdav.IsErrCode(err, http.StatusBadRequest) {
+		// gowebdav's answer for every request that failed, a refused
+		// sign-in included.
+		return &connectError{err}
+	}
+	return err
 }
 
 // StorageInfo queries WebDAV quota (RFC 4331). Returns 0,0 if not supported.

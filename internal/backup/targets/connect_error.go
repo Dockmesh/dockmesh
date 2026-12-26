@@ -25,8 +25,12 @@ func IsConnectError(err error) bool {
 	// Not net.Error: every syscall.Errno of a file operation is one too.
 	var op *net.OpError
 	var ue *url.Error
-	if errors.As(err, &ce) || errors.As(err, &op) || errors.As(err, &ue) || gowebdav.IsErrCode(err, http.StatusUnauthorized) {
+	if errors.As(err, &ce) || errors.As(err, &op) || errors.As(err, &ue) {
 		return true
+	}
+	var dav gowebdav.StatusError
+	if errors.As(err, &dav) {
+		return dav.Status == http.StatusUnauthorized
 	}
 	var s3 minio.ErrorResponse
 	return errors.As(err, &s3) && (s3.Code == "InvalidAccessKeyId" || s3.Code == "SignatureDoesNotMatch")
