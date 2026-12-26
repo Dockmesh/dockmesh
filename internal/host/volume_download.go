@@ -65,47 +65,36 @@ exec cat "$r"
 `, helperExitNotFile)
 }
 
-// openFileViaHelper streams the file out of a helper container over an
-// attach, so the content never passes through the container's log
-// driver. A failed check or read ends the stream with its error.
+// openFileViaHelper streams the file out of a helper container. A failed
+// check or read ends the stream with its error.
 func openFileViaHelper(ctx context.Context, cli *client.Client, volumeName, sub string) (io.ReadCloser, error) {
 	target, err := helperTarget(sub)
 	if err != nil {
 		return nil, err
 	}
-	if err := ensureBrowseHelperImage(ctx, cli); err != nil {
+	id, attach, err := startVolumeHelper(ctx, cli, volumeName, downloadFileScript(target))
+	if err != nil {
 		return nil, err
-	}
-	cfg, hostCfg := helperContainerConfig(volumeName, downloadFileScript(target))
-	cfg.AttachStdout, cfg.AttachStderr = true, true
-	created, err := docker.CreateHelper(ctx, cli, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
-	if err != nil {
-		return nil, fmt.Errorf("volume helper: create: %w", err)
-	}
-	remove := func() { docker.RemoveHelper(ctx, cli, created.ID) }
-	attach, err := cli.ContainerAttach(ctx, created.ID, client.ContainerAttachOptions{Stream: true, Stdout: true, Stderr: true})
-	if err != nil {
-		remove()
-		return nil, fmt.Errorf("volume helper: attach: %w", err)
-	}
-	if _, err := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
-		attach.Close()
-		remove()
-		return nil, fmt.Errorf("volume helper: start: %w", err)
 	}
 	pr, pw := io.Pipe()
 	go func() {
-		defer remove()
+		defer docker.RemoveHelper(ctx, cli, id)
 		stderr := &cappedBuffer{max: 4096}
+		// Reads of the stream don't end with the context.
+		stop := context.AfterFunc(ctx, attach.Close)
 		_, copyErr := stdcopy.StdCopy(pw, stderr, attach.Reader)
+		stop()
 		attach.Close()
+		if err := ctx.Err(); err != nil {
+			copyErr = err
+		}
 		if copyErr != nil {
 			pw.CloseWithError(copyErr)
 			return
 		}
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		wait := cli.ContainerWait(wctx, created.ID, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
+		wait := cli.ContainerWait(wctx, id, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
 		select {
 		case err := <-wait.Error:
 			pw.CloseWithError(fmt.Errorf("volume helper: wait: %w", err))

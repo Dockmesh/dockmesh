@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -184,5 +185,59 @@ func TestRemoveOrphanHelpersKeepsHelperWhenImageInspectFails(t *testing.T) {
 	n, err := RemoveOrphanHelpers(context.Background(), f, HelperOwnerServer, time.Unix(1_800_000_000, 0))
 	if err == nil || n != 0 || len(f.removed) != 0 {
 		t.Fatalf("n=%d removed=%v err=%v", n, f.removed, err)
+	}
+}
+
+type createRecorder struct {
+	HelperCreateAPI
+	got client.ContainerCreateOptions
+}
+
+func (r *createRecorder) ContainerCreate(_ context.Context, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
+	r.got = opts
+	return client.ContainerCreateResult{}, nil
+}
+
+// What a helper prints is content of volumes, so no helper gets a log.
+func TestHelpersWriteNoLog(t *testing.T) {
+	for name, hostCfg := range map[string]*container.HostConfig{
+		"no host config": nil,
+		"no log config":  {NetworkMode: "none"},
+		"another driver": {LogConfig: container.LogConfig{Type: "json-file"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &createRecorder{}
+			if _, err := CreateHelper(context.Background(), r, client.ContainerCreateOptions{HostConfig: hostCfg}); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.got.HostConfig.LogConfig.Type; got != "none" {
+				t.Errorf("log driver %q, want none", got)
+			}
+			if hostCfg != nil && r.got.HostConfig.NetworkMode != hostCfg.NetworkMode {
+				t.Error("the host config was not passed on")
+			}
+		})
+	}
+}
+
+func TestRemoveOldBrowseHelpers(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	old := start.Unix() - 7200
+	browse := map[string]string{BrowseHelperLabel: BrowseHelperValue}
+	f := &fakeSweep{imageLabels: map[string]map[string]string{"labelled": browse}, items: []container.Summary{
+		{ID: "left", ImageID: "alpine", Labels: browse, State: container.StateExited, Created: old},
+		{ID: "just before the update", ImageID: "alpine", Labels: browse, State: container.StateExited, Created: start.Unix() - 60},
+		{ID: "since the start", ImageID: "alpine", Labels: browse, State: container.StateExited, Created: start.Unix()},
+		{ID: "new version", ImageID: "alpine", Labels: map[string]string{BrowseHelperLabel: BrowseHelperValue, "dockmesh.component": BrowseHelperComponent}, State: container.StateExited, Created: old},
+		{ID: "from an image", ImageID: "labelled", Labels: browse, State: container.StateExited, Created: old},
+		{ID: "running", ImageID: "alpine", Labels: browse, State: container.StateRunning, Created: old},
+		{ID: "not started", ImageID: "alpine", Labels: browse, State: container.StateCreated, Created: old},
+		{ID: "project", ImageID: "alpine", Labels: map[string]string{BrowseHelperLabel: BrowseHelperValue, "com.docker.compose.project": "app"}, State: container.StateExited, Created: old},
+	}}
+	if err := removeOldBrowseHelpers(t.Context(), f, start); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.removed, []string{"left", "just before the update"}) {
+		t.Errorf("removed %v", f.removed)
 	}
 }
