@@ -258,6 +258,20 @@ func (s *Service) StartSessionForSSO(ctx context.Context, u User, userAgent, ip 
 	return s.startSession(ctx, u, userAgent, ip)
 }
 
+// StartSessionForDirectory is StartSessionForSSO for a directory that only
+// checked a password: a user with a second factor in Dockmesh gets the MFA
+// challenge of a password login instead of a session.
+func (s *Service) StartSessionForDirectory(ctx context.Context, u User, userAgent, ip string) (*LoginResult, error) {
+	enabled, err := s.HasMFA(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	if enabled {
+		return s.mfaChallenge(u.ID)
+	}
+	return s.startSession(ctx, u, userAgent, ip)
+}
+
 func (s *Service) GetUser(ctx context.Context, id string) (*User, error) {
 	var u User
 	var email, displayName, avatarMime sql.NullString
@@ -623,11 +637,7 @@ func (s *Service) Login(ctx context.Context, username, password, userAgent, ip s
 		// earlier failures stay counted until the second step succeeds,
 		// so wrong codes add up with wrong passwords.
 		s.refundAccount(ctx, att)
-		token, err := s.issueMFAPending(u.ID)
-		if err != nil {
-			return nil, err
-		}
-		return &LoginResult{MFARequired: true, MFAToken: token}, nil
+		return s.mfaChallenge(u.ID)
 	}
 	s.clearFailures(ctx, u.ID)
 	return s.startSession(ctx, u, userAgent, ip)
@@ -725,6 +735,14 @@ func (s *Service) startSession(ctx context.Context, u User, userAgent, ip string
 
 func (s *Service) issueMFAPending(userID string) (string, error) {
 	return s.keys.Sign(KindMFAPending, 5*time.Minute, &Claims{UserID: userID})
+}
+
+func (s *Service) mfaChallenge(userID string) (*LoginResult, error) {
+	token, err := s.issueMFAPending(userID)
+	if err != nil {
+		return nil, err
+	}
+	return &LoginResult{MFARequired: true, MFAToken: token}, nil
 }
 
 func (s *Service) parseMFAPending(token string) (*Claims, error) {

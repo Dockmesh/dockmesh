@@ -36,7 +36,14 @@ type Job struct {
 	// ReviewAcked stays true forever once the operator clears the
 	// review (Keep / Disable). Used by the boot-time migration to
 	// skip jobs that were already reviewed in a previous boot.
-	ReviewAcked bool       `json:"-"`
+	ReviewAcked bool `json:"-"`
+	// savedByAdmin says whether an admin saved the job last, nil for jobs
+	// last saved before this was recorded.
+	savedByAdmin *bool
+	// approvedOwn are Dockmesh's own volumes the job read when an admin
+	// saved it, nil when that isn't known. Others can change a stack's
+	// volumes later.
+	approvedOwn *[]string
 	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
 	NextRunAt   *time.Time `json:"next_run_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
@@ -64,6 +71,10 @@ type JobInput struct {
 	PreHooks       []Hook   `json:"pre_hooks"`
 	PostHooks      []Hook   `json:"post_hooks"`
 	Enabled        bool     `json:"enabled"`
+	// SavedByAdmin is set by the API handlers from the caller. Only jobs
+	// an admin saved may read Dockmesh's own volumes.
+	SavedByAdmin *bool `json:"-"`
+	approvedOwn  *[]string
 }
 
 // Source describes one thing to back up.
@@ -126,6 +137,9 @@ type Run struct {
 	// recorded. Kept off the API: it names servers and paths of targets a
 	// caller may not see.
 	Location *RunLocation `json:"-"`
+	// ownVolumes says whether the archive holds one of Dockmesh's own
+	// volumes, nil for runs from before this was recorded.
+	ownVolumes *bool
 }
 
 // Run statuses. A post-hook failure leaves an intact archive, so it is

@@ -58,11 +58,18 @@ sudo -u dockmesh dockmesh admin reset-password --user <name>
 sudo -u dockmesh dockmesh admin unlock --user <name>
 ```
 
-If no admin is left who can sign in, for example because the identity provider is down, create a local one and restart the service. Without the restart the new account can sign in, but its role has no effect yet:
+If no admin is left who can sign in, for example because the identity provider is down or the only admin lost the authenticator app and the recovery codes, create a local one and restart the service. Without the restart the new account can sign in, but its role has no effect yet:
 
 ```bash
 sudo -u dockmesh dockmesh admin create --username <name> --role admin
 sudo systemctl restart dockmesh
+```
+
+If the server runs in a container:
+
+```bash
+docker exec -it <container> /app/dockmesh admin create --username <name> --role admin
+docker restart <container>
 ```
 
 See [dockmesh CLI](../reference/dockmesh-cli.md#admin) for all options.
