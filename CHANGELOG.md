@@ -33,7 +33,7 @@ from this file by `scripts/relmanifest`, so it follows a strict format:
 Entries for the next release are the fragments in `.changes/unreleased/`; `changie batch`
 moves them into a release section.
 
-## [0.6.5] - 2026-12-25 [security]
+## [0.6.5] - 2026-12-26 [security]
 
 Dockmesh 0.6.5 is a security release. It matters to you if
 
@@ -46,7 +46,7 @@ Both fixes are in the server. A smaller fix for volume previews and downloads ca
 ### Security
 
 - GHSA-7pqh-qx32-m42m (high): LDAP users who turned on two-factor authentication in Dockmesh are asked for the code when they sign in. Before, the LDAP password alone was enough. Affects 0.3.0 to 0.6.4
-- GHSA-rq9r-xxc8-xfmr (moderate): The volume browser, volume removal, backups and migrations limit every volume that one of Dockmesh's own containers mounts, such as the data volume of a server that runs in a container, to admins, whatever its name. Before, the limit covered only the volumes of the proxy and the agent (up to 0.4.2 there was none), so other users with rights on volumes, backups or migrations could read the server's data. Affects 0.6.4 and earlier
+- GHSA-rq9r-xxc8-xfmr (high): The volume browser, volume removal, backups and migrations limit every volume that one of Dockmesh's own containers mounts, such as the data volume of a server that runs in a container, to admins, whatever its name. Before, the limit covered only the volumes of the proxy and the agent (up to 0.4.2 there was none), so other users with rights on volumes, backups or migrations could read the server's data. Affects 0.6.4 and earlier
 - Previews in the volume browser and volume downloads no longer leave file content in Docker's container log. They run through a short-lived helper container, and Docker kept the content in that container's log until the helper was removed. Update the agents too. If your Docker sends container logs elsewhere (journald, syslog or a log collector), look there for content of earlier previews and downloads; Dockmesh can't remove those copies
 
 ### Upgrade notes
