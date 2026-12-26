@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"hash/maphash"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -253,7 +254,7 @@ type failedTargets struct {
 
 type failedTarget struct {
 	at       time.Time
-	settings string
+	settings uint64
 }
 
 func (f *failedTargets) recent(t *targets.StoredTarget) bool {
@@ -266,11 +267,10 @@ func (f *failedTargets) recent(t *targets.StoredTarget) bool {
 	return ok && e.settings == targetSettings(t) && time.Since(e.at) < failedTargetRetry
 }
 
-// note remembers t when err, from a read or delete on it, means more than
-// this one file.
+// note remembers t when err, from a read or delete on it, means that the
+// other files there can't be reached either.
 func (f *failedTargets) note(ctx context.Context, t *targets.StoredTarget, err error) {
-	if f == nil || err == nil || ctx.Err() != nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) ||
-		errors.Is(err, errOtherFile) {
+	if f == nil || ctx.Err() != nil || !targets.IsConnectError(err) {
 		return
 	}
 	f.mu.Lock()
@@ -281,9 +281,12 @@ func (f *failedTargets) note(ctx context.Context, t *targets.StoredTarget, err e
 	f.m[t.ID] = failedTarget{at: time.Now(), settings: targetSettings(t)}
 }
 
-// targetSettings changes when a user edits where t points or its
-// credentials. The host keys are left out: a failed attempt can store one.
-func targetSettings(t *targets.StoredTarget) string {
+var targetSettingsSeed = maphash.MakeSeed()
+
+// targetSettings is a hash that changes when a user edits where t points
+// or its credentials. The host keys are left out: a failed attempt can
+// store one.
+func targetSettings(t *targets.StoredTarget) uint64 {
 	m := map[string]any{}
 	if raw, err := json.Marshal(t.Config); err == nil {
 		_ = json.Unmarshal(raw, &m)
@@ -292,7 +295,7 @@ func targetSettings(t *targets.StoredTarget) string {
 		delete(m, k)
 	}
 	raw, _ := json.Marshal(m)
-	return t.Type + "\n" + string(raw)
+	return maphash.String(targetSettingsSeed, t.Type+"\n"+string(raw))
 }
 
 // holdsArchive reports whether the file at the run's path on t has the

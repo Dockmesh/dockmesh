@@ -645,6 +645,30 @@ func TestRetentionTriesARefusingFormerTargetOnce(t *testing.T) {
 	}
 }
 
+// One archive that can't be deleted doesn't keep the others on the same
+// former target.
+func TestRetentionGoesOnAfterAnUndeletableArchive(t *testing.T) {
+	ctx := context.Background()
+	lt := newLocTest(t, 0)
+	older, stuck := lt.run(t), lt.run(t)
+	lt.movePath(t, lt.rootB)
+	hide(t, lt.rootA, stuck.TargetPath)
+	if err := os.MkdirAll(filepath.Join(lt.rootA, filepath.FromSlash(stuck.TargetPath), "in-the-way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setRetention(t, lt, 1)
+	lt.run(t)
+	for r, want := range map[*Run]bool{older: true, stuck: false} {
+		got, err := lt.svc.GetRun(ctx, r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pruned := got.PrunedAt != nil; pruned != want {
+			t.Fatalf("run %d pruned = %v, want %v", r.ID, pruned, want)
+		}
+	}
+}
+
 func TestRetentionPrunesMissingPartialFile(t *testing.T) {
 	lt := newLocTest(t, 1)
 	r := lt.run(t)

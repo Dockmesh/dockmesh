@@ -107,7 +107,12 @@ func NewSFTP(raw any) (*SFTP, error) {
 	return &SFTP{cfg: cfg}, nil
 }
 
-func (s *SFTP) connect() (*sftp.Client, *ssh.Client, error) {
+func (s *SFTP) connect() (_ *sftp.Client, _ *ssh.Client, err error) {
+	defer func() {
+		if err != nil {
+			err = &connectError{err}
+		}
+	}()
 	var authMethods []ssh.AuthMethod
 	if s.cfg.PrivateKey != "" {
 		signer, err := ssh.ParsePrivateKey([]byte(s.cfg.PrivateKey))
