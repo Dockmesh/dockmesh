@@ -630,7 +630,7 @@ purge_class() {
 # keep_waiting_restore keeps the stacks of a waiting system restore. After
 # an uploaded archive they can be the only copy on the host.
 keep_waiting_restore() {
-  keep "$PURGE_WAITING" "stacks of a system restore that was waiting for the next start, maybe the only copy here; move what you need and remove it by hand"
+  keep "$PURGE_WAITING" "stacks of a system restore that was waiting for the next start, maybe the only copy here; encrypted .env.age files in it need the key from that backup; move what you need and remove it by hand"
 }
 
 # purge_dir DIR removes Dockmesh's files from the data root or the
