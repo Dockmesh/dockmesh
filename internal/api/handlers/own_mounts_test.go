@@ -238,6 +238,7 @@ var ownMountFiles = map[string]string{
 	"from a variable": "services:\n  a:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data:\n    name: ${V:-state}\n",
 	"its directory":   "services:\n  a:\n    image: nginx\n    volumes: [\"" + stateDir + ":/d\"]\n",
 	"driver options":  "services:\n  a:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data:\n    driver_opts: {type: none, o: bind, device: " + stateDir + "}\n",
+	"relative device": "services:\n  a:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data:\n    driver_opts: {type: none, o: \"bind,rw\", device: " + stateDir[1:] + "}\n",
 	"overlay":         "services:\n  a:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data:\n    driver_opts: {type: overlay, device: overlay, o: \"lowerdir=" + stateDir + ":/srv\"}\n",
 	"an alias":        "services:\n  a:\n    image: nginx\n    volumes: [alias:/d]\nvolumes:\n  alias: {external: true}\n",
 	"volumes_from":    "services:\n  a:\n    image: nginx\n    volumes_from: [\"container:loose\"]\n",

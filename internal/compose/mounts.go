@@ -14,7 +14,7 @@ type Mounts struct {
 	// Volumes are Docker volume names.
 	Volumes []string
 	// Paths are host paths: bind mounts, config and secret files, and the
-	// directories behind volumes with driver options.
+	// directories behind volumes with driver options (safepath.VolumePaths).
 	Paths []string
 	// Containers are the containers whose mounts volumes_from takes over.
 	Containers []string

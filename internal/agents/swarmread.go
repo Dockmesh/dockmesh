@@ -100,7 +100,7 @@ type SwarmMount struct {
 	Source   string `json:"source,omitempty"`
 	Target   string `json:"target"`
 	ReadOnly bool   `json:"read_only,omitempty"`
-	// HostPaths are the host paths behind a volume with driver options.
+	// HostPaths are safepath.VolumePaths of a volume with driver options.
 	HostPaths []string `json:"host_paths,omitempty"`
 }
 

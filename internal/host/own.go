@@ -48,7 +48,7 @@ func isOwnImageOrSelf(hostID string, c container.Summary) bool {
 type OwnVolumes struct {
 	mounted  map[string]bool
 	projects map[string]bool
-	// dirs maps the host directory of a mounted volume to its name.
+	// dirs maps the paths that lead to an own volume's data to its name.
 	dirs map[string]string
 	// aliases maps other volumes that lead into such a directory to the
 	// name of the own volume there.
@@ -111,7 +111,8 @@ func (o OwnVolumes) In(m compose.Mounts) []string {
 		}
 	}
 	for _, ref := range m.Containers {
-		out = append(out, o.OfContainer(ref)...)
+		_, own := o.Container(ref)
+		out = append(out, own...)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
@@ -145,12 +146,6 @@ func (o OwnVolumes) OfMounts(mounts []container.MountPoint) []string {
 	return o.In(m)
 }
 
-// OfContainer is OfMounts for the container with the name or ID ref.
-func (o OwnVolumes) OfContainer(ref string) []string {
-	_, own := o.Container(ref)
-	return own
-}
-
 // Container returns the ID of the container that Docker finds for ref, a name
 // or ID, and Dockmesh's own volumes mounted by any container ref fits: when
 // the first one is removed, ref means the next. The ID is "" when none
@@ -172,7 +167,8 @@ func (o OwnVolumes) Container(ref string) (id string, own []string) {
 				continue
 			}
 			own = append(own, o.OfMounts(c.Mounts)...)
-			if n++; !found {
+			n++
+			if !found {
 				id = c.ID
 			}
 		}
@@ -246,7 +242,8 @@ func ListOwnVolumes(ctx context.Context, h Host) (OwnVolumes, error) {
 	return o, nil
 }
 
-// addAliases runs until nothing is new: an alias can lead into another one.
+// addAliases records the volumes whose driver options lead into an own
+// volume, until nothing is new: an alias can lead into another one.
 func (o *OwnVolumes) addAliases(vols []volume.Volume) {
 	o.aliases = map[string]string{}
 	for _, v := range vols {

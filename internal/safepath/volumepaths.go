@@ -13,8 +13,10 @@ import (
 func VolumePaths(opts map[string]string) []string {
 	var out []string
 	add := func(p string) {
-		if path.IsAbs(p) {
-			out = append(out, path.Clean(p))
+		// Docker takes a relative path from its working directory, "/". A
+		// word without a slash is "tmpfs" or the like.
+		if path.IsAbs(p) || strings.Contains(p, "/") && !strings.Contains(p, ":") {
+			out = append(out, path.Clean("/"+p))
 		}
 	}
 	// A bind mount ignores the type, so the device counts whatever it says.

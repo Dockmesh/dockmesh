@@ -306,8 +306,8 @@ func (c *ownVolumeCheck) checkMigration(ctx context.Context, sourceID, targetID,
 		if len(set.In(m)) > 0 {
 			return migration.ErrOwnVolume
 		}
-		_, unreachable := c.h.hostByID(id)
-		if unreachable != nil && id != sourceID {
+		_, pickErr := c.h.hostByID(id)
+		if pickErr != nil && id != sourceID {
 			continue
 		}
 		if err != nil {
@@ -377,10 +377,10 @@ func (h *Handlers) refuseOwnMountsDeploy(w http.ResponseWriter, r *http.Request,
 	return h.refuseOwnMounts(w, r, stack, compose.MountsOf(proj), target.ID())
 }
 
-// refuseOwnMountsSave is refuseOwnMounts for storing stack files. The
-// deploy checks again, so a file that doesn't load passes here, and so does
-// one that mounts only the stack's own volumes while a host can't be asked.
-// A stack without a host has none to ask.
+// refuseOwnMountsSave is refuseOwnMounts for storing stack files, which the
+// auto-scaler and git deploys use without asking anyone. The deploy checks
+// again, so a file that doesn't load passes here, and so does one that
+// mounts only the stack's own volumes while a host can't be asked.
 func (h *Handlers) refuseOwnMountsSave(w http.ResponseWriter, r *http.Request, stack, composeYAML, stackEnv string, hostIDs ...string) bool {
 	if h.callerIsAdmin(r) {
 		return false
