@@ -231,9 +231,7 @@ func searchSavedTargets(ctx context.Context, st *store, n *notices.Service, run 
 			slog.Warn("backup: look for the archive of a run on the saved targets", "run", run.ID, "target", t.Name, "err", err)
 			desc += " (unreachable)"
 			unreachable = true
-			if ctx.Err() == nil {
-				failed.add(t)
-			}
+			failed.note(ctx, t, err)
 		}
 		tried = append(tried, desc)
 	}
@@ -241,20 +239,21 @@ func searchSavedTargets(ctx context.Context, st *store, n *notices.Service, run 
 }
 
 // failedTargetRetry is how long retention leaves a saved target alone
-// after it failed. Every old run without a location would sign in to it
-// again at each backup, and SSH servers and fail2ban block an address
-// after a few refused sign-ins, also for the jobs that work.
+// after it failed. It would sign in again for every old run at each
+// backup, and SSH servers and fail2ban block an address after a few
+// refused sign-ins, also for the jobs that work.
 const failedTargetRetry = time.Hour
 
-// failedTargets remembers the saved targets retention couldn't read.
+// failedTargets remembers the saved targets retention couldn't use. An
+// edited target is tried again at once.
 type failedTargets struct {
 	mu sync.Mutex
 	m  map[int64]failedTarget
 }
 
 type failedTarget struct {
-	at      time.Time
-	updated time.Time // an edited target is tried again at once
+	at       time.Time
+	settings string
 }
 
 func (f *failedTargets) recent(t *targets.StoredTarget) bool {
@@ -264,11 +263,14 @@ func (f *failedTargets) recent(t *targets.StoredTarget) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e, ok := f.m[t.ID]
-	return ok && e.updated.Equal(t.UpdatedAt) && time.Since(e.at) < failedTargetRetry
+	return ok && e.settings == targetSettings(t) && time.Since(e.at) < failedTargetRetry
 }
 
-func (f *failedTargets) add(t *targets.StoredTarget) {
-	if f == nil {
+// note remembers t when err, from a read or delete on it, means more than
+// this one file.
+func (f *failedTargets) note(ctx context.Context, t *targets.StoredTarget, err error) {
+	if f == nil || err == nil || ctx.Err() != nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) ||
+		errors.Is(err, errOtherFile) {
 		return
 	}
 	f.mu.Lock()
@@ -276,7 +278,21 @@ func (f *failedTargets) add(t *targets.StoredTarget) {
 	if f.m == nil {
 		f.m = map[int64]failedTarget{}
 	}
-	f.m[t.ID] = failedTarget{at: time.Now(), updated: t.UpdatedAt}
+	f.m[t.ID] = failedTarget{at: time.Now(), settings: targetSettings(t)}
+}
+
+// targetSettings changes when a user edits where t points or its
+// credentials. The host keys are left out: a failed attempt can store one.
+func targetSettings(t *targets.StoredTarget) string {
+	m := map[string]any{}
+	if raw, err := json.Marshal(t.Config); err == nil {
+		_ = json.Unmarshal(raw, &m)
+	}
+	for _, k := range hostKeyFields {
+		delete(m, k)
+	}
+	raw, _ := json.Marshal(m)
+	return t.Type + "\n" + string(raw)
 }
 
 // holdsArchive reports whether the file at the run's path on t has the

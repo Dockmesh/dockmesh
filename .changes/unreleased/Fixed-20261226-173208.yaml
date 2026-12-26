@@ -1,3 +1,3 @@
 kind: Fixed
-body: '**Backups no longer fail because another saved target refuses the sign-in.** On servers upgraded from 0.4, each backup looked for old archives on every saved target and signed in again for each one. An SSH server that blocks an address after refused sign-ins then also refused the backups that work. Such a target is now left alone for an hour, or until it is edited.'
+body: '**Backups no longer fail because another saved target refuses the sign-in.** Retention signed in to such a target again for every old archive at each backup: on servers upgraded from 0.4 it looks for them on all saved targets, and after a job moved it deletes them on the target used before. An SSH server that blocks an address after refused sign-ins then also refused the backups that work. Retention now leaves a failing target alone for an hour, or until it is edited.'
 time: 2026-12-26T17:32:08.479416806Z

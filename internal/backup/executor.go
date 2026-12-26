@@ -64,8 +64,9 @@ type Executor struct {
 	isAdmin atomic.Pointer[func(userID string) bool]
 	// waiting holds the ids of jobs whose run waits for its agent.
 	waiting sync.Map
-	// failed holds the targets retention leaves alone for a while.
-	failed failedTargets
+	// failedTargets holds the saved targets retention leaves alone for a
+	// while.
+	failedTargets failedTargets
 }
 
 // A scheduled run of an agent host that is not connected waits this long
@@ -953,7 +954,15 @@ func (e *Executor) applyRetention(ctx context.Context, runID int64, job *Job, ta
 // not finding it is fine.
 func (e *Executor) deleteArchive(ctx context.Context, job *Job, cur targets.Target, curLoc *RunLocation, r Run, partial bool) error {
 	t := cur
+	var other *targets.StoredTarget
 	if r.Location != nil && !sameRunLocation(r.Location, curLoc) {
+		if r.Location.TargetID > 0 {
+			// Without a stored target, targetAt says what is wrong.
+			other, _ = e.store.targets().Get(ctx, r.Location.TargetID)
+		}
+		if other != nil && e.failedTargets.recent(other) {
+			return fmt.Errorf("backup target %q failed within the last hour, so run %d stays listed until it is tried again", other.Name, r.ID)
+		}
 		at, err := targetAt(ctx, e.store, e.notices, &r, job, r.Location)
 		if err != nil {
 			return err
@@ -974,6 +983,9 @@ func (e *Executor) deleteArchive(ctx context.Context, job *Job, cur targets.Targ
 		return t.Delete(ctx, r.TargetPath)
 	}
 	err := del(t)
+	if other != nil {
+		e.failedTargets.note(ctx, other, err)
+	}
 	if (errors.Is(err, fs.ErrNotExist) || errors.Is(err, errOtherFile)) && t != cur && r.Location.Inferred {
 		err = del(cur)
 	}
@@ -986,7 +998,7 @@ func (e *Executor) deleteArchive(ctx context.Context, job *Job, cur targets.Targ
 		if curLoc != nil {
 			where = curLoc.describe()
 		}
-		reason, isGone, gerr := guessedArchiveGone(ctx, e.store, e.notices, &r, job, where, &e.failed)
+		reason, isGone, gerr := guessedArchiveGone(ctx, e.store, e.notices, &r, job, where, &e.failedTargets)
 		switch {
 		case gerr != nil:
 			return gerr
