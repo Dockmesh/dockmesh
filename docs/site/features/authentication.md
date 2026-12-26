@@ -80,7 +80,7 @@ From then on, sign-in asks for a code after the password. A code is accepted onl
 
 The TOTP secret is stored unencrypted in the database. Protect the database file and its backups.
 
-LDAP sign-ins ask for the code as well, because the directory only checks a password. Since v0.7.0 this also applies to LDAP users who turned 2FA on earlier. Sign-ins through OIDC, SAML and OAuth2 don't ask for the Dockmesh second factor. See [SSO](./sso.md#security-notes).
+LDAP sign-ins ask for the code as well, because the directory only checks a password. Since v0.6.5 this also applies to LDAP users who turned 2FA on earlier. Sign-ins through OIDC, SAML and OAuth2 don't ask for the Dockmesh second factor. See [SSO](./sso.md#security-notes).
 
 ## Sign-in options that don't exist
 
