@@ -64,6 +64,8 @@ type Executor struct {
 	isAdmin atomic.Pointer[func(userID string) bool]
 	// waiting holds the ids of jobs whose run waits for its agent.
 	waiting sync.Map
+	// failed holds the targets retention leaves alone for a while.
+	failed failedTargets
 }
 
 // A scheduled run of an agent host that is not connected waits this long
@@ -984,7 +986,7 @@ func (e *Executor) deleteArchive(ctx context.Context, job *Job, cur targets.Targ
 		if curLoc != nil {
 			where = curLoc.describe()
 		}
-		reason, isGone, gerr := guessedArchiveGone(ctx, e.store, e.notices, &r, job, where)
+		reason, isGone, gerr := guessedArchiveGone(ctx, e.store, e.notices, &r, job, where, &e.failed)
 		switch {
 		case gerr != nil:
 			return gerr

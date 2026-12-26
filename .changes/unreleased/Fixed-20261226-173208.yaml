@@ -1,0 +1,3 @@
+kind: Fixed
+body: '**Backups no longer fail because another saved target refuses the sign-in.** On servers upgraded from 0.4, each backup looked for old archives on every saved target and signed in again for each one. An SSH server that blocks an address after refused sign-ins then also refused the backups that work. Such a target is now left alone for an hour, or until it is edited.'
+time: 2026-12-26T17:32:08.479416806Z

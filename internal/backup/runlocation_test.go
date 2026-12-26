@@ -3,9 +3,11 @@ package backup
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
@@ -502,6 +504,68 @@ func TestRetentionKeepsRunsItCannotFind(t *testing.T) {
 				t.Fatalf("archive missing = %v (%q), want %v", missing, got.ArchiveMissingReason, tc.gone)
 			}
 		})
+	}
+}
+
+// Retention looks for the archives of old runs on every saved target. One
+// that refuses the connection is tried once, not once per run and backup,
+// and again after it was edited.
+func TestRetentionTriesAFailingTargetOnce(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var dials atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			dials.Add(1)
+			_ = c.Close()
+		}
+	}()
+
+	ctx := context.Background()
+	lt := newLocTest(t, 1)
+	bad, err := lt.svc.Targets().Create(ctx, targets.TargetInput{Name: "refuses", Type: "sftp", Config: map[string]any{
+		"host": "127.0.0.1", "port": ln.Addr().(*net.TCPAddr).Port, "username": "u", "password": "wrong", "path": "/b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old []*Run
+	for range 3 {
+		if _, err := lt.svc.store.db.Exec(`UPDATE backup_jobs SET retention_count = 10 WHERE id = ?`, lt.job.ID); err != nil {
+			t.Fatal(err)
+		}
+		old = append(old, lt.run(t))
+	}
+	for _, r := range old {
+		legacy(t, lt.svc, r.ID)
+		hide(t, lt.rootA, r.TargetPath)
+	}
+	if _, err := lt.svc.store.db.Exec(`UPDATE backup_jobs SET retention_count = 1 WHERE id = ?`, lt.job.ID); err != nil {
+		t.Fatal(err)
+	}
+	dials.Store(0)
+	lt.run(t)
+	lt.run(t)
+	if n := dials.Load(); n != 1 {
+		t.Fatalf("the failing target was dialed %d times for 3 old runs in 2 backups, want 1", n)
+	}
+	for _, r := range old {
+		if got, err := lt.svc.GetRun(ctx, r.ID); err != nil || got.ArchiveMissingAt != nil || got.PrunedAt != nil {
+			t.Fatalf("run %d: %+v, %v; its archive may be on the failing target", r.ID, got, err)
+		}
+	}
+	if _, err := lt.svc.store.db.Exec(`UPDATE backup_targets SET updated_at = datetime('now', '+1 minute') WHERE id = ?`, bad.ID); err != nil {
+		t.Fatal(err)
+	}
+	lt.run(t)
+	if n := dials.Load(); n != 2 {
+		t.Fatalf("dialed %d times after the target was edited, want 2", n)
 	}
 }
 
