@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/moby/moby/api/types/mount"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
+	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
@@ -210,6 +212,34 @@ func (h *Handlers) refuseUnseenRollback(w http.ResponseWriter, r *http.Request, 
 	return false
 }
 
+// refuseOwnMountsRollback is refuseOwnMountsSwarm for the spec a rollback
+// goes back to.
+func (h *Handlers) refuseOwnMountsRollback(w http.ResponseWriter, r *http.Request, clusterID, reader, stack, serviceID string) bool {
+	if h.callerIsAdmin(r) {
+		return false
+	}
+	d, err := h.swarmRotations().SwarmService(r.Context(), reader, serviceID)
+	if err != nil {
+		writeClusterReadError(w, err)
+		return true
+	}
+	// A cut-off list may lack the very volume.
+	if d.PreviousMounts == nil || len(*d.PreviousMounts) >= agents.MaxListItems {
+		writeError(w, http.StatusConflict, "can't tell which volumes the previous version mounts; update the agent on "+h.hostDisplayName(r.Context(), reader)+", or ask an admin to roll back")
+		return true
+	}
+	var m compose.Mounts
+	for _, mp := range *d.PreviousMounts {
+		switch mount.Type(mp.Type) {
+		case mount.TypeVolume:
+			m.Volumes = append(m.Volumes, mp.Source)
+		case mount.TypeBind:
+			m.Paths = append(m.Paths, mp.Source)
+		}
+	}
+	return h.refuseOwnMountsSwarm(w, r, clusterID, stack, m)
+}
+
 // mountedByPrevious reports whether the previous spec of the service
 // references an object of list that is not one of stack's own.
 func mountedByPrevious(list []agents.SwarmObject, stack, serviceID string) bool {
@@ -315,7 +345,7 @@ func (h *Handlers) swarmServiceAction(w http.ResponseWriter, r *http.Request, ac
 		writeError(w, http.StatusNotFound, "no service "+service+" of stack "+name+" on the cluster")
 		return
 	}
-	if action == agents.SwarmServiceRollback && h.refuseUnseenRollback(w, r, clusterID, reader, name, svc.ID) {
+	if action == agents.SwarmServiceRollback && (h.refuseUnseenRollback(w, r, clusterID, reader, name, svc.ID) || h.refuseOwnMountsRollback(w, r, clusterID, reader, name, svc.ID)) {
 		return
 	}
 	managers, err := h.Clusters.WriteHosts(r.Context(), clusterID)

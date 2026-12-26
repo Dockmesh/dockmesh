@@ -87,6 +87,20 @@ func (s *HistoryStore) RecordGit(ctx context.Context, stackName, hostID, compose
 	return s.insert(ctx, stackName, hostID, composeYAML, environment, "git auto-deploy", "", services, success, durationMS, gitCommitSHA, errorMessage)
 }
 
+// LastDeployer is who deployed the stack on the host by hand last, "" when
+// no such deploy is recorded. Git auto-deploys don't count.
+func (s *HistoryStore) LastDeployer(ctx context.Context, stackName, hostID string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT deployed_by FROM stack_deploy_history
+		WHERE stack_name = ? AND host_id = ? AND deployed_by IS NOT NULL AND COALESCE(success, 1) = 1
+		ORDER BY id DESC LIMIT 1`, stackName, hostID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 func (s *HistoryStore) insert(ctx context.Context, stackName, hostID, composeYAML, environment, note, userID string, services []DeployHistoryService, success bool, durationMS int64, gitCommitSHA, errorMessage string) (int64, error) {
 	var servicesJSON sql.NullString
 	if len(services) > 0 {

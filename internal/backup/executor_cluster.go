@@ -115,7 +115,7 @@ func (e *Executor) prepareCluster(ctx context.Context, job *Job, runID int64) (*
 // host that runs them and the hooks it skipped.
 func (e *Executor) placeHooks(ctx context.Context, runID int64, job *Job, plan *ClusterPlan, snap clusterSnapshot) (*Job, clusterHookHost, []string, error) {
 	hookJob := *job
-	host := clusterHookHost{hosts: map[string]hostBackupTarget{}}
+	host := clusterHookHost{hosts: map[string]hostBackupTarget{}, hostIDs: map[string]string{}}
 	var skipped []string
 	for _, list := range []*[]Hook{&hookJob.PreHooks, &hookJob.PostHooks} {
 		placed, skip, err := clusterHooks(*list, plan, snap)
@@ -133,6 +133,7 @@ func (e *Executor) placeHooks(ctx context.Context, runID int64, job *Job, plan *
 				return nil, clusterHookHost{}, nil, fmt.Errorf("%w: node %s: %w", ErrHookTask, t.Node, err)
 			}
 			host.hosts[t.Hook.Container] = stoppableHost{h}
+			host.hostIDs[t.Hook.Container] = t.HostID
 			e.logf(ctx, runID, "info", "hook of service %s runs in its task on node %s", t.Hook.Service, t.Node)
 			*list = append(*list, t.Hook)
 		}

@@ -37,6 +37,7 @@ type gitDeployer struct {
 	clearPending func(ctx context.Context, stack string) error
 	locks        *stacklock.Locks
 	lockWait     time.Duration // gitDeployLockWait when zero
+	isAdmin      func(userID string) bool
 	// migrating reports an unfinished migration of the stack.
 	migrating func(ctx context.Context, stack string) (bool, error)
 }
@@ -136,6 +137,9 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 		if spec, err = deploy.ResolveSnapshot(deploy.WithSnapshotFiles(host.WithEngine(ctx, target), snap), g.globals, g.stacks, dir, snap, host.ResolvesStackPaths(target)); err != nil {
 			return err
 		}
+		if err := g.checkOwnVolumes(deploy.WithSnapshotFiles(ctx, snap), target, stackName, spec); err != nil {
+			return err
+		}
 		applied, err := host.NowApplied(deploy.WithSnapshotFiles(ctx, snap), target, stackName, spec.Compose, spec.Env)
 		if err != nil {
 			return err
@@ -182,6 +186,29 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 		return nil, deployErr
 	}
 	return res, nil
+}
+
+// checkOwnVolumes lets a git deploy mount one of Dockmesh's own volumes only
+// when an admin deployed the stack with it: nobody is there to be asked,
+// and the files come from whoever can push to the repository.
+func (g *gitDeployer) checkOwnVolumes(ctx context.Context, target host.Host, stackName string, spec deploy.Spec) error {
+	own, added, err := host.OwnVolumesNotKept(ctx, target, stackName, spec.Compose, spec.Env)
+	if err != nil {
+		return fmt.Errorf("check the volumes of the stack: %w", err)
+	}
+	if len(own) == 0 {
+		return nil
+	}
+	if len(added) == 0 && g.history != nil && g.isAdmin != nil {
+		by, err := g.history.LastDeployer(ctx, stackName, target.ID())
+		if err != nil {
+			return fmt.Errorf("check who deployed the stack: %w", err)
+		}
+		if by != "" && g.isAdmin(by) {
+			return nil
+		}
+	}
+	return fmt.Errorf("the stack mounts %s, which Dockmesh itself uses; an admin has to deploy it by hand once to allow that, or remove the mount", strings.Join(own, ", "))
 }
 
 // errNoHost stops an auto-deploy of a stack nobody chose a host for. The

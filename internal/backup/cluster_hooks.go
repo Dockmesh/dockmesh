@@ -111,6 +111,8 @@ func hookService(name, stack string, svcs []clusterService) (clusterService, boo
 // node; containers are looked up by the id clusterHooks put in the hook.
 type clusterHookHost struct {
 	hosts map[string]hostBackupTarget
+	// hostIDs is the host of each container in hosts.
+	hostIDs map[string]string
 }
 
 func (c clusterHookHost) ContainerExec(ctx context.Context, container string, cmd []string) ([]byte, int, error) {

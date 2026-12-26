@@ -39,7 +39,7 @@ type Service struct {
 	usage       ContainerUsage
 	volumeIO    func(hostID string) (VolumeIO, error)
 	locks       *stacklock.Locks
-	mayCopy     func(ctx context.Context, hostID, volume, userID string) error
+	mayMount    func(ctx context.Context, hostID string, m compose.Mounts, userID string) error
 
 	// runs counts the running migrations, rollbacks and late cleanups;
 	// tests wait for them.
@@ -560,17 +560,8 @@ func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
 		return err
 	}
 
-	vols, err := s.stackVolumes(ctx, m)
-	if err != nil {
+	if err := s.checkMounts(ctx, m); err != nil {
 		return err
-	}
-	for _, v := range vols {
-		if v.external {
-			continue
-		}
-		if err := s.checkCopy(ctx, m, v.name); err != nil {
-			return err
-		}
 	}
 
 	// Images are pulled by the deploy in phaseStarting; count them for progress.
@@ -625,7 +616,7 @@ func (s *Service) phasePreDump(ctx context.Context, m *Migration) error {
 	if err != nil {
 		return fmt.Errorf("source host: %w", err)
 	}
-	return s.executeHook(ctx, source, m.StackName, "pre_dump", hooks.PreDump)
+	return s.executeHook(ctx, source, m, "pre_dump", hooks.PreDump)
 }
 
 func (s *Service) phaseStopping(ctx context.Context, m *Migration) error {
@@ -652,10 +643,8 @@ func (s *Service) phaseSyncing(ctx context.Context, m *Migration) error {
 	if err != nil || len(vols) == 0 {
 		return err
 	}
-	for _, v := range vols {
-		if err := s.checkCopy(ctx, m, v.name); err != nil {
-			return err
-		}
+	if err := s.checkMounts(ctx, m); err != nil {
+		return err
 	}
 	return s.copyVolumes(ctx, m, target, vols)
 }
@@ -726,7 +715,7 @@ func (s *Service) phasePostRestore(ctx context.Context, m *Migration) error {
 	if err != nil {
 		return fmt.Errorf("target host: %w", err)
 	}
-	return s.executeHook(ctx, target, m.StackName, "post_restore", hooks.PostRestore)
+	return s.executeHook(ctx, target, m, "post_restore", hooks.PostRestore)
 }
 
 func (s *Service) phaseHealthCheck(ctx context.Context, m *Migration) error {

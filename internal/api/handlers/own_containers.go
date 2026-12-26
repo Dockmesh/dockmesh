@@ -9,8 +9,13 @@ import (
 	"strings"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/swarm"
 
+	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/backup"
+	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/migration"
 	"github.com/dockmesh/dockmesh/internal/rbac"
@@ -88,32 +93,34 @@ func ownContainerGuarded(perm rbac.Perm) bool {
 }
 
 // inspectOwn inspects containerID on hostID and reports whether it is an
-// own container. A host that can't be resolved or has no Docker is not an
-// error here: the action itself can't reach it either and reports why.
-func (h *Handlers) inspectOwn(ctx context.Context, hostID, containerID string) (bool, error) {
+// own container, with its mounts. A host that can't be resolved or has no
+// Docker is not an error here: the action itself can't reach it either and
+// reports why.
+func (h *Handlers) inspectOwn(ctx context.Context, hostID, containerID string) (bool, []container.MountPoint, error) {
 	target, err := h.hostByID(hostID)
 	if err != nil {
-		return false, nil //nolint:nilerr // see above
+		return false, nil, nil //nolint:nilerr // see above
 	}
 	info, err := target.InspectContainer(ctx, containerID)
 	if errors.Is(err, host.ErrNoDocker) {
-		return false, nil
+		return false, nil, nil
 	}
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
-	return isOwnContainer(hostID, &info), nil
+	return isOwnContainer(hostID, &info), info.Mounts, nil
 }
 
 // requireNotOwnContainer writes 403 and returns false when perm acts on
-// one of Dockmesh's own containers and the caller may not. A container
-// that can't be inspected is refused to non-admins, so a timeout doesn't
-// let a retry through.
+// one of Dockmesh's own containers and the caller may not. Files and
+// commands of a container that mounts one of Dockmesh's own volumes are
+// for admins too. A container that can't be inspected is refused to
+// non-admins, so a timeout doesn't let a retry through.
 func (h *Handlers) requireNotOwnContainer(w http.ResponseWriter, r *http.Request, perm rbac.Perm, hostID, containerID string) bool {
 	if !ownContainerGuarded(perm) {
 		return true
 	}
-	own, err := h.inspectOwn(r.Context(), hostID, containerID)
+	own, mounts, err := h.inspectOwn(r.Context(), hostID, containerID)
 	if err != nil {
 		if perm != rbac.PermContainersFiles && h.callerIsAdmin(r) {
 			return true
@@ -121,18 +128,26 @@ func (h *Handlers) requireNotOwnContainer(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "container not found or not reachable")
 		return false
 	}
-	if !own {
-		return true
-	}
-	if perm == rbac.PermContainersFiles {
+	if own && perm == rbac.PermContainersFiles {
 		writeError(w, http.StatusForbidden, "the file browser is not available for Dockmesh's own containers")
 		return false
 	}
 	if h.callerIsAdmin(r) {
 		return true
 	}
-	h.denyPerm(w, r, rbac.PermSystemUpdate, "only an admin can change or open a shell in Dockmesh's own containers")
-	return false
+	if own {
+		h.denyPerm(w, r, rbac.PermSystemUpdate, "only an admin can change or open a shell in Dockmesh's own containers")
+		return false
+	}
+	if len(mounts) == 0 || perm != rbac.PermContainersFiles && perm != rbac.PermContainersExec {
+		return true
+	}
+	set, err := h.newOwnVolumeCheck().on(r.Context(), hostID)
+	if names := set.OfMounts(mounts); len(names) > 0 {
+		h.denyPerm(w, r, rbac.PermSystemUpdate, "this container mounts "+volumeList(names)+", which Dockmesh itself uses; only an admin can access its files or run commands in it")
+		return false
+	}
+	return h.allowOwnVolume(w, r, false, err)
 }
 
 // ownVolumeCheck answers for one request which volumes are Dockmesh's own.
@@ -272,19 +287,226 @@ func (c *ownVolumeCheck) checkRestore(ctx context.Context, hostID, name string) 
 	return nil
 }
 
-// checkMigration refuses moving a stack off hostID that would take one of
-// Dockmesh's own volumes along.
-func (c *ownVolumeCheck) checkMigration(ctx context.Context, hostID, stack string) error {
-	names, err := c.h.Migrations.StackVolumes(ctx, stack)
+// checkMigration refuses moving a stack from sourceID to targetID that
+// mounts one of Dockmesh's own volumes on either host. A target that can't
+// be reached is left to the migration, which reports why and asks again.
+func (c *ownVolumeCheck) checkMigration(ctx context.Context, sourceID, targetID, stack string) error {
+	d, err := c.h.Stacks.Get(stack)
 	if err != nil {
 		return err
 	}
-	for _, name := range names {
-		if own, err := c.holds(ctx, hostID, name); err != nil {
-			return fmt.Errorf("check volume %s: %w", name, err)
-		} else if own {
+	m, err := c.h.mountsOfFiles(ctx, stack, d.Compose, d.Env)
+	if err != nil || m.Empty() {
+		return err
+	}
+	for _, id := range []string{sourceID, targetID} {
+		set, err := c.on(ctx, id)
+		if len(set.In(m)) > 0 {
 			return migration.ErrOwnVolume
+		}
+		if _, gone := c.h.hostByID(id); gone != nil && id == targetID && id != sourceID {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("check the volumes of %s: %w", stack, err)
 		}
 	}
 	return nil
+}
+
+func volumeList(names []string) string {
+	if len(names) == 1 {
+		return "the volume " + names[0]
+	}
+	return "the volumes " + strings.Join(names, ", ")
+}
+
+func (h *Handlers) denyOwnMounts(w http.ResponseWriter, r *http.Request, stack string, names []string) {
+	h.denyPerm(w, r, rbac.PermSystemUpdate, "stack "+stack+" mounts "+volumeList(names)+
+		", which Dockmesh itself uses; only an admin can save or deploy it like that. Remove the mount from the stack, or ask an admin")
+}
+
+// refuseOwnMounts answers a non-admin whose stack would mount m on one of
+// hostIDs, when m has one of Dockmesh's own volumes or that can't be told.
+func (h *Handlers) refuseOwnMounts(w http.ResponseWriter, r *http.Request, stack string, m compose.Mounts, hostIDs ...string) bool {
+	if h.callerIsAdmin(r) || m.Empty() {
+		return false
+	}
+	c := h.newOwnVolumeCheck()
+	for _, id := range hostIDs {
+		set, err := c.on(r.Context(), id)
+		if names := set.In(m); len(names) > 0 {
+			h.denyOwnMounts(w, r, stack, names)
+			return true
+		}
+		if !h.allowOwnVolume(w, r, false, err) {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseOwnMountsDeploy is refuseOwnMounts for a deploy of the stack on
+// target. A file that doesn't load is refused as well: the server can't
+// tell what it mounts, and the deploy would fail on it. The context
+// carries the referenced files, as for the deploy.
+func (h *Handlers) refuseOwnMountsDeploy(w http.ResponseWriter, r *http.Request, target host.Host, stack, composeYAML, env string) bool {
+	if h.callerIsAdmin(r) {
+		return false
+	}
+	proj, err := host.LoadComposeText(host.WithEngine(r.Context(), target), stack, composeYAML, env)
+	if err != nil {
+		writeError(w, deployErrorStatus(err), friendlyDeployError(err))
+		return true
+	}
+	return h.refuseOwnMounts(w, r, stack, compose.MountsOf(proj), target.ID())
+}
+
+// refuseOwnMountsSave keeps a non-admin from storing stack files that mount
+// one of Dockmesh's own volumes, because the auto-scaler and git deploys use
+// stored files without asking anyone. The deploy checks again, so a file
+// that doesn't load passes here. While a host can't be asked, so does a
+// stack that mounts nothing but volumes of its own.
+func (h *Handlers) refuseOwnMountsSave(w http.ResponseWriter, r *http.Request, stack, composeYAML, stackEnv string, hostIDs ...string) bool {
+	if h.callerIsAdmin(r) {
+		return false
+	}
+	m, err := h.mountsOfFiles(r.Context(), stack, composeYAML, stackEnv)
+	if err != nil {
+		return false
+	}
+	if names := (host.OwnVolumes{}).In(m); len(names) > 0 {
+		h.denyOwnMounts(w, r, stack, names)
+		return true
+	}
+	private := len(m.Paths) == 0 && len(m.Containers) == 0
+	for _, v := range m.Volumes {
+		private = private && strings.HasPrefix(v, stack+"_")
+	}
+	c := h.newOwnVolumeCheck()
+	for _, id := range hostIDs {
+		if m.Empty() || id == "" {
+			continue
+		}
+		set, err := c.on(r.Context(), id)
+		if err != nil && private {
+			continue
+		}
+		if names := set.In(m); len(names) > 0 {
+			h.denyOwnMounts(w, r, stack, names)
+			return true
+		}
+		if !h.allowOwnVolume(w, r, false, err) {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseOwnMountsOfProject is refuseOwnMounts for what the containers of the
+// compose project on hostID mount now.
+func (h *Handlers) refuseOwnMountsOfProject(w http.ResponseWriter, r *http.Request, hostID, project string) bool {
+	if h.callerIsAdmin(r) {
+		return false
+	}
+	set, err := h.newOwnVolumeCheck().on(r.Context(), hostID)
+	if names := set.OfProject(project); len(names) > 0 {
+		h.denyOwnMounts(w, r, project, names)
+		return true
+	}
+	return !h.allowOwnVolume(w, r, false, err)
+}
+
+// mountsOfFiles is what a deploy of composeYAML would mount, with the
+// stack's active override and the files it refers to.
+func (h *Handlers) mountsOfFiles(ctx context.Context, stack, composeYAML, stackEnv string) (compose.Mounts, error) {
+	env, err := h.mergeGlobalEnv(ctx, stackEnv)
+	if err != nil {
+		return compose.Mounts{}, err
+	}
+	if dir, err := h.Stacks.Dir(stack); err == nil && h.Stacks.DirExists(stack) {
+		spec, err := deploy.Resolve(ctx, nil, dir, stack, composeYAML, env, true)
+		if err != nil {
+			return compose.Mounts{}, err
+		}
+		composeYAML = spec.Compose
+		refs, _, err := compose.ReferencedFiles(ctx, dir, stack, env, "", []byte(composeYAML), nil)
+		if err != nil {
+			return compose.Mounts{}, err
+		}
+		ctx = compose.WithStackFiles(ctx, stacks.ReadableFiles(refs))
+	}
+	proj, err := host.LoadComposeText(ctx, stack, composeYAML, env)
+	if err != nil {
+		return compose.Mounts{}, err
+	}
+	return compose.MountsOf(proj), nil
+}
+
+// hostsOfStack are the hosts a stack's containers run on: its host, or the
+// members of its cluster.
+func (h *Handlers) hostsOfStack(ctx context.Context, stack string) ([]string, error) {
+	res := h.stackTargetRes(ctx, stack)
+	if res.ClusterID != "" {
+		return h.clusterHosts(ctx, res.ClusterID)
+	}
+	if res.HostID == "" {
+		return nil, nil
+	}
+	return []string{res.HostID}, nil
+}
+
+func (h *Handlers) clusterHosts(ctx context.Context, clusterID string) ([]string, error) {
+	c, err := h.Clusters.Get(ctx, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(c.Members))
+	for _, m := range c.Members {
+		ids = append(ids, m.HostID)
+	}
+	return ids, nil
+}
+
+// refuseOwnMountsSwarm is refuseOwnMounts for what a cluster would run: a
+// task can land on any member, so all of them are asked.
+func (h *Handlers) refuseOwnMountsSwarm(w http.ResponseWriter, r *http.Request, clusterID, stack string, m compose.Mounts) bool {
+	if h.callerIsAdmin(r) || m.Empty() {
+		return false
+	}
+	ids, err := h.clusterHosts(r.Context(), clusterID)
+	if err != nil {
+		return !h.allowOwnVolume(w, r, false, err)
+	}
+	return h.refuseOwnMounts(w, r, stack, m, ids...)
+}
+
+// swarmMounts is what the services of req mount.
+func swarmMounts(req agents.SwarmDeployReq) compose.Mounts {
+	var m compose.Mounts
+	for _, s := range req.Services {
+		m.Add(specMounts(s.Spec))
+	}
+	return m
+}
+
+func specMounts(spec swarm.ServiceSpec) compose.Mounts {
+	var m compose.Mounts
+	if spec.TaskTemplate.ContainerSpec == nil {
+		return m
+	}
+	for _, mp := range spec.TaskTemplate.ContainerSpec.Mounts {
+		switch mp.Type {
+		case mount.TypeVolume:
+			if mp.Source != "" {
+				m.Volumes = append(m.Volumes, mp.Source)
+			}
+			if o := mp.VolumeOptions; o != nil && o.DriverConfig != nil && o.DriverConfig.Options["device"] != "" {
+				m.Paths = append(m.Paths, o.DriverConfig.Options["device"])
+			}
+		case mount.TypeBind:
+			m.Paths = append(m.Paths, mp.Source)
+		}
+	}
+	return m
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
@@ -55,7 +56,8 @@ var hookTimeout = 30 * time.Minute
 // executeHook runs a shell command via docker exec on the first running
 // container of the stack on the given host. This is how pre_dump and
 // post_restore hooks are executed. A non-zero exit fails the phase.
-func (s *Service) executeHook(ctx context.Context, h host.Host, stackName, hookName, cmd string) error {
+func (s *Service) executeHook(ctx context.Context, h host.Host, m *Migration, hookName, cmd string) error {
+	stackName := m.StackName
 	if cmd == "" {
 		return nil
 	}
@@ -75,6 +77,13 @@ func (s *Service) executeHook(ctx context.Context, h host.Host, stackName, hookN
 	}
 	if containerID == "" {
 		return fmt.Errorf("hook %s: no running container found for stack %s", hookName, stackName)
+	}
+
+	// The running container can mount more than the stack file says now.
+	if s.mayMount != nil {
+		if err := s.mayMount(ctx, h.ID(), compose.Mounts{Containers: []string{containerID}}, m.InitiatedBy); err != nil {
+			return fmt.Errorf("hook %s: %w", hookName, err)
+		}
 	}
 
 	hookCtx, cancel := context.WithTimeout(ctx, hookTimeout)

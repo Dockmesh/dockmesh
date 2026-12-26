@@ -477,6 +477,9 @@ func (h *Handlers) SwarmDeploy(w http.ResponseWriter, r *http.Request) {
 		h.writeScopeDenied(w, r, rbac.PermConfigsView, rbac.Resource{ClusterID: id}, "configs of cluster "+id)
 		return
 	}
+	if h.refuseOwnMountsSwarm(w, r, id, name, swarmMounts(b.req)) {
+		return
+	}
 	prune, err := h.pruneCandidates(r.Context(), id, b.req)
 	if err != nil {
 		slog.Info("swarm deploy: prune candidates", "stack", name, "err", err)

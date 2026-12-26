@@ -74,6 +74,9 @@ func (h *Handlers) ConfigureGitSource(w http.ResponseWriter, r *http.Request) {
 	if !h.stillInScope(w, r, rbac.PermStacksGit, name) {
 		return
 	}
+	if h.refuseOwnMountsGit(w, r, name) {
+		return
+	}
 	src, err := h.GitSource.Configure(r.Context(), name, in)
 	if errors.Is(err, gitsource.ErrInvalidAuthKind) || errors.Is(err, gitsource.ErrPollTooShort) ||
 		errors.Is(err, gitsource.ErrStackNameInvalid) || errors.Is(err, gitsource.ErrPathOutsideRepo) ||
@@ -105,6 +108,14 @@ func (h *Handlers) ConfigureGitSource(w http.ResponseWriter, r *http.Request) {
 	}
 	res["sync"] = syncResult
 	writeJSON(w, http.StatusOK, res)
+}
+
+// refuseOwnMountsGit keeps non-admins from pointing a stack to another
+// repository while its containers mount one of Dockmesh's own volumes: its
+// git deploys go on with the mounts an admin deployed.
+func (h *Handlers) refuseOwnMountsGit(w http.ResponseWriter, r *http.Request, name string) bool {
+	hostID := h.stackHost(r.Context(), name)
+	return hostID != "" && h.refuseOwnMountsOfProject(w, r, hostID, name)
 }
 
 func (h *Handlers) DeleteGitSource(w http.ResponseWriter, r *http.Request) {

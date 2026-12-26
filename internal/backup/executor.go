@@ -312,9 +312,9 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	} else {
 		op.StepStart(StepPreHooks, "")
 	}
-	preRan, preErr := e.runHooks(ctx, runID, "pre", hostTarget, hookJob.PreHooks)
+	preRan, preErr := e.runHooks(ctx, runID, "pre", hostTarget, hookJob.PreHooks, guard)
 	if preErr == nil || preRan > 0 {
-		defer func() { out = e.runPostHooks(ctx, runID, hostTarget, hookJob, out) }()
+		defer func() { out = e.runPostHooks(ctx, runID, hostTarget, hookJob, guard, out) }()
 	}
 	if preErr != nil {
 		return fail("pre-hooks", preErr), nil, nil
@@ -473,14 +473,14 @@ func withWarnings(out runOutcome, warns []string) runOutcome {
 
 // runPostHooks uses a context that survives cancellation of the run: a
 // service stopped by a pre-hook must come back up either way.
-func (e *Executor) runPostHooks(ctx context.Context, runID int64, hostTarget hostBackupTarget, job *Job, out runOutcome) runOutcome {
+func (e *Executor) runPostHooks(ctx context.Context, runID int64, hostTarget hostBackupTarget, job *Job, guard *ownVolumeGuard, out runOutcome) runOutcome {
 	op := operations.FromContext(ctx)
 	if len(job.PostHooks) == 0 {
 		op.StepSkip(StepPostHooks, "none configured")
 	} else {
 		op.StepStart(StepPostHooks, "")
 	}
-	ran, err := e.runHooks(context.WithoutCancel(ctx), runID, "post", hostTarget, job.PostHooks)
+	ran, err := e.runHooks(context.WithoutCancel(ctx), runID, "post", hostTarget, job.PostHooks, guard)
 	switch {
 	case len(job.PostHooks) == 0:
 	case err != nil:
@@ -699,7 +699,9 @@ func stackFiles(d *docker.Client) *stackhelper.Helper {
 
 // runHooks runs the hooks in order and stops at the first failure.
 // Returns how many hooks completed successfully.
-func (e *Executor) runHooks(ctx context.Context, runID int64, phase string, hostTarget hostBackupTarget, hooks []Hook) (int, error) {
+// guard is asked right before each hook: its container may have been
+// replaced since the job was saved.
+func (e *Executor) runHooks(ctx context.Context, runID int64, phase string, hostTarget hostBackupTarget, hooks []Hook, guard *ownVolumeGuard) (int, error) {
 	if len(hooks) == 0 || hostTarget == nil {
 		return 0, nil
 	}
@@ -714,6 +716,10 @@ func (e *Executor) runHooks(ctx context.Context, runID int64, phase string, host
 		// the post-hooks would not know it ran.
 		if cause := stopCause(ctx); cause != nil {
 			return ran, cause
+		}
+		if err := guard.checkHook(ctx, hostTarget, h); err != nil {
+			e.logf(ctx, runID, "error", "%s-hook refused: %s", phase, err)
+			return ran, err
 		}
 		if h.Service != "" {
 			e.logf(ctx, runID, "info", "%s-hook: service=%s container=%.12s cmd=%s",

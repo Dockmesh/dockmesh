@@ -195,6 +195,15 @@ func (h *Handlers) DeployTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	mergedEnv, err := h.mergeGlobalEnv(r.Context(), envContent)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if h.refuseOwnMountsDeploy(w, r, target, req.StackName, composeYAML, mergedEnv) {
+		return
+	}
+
 	// Write the stack files — same path as POST /stacks.
 	if _, err := h.Stacks.Create(req.StackName, composeYAML, envContent); err != nil {
 		if errors.Is(err, stacks.ErrExists) {
@@ -209,11 +218,6 @@ func (h *Handlers) DeployTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	mergedEnv, err := h.mergeGlobalEnv(r.Context(), envContent)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
 	deployRes, err := target.DeployStack(r.Context(), req.StackName, composeYAML, mergedEnv)
 	if err != nil {
 		// Leave the stack on disk — the operator might want to

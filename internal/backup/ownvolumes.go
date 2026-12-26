@@ -28,6 +28,9 @@ import (
 // for a job no admin saved.
 var ErrOwnVolumeJob = errors.New("this job backs up a volume that Dockmesh itself uses, which only an admin may set up; an admin can open the job and save it to allow it")
 
+// ErrOwnVolumeHook refuses a hook of a job no admin saved.
+var ErrOwnVolumeHook = errors.New("the hook runs in a container that mounts a volume Dockmesh itself uses, which only an admin may set up; an admin can open the job and save it to allow it")
+
 // ownVolumeLister is implemented by host resolvers that can tell which
 // volumes of a host are Dockmesh's own.
 type ownVolumeLister interface {
@@ -180,6 +183,31 @@ func (g *ownVolumeGuard) checkPlan(ctx context.Context, plan *ClusterPlan) error
 		}
 	}
 	return nil
+}
+
+// checkHook refuses a hook in a container that mounts one of Dockmesh's own
+// volumes unless an admin saved the job. The host's containers are listed
+// again for each hook.
+func (g *ownVolumeGuard) checkHook(ctx context.Context, target hostBackupTarget, h Hook) error {
+	hostID := g.job.HostID
+	if c, ok := target.(clusterHookHost); ok {
+		hostID = c.hostIDs[h.Container]
+	}
+	set, listErr := g.e.ownVolumes(ctx, hostID)
+	if listErr == nil && len(set.OfContainer(h.Container)) == 0 {
+		return nil
+	}
+	byAdmin, err := g.e.savedByAdmin(ctx, g.job)
+	switch {
+	case err != nil:
+		return fmt.Errorf("check who saved the job: %w", err)
+	case byAdmin:
+		return nil
+	case listErr != nil:
+		return fmt.Errorf("can't check whether container %s mounts one of Dockmesh's own volumes: %w", h.Container, listErr)
+	}
+	g.e.raiseOwnVolumeNotice(ctx, g.job)
+	return fmt.Errorf("container %s: %w", h.Container, ErrOwnVolumeHook)
 }
 
 // admit lets a job go on that an admin saved while it read name already,

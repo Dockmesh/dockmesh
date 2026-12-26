@@ -20,6 +20,7 @@ import (
 type ownHost struct {
 	*fakeHost
 	mounts  string
+	extra   []container.Summary
 	listErr error
 	onList  func()
 }
@@ -30,9 +31,12 @@ func (o *ownHost) OwnVolumes(context.Context, string) (host.OwnVolumes, error) {
 	if o.onList != nil {
 		o.onList()
 	}
-	return host.FindOwnVolumes("fake", []container.Summary{{
+	if o.listErr != nil {
+		return host.OwnVolumes{}, o.listErr
+	}
+	return host.FindOwnVolumes("fake", append([]container.Summary{{
 		ID: "s", Image: host.OwnImagePrefix + "dockmesh:1", Mounts: []container.MountPoint{{Type: mount.TypeVolume, Name: o.mounts}},
-	}}), o.listErr
+	}}, o.extra...)), nil
 }
 
 func newOwnTest(t *testing.T) (*Service, *ownHost, string) {
@@ -351,5 +355,58 @@ func TestStackWithOwnVolume(t *testing.T) {
 	run.ownVolumes = nil
 	if own, err := svc.RunHoldsOwnVolumes(ctx, run); !own || err != nil {
 		t.Errorf("archive without a marker: holds own volumes = %v, %v", own, err)
+	}
+}
+
+// A hook runs in a container that mounts an own volume only for a job an
+// admin saved, also when the job reads another volume.
+func TestHookInContainerWithOwnVolume(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		admin     bool
+		container string
+		listErr   error
+		runs      bool
+	}{
+		{name: "saved by an admin", admin: true, container: "reader", runs: true},
+		{name: "saved by someone else", container: "reader"},
+		{name: "ordinary container", container: "plain", runs: true},
+		{name: "host not listed, admin", admin: true, container: "reader", listErr: errors.New("timeout"), runs: true},
+		{name: "host not listed", container: "plain", listErr: errors.New("timeout")},
+	} {
+		for _, phase := range []string{"pre", "post"} {
+			t.Run(tt.name+" "+phase, func(t *testing.T) {
+				svc, h, root := newOwnTest(t)
+				h.mounts = "state"
+				h.extra = []container.Summary{
+					{ID: "r1", Names: []string{"/reader"}, Image: "alpine", Mounts: []container.MountPoint{{Type: mount.TypeVolume, Name: "state"}}},
+					{ID: "p1", Names: []string{"/plain"}, Image: "alpine"},
+				}
+				in := volumeJob("copy", root)
+				in.SavedByAdmin = &tt.admin
+				hooks := []Hook{{Container: tt.container, Cmd: []string{"cat"}}}
+				if phase == "pre" {
+					in.PreHooks = hooks
+				} else {
+					in.PostHooks = hooks
+				}
+				job, err := svc.CreateJob(context.Background(), in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				guard := svc.exec.newOwnVolumeGuard(job, 1)
+				h.listErr = tt.listErr
+				ran, err := svc.exec.runHooks(context.Background(), 1, phase, h.fakeHost, hooks, guard)
+				if (ran == 1) != tt.runs || (err == nil) != tt.runs {
+					t.Errorf("ran %d, err %v, want run %v", ran, err, tt.runs)
+				}
+				if got := len(h.calls) > 0; got != tt.runs {
+					t.Errorf("container called %v", h.calls)
+				}
+				if !tt.runs && tt.listErr == nil && (!errors.Is(err, ErrOwnVolumeHook) || !ownNoticeOpen(t, svc, job.ID)) {
+					t.Errorf("err %v, want the hook refused with a notice", err)
+				}
+			})
+		}
 	}
 }

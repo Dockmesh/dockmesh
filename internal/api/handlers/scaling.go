@@ -79,6 +79,9 @@ func (h *Handlers) ScaleService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	detail := snap.Detail
+	if h.refuseOwnMountsDeploy(w, r.WithContext(deploy.WithSnapshotFiles(r.Context(), snap)), target, name, detail.Compose, detail.Env) {
+		return
+	}
 
 	// Pre-flight check.
 	check, err := target.CheckScale(deploy.WithSnapshotFiles(r.Context(), snap), name, detail.Compose, detail.Env, service)
@@ -220,6 +223,9 @@ func (h *Handlers) RollingUpdateService(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	detail := snap.Detail
+	if h.refuseOwnMountsDeploy(w, r.WithContext(deploy.WithSnapshotFiles(r.Context(), snap)), target, name, detail.Compose, detail.Env) {
+		return
+	}
 
 	opts := compose.RollingOptions{
 		Parallelism:   req.Parallelism,

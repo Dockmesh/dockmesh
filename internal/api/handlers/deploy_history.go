@@ -202,6 +202,9 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	if h.refuseOwnMountsDeploy(w, r.WithContext(deploy.WithSnapshotFiles(r.Context(), snap)), target, name, deployYAML, mergedEnv) {
+		return
+	}
 	nowApplied, ok := h.confirmNowApplied(w, r.WithContext(deploy.WithSnapshotFiles(r.Context(), snap)), target, name, deployYAML, mergedEnv)
 	if !ok {
 		return
