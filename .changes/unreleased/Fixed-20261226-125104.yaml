@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`uninstall.sh --purge` says what it keeps when a system restore was waiting for the next start: the restored stacks in `<stacks directory>.restore-staged`'
+time: 2026-12-26T12:51:04.087684802Z

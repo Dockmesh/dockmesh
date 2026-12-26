@@ -159,6 +159,8 @@ PURGE_ROOT_CHECKED=0
 PURGE_DB_DIR=""
 PURGE_DB_NAME="dockmesh.db"
 PURGE_STACKS=""
+# The stacks of a system restore that waits for the next start.
+PURGE_WAITING=""
 PURGE_FILES=()
 PURGE_KEPT=0
 KEPT_OWNED=0
@@ -625,6 +627,12 @@ purge_class() {
   fi
 }
 
+# keep_waiting_restore keeps the stacks of a waiting system restore. After
+# an uploaded archive they can be the only copy on the host.
+keep_waiting_restore() {
+  keep "$PURGE_WAITING" "stacks of a system restore that was waiting for the next start, maybe the only copy here; encrypted .env.age files in it need the key from that backup; move what you need and remove it by hand"
+}
+
 # purge_dir DIR removes Dockmesh's files from the data root or the
 # database dir (or both, when they are one), then DIR once it is empty.
 purge_dir() {
@@ -635,6 +643,11 @@ purge_dir() {
     name="${e##*/}"
     if [ "$e" = "$PURGE_STACKS" ]; then
       purge_stacks "$e" || kept=1
+      continue
+    fi
+    if [ "$e" = "$PURGE_WAITING" ]; then
+      keep_waiting_restore
+      kept=1
       continue
     fi
     if [ "$e" = "$PURGE_DB_DIR" ] && [ ! -L "$e" ] && [ -d "$e" ]; then
@@ -800,6 +813,7 @@ purge_root() {
     { [ -e "$PURGE_DB_DIR" ] || [ -L "$PURGE_DB_DIR" ]; } && keep "$PURGE_DB_DIR" "$why"
     PURGE_DB_DIR=""
   fi
+  [ -n "$PURGE_STACKS" ] && PURGE_WAITING="$PURGE_STACKS.restore-staged"
   why="$(purge_refusal "$PURGE_STACKS")"
   if [ -n "$why" ]; then
     { [ -e "$PURGE_STACKS" ] || [ -L "$PURGE_STACKS" ]; } && keep "$PURGE_STACKS" "$why"
@@ -830,6 +844,12 @@ purge_root() {
   [ "$PURGE_STACKS" = "$root" ] && PURGE_STACKS=""
   if [ -n "$PURGE_STACKS" ] && [ "$(dirname -- "$PURGE_STACKS")" != "$root" ] && [ "$(dirname -- "$PURGE_STACKS")" != "$PURGE_DB_DIR" ]; then
     purge_stacks "$PURGE_STACKS" || true
+  fi
+  if [ -n "$PURGE_WAITING" ] && { [ -e "$PURGE_WAITING" ] || [ -L "$PURGE_WAITING" ]; }; then
+    p="$(dirname -- "$PURGE_WAITING")"
+    if [ "$p" != "$root" ] && [ "$p" != "$PURGE_DB_DIR" ]; then
+      keep_waiting_restore
+    fi
   fi
   if [ ! -d "$root" ]; then
     return 0
