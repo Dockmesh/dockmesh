@@ -62,6 +62,8 @@ func (f *recordingHost) ListContainers(context.Context, bool) ([]container.Summa
 	return nil, nil
 }
 
+func (f *recordingHost) ListVolumes(context.Context) ([]any, error) { return nil, nil }
+
 func (f *recordingHost) PruneVolumes(context.Context) (volume.PruneReport, error) {
 	f.record("volume.prune")
 	return volume.PruneReport{}, nil

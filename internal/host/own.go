@@ -119,6 +119,9 @@ func (o OwnVolumes) In(m compose.Mounts) []string {
 }
 
 func (o OwnVolumes) ofPath(p string) string {
+	if v := o.afterParent(p); v != "" {
+		return v
+	}
 	p = path.Clean(p)
 	for dir, name := range o.dirs {
 		if p == dir || strings.HasPrefix(p, dir+"/") {
@@ -127,6 +130,30 @@ func (o OwnVolumes) ofPath(p string) string {
 	}
 	for name := range namedOwnVolumes {
 		if strings.Contains(p+"/", "/volumes/"+name+"/") {
+			return name
+		}
+	}
+	return ""
+}
+
+// afterParent is ofPath for a path with "..". A symlink before the ".." can
+// make it lead anywhere, so the rest counts when an own volume's directory
+// ends like it.
+func (o OwnVolumes) afterParent(p string) string {
+	i := strings.LastIndex(p, "/../")
+	if i < 0 {
+		return ""
+	}
+	rest := path.Clean(p[i+len("/.."):]) + "/"
+	for dir, name := range o.dirs {
+		for j := range dir {
+			if dir[j] == '/' && strings.HasPrefix(rest, dir[j:]+"/") {
+				return name
+			}
+		}
+	}
+	for name := range namedOwnVolumes {
+		if strings.Contains(rest, "/"+name+"/") {
 			return name
 		}
 	}
@@ -249,7 +276,7 @@ func (o *OwnVolumes) addAliases(vols []volume.Volume) {
 	for _, v := range vols {
 		if o.Has(v.Name) {
 			for _, p := range safepath.VolumePaths(v.Options) {
-				o.dirs[p] = v.Name
+				o.dirs[path.Clean(p)] = v.Name
 			}
 		}
 	}

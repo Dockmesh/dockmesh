@@ -80,6 +80,7 @@ var errorCodeList = []struct{ msg, code string }{ //nolint:gosec // G101: error 
 	{"no active version is stored", "swarm_object_no_active"},
 	{"removed from the Swarm, but Dockmesh could not forget it", "swarm_object_forget_failed"},
 	{"service not found", "swarm_service_not_found"},
+	{"the service has too many mounts to check them; ask an admin", "swarm_service_too_many_mounts"},
 	{"invalid service id", "invalid_service_id"},
 	{"since must be a duration like 15m (at most 90 days), an RFC 3339 time or unix seconds", "service_logs_since_invalid"},
 	{"tail must be a number from 0 to 5000", "service_logs_tail_invalid"},

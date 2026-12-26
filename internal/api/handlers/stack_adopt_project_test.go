@@ -29,6 +29,8 @@ type composeDirHost struct {
 func (p composeDirHost) ID() string   { return p.id }
 func (p composeDirHost) Name() string { return p.id }
 
+func (p composeDirHost) ListVolumes(context.Context) ([]any, error) { return nil, nil }
+
 func (p composeDirHost) ListContainers(context.Context, bool) ([]container.Summary, error) {
 	return []container.Summary{{ID: "c1", Names: []string{"/shop-web-1"}, State: "running", Labels: p.labels}}, nil
 }

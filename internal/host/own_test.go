@@ -131,6 +131,12 @@ func TestOwnVolumeWithDriverOptions(t *testing.T) {
 		{compose.Mounts{Volumes: []string{"deeper"}}, []string{"state"}},
 		{compose.Mounts{Volumes: []string{"share2"}}, []string{"share"}},
 		{compose.Mounts{Volumes: []string{"app", "app-share"}, Paths: []string{"/srv/dm2"}}, nil},
+		// /var/run is a symlink to /run.
+		{compose.Mounts{Paths: []string{"/var/run/../var/lib/docker/volumes/state/_data"}}, []string{"state"}},
+		{compose.Mounts{Paths: []string{"/x/link/../volumes/state"}}, []string{"state"}},
+		{compose.Mounts{Paths: []string{"/x/link/../volumes/dockmesh-agent/_data"}}, []string{"dockmesh-agent"}},
+		{compose.Mounts{Paths: []string{"/srv/x/../dm/keys"}}, []string{"state"}},
+		{compose.Mounts{Paths: []string{"/srv/x/../app", "/srv/dm/..", "/srv/x/../dm2"}}, nil},
 	} {
 		if got := set.In(tt.m); !slices.Equal(got, tt.want) {
 			t.Errorf("%+v: %v, want %v", tt.m, got, tt.want)
