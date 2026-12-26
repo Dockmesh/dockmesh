@@ -46,8 +46,10 @@ func (h *sharingHost) ListContainers(ctx context.Context, all bool) ([]container
 	return append(cs,
 		container.Summary{ID: "loose", Names: []string{"/loose"}, Image: "alpine", Mounts: state},
 		container.Summary{ID: "bound", Names: []string{"/bound"}, Image: "alpine", Mounts: []container.MountPoint{{Type: mount.TypeBind, Source: stateDir, Destination: "/d"}}},
+		container.Summary{ID: "aliased", Names: []string{"/aliased"}, Image: "alpine", Mounts: []container.MountPoint{{Type: mount.TypeVolume, Name: "alias", Destination: "/d"}}},
 		container.Summary{ID: "reader-a", Names: []string{"/reader-a-1"}, Image: "nginx", Mounts: state, Labels: map[string]string{compose.LabelProject: "reader", compose.LabelService: "a"}},
 		container.Summary{ID: "wild-a", Names: []string{"/wild-a-1"}, Image: "nginx", Mounts: state, Labels: map[string]string{compose.LabelProject: "wild", compose.LabelService: "a"}},
+		container.Summary{ID: "tame-wild-a", Names: []string{"/tame-wild-a-1"}, Image: "nginx", Mounts: state, Labels: map[string]string{compose.LabelProject: "tame-wild", compose.LabelService: "a"}},
 		container.Summary{ID: "tame-a", Names: []string{"/tame-a-1"}, Image: "nginx", Labels: map[string]string{compose.LabelProject: "tame", compose.LabelService: "a"}},
 	), nil
 }
@@ -133,6 +135,7 @@ func newOwnMountEnv(t *testing.T) *ownMountEnv {
 		r.Group(func(r chi.Router) {
 			r.Use(e.h.StackScope)
 			r.With(middleware.RequirePerm(rbac.PermStacksCreate)).Post("/stacks", e.h.CreateStack)
+			r.With(middleware.RequirePerm(rbac.PermStacksCreate)).Post("/stacks/from-git", e.h.CreateStackFromGit)
 			r.With(middleware.RequirePerm(rbac.PermStacksUpdate)).Put("/stacks/{name}", e.h.UpdateStack)
 			r.With(middleware.RequirePerm(rbac.PermStacksUpdate)).Post("/stacks/{name}/recover", e.h.RecoverStack)
 			r.With(middleware.RequirePerm(rbac.PermStacksUpdate)).Post("/stacks/{name}/env-import", e.h.ImportStackEnv)
@@ -192,7 +195,7 @@ func TestFilesOfContainersWithOwnVolume(t *testing.T) {
 		{http.MethodPost, "/files", "write", write},
 		{http.MethodDelete, "/files?path=/d/x", "delete", nil},
 	} {
-		for _, id := range []string{"loose", "bound", "reader-a"} {
+		for _, id := range []string{"loose", "bound", "aliased", "reader-a"} {
 			e.refused(t, tt.method, "/containers/"+id+tt.path, tt.body)
 			e.allowed(t, e.boss, tt.method, "/containers/"+id+tt.path, tt.body, tt.reach)
 		}
@@ -233,6 +236,8 @@ var ownMountFiles = map[string]string{
 	"from a variable": "services:\n  a:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data:\n    name: ${V:-state}\n",
 	"its directory":   "services:\n  a:\n    image: nginx\n    volumes: [\"" + stateDir + ":/d\"]\n",
 	"driver options":  "services:\n  a:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data:\n    driver_opts: {type: none, o: bind, device: " + stateDir + "}\n",
+	"overlay":         "services:\n  a:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data:\n    driver_opts: {type: overlay, device: overlay, o: \"lowerdir=" + stateDir + ":/srv\"}\n",
+	"an alias":        "services:\n  a:\n    image: nginx\n    volumes: [alias:/d]\nvolumes:\n  alias: {external: true}\n",
 	"volumes_from":    "services:\n  a:\n    image: nginx\n    volumes_from: [\"container:loose\"]\n",
 	"a config file":   "services:\n  a:\n    image: nginx\n    configs: [key]\nconfigs:\n  key:\n    file: " + stateDir + "/secret.key\n",
 }
@@ -317,6 +322,8 @@ func TestTakingOverContainersWithOwnVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.refused(t, http.MethodPost, "/stacks/wild/recover", nil)
+	// The containers of a deleted stack are still there.
+	e.refused(t, http.MethodPost, "/stacks/from-git", map[string]any{"name": "tame-wild", "host_id": "local", "git": map[string]any{"repo_url": "https://git.example.com/x.git", "branch": "main", "auto_deploy": true}})
 	e.refused(t, http.MethodPost, "/stacks/reader/git", map[string]any{"repo_url": "https://git.example.com/x.git", "branch": "main"})
 }
 
@@ -414,6 +421,7 @@ func TestSwarmRollbackToOwnVolumeNeedsAdmin(t *testing.T) {
 		{"ordinary volume", &[]agents.SwarmMount{{Type: "volume", Source: "app"}}, http.StatusOK},
 		{"own volume", &[]agents.SwarmMount{{Type: "volume", Source: "state"}}, http.StatusForbidden},
 		{"its directory", &[]agents.SwarmMount{{Type: "bind", Source: stateDir}}, http.StatusForbidden},
+		{"driver options with its directory", &[]agents.SwarmMount{{Type: "volume", Source: "x", HostPaths: []string{stateDir}}}, http.StatusForbidden},
 		{"an agent that doesn't tell", nil, http.StatusConflict},
 		{"a list that may be cut off", &full, http.StatusConflict},
 	} {
@@ -447,5 +455,56 @@ func TestSwarmAdoptWithOwnVolumeNeedsAdmin(t *testing.T) {
 	}
 	if code, body := e.adoptShop("root", p.PlanHash); code != http.StatusCreated {
 		t.Errorf("adopt as admin: %d: %s", code, body)
+	}
+}
+
+// Scaling starts tasks on more nodes, each with that node's own volume.
+func TestSwarmScaleWithOwnVolumeNeedsAdmin(t *testing.T) {
+	e, _ := newServiceEnv(t)
+	ownOnWorker(e)
+	e.role("dep", []rbac.Perm{rbac.PermStacksView, rbac.PermStacksDeploy}, rbac.Global)
+	e.user("u-dep", "dep")
+	scale := func(user, stack, service string, want int) {
+		t.Helper()
+		rr := e.do(http.MethodPost, "/api/v1/stacks/"+stack+"/services/"+service+"/scale", e.login(user).AccessToken, map[string]any{"replicas": 3})
+		if rr.Code != want {
+			t.Errorf("%s scales %s: %d, want %d: %s", user, stack, rr.Code, want, rr.Body)
+		}
+	}
+	scale("u-dep", "web", "web", http.StatusOK)
+	if _, err := e.mgr.Create("named", ownMountFiles["another key"], ""); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, body := e.deploy("root", "named", e.planHash(t, "named")); code != http.StatusOK {
+		t.Fatalf("deploy: %d: %s", code, body)
+	}
+	scale("u-dep", "named", "a", http.StatusForbidden)
+	scale("root", "named", "a", http.StatusOK)
+}
+
+// A node that is down stops only stacks that mount something from outside.
+func TestSwarmDeployWithOfflineMember(t *testing.T) {
+	e := newSwarmDeployEnv(t)
+	e.h.ownVolumeSets = func(_ context.Context, hostID string) (host.OwnVolumes, error) {
+		if hostID == "a1" {
+			return host.OwnVolumes{}, host.ErrAgentOffline
+		}
+		return host.OwnVolumes{}, nil
+	}
+	e.role("dep", []rbac.Perm{rbac.PermStacksView, rbac.PermStacksDeploy}, rbac.Global)
+	e.user("u-dep", "dep")
+	for name, tt := range map[string]struct {
+		file string
+		want int
+	}{
+		"plain":  {mountsPlain, http.StatusOK},
+		"shared": {ownMountFiles["another key"], http.StatusServiceUnavailable},
+	} {
+		if _, err := e.mgr.Create(name, tt.file, ""); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, body := e.deploy("u-dep", name, e.planHash(t, name)); code != tt.want {
+			t.Errorf("%s: %d, want %d: %s", name, code, tt.want, body)
+		}
 	}
 }

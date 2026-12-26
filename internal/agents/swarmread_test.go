@@ -58,7 +58,7 @@ func TestSanitizeSwarmServiceDetail(t *testing.T) {
 		EnvKeys:      keys,
 		Labels:       lbl,
 		Secrets:      []SwarmRef{{ID: "x!", Name: "pw"}},
-		Mounts:       make([]SwarmMount, maxListItems+3),
+		Mounts:       make([]SwarmMount, MaxListItems+3),
 	})
 	if len(d.EnvKeys) != maxEnvKeys || d.EnvKeys[0] != "A" {
 		t.Fatalf("env keys %d %v", len(d.EnvKeys), d.EnvKeys[:2])
@@ -72,7 +72,7 @@ func TestSanitizeSwarmServiceDetail(t *testing.T) {
 	if d.Secrets[0].ID != "" || d.Secrets[0].Name != "pw" {
 		t.Fatalf("secret ref %+v", d.Secrets[0])
 	}
-	if len(d.Mounts) != maxListItems {
+	if len(d.Mounts) != MaxListItems {
 		t.Fatalf("%d mounts", len(d.Mounts))
 	}
 	if SanitizeSwarmServiceDetail(SwarmServiceDetail{SwarmService: SwarmService{ID: "bad id", Name: "x"}}).ID != "" {

@@ -32,6 +32,7 @@ func (f *gitFakeHost) ID() string { return f.id }
 func (f *gitFakeHost) ListContainers(context.Context, bool) ([]container.Summary, error) {
 	return f.containers, nil
 }
+func (f *gitFakeHost) ListVolumes(context.Context) ([]any, error) { return nil, nil }
 func (f *gitFakeHost) DeployStack(_ context.Context, _, composeYAML, env string) (*compose.DeployResult, error) {
 	f.deploys = append(f.deploys, composeYAML+"\n"+env)
 	return &compose.DeployResult{}, nil
@@ -347,13 +348,15 @@ func TestGitDeployWithOwnVolume(t *testing.T) {
 		compose    string
 		containers []container.Summary
 		deployers  []string
+		recreated  bool // deleted since, with the containers left running
 		deploys    bool
 	}{
-		{"ordinary volume", strings.ReplaceAll(file, "state", "app"), []container.Summary{server}, nil, true},
-		{"never deployed", file, []container.Summary{server}, nil, false},
-		{"deployed by an admin", file, []container.Summary{server, web(state)}, []string{"bob", "root"}, true},
-		{"last deployed by someone else", file, []container.Summary{server, web(state)}, []string{"root", "bob"}, false},
-		{"mount added since an admin's deploy", file, []container.Summary{server, web(nil)}, []string{"root"}, false},
+		{"ordinary volume", strings.ReplaceAll(file, "state", "app"), []container.Summary{server}, nil, false, true},
+		{"never deployed", file, []container.Summary{server}, nil, false, false},
+		{"deployed by an admin", file, []container.Summary{server, web(state)}, []string{"bob", "root"}, false, true},
+		{"last deployed by someone else", file, []container.Summary{server, web(state)}, []string{"root", "bob"}, false, false},
+		{"mount added since an admin's deploy", file, []container.Summary{server, web(nil)}, []string{"root"}, false, false},
+		{"another stack under the name", file, []container.Summary{server, web(state)}, []string{"root"}, true, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -380,7 +383,13 @@ func TestGitDeployWithOwnVolume(t *testing.T) {
 				}
 			}
 			local := &gitFakeHost{id: "local", containers: tt.containers}
-			g := &gitDeployer{stacks: mgr, deployments: createdForServer(t, database), history: history,
+			deployments := createdForServer(t, database)
+			if len(tt.deployers) > 0 && !tt.recreated {
+				if err := deployments.Set(t.Context(), "web", "local", "deployed"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g := &gitDeployer{stacks: mgr, deployments: deployments, history: history,
 				hosts: gitFakeHosts{"local": local}, isAdmin: func(id string) bool { return id == "root" }}
 			_, err = g.deploy(t.Context(), "web")
 			if (err == nil) != tt.deploys || (len(local.deploys) == 1) != tt.deploys {

@@ -194,8 +194,15 @@ func (g *ownVolumeGuard) checkHook(ctx context.Context, target hostBackupTarget,
 		hostID = c.hostIDs[h.Container]
 	}
 	set, listErr := g.e.ownVolumes(ctx, hostID)
-	if listErr == nil && len(set.OfContainer(h.Container)) == 0 {
-		return nil
+	if listErr == nil {
+		id, own := set.Container(h.Container)
+		if id != "" && len(own) == 0 {
+			return nil
+		}
+		// Docker finds a container by more spellings than its name and ID.
+		if id == "" {
+			listErr = errors.New("no container has that name or ID")
+		}
 	}
 	byAdmin, err := g.e.savedByAdmin(ctx, g.job)
 	switch {

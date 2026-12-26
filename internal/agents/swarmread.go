@@ -14,6 +14,8 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/swarm"
+
+	"github.com/dockmesh/dockmesh/internal/safepath"
 )
 
 // ErrNotSwarmManager is what an agent answers to a Swarm read frame when
@@ -23,16 +25,13 @@ var ErrNotSwarmManager = errors.New("this node is not a Swarm manager")
 // ErrSwarmServiceNotFound answers a service inspect of an unknown service.
 var ErrSwarmServiceNotFound = errors.New("swarm service not found")
 
-// MaxListItems is where the lists in one service are cut off.
-const MaxListItems = 64
-
 // Bounds for what one manager may send and what the server accepts. They
 // keep one answer far below MaxFrameBytes.
 const (
 	maxSwarmServices = 1000
 	maxSwarmTasks    = 5000
 	maxSwarmNetworks = 500
-	maxListItems     = MaxListItems
+	MaxListItems     = 64 // per list of one service
 	maxEnvKeys       = 256
 	maxLabels        = 64
 	maxTextLen       = 512
@@ -101,6 +100,8 @@ type SwarmMount struct {
 	Source   string `json:"source,omitempty"`
 	Target   string `json:"target"`
 	ReadOnly bool   `json:"read_only,omitempty"`
+	// HostPaths are the host paths behind a volume with driver options.
+	HostPaths []string `json:"host_paths,omitempty"`
 }
 
 type SwarmUpdatePolicy struct {
@@ -447,8 +448,8 @@ func sanitizeService(s SwarmService) (SwarmService, bool) {
 	}
 	s.Networks = texts(s.Networks, 128)
 	s.Constraints = texts(s.Constraints, 256)
-	if len(s.Ports) > maxListItems {
-		s.Ports = s.Ports[:maxListItems]
+	if len(s.Ports) > MaxListItems {
+		s.Ports = s.Ports[:MaxListItems]
 	}
 	for i := range s.Ports {
 		p := &s.Ports[i]
@@ -497,7 +498,11 @@ func SanitizeSwarmServiceDetail(d SwarmServiceDetail) SwarmServiceDetail {
 }
 
 func swarmMountOf(m mount.Mount) SwarmMount {
-	return SwarmMount{Type: string(m.Type), Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly}
+	out := SwarmMount{Type: string(m.Type), Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly}
+	if o := m.VolumeOptions; o != nil && o.DriverConfig != nil {
+		out.HostPaths = safepath.VolumePaths(o.DriverConfig.Options)
+	}
+	return out
 }
 
 func sanitizeMounts(list []SwarmMount) []SwarmMount {
@@ -507,6 +512,7 @@ func sanitizeMounts(list []SwarmMount) []SwarmMount {
 		m.Type = token(m.Type, 16, "")
 		m.Source = text(m.Source, maxTextLen)
 		m.Target = text(m.Target, maxTextLen)
+		m.HostPaths = texts(m.HostPaths, maxTextLen)
 	}
 	return list
 }
@@ -677,8 +683,8 @@ func maskCredentials(s string) string {
 }
 
 func capList[T any](in []T) []T {
-	if len(in) > maxListItems {
-		return in[:maxListItems]
+	if len(in) > MaxListItems {
+		return in[:MaxListItems]
 	}
 	return in
 }

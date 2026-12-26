@@ -698,9 +698,9 @@ func stackFiles(d *docker.Client) *stackhelper.Helper {
 }
 
 // runHooks runs the hooks in order and stops at the first failure.
-// Returns how many hooks completed successfully.
 // guard is asked right before each hook: its container may have been
-// replaced since the job was saved.
+// replaced since the job was saved. Returns how many hooks completed
+// successfully.
 func (e *Executor) runHooks(ctx context.Context, runID int64, phase string, hostTarget hostBackupTarget, hooks []Hook, guard *ownVolumeGuard) (int, error) {
 	if len(hooks) == 0 || hostTarget == nil {
 		return 0, nil

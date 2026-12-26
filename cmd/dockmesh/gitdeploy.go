@@ -199,7 +199,13 @@ func (g *gitDeployer) checkOwnVolumes(ctx context.Context, target host.Host, sta
 	if len(own) == 0 {
 		return nil
 	}
-	if len(added) == 0 && g.history != nil && g.isAdmin != nil {
+	dep, err := g.deployments.Get(ctx, stackName)
+	if err != nil {
+		return fmt.Errorf("check the deployment of the stack: %w", err)
+	}
+	// The history and the containers of a deleted stack stay; its deployment
+	// row doesn't, so a new stack under that name starts without approval.
+	if len(added) == 0 && dep != nil && dep.HostID == target.ID() && g.history != nil && g.isAdmin != nil {
 		by, err := g.history.LastDeployer(ctx, stackName, target.ID())
 		if err != nil {
 			return fmt.Errorf("check who deployed the stack: %w", err)

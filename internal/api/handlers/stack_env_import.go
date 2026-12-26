@@ -106,12 +106,7 @@ func (h *Handlers) ImportStackEnv(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"written": []string{}})
 		return
 	}
-	ids, err := h.hostsOfStack(r.Context(), name)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if h.refuseOwnMountsSave(w, r, name, d.Compose, env, ids...) {
+	if h.refuseOwnMountsUpdate(w, r, name, d.Compose, env) {
 		return
 	}
 	if _, _, err := h.Stacks.Save(name, stacks.SaveInput{

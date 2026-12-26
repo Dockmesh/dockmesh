@@ -2446,6 +2446,7 @@ components:
                   source: {type: string}
                   target: {type: string}
                   read_only: {type: boolean}
+                  host_paths: {type: array, items: {type: string}, description: Host paths behind a volume with driver options.}
             previous_mounts:
               type: array
               description: The mounts of the version a rollback goes back to. Missing without one, or from an agent that doesn't tell.
@@ -2457,6 +2458,7 @@ components:
                   source: {type: string}
                   target: {type: string}
                   read_only: {type: boolean}
+                  host_paths: {type: array, items: {type: string}, description: Host paths behind a volume with driver options.}
             max_replicas_per_node: {type: integer, format: int64}
             limit_nano_cpus: {type: integer, format: int64}
             limit_memory_bytes: {type: integer, format: int64}

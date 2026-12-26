@@ -49,6 +49,14 @@ func (h *serverHost) ListContainers(context.Context, bool) ([]container.Summary,
 	}, nil
 }
 
+// ListVolumes answers like an agent, with decoded JSON.
+func (*serverHost) ListVolumes(context.Context) ([]any, error) {
+	return []any{
+		map[string]any{"Name": "state", "Driver": "local"},
+		map[string]any{"Name": "alias", "Driver": "local", "Options": map[string]any{"type": "none", "o": "bind", "device": stateDir}},
+	}, nil
+}
+
 func (*serverHost) InspectVolume(_ context.Context, name string) (volume.Volume, error) {
 	return volume.Volume{Name: name}, nil
 }

@@ -233,6 +233,7 @@ func (h *Handlers) refuseOwnMountsRollback(w http.ResponseWriter, r *http.Reques
 		switch mount.Type(mp.Type) {
 		case mount.TypeVolume:
 			m.Volumes = append(m.Volumes, mp.Source)
+			m.Paths = append(m.Paths, mp.HostPaths...)
 		case mount.TypeBind:
 			m.Paths = append(m.Paths, mp.Source)
 		}

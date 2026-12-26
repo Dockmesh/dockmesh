@@ -91,7 +91,7 @@ The cluster page's **Services** tab shows Swarm's update state next to each serv
 
 Both go through a verified manager and are audited. While Swarm rolls a stack's services out after a deploy, rollback or resume, Dockmesh holds the stack, so no second deploy or resume starts on top of it; **Roll back** is still possible, a paused update frees the stack, and after 30 minutes it is freed anyway. Roll back is offered only when the service's previous spec is one Dockmesh deployed, so not right after adopting a stack. External stacks are read-only.
 
-The previous spec is the one before the last deploy or scale, so after scaling **Roll back** only restores the old count. If the previous spec mounts one of [Dockmesh's own volumes](./volumes.md), only an admin can roll back; with a manager agent from before 0.7, which doesn't report those mounts, too. After a rollback it isn't offered again; deploy to change the service.
+The previous spec is the one before the last deploy or scale, so after scaling **Roll back** only restores the old count. If the previous spec mounts one of [Dockmesh's own volumes](./volumes.md), only an admin can roll back. The same applies while the manager's agent is older than 0.7 and doesn't report those mounts. After a rollback it isn't offered again; deploy to change the service.
 
 ## Image updates of Swarm services
 

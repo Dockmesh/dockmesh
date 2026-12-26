@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/moby/moby/api/types/container"
+
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/host"
@@ -32,10 +34,20 @@ type fakeHost struct {
 	onTar func()
 }
 
+// hookContainers are the containers the hooks of the tests name; none
+// mounts a volume.
+var hookContainers = func() []container.Summary {
+	var out []container.Summary
+	for _, n := range []string{"db", "db2", "bad", "c", "app", "ok", "slow", "never", "post", "slowpost", "new-n1", "new-n2", "c-s1-n1", "c-s1-n2", "c-s2-n1", "c-s2-n2"} {
+		out = append(out, container.Summary{ID: n + "-id", Names: []string{"/" + n}, Image: "alpine"})
+	}
+	return out
+}()
+
 func (f *fakeHost) Pick(string) (hostBackupTarget, error) { return f, nil }
 
 func (f *fakeHost) OwnVolumes(context.Context, string) (host.OwnVolumes, error) {
-	return host.OwnVolumes{}, nil
+	return host.FindOwnVolumes("fake", hookContainers), nil
 }
 
 func (f *fakeHost) VolumeTar(_ context.Context, name string) (io.ReadCloser, error) {

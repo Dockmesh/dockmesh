@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/moby/moby/api/types/container"
@@ -19,6 +20,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/migration"
 	"github.com/dockmesh/dockmesh/internal/rbac"
+	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
@@ -304,7 +306,8 @@ func (c *ownVolumeCheck) checkMigration(ctx context.Context, sourceID, targetID,
 		if len(set.In(m)) > 0 {
 			return migration.ErrOwnVolume
 		}
-		if _, gone := c.h.hostByID(id); gone != nil && id == targetID && id != sourceID {
+		_, unreachable := c.h.hostByID(id)
+		if unreachable != nil && id != sourceID {
 			continue
 		}
 		if err != nil {
@@ -329,7 +332,16 @@ func (h *Handlers) denyOwnMounts(w http.ResponseWriter, r *http.Request, stack s
 // refuseOwnMounts answers a non-admin whose stack would mount m on one of
 // hostIDs, when m has one of Dockmesh's own volumes or that can't be told.
 func (h *Handlers) refuseOwnMounts(w http.ResponseWriter, r *http.Request, stack string, m compose.Mounts, hostIDs ...string) bool {
-	if h.callerIsAdmin(r) || m.Empty() {
+	if h.callerIsAdmin(r) {
+		return false
+	}
+	return h.refuseOwnMountsOn(w, r, stack, m, false, hostIDs)
+}
+
+// refuseOwnMountsOn checks m on each host. With passUnknown a host that
+// can't be asked is skipped.
+func (h *Handlers) refuseOwnMountsOn(w http.ResponseWriter, r *http.Request, stack string, m compose.Mounts, passUnknown bool, hostIDs []string) bool {
+	if m.Empty() {
 		return false
 	}
 	c := h.newOwnVolumeCheck()
@@ -338,6 +350,9 @@ func (h *Handlers) refuseOwnMounts(w http.ResponseWriter, r *http.Request, stack
 		if names := set.In(m); len(names) > 0 {
 			h.denyOwnMounts(w, r, stack, names)
 			return true
+		}
+		if err != nil && passUnknown {
+			continue
 		}
 		if !h.allowOwnVolume(w, r, false, err) {
 			return true
@@ -362,11 +377,9 @@ func (h *Handlers) refuseOwnMountsDeploy(w http.ResponseWriter, r *http.Request,
 	return h.refuseOwnMounts(w, r, stack, compose.MountsOf(proj), target.ID())
 }
 
-// refuseOwnMountsSave keeps a non-admin from storing stack files that mount
-// one of Dockmesh's own volumes, because the auto-scaler and git deploys use
-// stored files without asking anyone. The deploy checks again, so a file
-// that doesn't load passes here. While a host can't be asked, so does a
-// stack that mounts nothing but volumes of its own.
+// refuseOwnMountsSave is refuseOwnMounts for storing stack files. The
+// deploy checks again, so a file that doesn't load passes here, and so does
+// one that mounts only the stack's own volumes while a host can't be asked.
 func (h *Handlers) refuseOwnMountsSave(w http.ResponseWriter, r *http.Request, stack, composeYAML, stackEnv string, hostIDs ...string) bool {
 	if h.callerIsAdmin(r) {
 		return false
@@ -379,28 +392,27 @@ func (h *Handlers) refuseOwnMountsSave(w http.ResponseWriter, r *http.Request, s
 		h.denyOwnMounts(w, r, stack, names)
 		return true
 	}
-	private := len(m.Paths) == 0 && len(m.Containers) == 0
-	for _, v := range m.Volumes {
-		private = private && strings.HasPrefix(v, stack+"_")
+	return h.refuseOwnMountsOn(w, r, stack, m, onlyOf(stack, m), hostIDs)
+}
+
+// onlyOf reports whether m is nothing but volumes named after the stack.
+func onlyOf(stack string, m compose.Mounts) bool {
+	return len(m.Paths) == 0 && len(m.Containers) == 0 &&
+		!slices.ContainsFunc(m.Volumes, func(v string) bool { return !strings.HasPrefix(v, stack+"_") })
+}
+
+// refuseOwnMountsUpdate is refuseOwnMountsSave for a stack that exists, on
+// the hosts it runs on.
+func (h *Handlers) refuseOwnMountsUpdate(w http.ResponseWriter, r *http.Request, stack, composeYAML, stackEnv string) bool {
+	if h.callerIsAdmin(r) {
+		return false
 	}
-	c := h.newOwnVolumeCheck()
-	for _, id := range hostIDs {
-		if m.Empty() || id == "" {
-			continue
-		}
-		set, err := c.on(r.Context(), id)
-		if err != nil && private {
-			continue
-		}
-		if names := set.In(m); len(names) > 0 {
-			h.denyOwnMounts(w, r, stack, names)
-			return true
-		}
-		if !h.allowOwnVolume(w, r, false, err) {
-			return true
-		}
+	ids, err := h.hostsOfStack(r.Context(), stack)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return true
 	}
-	return false
+	return h.refuseOwnMountsSave(w, r, stack, composeYAML, stackEnv, ids...)
 }
 
 // refuseOwnMountsOfProject is refuseOwnMounts for what the containers of the
@@ -469,7 +481,8 @@ func (h *Handlers) clusterHosts(ctx context.Context, clusterID string) ([]string
 }
 
 // refuseOwnMountsSwarm is refuseOwnMounts for what a cluster would run: a
-// task can land on any member, so all of them are asked.
+// task can land on any member, so all of them are asked. An offline member
+// doesn't stop a stack that mounts only its own volumes.
 func (h *Handlers) refuseOwnMountsSwarm(w http.ResponseWriter, r *http.Request, clusterID, stack string, m compose.Mounts) bool {
 	if h.callerIsAdmin(r) || m.Empty() {
 		return false
@@ -478,7 +491,7 @@ func (h *Handlers) refuseOwnMountsSwarm(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return !h.allowOwnVolume(w, r, false, err)
 	}
-	return h.refuseOwnMounts(w, r, stack, m, ids...)
+	return h.refuseOwnMountsOn(w, r, stack, m, onlyOf(stack, m), ids)
 }
 
 // swarmMounts is what the services of req mount.
@@ -501,8 +514,8 @@ func specMounts(spec swarm.ServiceSpec) compose.Mounts {
 			if mp.Source != "" {
 				m.Volumes = append(m.Volumes, mp.Source)
 			}
-			if o := mp.VolumeOptions; o != nil && o.DriverConfig != nil && o.DriverConfig.Options["device"] != "" {
-				m.Paths = append(m.Paths, o.DriverConfig.Options["device"])
+			if o := mp.VolumeOptions; o != nil && o.DriverConfig != nil {
+				m.Paths = append(m.Paths, safepath.VolumePaths(o.DriverConfig.Options)...)
 			}
 		case mount.TypeBind:
 			m.Paths = append(m.Paths, mp.Source)

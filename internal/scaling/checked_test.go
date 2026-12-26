@@ -77,6 +77,8 @@ type scaleHost struct {
 	scaled *int
 }
 
+func (scaleHost) ListVolumes(context.Context) ([]any, error) { return nil, nil }
+
 func (h scaleHost) ScaleService(_ context.Context, _, _, _, _ string, n int) (*compose.ScaleResult, error) {
 	*h.scaled = n
 	return &compose.ScaleResult{}, nil

@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
+
+	"github.com/dockmesh/dockmesh/internal/safepath"
 )
 
 // Mounts is what the containers of a stack mount from their host.
@@ -36,6 +38,9 @@ func MountsOf(proj *composetypes.Project) Mounts {
 	var m Mounts
 	for _, s := range mountSources(proj) {
 		m.Paths = append(m.Paths, s.path)
+	}
+	for _, v := range proj.Volumes {
+		m.Paths = append(m.Paths, safepath.VolumePaths(v.DriverOpts)...)
 	}
 	for _, svc := range proj.Services {
 		volumes := slices.Clone(svc.Volumes)

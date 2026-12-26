@@ -91,6 +91,10 @@ func (h *Handlers) scaleOnCluster(w http.ResponseWriter, r *http.Request) bool {
 		writeSwarmBuildError(w, err)
 		return true
 	}
+	// New tasks can start on nodes that ran none before.
+	if h.refuseOwnMountsSwarm(w, r, clusterID, name, swarmMounts(b.req)) {
+		return true
+	}
 	var file *agents.SwarmServiceWrite
 	for i := range b.req.Services {
 		if b.req.Services[i].Spec.Name == full {

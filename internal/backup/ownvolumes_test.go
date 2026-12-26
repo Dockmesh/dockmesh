@@ -371,6 +371,7 @@ func TestHookInContainerWithOwnVolume(t *testing.T) {
 		{name: "saved by an admin", admin: true, container: "reader", runs: true},
 		{name: "saved by someone else", container: "reader"},
 		{name: "ordinary container", container: "plain", runs: true},
+		{name: "a spelling only Docker resolves", container: "./reader"},
 		{name: "host not listed, admin", admin: true, container: "reader", listErr: errors.New("timeout"), runs: true},
 		{name: "host not listed", container: "plain", listErr: errors.New("timeout")},
 	} {
@@ -403,7 +404,7 @@ func TestHookInContainerWithOwnVolume(t *testing.T) {
 				if got := len(h.calls) > 0; got != tt.runs {
 					t.Errorf("container called %v", h.calls)
 				}
-				if !tt.runs && tt.listErr == nil && (!errors.Is(err, ErrOwnVolumeHook) || !ownNoticeOpen(t, svc, job.ID)) {
+				if !tt.runs && tt.listErr == nil && tt.container == "reader" && (!errors.Is(err, ErrOwnVolumeHook) || !ownNoticeOpen(t, svc, job.ID)) {
 					t.Errorf("err %v, want the hook refused with a notice", err)
 				}
 			})

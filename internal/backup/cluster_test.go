@@ -283,7 +283,7 @@ func (c clusterHosts) Pick(id string) (hostBackupTarget, error) {
 }
 
 func (clusterHosts) OwnVolumes(context.Context, string) (host.OwnVolumes, error) {
-	return host.OwnVolumes{}, nil
+	return host.FindOwnVolumes("fake", hookContainers), nil
 }
 
 func clusterVolumeJob(root string) JobInput {

@@ -2,14 +2,18 @@ package host
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/volume"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/safepath"
 )
 
 // OwnImagePrefix is the registry path of the server and agent images.
@@ -46,13 +50,18 @@ type OwnVolumes struct {
 	projects map[string]bool
 	// dirs maps the host directory of a mounted volume to its name.
 	dirs map[string]string
+	// aliases maps other volumes that lead into such a directory to the
+	// name of the own volume there.
+	aliases map[string]string
 	// all are the host's containers, for volumes_from and for what a
 	// stack mounts already.
 	all []container.Summary
 }
 
 // Has reports whether the volume name is one of Dockmesh's own.
-func (o OwnVolumes) Has(name string) bool { return namedOwnVolumes[name] || o.mounted[name] }
+func (o OwnVolumes) Has(name string) bool {
+	return namedOwnVolumes[name] || o.mounted[name] || o.aliases[name] != ""
+}
 
 // Project reports whether the compose project runs one of Dockmesh's own
 // containers.
@@ -90,7 +99,9 @@ func FindOwnVolumes(hostID string, cs []container.Summary) OwnVolumes {
 func (o OwnVolumes) In(m compose.Mounts) []string {
 	var out []string
 	for _, v := range m.Volumes {
-		if o.Has(v) {
+		if own := o.aliases[v]; own != "" {
+			out = append(out, own)
+		} else if o.Has(v) {
 			out = append(out, v)
 		}
 	}
@@ -136,16 +147,23 @@ func (o OwnVolumes) OfMounts(mounts []container.MountPoint) []string {
 
 // OfContainer is OfMounts for the container with the name or ID ref.
 func (o OwnVolumes) OfContainer(ref string) []string {
-	var byPrefix []string
+	_, own := o.Container(ref)
+	return own
+}
+
+// Container returns the ID of the container with the name or ID ref and
+// Dockmesh's own volumes it mounts. The ID is "" when none matches exactly
+// or by a prefix of its ID.
+func (o OwnVolumes) Container(ref string) (id string, own []string) {
 	for _, c := range o.all {
 		if c.ID == ref || slices.Contains(c.Names, "/"+strings.TrimPrefix(ref, "/")) {
-			return o.OfMounts(c.Mounts)
+			return c.ID, o.OfMounts(c.Mounts)
 		}
-		if ref != "" && strings.HasPrefix(c.ID, ref) {
-			byPrefix = append(byPrefix, o.OfMounts(c.Mounts)...)
+		if id == "" && ref != "" && strings.HasPrefix(c.ID, ref) {
+			id, own = c.ID, o.OfMounts(c.Mounts)
 		}
 	}
-	return byPrefix
+	return id, own
 }
 
 // OfProject is OfMounts for all containers of the compose project.
@@ -162,7 +180,6 @@ func (o OwnVolumes) OfProject(name string) []string {
 
 // OwnVolumesNotKept returns Dockmesh's own volumes that the stack would
 // mount on h, and which of them none of its containers there mounts yet.
-// Deploys and scales nobody watches use it.
 func OwnVolumesNotKept(ctx context.Context, h Host, stack, composeYAML, envContent string) (own, added []string, err error) {
 	proj, err := LoadComposeText(WithEngine(ctx, h), stack, composeYAML, envContent)
 	if err != nil {
@@ -187,11 +204,49 @@ func OwnVolumesNotKept(ctx context.Context, h Host, stack, composeYAML, envConte
 }
 
 // ListOwnVolumes is FindOwnVolumes for the containers of h, stopped ones
-// included.
+// included, and for its volumes whose driver options lead into one.
 func ListOwnVolumes(ctx context.Context, h Host) (OwnVolumes, error) {
 	cs, err := h.ListContainers(ctx, true)
 	if err != nil {
 		return OwnVolumes{}, err
 	}
-	return FindOwnVolumes(h.ID(), cs), nil
+	vols, err := h.ListVolumes(ctx)
+	if err != nil {
+		return OwnVolumes{}, err
+	}
+	o := FindOwnVolumes(h.ID(), cs)
+	// An agent's volumes arrive as decoded JSON.
+	raw, err := json.Marshal(vols)
+	if err != nil {
+		return OwnVolumes{}, err
+	}
+	var list []volume.Volume
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return OwnVolumes{}, fmt.Errorf("read the volumes: %w", err)
+	}
+	o.addAliases(list)
+	return o, nil
+}
+
+// addAliases runs until nothing is new: an alias can lead into another one.
+func (o *OwnVolumes) addAliases(vols []volume.Volume) {
+	o.aliases = map[string]string{}
+	for found := true; found; {
+		found = false
+		for _, v := range vols {
+			if o.Has(v.Name) {
+				continue
+			}
+			for _, p := range safepath.VolumePaths(v.Options) {
+				if own := o.ofPath(p); own != "" {
+					o.aliases[v.Name] = own
+					if v.Mountpoint != "" {
+						o.dirs[strings.TrimSuffix(path.Clean(v.Mountpoint), "/_data")] = own
+					}
+					found = true
+					break
+				}
+			}
+		}
+	}
 }

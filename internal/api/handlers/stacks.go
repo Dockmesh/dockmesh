@@ -922,6 +922,15 @@ func (h *Handlers) CreateStackFromGit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "a stack named "+req.Name+" already exists")
 		return
 	}
+	hostID := req.HostID
+	if hostID == "" && req.Git.AutoDeploy {
+		hostID = "local" // auto-deploys need a recorded host
+	}
+	// Containers a deleted stack left behind belong to the new one.
+	if hostID != "" && h.refuseOwnMountsOfProject(w, r, hostID, req.Name) {
+		h.gitCreateMu.Unlock()
+		return
+	}
 	src, err := h.GitSource.Configure(r.Context(), req.Name, req.Git)
 	if err != nil {
 		h.dropNewGitSource(r, req.Name)
@@ -930,10 +939,6 @@ func (h *Handlers) CreateStackFromGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.gitCreateMu.Unlock()
-	hostID := req.HostID
-	if hostID == "" && req.Git.AutoDeploy {
-		hostID = "local" // auto-deploys need a recorded host
-	}
 	if !h.recordStackTarget(w, r, req.Name, hostID) {
 		h.dropNewGitSource(r, req.Name)
 		return
@@ -1111,12 +1116,7 @@ func (h *Handlers) UpdateStack(w http.ResponseWriter, r *http.Request) {
 				env = d.Env
 			}
 		}
-		ids, err := h.hostsOfStack(r.Context(), name)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if h.refuseOwnMountsSave(w, r, name, req.Compose, env, ids...) {
+		if h.refuseOwnMountsUpdate(w, r, name, req.Compose, env) {
 			return
 		}
 	}
