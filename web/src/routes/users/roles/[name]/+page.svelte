@@ -83,7 +83,7 @@
 
   $effect(() => {
     void param;
-    untrack(() => { loading = true; loadAll(); });
+    untrack(() => { assignOpen = false; loading = true; loadAll(); });
   });
   $effect(() => {
     pageContext.set(isNew ? m.users_new_role() : role?.display ?? param);

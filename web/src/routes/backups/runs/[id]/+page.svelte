@@ -64,6 +64,7 @@
   let opLoaded = $state('');
   $effect(() => {
     void id;
+    restorePreset = null;
     loading = true;
     logLoaded = false;
     opLoaded = '';

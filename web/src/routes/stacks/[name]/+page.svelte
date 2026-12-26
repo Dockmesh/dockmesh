@@ -1686,6 +1686,8 @@
   $effect(() => {
     void name;
     targetLoaded = false;
+    homeHostId = null;
+    cluster = null;
     closeDialogs();
   });
   function openDelete() {

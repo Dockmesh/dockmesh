@@ -92,6 +92,7 @@
   }
   $effect(() => {
     void host;
+    showEdit = false;
     preview = null;
     previewErr = '';
     site = null;
