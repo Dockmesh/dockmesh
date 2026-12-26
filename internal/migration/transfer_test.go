@@ -500,6 +500,7 @@ func TestRestartDuringCopyCleansTarget(t *testing.T) {
 	e.source.deployed = false
 	for i := 0; i < 2; i++ {
 		svc := NewService(e.db, fakeHosts{"agent0": e.source, "agent1": e.target}, e.mgr, stacks.NewDeploymentStore(e.db))
+		waitForRuns(t, svc)
 		if err := svc.Start(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -583,6 +584,7 @@ func TestStartCompletesCommittedMigration(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		svc := NewService(e.db, fakeHosts{"agent0": e.source, "agent1": e.target}, e.mgr, stacks.NewDeploymentStore(e.db))
+		waitForRuns(t, svc)
 		if err := svc.Start(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -655,6 +657,9 @@ func TestRollbackLeavesStackDeployedOnTargetMeanwhile(t *testing.T) {
 // A helper left behind by an agent killed mid-copy doesn't keep the
 // rollback from removing the volume; a user's container does.
 func TestRollbackRemovesVolumeHeldByStoppedHelper(t *testing.T) {
+	old := targetWaitMax
+	targetWaitMax = 0
+	t.Cleanup(func() { targetWaitMax = old })
 	e := volumeEnv(t)
 	ctx := context.Background()
 	e.target.vols.vols["db_pgdata"] = &fakeVolume{labels: map[string]string{labelMigration: "m1"}}
@@ -667,9 +672,6 @@ func TestRollbackRemovesVolumeHeldByStoppedHelper(t *testing.T) {
 
 	e.target.vols.vols["db_pgdata"] = &fakeVolume{labels: map[string]string{labelMigration: "m1"}}
 	e.target.containers = []container.Summary{{ID: "app", State: container.StateExited, Mounts: mounts}}
-	old := targetWaitMax
-	targetWaitMax = 0
-	t.Cleanup(func() { targetWaitMax = old })
 	m.Progress.CreatedVolumes = []string{"db_pgdata"}
 	if left := e.svc.removeCreatedVolumes(ctx, m, e.target); len(left) != 1 || !e.target.vols.hasPG() {
 		t.Fatalf("left %v, volume kept %v", left, e.target.vols.hasPG())
@@ -679,11 +681,11 @@ func TestRollbackRemovesVolumeHeldByStoppedHelper(t *testing.T) {
 // A target that is back only after the rollback still gets its copied
 // volumes removed.
 func TestRollbackCleansTargetOnceBack(t *testing.T) {
-	e := volumeEnv(t)
-	ctx := context.Background()
 	oldWait, oldMax, oldHost := targetWaitMax, lateCleanupMax, hostWait
 	targetWaitMax, lateCleanupMax, hostWait = 50*time.Millisecond, 10*time.Second, 10*time.Millisecond
 	t.Cleanup(func() { targetWaitMax, lateCleanupMax, hostWait = oldWait, oldMax, oldHost })
+	e := volumeEnv(t)
+	ctx := context.Background()
 	e.target.vols.vols["db_pgdata"] = &fakeVolume{labels: map[string]string{labelMigration: "m1"}}
 	m := &Migration{ID: "m1", StackName: "db", SourceHostID: "agent0", TargetHostID: "agent1", Status: StatusSyncing, Phase: StatusSyncing,
 		Progress: &Progress{CreatedVolumes: []string{"db_pgdata"}}}

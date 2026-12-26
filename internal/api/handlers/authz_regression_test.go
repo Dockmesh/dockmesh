@@ -62,7 +62,6 @@ func newAuthzEnv(t *testing.T) *authzEnv {
 
 	prevRBAC, prevTokens := middleware.RBACStore, middleware.APITokensStore
 	middleware.RBACStore, middleware.APITokensStore = roles, tokens
-	t.Cleanup(func() { middleware.RBACStore, middleware.APITokensStore = prevRBAC, prevTokens })
 
 	h := &Handlers{
 		Auth:      authSvc,
@@ -73,6 +72,14 @@ func newAuthzEnv(t *testing.T) *authzEnv {
 
 		mfaDisableLimiter: ratelimit.New(5, time.Minute, time.Minute),
 	}
+	// A server doesn't wait for its WebSocket handlers when it closes, and
+	// these and their watchers read the stores that are put back here.
+	var requests sync.WaitGroup
+	t.Cleanup(func() {
+		requests.Wait()
+		h.wsWatchers.Wait()
+		middleware.RBACStore, middleware.APITokensStore = prevRBAC, prevTokens
+	})
 	// Without a Docker daemon in the test, a host runs nothing.
 	h.ownVolumeSets = func(ctx context.Context, hostID string) (host.OwnVolumes, error) {
 		set, err := h.listOwnVolumes(ctx, hostID)
@@ -82,6 +89,13 @@ func newAuthzEnv(t *testing.T) *authzEnv {
 		return set, err
 	}
 	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			defer requests.Done()
+			next.ServeHTTP(w, r)
+		})
+	})
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.NewAuth(authSvc))
 		r.Get("/me", h.Me)

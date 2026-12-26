@@ -9,7 +9,10 @@ ssh-keygen -q -t ed25519 -N '' -f "$IT_DIR/sftp/client_ed25519" -C client
 printf 'backup:it-sftp-pass:1001:1001:upload\n' > "$IT_DIR/sftp/users.conf"
 
 cd "$here"
-docker compose up -d --build --wait --wait-timeout 120 smb sftp webdav garage 2>&1 | tail -n 5 >&2
+retry="$(git rev-parse --show-toplevel)/scripts/retry.sh"
+"$retry" docker compose pull -q sftp webdav garage >&2
+"$retry" docker compose build -q smb >&2
+docker compose up -d --wait --wait-timeout 120 smb sftp webdav garage 2>&1 | tail -n 5 >&2
 
 for port in 1445 2222 8090; do
   for _ in $(seq 1 60); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 1; done

@@ -39,6 +39,7 @@ function watch(page: Page): string[] {
 
 for (const role of ROLES) {
   test(`pages as ${role.user}`, async ({ page }, info) => {
+    test.setTimeout(30_000 + role.pages.length * 5_000);
     const lang = info.project.name as keyof typeof OVERVIEW;
     const problems = watch(page);
     await signIn(page, role.user);

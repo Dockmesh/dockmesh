@@ -58,6 +58,9 @@ import (
 
 type Handlers struct {
 	gitCreateMu sync.Mutex
+	// wsWatchers counts the running WebSocket watchers. They end shortly
+	// after their handler; tests wait for them.
+	wsWatchers sync.WaitGroup
 
 	DB            *sql.DB
 	Auth          *auth.Service
