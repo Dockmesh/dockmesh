@@ -270,6 +270,35 @@ func TestUninstallPurge(t *testing.T) {
 			notOut: []string{"removed {root}/dm-root\n", "removed {root}/dm-root/stacks\n", "The database, stacks"},
 		},
 		{
+			name: "stacks of a waiting restore",
+			files: with(map[string]string{
+				"dm-root/data/.restore-staged/data/dockmesh.db":    "db",
+				"dm-root/stacks.restore-staged/app/compose.yaml":   "services: {}",
+				"dm-root/stacks.restore-staged/app/data/db.sqlite": "container data",
+			}),
+			env:     "DOCKMESH_DATA_DIR={root}/dm-root\n",
+			gone:    []string{"dm-root/data", "dm-root/stacks"},
+			present: []string{"dm-root/stacks.restore-staged/app/compose.yaml", "dm-root/stacks.restore-staged/app/data/db.sqlite"},
+			out: []string{
+				"keep    {root}/dm-root/stacks.restore-staged: stacks of a system restore that was waiting for the next start",
+				"These were kept:\n\n     {root}/dm-root/stacks.restore-staged\n\n",
+			},
+			notOut: []string{"stacks.restore-staged: not written by Dockmesh"},
+		},
+		{
+			name: "stacks of a waiting restore next to a stacks root elsewhere",
+			files: with(map[string]string{
+				"srv/apps/web/compose.yaml":                "services: {}",
+				"srv/apps.restore-staged/app/compose.yaml": "services: {}",
+				"srv/other/x":                              "not ours",
+			}),
+			env:     "DOCKMESH_DATA_DIR={root}/dm-root\nDOCKMESH_STACKS_ROOT={root}/srv/apps\n",
+			gone:    []string{"dm-root/data", "srv/apps"},
+			present: []string{"srv/apps.restore-staged/app/compose.yaml", "srv/other/x"},
+			out:     []string{"keep    {root}/srv/apps.restore-staged: stacks of a system restore that was waiting for the next start"},
+			notOut:  []string{"srv/other"},
+		},
+		{
 			name:   "only Dockmesh files",
 			files:  with(map[string]string{"dm-root/dockmesh.env": "->{root}/etc-dockmesh.env"}),
 			env:    "export DOCKMESH_DATA_DIR=\"{root}/dm-root/\"\n",
@@ -783,6 +812,7 @@ func TestPurgeThenSetupDecision(t *testing.T) {
 			dataRoot + "/stacks/app/compose.yaml":        "services: {}",
 			dataRoot + "/stacks/app/uploads/a.png":       "x",
 			dataRoot + "/stacks.pre-restore-20261101/x/": "/",
+			dataRoot + "/stacks.restore-staged/x/":       "/",
 		}
 	}
 	tests := []struct {
