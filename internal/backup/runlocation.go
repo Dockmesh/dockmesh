@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"hash/maphash"
 	"io"
 	"io/fs"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
@@ -134,7 +136,7 @@ func (s *Service) locateRunArchive(ctx context.Context, run *Run, job *Job) (io.
 	}
 	certain := !guessed(run)
 	if guessed(run) && run.SHA256 != "" {
-		rc, _, unreachable, err := searchSavedTargets(ctx, s.store, s.notices, run)
+		rc, _, unreachable, err := searchSavedTargets(ctx, s.store, s.notices, run, nil)
 		if rc != nil || err != nil {
 			return rc, err
 		}
@@ -178,7 +180,7 @@ func (s *Service) openJoblessArchive(ctx context.Context, run *Run) (io.ReadClos
 		return nil, jobGone("the job of run %d was deleted and the run recorded neither its target nor a hash of its archive %s, so Dockmesh can't tell which file is its archive; copy the archive from the target the job wrote to and restore it by hand",
 			run.ID, run.TargetPath)
 	}
-	rc, tried, _, err := searchSavedTargets(ctx, s.store, s.notices, run)
+	rc, tried, _, err := searchSavedTargets(ctx, s.store, s.notices, run, nil)
 	if rc != nil || err != nil {
 		return rc, err
 	}
@@ -194,8 +196,9 @@ func (s *Service) openJoblessArchive(ctx context.Context, run *Run) (io.ReadClos
 // target and returns the first file with the run's hash and size, so it
 // is the run's own archive wherever it is found. tried describes the
 // targets without it; unreachable is set when one of them couldn't be
-// read, so the archive may still be there.
-func searchSavedTargets(ctx context.Context, st *store, n *notices.Service, run *Run) (rc io.ReadCloser, tried []string, unreachable bool, err error) {
+// read, so the archive may still be there. Targets in failed count as
+// unreachable without another attempt; nil tries every target.
+func searchSavedTargets(ctx context.Context, st *store, n *notices.Service, run *Run, failed *failedTargets) (rc io.ReadCloser, tried []string, unreachable bool, err error) {
 	ts := st.targets()
 	saved, err := ts.List(ctx)
 	if err != nil {
@@ -205,6 +208,11 @@ func searchSavedTargets(ctx context.Context, st *store, n *notices.Service, run 
 	for i := range saved {
 		t := &saved[i]
 		desc := fmt.Sprintf("%q", t.Name)
+		if failed.recent(t) {
+			tried = append(tried, desc+" (unreachable)")
+			unreachable = true
+			continue
+		}
 		operations.FromContext(ctx).AddSecrets(targetSecretValues(t.Type, t.Config)...)
 		built, err := ts.BuildChecked(ctx, t, n)
 		if err == nil {
@@ -224,10 +232,70 @@ func searchSavedTargets(ctx context.Context, st *store, n *notices.Service, run 
 			slog.Warn("backup: look for the archive of a run on the saved targets", "run", run.ID, "target", t.Name, "err", err)
 			desc += " (unreachable)"
 			unreachable = true
+			failed.note(ctx, t, err)
 		}
 		tried = append(tried, desc)
 	}
 	return nil, tried, unreachable, nil
+}
+
+// failedTargetRetry is how long retention leaves a saved target alone
+// after it failed. It would sign in again for every old run at each
+// backup, and SSH servers and fail2ban block an address after a few
+// refused sign-ins, also for the jobs that work.
+const failedTargetRetry = time.Hour
+
+// failedTargets remembers the saved targets retention couldn't use. An
+// edited target is tried again at once.
+type failedTargets struct {
+	mu sync.Mutex
+	m  map[int64]failedTarget
+}
+
+type failedTarget struct {
+	at       time.Time
+	settings uint64
+}
+
+func (f *failedTargets) recent(t *targets.StoredTarget) bool {
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, ok := f.m[t.ID]
+	return ok && e.settings == targetSettings(t) && time.Since(e.at) < failedTargetRetry
+}
+
+// note remembers t when err, from a read or delete on it, means that the
+// other files there can't be reached either.
+func (f *failedTargets) note(ctx context.Context, t *targets.StoredTarget, err error) {
+	if f == nil || ctx.Err() != nil || !targets.IsConnectError(err) {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.m == nil {
+		f.m = map[int64]failedTarget{}
+	}
+	f.m[t.ID] = failedTarget{at: time.Now(), settings: targetSettings(t)}
+}
+
+var targetSettingsSeed = maphash.MakeSeed()
+
+// targetSettings is a hash that changes when a user edits where t points
+// or its credentials. The host keys are left out: a failed attempt can
+// store one.
+func targetSettings(t *targets.StoredTarget) uint64 {
+	m := map[string]any{}
+	if raw, err := json.Marshal(t.Config); err == nil {
+		_ = json.Unmarshal(raw, &m)
+	}
+	for _, k := range hostKeyFields {
+		delete(m, k)
+	}
+	raw, _ := json.Marshal(m)
+	return maphash.String(targetSettingsSeed, t.Type+"\n"+string(raw))
 }
 
 // holdsArchive reports whether the file at the run's path on t has the
@@ -448,11 +516,11 @@ func archiveNotFound(ctx context.Context, st *store, run *Run, job *Job, tried [
 // guessedArchiveGone decides for a run without a certain location whose
 // archive is not on the job's target: gone (with the reason) only when
 // the run has a hash and no reachable saved target holds the file.
-func guessedArchiveGone(ctx context.Context, st *store, n *notices.Service, run *Run, job *Job, where string) (string, bool, error) {
+func guessedArchiveGone(ctx context.Context, st *store, n *notices.Service, run *Run, job *Job, where string, failed *failedTargets) (string, bool, error) {
 	if run.SHA256 == "" {
 		return "", false, nil
 	}
-	rc, _, unreachable, err := searchSavedTargets(ctx, st, n, run)
+	rc, _, unreachable, err := searchSavedTargets(ctx, st, n, run, failed)
 	if err != nil {
 		return "", false, err
 	}

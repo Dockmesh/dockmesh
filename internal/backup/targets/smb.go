@@ -46,7 +46,12 @@ func NewSMB(raw any) (*SMB, error) {
 	return &SMB{cfg: cfg}, nil
 }
 
-func (s *SMB) connect(ctx context.Context) (*smb2.Share, *smb2.Session, net.Conn, error) {
+func (s *SMB) connect(ctx context.Context) (_ *smb2.Share, _ *smb2.Session, _ net.Conn, err error) {
+	defer func() {
+		if err != nil {
+			err = &connectError{err}
+		}
+	}()
 	addr := net.JoinHostPort(s.cfg.Host, fmt.Sprintf("%d", s.cfg.Port))
 	conn, err := dialTCP(addr)
 	if err != nil {

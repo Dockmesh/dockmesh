@@ -2,11 +2,18 @@ package backup
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
 )
@@ -502,6 +509,163 @@ func TestRetentionKeepsRunsItCannotFind(t *testing.T) {
 				t.Fatalf("archive missing = %v (%q), want %v", missing, got.ArchiveMissingReason, tc.gone)
 			}
 		})
+	}
+}
+
+// refusingSSH is an SSH server that refuses every password. It counts the
+// connections; key is its host key for the next one.
+type refusingSSH struct {
+	port  int
+	dials atomic.Int32
+	key   atomic.Pointer[ssh.Signer]
+}
+
+func (s *refusingSSH) newKey(t *testing.T) {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.key.Store(&signer)
+}
+
+func newRefusingSSH(t *testing.T) *refusingSSH {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	s := &refusingSSH{port: ln.Addr().(*net.TCPAddr).Port}
+	s.newKey(t)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			s.dials.Add(1)
+			cfg := &ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
+				return nil, errors.New("refused")
+			}}
+			cfg.AddHostKey(*s.key.Load())
+			go func() {
+				_, _, _, _ = ssh.NewServerConn(c, cfg)
+				_ = c.Close()
+			}()
+		}
+	}()
+	return s
+}
+
+func (s *refusingSSH) target(password string) targets.TargetInput {
+	return targets.TargetInput{Name: "refuses", Type: "sftp", Config: map[string]any{
+		"host": "127.0.0.1", "port": s.port, "username": "u", "password": password, "path": "/b"}}
+}
+
+func setRetention(t *testing.T, lt *locTest, count int) {
+	t.Helper()
+	if _, err := lt.svc.store.db.Exec(`UPDATE backup_jobs SET retention_count = ? WHERE id = ?`, count, lt.job.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Retention looks for the archives of old runs on every saved target. One
+// that refuses the sign-in is tried once, not once per run and backup,
+// also when the attempt stores a host key, and again after an edit.
+func TestRetentionTriesARefusingTargetOnce(t *testing.T) {
+	ctx := context.Background()
+	lt := newLocTest(t, 0)
+	srv := newRefusingSSH(t)
+	bad, err := lt.svc.Targets().Create(ctx, srv.target("wrong"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old []*Run
+	for range 3 {
+		old = append(old, lt.run(t))
+	}
+	for _, r := range old {
+		legacy(t, lt.svc, r.ID)
+		hide(t, lt.rootA, r.TargetPath)
+	}
+	setRetention(t, lt, 1)
+	backups := func(when string, want int32) {
+		t.Helper()
+		srv.dials.Store(0)
+		lt.run(t)
+		lt.run(t)
+		if n := srv.dials.Load(); n != want {
+			t.Fatalf("%s: %d connections for 3 old runs in 2 backups, want %d", when, n, want)
+		}
+	}
+	backups("first contact", 1)
+	srv.newKey(t)
+	if _, err := lt.svc.Targets().Update(ctx, bad.ID, srv.target("wrong too")); err != nil {
+		t.Fatal(err)
+	}
+	backups("edited, and the server has a new host key", 1)
+	for _, r := range old {
+		if got, err := lt.svc.GetRun(ctx, r.ID); err != nil || got.ArchiveMissingAt != nil || got.PrunedAt != nil {
+			t.Fatalf("run %d: %+v, %v; its archive may be on the refusing target", r.ID, got, err)
+		}
+	}
+}
+
+// Old archives on a target the job no longer uses are deleted there. When
+// it refuses the sign-in, it is tried once too.
+func TestRetentionTriesARefusingFormerTargetOnce(t *testing.T) {
+	ctx := context.Background()
+	lt := newLocTest(t, 0)
+	srv := newRefusingSSH(t)
+	bad, err := lt.svc.Targets().Create(ctx, srv.target("wrong"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, err := json.Marshal(RunLocation{Type: "sftp", Config: map[string]any{"host": "127.0.0.1", "port": srv.port, "username": "u", "path": "/b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		r := lt.run(t)
+		if _, err := lt.svc.store.db.Exec(`UPDATE backup_runs SET target_id = ?, target_location = ? WHERE id = ?`, bad.ID, string(loc), r.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRetention(t, lt, 1)
+	srv.dials.Store(0)
+	lt.run(t)
+	lt.run(t)
+	if n := srv.dials.Load(); n != 1 {
+		t.Fatalf("%d connections for 3 old runs in 2 backups, want 1", n)
+	}
+}
+
+// An archive that can't be deleted doesn't stop retention from deleting
+// the others on the same former target.
+func TestRetentionGoesOnAfterAnUndeletableArchive(t *testing.T) {
+	ctx := context.Background()
+	lt := newLocTest(t, 0)
+	older, stuck := lt.run(t), lt.run(t)
+	lt.movePath(t, lt.rootB)
+	hide(t, lt.rootA, stuck.TargetPath)
+	if err := os.MkdirAll(filepath.Join(lt.rootA, filepath.FromSlash(stuck.TargetPath), "in-the-way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setRetention(t, lt, 1)
+	lt.run(t)
+	for r, want := range map[*Run]bool{older: true, stuck: false} {
+		got, err := lt.svc.GetRun(ctx, r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pruned := got.PrunedAt != nil; pruned != want {
+			t.Fatalf("run %d pruned = %v, want %v", r.ID, pruned, want)
+		}
 	}
 }
 
