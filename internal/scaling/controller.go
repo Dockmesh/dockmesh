@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/metrics"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -385,6 +386,16 @@ func CheckedScale(sm *stacks.Manager, locks *stacklock.Locks, deployments *stack
 			return fmt.Errorf("%w: %d running, expected %d", errCountChanged, len(replicas), from)
 		}
 		ctx = compose.WithStackFiles(ctx, stacks.ReadableFiles(v.Files.EnvFiles))
+		if ht, ok := t.(*HostTarget); ok {
+			// A scale repeats what someone deployed; it adds no mount.
+			_, added, err := host.OwnVolumesNotKept(ctx, ht.host, stack, v.Files.Detail.Compose, v.Files.Detail.Env)
+			if err != nil {
+				return fmt.Errorf("check the volumes of stack %s: %w", stack, err)
+			}
+			if len(added) > 0 {
+				return fmt.Errorf("stack %s mounts %s, which Dockmesh itself uses, since the last deploy; an admin has to deploy it", stack, strings.Join(added, ", "))
+			}
+		}
 		_, err = t.Scale(ctx, v.Files.Detail.Compose, v.Files.Detail.Env, to)
 		return err
 	}

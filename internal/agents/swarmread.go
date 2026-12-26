@@ -11,8 +11,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/swarm"
+
+	"github.com/dockmesh/dockmesh/internal/safepath"
 )
 
 // ErrNotSwarmManager is what an agent answers to a Swarm read frame when
@@ -28,7 +31,7 @@ const (
 	maxSwarmServices = 1000
 	maxSwarmTasks    = 5000
 	maxSwarmNetworks = 500
-	maxListItems     = 64
+	MaxListItems     = 64 // per list of one service
 	maxEnvKeys       = 256
 	maxLabels        = 64
 	maxTextLen       = 512
@@ -97,6 +100,8 @@ type SwarmMount struct {
 	Source   string `json:"source,omitempty"`
 	Target   string `json:"target"`
 	ReadOnly bool   `json:"read_only,omitempty"`
+	// HostPaths are safepath.VolumePaths of a volume with driver options.
+	HostPaths []string `json:"host_paths,omitempty"`
 }
 
 type SwarmUpdatePolicy struct {
@@ -111,17 +116,20 @@ type SwarmUpdatePolicy struct {
 // references, and command, args and driver options are left out.
 type SwarmServiceDetail struct {
 	SwarmService
-	Labels         map[string]string     `json:"labels,omitempty"`
-	EnvKeys        []string              `json:"env_keys,omitempty"`
-	Secrets        []SwarmRef            `json:"secrets,omitempty"`
-	Configs        []SwarmRef            `json:"configs,omitempty"`
-	Networks       []SwarmServiceNetwork `json:"networks,omitempty"`
-	Mounts         []SwarmMount          `json:"mounts,omitempty"`
-	MaxPerNode     uint64                `json:"max_replicas_per_node,omitempty"`
-	LimitNanoCPUs  int64                 `json:"limit_nano_cpus,omitempty"`
-	LimitMemory    int64                 `json:"limit_memory_bytes,omitempty"`
-	UpdateConfig   *SwarmUpdatePolicy    `json:"update_config,omitempty"`
-	RollbackConfig *SwarmUpdatePolicy    `json:"rollback_config,omitempty"`
+	Labels   map[string]string     `json:"labels,omitempty"`
+	EnvKeys  []string              `json:"env_keys,omitempty"`
+	Secrets  []SwarmRef            `json:"secrets,omitempty"`
+	Configs  []SwarmRef            `json:"configs,omitempty"`
+	Networks []SwarmServiceNetwork `json:"networks,omitempty"`
+	Mounts   []SwarmMount          `json:"mounts,omitempty"`
+	// PreviousMounts are the mounts of the spec a rollback goes back to,
+	// nil from an agent that doesn't tell.
+	PreviousMounts *[]SwarmMount      `json:"previous_mounts,omitempty"`
+	MaxPerNode     uint64             `json:"max_replicas_per_node,omitempty"`
+	LimitNanoCPUs  int64              `json:"limit_nano_cpus,omitempty"`
+	LimitMemory    int64              `json:"limit_memory_bytes,omitempty"`
+	UpdateConfig   *SwarmUpdatePolicy `json:"update_config,omitempty"`
+	RollbackConfig *SwarmUpdatePolicy `json:"rollback_config,omitempty"`
 }
 
 // SwarmTask is one task of a service.
@@ -298,8 +306,17 @@ func SwarmServiceDetailFrom(s swarm.Service) SwarmServiceDetail {
 			d.Configs = append(d.Configs, ref)
 		}
 		for _, m := range cs.Mounts {
-			d.Mounts = append(d.Mounts, SwarmMount{Type: string(m.Type), Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
+			d.Mounts = append(d.Mounts, swarmMountOf(m))
 		}
+	}
+	if p := s.PreviousSpec; p != nil {
+		prev := []SwarmMount{}
+		if cs := p.TaskTemplate.ContainerSpec; cs != nil {
+			for _, m := range cs.Mounts {
+				prev = append(prev, swarmMountOf(m))
+			}
+		}
+		d.PreviousMounts = &prev
 	}
 	for _, n := range t.Networks {
 		d.Networks = append(d.Networks, SwarmServiceNetwork{ID: n.Target, Aliases: n.Aliases})
@@ -431,8 +448,8 @@ func sanitizeService(s SwarmService) (SwarmService, bool) {
 	}
 	s.Networks = texts(s.Networks, 128)
 	s.Constraints = texts(s.Constraints, 256)
-	if len(s.Ports) > maxListItems {
-		s.Ports = s.Ports[:maxListItems]
+	if len(s.Ports) > MaxListItems {
+		s.Ports = s.Ports[:MaxListItems]
 	}
 	for i := range s.Ports {
 		p := &s.Ports[i]
@@ -470,16 +487,34 @@ func SanitizeSwarmServiceDetail(d SwarmServiceDetail) SwarmServiceDetail {
 		n.ID = token(n.ID, 64, "")
 		n.Aliases = texts(n.Aliases, 128)
 	}
-	d.Mounts = capList(d.Mounts)
-	for i := range d.Mounts {
-		m := &d.Mounts[i]
-		m.Type = token(m.Type, 16, "")
-		m.Source = text(m.Source, maxTextLen)
-		m.Target = text(m.Target, maxTextLen)
+	d.Mounts = sanitizeMounts(d.Mounts)
+	if d.PreviousMounts != nil {
+		prev := sanitizeMounts(*d.PreviousMounts)
+		d.PreviousMounts = &prev
 	}
 	d.UpdateConfig = sanitizePolicy(d.UpdateConfig)
 	d.RollbackConfig = sanitizePolicy(d.RollbackConfig)
 	return d
+}
+
+func swarmMountOf(m mount.Mount) SwarmMount {
+	out := SwarmMount{Type: string(m.Type), Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly}
+	if o := m.VolumeOptions; o != nil && o.DriverConfig != nil {
+		out.HostPaths = safepath.VolumePaths(o.DriverConfig.Options)
+	}
+	return out
+}
+
+func sanitizeMounts(list []SwarmMount) []SwarmMount {
+	list = capList(list)
+	for i := range list {
+		m := &list[i]
+		m.Type = token(m.Type, 16, "")
+		m.Source = text(m.Source, maxTextLen)
+		m.Target = text(m.Target, maxTextLen)
+		m.HostPaths = texts(m.HostPaths, maxTextLen)
+	}
+	return list
 }
 
 func sanitizePolicy(p *SwarmUpdatePolicy) *SwarmUpdatePolicy {
@@ -648,8 +683,8 @@ func maskCredentials(s string) string {
 }
 
 func capList[T any](in []T) []T {
-	if len(in) > maxListItems {
-		return in[:maxListItems]
+	if len(in) > MaxListItems {
+		return in[:MaxListItems]
 	}
 	return in
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/volume"
 
+	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
@@ -307,14 +308,15 @@ func (e *migrationEnv) migrateDB(t *testing.T) *Migration {
 	return e.wait(t, m.ID)
 }
 
-// The volumes of a migration are checked before its stack is stopped and,
-// since the stack can change until then, again when they are copied.
+// What a stack mounts is checked for both hosts before the stack is stopped
+// and, since the stack can change until then, again before the copy.
 func TestMigrationAsksBeforeTheCopy(t *testing.T) {
-	for refuseAt := 1; refuseAt <= 2; refuseAt++ {
+	order := []string{"agent0 db_pgdata u1", "agent1 db_pgdata u1", "agent0 db_pgdata u1", "agent1 db_pgdata u1"}
+	for refuseAt := 1; refuseAt <= len(order); refuseAt++ {
 		e := volumeEnv(t)
 		var asked []string
-		e.svc.SetVolumeCheck(func(_ context.Context, hostID, volume, userID string) error {
-			asked = append(asked, hostID+" "+volume+" "+userID)
+		e.svc.SetMountCheck(func(_ context.Context, hostID string, m compose.Mounts, userID string) error {
+			asked = append(asked, hostID+" "+strings.Join(m.Volumes, ",")+" "+userID)
 			if len(asked) == refuseAt {
 				return errors.New("not for you")
 			}
@@ -323,8 +325,8 @@ func TestMigrationAsksBeforeTheCopy(t *testing.T) {
 		if m := e.migrateDB(t); m.Status == StatusCompleted || !strings.Contains(m.ErrorMessage, "not for you") {
 			t.Errorf("status %s: %s", m.Status, m.ErrorMessage)
 		}
-		if !slices.Equal(asked, slices.Repeat([]string{"agent0 db_pgdata u1"}, refuseAt)) {
-			t.Errorf("asked %q, want %d times", asked, refuseAt)
+		if !slices.Equal(asked, order[:refuseAt]) {
+			t.Errorf("asked %q, want %q", asked, order[:refuseAt])
 		}
 		e.target.vols.mu.Lock()
 		if len(e.target.vols.vols) != 0 {
@@ -334,8 +336,8 @@ func TestMigrationAsksBeforeTheCopy(t *testing.T) {
 	}
 }
 
-// An external volume isn't copied, so nobody needs to be allowed to.
-func TestMigrationDoesNotAskAboutExternalVolumes(t *testing.T) {
+// An external volume isn't copied, but the stack mounts it on the target.
+func TestMigrationAsksAboutExternalVolumes(t *testing.T) {
 	e := volumeEnv(t)
 	if _, err := e.mgr.Update("db", "services:\n  db:\n    image: postgres\n    volumes: [\"pgdata:/a\", \"shared:/b\"]\nvolumes:\n  pgdata: {}\n  shared: {external: true}\n", ""); err != nil {
 		t.Fatal(err)
@@ -343,19 +345,63 @@ func TestMigrationDoesNotAskAboutExternalVolumes(t *testing.T) {
 	for _, v := range []*fakeVolumes{e.source.vols, e.target.vols} {
 		v.vols["shared"] = &fakeVolume{}
 	}
-	var mu sync.Mutex
-	asked := map[string]bool{}
-	e.svc.SetVolumeCheck(func(_ context.Context, _, volume, _ string) error {
-		mu.Lock()
-		defer mu.Unlock()
-		asked[volume] = true
+	e.svc.SetMountCheck(func(_ context.Context, hostID string, m compose.Mounts, _ string) error {
+		if hostID == "agent1" && slices.Contains(m.Volumes, "shared") {
+			return errors.New("not for you")
+		}
 		return nil
 	})
-	m := e.migrateDB(t)
-	mu.Lock()
-	defer mu.Unlock()
-	if !asked["db_pgdata"] || asked["shared"] {
-		t.Errorf("asked about %v: %s", asked, m.ErrorMessage)
+	if m := e.migrateDB(t); m.Status == StatusCompleted || !strings.Contains(m.ErrorMessage, "not for you") {
+		t.Errorf("status %s: %s", m.Status, m.ErrorMessage)
+	}
+}
+
+// The files can change between a migration and its rollback. A refusal
+// leaves the rollback to an admin.
+func TestRollbackChecksTheStackAgain(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		shortHostWait(t)
+		e := volumeEnv(t)
+		m := e.migrateDB(t)
+		if m.Status != StatusCompleted {
+			t.Fatalf("status %s: %s", m.Status, m.ErrorMessage)
+		}
+		refuse := func(_ context.Context, hostID string, m compose.Mounts, userID string) error {
+			if hostID != "agent0" || userID != "" || !slices.Contains(m.Volumes, "db_pgdata") {
+				t.Errorf("asked about %s %v for %s", hostID, m.Volumes, userID)
+			}
+			return errors.New("not for you")
+		}
+		e.svc.SetMountCheck(refuse)
+		stops := e.target.stopCount()
+		e.source.offline.Store(restart)
+		if err := e.svc.Rollback(context.Background(), m.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		if restart {
+			again := NewService(e.db, fakeHosts{"agent0": e.source, "agent1": e.target}, e.mgr, e.svc.deployments)
+			waitForRuns(t, again)
+			again.SetMountCheck(refuse)
+			again.Recover(context.Background())
+			e.source.offline.Store(false)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for m.ErrorMessage == "" || m.Status == StatusRollingBack {
+			if time.Now().After(deadline) {
+				t.Fatal("the rollback didn't end")
+			}
+			time.Sleep(10 * time.Millisecond)
+			var err error
+			if m, err = e.svc.Store().Get(context.Background(), m.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if m.Status != StatusCompleted || !strings.Contains(m.ErrorMessage, "not rolled back: not for you") {
+			t.Errorf("restart %v: status %s: %s", restart, m.Status, m.ErrorMessage)
+		}
+		if got := e.target.stopCount(); got != stops {
+			t.Errorf("restart %v: the target was stopped %d times", restart, got-stops)
+		}
 	}
 }
 
@@ -474,7 +520,7 @@ func TestRollbackOfCompletedMigrationKeepsTargetVolumes(t *testing.T) {
 	if m.Status != StatusCompleted {
 		t.Fatalf("status %s: %s", m.Status, m.ErrorMessage)
 	}
-	if err := e.svc.Rollback(context.Background(), m.ID); err != nil {
+	if err := e.svc.Rollback(context.Background(), m.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	m = e.wait(t, m.ID)
@@ -609,7 +655,7 @@ func TestRollbackRefusedAfterPurge(t *testing.T) {
 	if err := e.svc.PurgeSource(context.Background(), m.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.Rollback(context.Background(), m.ID); !errors.Is(err, ErrPurged) {
+	if err := e.svc.Rollback(context.Background(), m.ID, true); !errors.Is(err, ErrPurged) {
 		t.Fatalf("rollback after purge: %v", err)
 	}
 }

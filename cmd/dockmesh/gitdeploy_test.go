@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
 	"github.com/dockmesh/dockmesh/internal/globalenv"
@@ -20,11 +23,16 @@ import (
 
 type gitFakeHost struct {
 	host.Host
-	id      string
-	deploys []string
+	id         string
+	deploys    []string
+	containers []container.Summary
 }
 
 func (f *gitFakeHost) ID() string { return f.id }
+func (f *gitFakeHost) ListContainers(context.Context, bool) ([]container.Summary, error) {
+	return f.containers, nil
+}
+func (f *gitFakeHost) ListVolumes(context.Context) ([]any, error) { return nil, nil }
 func (f *gitFakeHost) DeployStack(_ context.Context, _, composeYAML, env string) (*compose.DeployResult, error) {
 	f.deploys = append(f.deploys, composeYAML+"\n"+env)
 	return &compose.DeployResult{}, nil
@@ -323,5 +331,73 @@ func TestGitDeploySkipsMigratingStack(t *testing.T) {
 		if want := map[bool]int{true: 0, false: 1}[migrating]; len(local.deploys) != want {
 			t.Fatalf("migrating %v: deploys %d, want %d", migrating, len(local.deploys), want)
 		}
+	}
+}
+
+// A push can add one of Dockmesh's own volumes to a stack. It is deployed
+// only while an admin's deploy of the stack mounts it already.
+func TestGitDeployWithOwnVolume(t *testing.T) {
+	const file = "services:\n  web:\n    image: nginx\n    volumes: [data:/d]\nvolumes:\n  data: {name: state}\n"
+	state := []container.MountPoint{{Type: mount.TypeVolume, Name: "state"}}
+	server := container.Summary{ID: "s", Image: host.OwnImagePrefix + "dockmesh:1", Mounts: state}
+	web := func(mounts []container.MountPoint) container.Summary {
+		return container.Summary{ID: "w", Image: "nginx", Mounts: mounts, Labels: map[string]string{compose.LabelProject: "web", compose.LabelService: "web"}}
+	}
+	for _, tt := range []struct {
+		name       string
+		compose    string
+		containers []container.Summary
+		deployers  []string
+		recreated  bool // deleted since, with the containers left running
+		deploys    bool
+	}{
+		{"ordinary volume", strings.ReplaceAll(file, "state", "app"), []container.Summary{server}, nil, false, true},
+		{"never deployed", file, []container.Summary{server}, nil, false, false},
+		{"deployed by an admin", file, []container.Summary{server, web(state)}, []string{"bob", "root"}, false, true},
+		{"last deployed by someone else", file, []container.Summary{server, web(state)}, []string{"root", "bob"}, false, false},
+		{"mount added since an admin's deploy", file, []container.Summary{server, web(nil)}, []string{"root"}, false, false},
+		{"another stack under the name", file, []container.Summary{server, web(state)}, []string{"root"}, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer database.Close()
+			mgr, err := stacks.NewManager(t.TempDir(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mgr.Close()
+			mgr.SetSumStore(stacks.NewSumStore(database))
+			if _, err := mgr.Create("web", tt.compose, ""); err != nil {
+				t.Fatal(err)
+			}
+			history := stacks.NewHistoryStore(database)
+			for _, u := range tt.deployers {
+				if _, err := database.Exec(`INSERT INTO users (id, username, password) VALUES (?, ?, 'x')`, u, u); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := history.Record(t.Context(), "web", "local", tt.compose, "", u, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			local := &gitFakeHost{id: "local", containers: tt.containers}
+			deployments := createdForServer(t, database)
+			if len(tt.deployers) > 0 && !tt.recreated {
+				if err := deployments.Set(t.Context(), "web", "local", "deployed"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g := &gitDeployer{stacks: mgr, deployments: deployments, history: history,
+				hosts: gitFakeHosts{"local": local}, isAdmin: func(id string) bool { return id == "root" }}
+			_, err = g.deploy(t.Context(), "web")
+			if (err == nil) != tt.deploys || (len(local.deploys) == 1) != tt.deploys {
+				t.Errorf("err %v, %d deploys, want deployed %v", err, len(local.deploys), tt.deploys)
+			}
+			if err != nil && !strings.Contains(err.Error(), "state") {
+				t.Errorf("the error does not name the volume: %v", err)
+			}
+		})
 	}
 }

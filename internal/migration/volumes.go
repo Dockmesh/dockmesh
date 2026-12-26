@@ -13,6 +13,8 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 
+	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/host"
 )
@@ -27,22 +29,52 @@ type VolumeIO interface {
 // it, stacks with named volumes can't migrate.
 func (s *Service) SetVolumeIO(f func(hostID string) (VolumeIO, error)) { s.volumeIO = f }
 
-// ErrOwnVolume refuses a migration that would copy one of Dockmesh's own
-// volumes for someone who is no admin.
+// ErrOwnVolume refuses a migration of a stack that mounts one of Dockmesh's
+// own volumes for someone who is no admin.
 var ErrOwnVolume = errors.New("only an admin can migrate a stack that uses Dockmesh's own volumes")
 
-// SetVolumeCheck wires in whether userID may have a volume of a host copied
-// to another one. It is asked for each volume before the stack is stopped
-// and right before the copy: the stack can change after a drain was started.
-func (s *Service) SetVolumeCheck(f func(ctx context.Context, hostID, volume, userID string) error) {
-	s.mayCopy = f
+// SetMountCheck wires in whether userID may run a stack that mounts m on a
+// host. It is asked for the source and the target before the stack is
+// stopped and right before the copy: the stack can change after a drain was
+// started.
+func (s *Service) SetMountCheck(f func(ctx context.Context, hostID string, m compose.Mounts, userID string) error) {
+	s.mayMount = f
 }
 
-func (s *Service) checkCopy(ctx context.Context, m *Migration, volume string) error {
-	if s.mayCopy == nil {
+func (s *Service) checkMounts(ctx context.Context, m *Migration) error {
+	if s.mayMount == nil {
 		return nil
 	}
-	return s.mayCopy(ctx, m.SourceHostID, volume, m.InitiatedBy)
+	snap := s.startedWith(m.ID)
+	if snap == nil {
+		return errNoSnapshot
+	}
+	target, err := s.hosts.Pick(m.TargetHostID)
+	if err != nil {
+		return fmt.Errorf("target host: %w", err)
+	}
+	dctx, spec, err := s.spec(ctx, snap, target)
+	if err != nil {
+		return err
+	}
+	return s.checkSpecMounts(dctx, m.StackName, spec, m.InitiatedBy, m.SourceHostID, m.TargetHostID)
+}
+
+func (s *Service) checkSpecMounts(dctx context.Context, stack string, spec deploy.Spec, userID string, hostIDs ...string) error {
+	if s.mayMount == nil {
+		return nil
+	}
+	proj, err := host.LoadComposeText(dctx, stack, spec.Compose, spec.Env)
+	if err != nil {
+		return fmt.Errorf("parse compose: %w", err)
+	}
+	mounts := compose.MountsOf(proj)
+	for _, id := range hostIDs {
+		if err := s.mayMount(dctx, id, mounts, userID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // stackVolume is a named volume a stack's services mount.
@@ -84,22 +116,6 @@ func (s *Service) stackVolumes(ctx context.Context, m *Migration) ([]stackVolume
 		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
-	return out, nil
-}
-
-// StackVolumes returns the Docker names of the volumes a migration of the
-// stack copies.
-func (s *Service) StackVolumes(ctx context.Context, stack string) ([]string, error) {
-	vols, err := s.stackVolumes(ctx, &Migration{StackName: stack})
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, v := range vols {
-		if !v.external {
-			out = append(out, v.name)
-		}
-	}
 	return out, nil
 }
 

@@ -49,6 +49,14 @@ func (h *serverHost) ListContainers(context.Context, bool) ([]container.Summary,
 	}, nil
 }
 
+// ListVolumes answers like an agent, with decoded JSON.
+func (*serverHost) ListVolumes(context.Context) ([]any, error) {
+	return []any{
+		map[string]any{"Name": "state", "Driver": "local"},
+		map[string]any{"Name": "alias", "Driver": "local", "Options": map[string]any{"type": "none", "o": "bind", "device": stateDir}},
+	}, nil
+}
+
 func (*serverHost) InspectVolume(_ context.Context, name string) (volume.Volume, error) {
 	return volume.Volume{Name: name}, nil
 }
@@ -333,14 +341,24 @@ func TestMigrationOfOwnVolumesNeedsAdmin(t *testing.T) {
 
 	// A drain asks the same for each stack of its plan.
 	check := e.h.newOwnVolumeCheck()
-	if err := check.checkMigration(context.Background(), "local", "taker"); !errors.Is(err, migration.ErrOwnVolume) {
+	if err := check.checkMigration(context.Background(), "local", "local", "taker"); !errors.Is(err, migration.ErrOwnVolume) {
 		t.Errorf("stack with the server's volume: %v", err)
 	}
-	if err := check.checkMigration(context.Background(), "local", "plain"); err != nil {
+	if err := check.checkMigration(context.Background(), "local", "local", "plain"); err != nil {
 		t.Errorf("other stack: %v", err)
 	}
+	e.h.ownVolumeSets = func(ctx context.Context, hostID string) (host.OwnVolumes, error) {
+		if hostID != "agent-2" {
+			return host.OwnVolumes{}, nil
+		}
+		return e.h.listOwnVolumes(ctx, "local")
+	}
+	if err := e.h.newOwnVolumeCheck().checkMigration(context.Background(), "local", "agent-2", "reader"); !errors.Is(err, migration.ErrOwnVolume) {
+		t.Errorf("external volume that is the agent's own on the target: %v", err)
+	}
+	e.h.ownVolumeSets = nil
 	srv.listErr = errors.New("timeout")
-	if err := e.h.newOwnVolumeCheck().checkMigration(context.Background(), "local", "plain"); err == nil {
+	if err := e.h.newOwnVolumeCheck().checkMigration(context.Background(), "local", "local", "plain"); err == nil {
 		t.Error("the volumes of an unreadable host passed")
 	}
 }

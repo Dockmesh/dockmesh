@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -37,6 +38,20 @@ type serviceSwarm struct {
 	objectsErr error
 	// pinned names the services whose stack file gives the digest.
 	pinned []string
+	// previous are the mounts of the spec a rollback goes back to, nil
+	// from an agent that doesn't tell.
+	previous *[]agents.SwarmMount
+	mounts   []agents.SwarmMount
+}
+
+func (f *serviceSwarm) SwarmRotates(string) bool { return false }
+
+func (f *serviceSwarm) SwarmServiceRefs(context.Context, string, agents.SwarmServiceRefsReq) (agents.SwarmWriteResult, error) {
+	return agents.SwarmWriteResult{}, errors.New("not used")
+}
+
+func (f *serviceSwarm) SwarmService(_ context.Context, _, service string) (agents.SwarmServiceDetail, error) {
+	return agents.SwarmServiceDetail{SwarmService: agents.SwarmService{ID: service}, PreviousMounts: f.previous, Mounts: f.mounts}, nil
 }
 
 func (f *serviceSwarm) SwarmObjects(context.Context, string) (agents.SwarmObjectsResp, error) {
@@ -104,7 +119,7 @@ func (f *serviceSwarm) SwarmServiceAction(_ context.Context, _ string, req agent
 func newServiceEnv(t *testing.T) (*swarmDeployEnv, *serviceSwarm) {
 	t.Helper()
 	e := newSwarmDeployEnv(t)
-	f := &serviceSwarm{fakeSwarm: e.fake}
+	f := &serviceSwarm{fakeSwarm: e.fake, previous: &[]agents.SwarmMount{}}
 	e.h.SwarmOps = f
 	e.router.Group(func(r chi.Router) {
 		r.Use(middleware.NewAuth(e.h.Auth))

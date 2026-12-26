@@ -39,7 +39,7 @@ type Service struct {
 	usage       ContainerUsage
 	volumeIO    func(hostID string) (VolumeIO, error)
 	locks       *stacklock.Locks
-	mayCopy     func(ctx context.Context, hostID, volume, userID string) error
+	mayMount    func(ctx context.Context, hostID string, m compose.Mounts, userID string) error
 
 	// runs counts the running migrations, rollbacks and late cleanups;
 	// tests wait for them.
@@ -560,17 +560,8 @@ func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
 		return err
 	}
 
-	vols, err := s.stackVolumes(ctx, m)
-	if err != nil {
+	if err := s.checkMounts(ctx, m); err != nil {
 		return err
-	}
-	for _, v := range vols {
-		if v.external {
-			continue
-		}
-		if err := s.checkCopy(ctx, m, v.name); err != nil {
-			return err
-		}
 	}
 
 	// Images are pulled by the deploy in phaseStarting; count them for progress.
@@ -625,7 +616,7 @@ func (s *Service) phasePreDump(ctx context.Context, m *Migration) error {
 	if err != nil {
 		return fmt.Errorf("source host: %w", err)
 	}
-	return s.executeHook(ctx, source, m.StackName, "pre_dump", hooks.PreDump)
+	return s.executeHook(ctx, source, m, "pre_dump", hooks.PreDump)
 }
 
 func (s *Service) phaseStopping(ctx context.Context, m *Migration) error {
@@ -652,10 +643,8 @@ func (s *Service) phaseSyncing(ctx context.Context, m *Migration) error {
 	if err != nil || len(vols) == 0 {
 		return err
 	}
-	for _, v := range vols {
-		if err := s.checkCopy(ctx, m, v.name); err != nil {
-			return err
-		}
+	if err := s.checkMounts(ctx, m); err != nil {
+		return err
 	}
 	return s.copyVolumes(ctx, m, target, vols)
 }
@@ -726,7 +715,7 @@ func (s *Service) phasePostRestore(ctx context.Context, m *Migration) error {
 	if err != nil {
 		return fmt.Errorf("target host: %w", err)
 	}
-	return s.executeHook(ctx, target, m.StackName, "post_restore", hooks.PostRestore)
+	return s.executeHook(ctx, target, m, "post_restore", hooks.PostRestore)
 }
 
 func (s *Service) phaseHealthCheck(ctx context.Context, m *Migration) error {
@@ -863,6 +852,16 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 	// The source's volumes stay on disk until purge-source, so a restart
 	// re-attaches the pre-migration data.
 	p := m.progress()
+	// The files may have changed since the migration ended.
+	if p.CheckRollback {
+		if err := s.checkSpecMounts(dctx, m.StackName, spec, "", m.SourceHostID); err != nil {
+			// Completed again, so an admin can still roll it back.
+			if serr := s.store.updateStatusRetry(ctx, m.ID, StatusCompleted, m.Phase, note("not rolled back: "+err.Error())); serr != nil {
+				slog.Error("rollback refused, but the result could not be recorded", "id", m.ID, "reason", err, "err", serr)
+			}
+			return
+		}
+	}
 	committed := s.committed(ctx, m)
 	// Checked before either host is touched: a deploy since then owns the
 	// stack, and on the target it runs on the volumes copied there.
@@ -1061,8 +1060,9 @@ func (s *Service) Preflight(ctx context.Context, stackName, targetHostID string)
 // removed: the source would start on empty volumes.
 var ErrPurged = errors.New("the migration was finalised and its volumes on the source removed; it can't be rolled back")
 
-// Rollback triggers a manual rollback for a completed migration.
-func (s *Service) Rollback(ctx context.Context, migrationID string) error {
+// Rollback triggers a manual rollback for a completed migration, asked for
+// by an admin or not.
+func (s *Service) Rollback(ctx context.Context, migrationID string, admin bool) error {
 	s.finishMu.Lock()
 	defer s.finishMu.Unlock()
 	m, err := s.store.Get(ctx, migrationID)
@@ -1081,6 +1081,11 @@ func (s *Service) Rollback(ctx context.Context, migrationID string) error {
 		return err
 	} else if active {
 		return ErrMigrationActive
+	}
+	// Stored before the claim, so a restart can't resume without it.
+	m.progress().CheckRollback = !admin
+	if err := s.store.UpdateProgress(ctx, m.ID, m.Progress); err != nil {
+		return err
 	}
 	claimed, err := s.store.claimRollback(ctx, m.ID)
 	if err != nil {

@@ -164,7 +164,7 @@ The last step of the wizard lists the hooks as rows of container and command. Th
 
 The presets (**PostgreSQL dump**, **MySQL dump**, **MariaDB dump**, **Redis save**, **MongoDB dump**) add a row with a command for the official images. The dump presets write into the image's data directory (for example `/var/lib/mysql/dockmesh-dump.sql`), which is the volume a stack backup includes. Pick the container, and change the path if your container keeps its data elsewhere.
 
-Hooks run commands inside containers, so saving a job with hooks needs the Terminal extra (**Open a terminal in containers**) on each hook container's host or stack. Hooks into Dockmesh's own containers (the server, the reverse proxy, agents and helpers) can only be saved by an admin.
+Hooks run commands inside containers, so saving a job with hooks needs the Terminal extra (**Open a terminal in containers**) on each hook container's host or stack. Hooks into Dockmesh's own containers (the server, the reverse proxy, agents and helpers) can only be saved by an admin. A hook in another container that mounts one of [Dockmesh's own volumes](../features/volumes.md) runs only if an admin saved the job; otherwise the run fails and a notice says so.
 
 Through the API, `cmd` is an argv list. Use `["sh", "-c", "..."]` when the command needs a shell:
 

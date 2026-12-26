@@ -1134,6 +1134,7 @@ func main() {
 		notices:     noticesSvc,
 		locks:       stackLocks,
 		migrating:   migrationStore.HasActive,
+		isAdmin:     isAdmin,
 		commit: func(ctx context.Context, stack string) string {
 			if src, err := gitSourceSvc.Get(ctx, stack); err == nil && src != nil {
 				return src.LastSyncSHA
@@ -1223,19 +1224,22 @@ func main() {
 	backupSvc.SetGlobalEnv(globalEnvStore.List)
 	migrationSvc.SetLocks(stackLocks)
 	migrationSvc.SetUsage(metricsCol)
-	migrationSvc.SetVolumeCheck(func(ctx context.Context, hostID, volume, userID string) error {
-		if isAdmin(userID) {
+	migrationSvc.SetMountCheck(func(ctx context.Context, hostID string, m compose.Mounts, userID string) error {
+		if isAdmin(userID) || m.Empty() {
 			return nil
 		}
-		source, err := hostRegistry.Pick(hostID)
+		h, err := hostRegistry.Pick(hostID)
 		if err != nil {
 			return err
 		}
-		own, err := host.ListOwnVolumes(ctx, source)
-		if err == nil && own.Has(volume) {
-			err = migration.ErrOwnVolume
+		set, err := host.ListOwnVolumes(ctx, h)
+		if err != nil {
+			return err
 		}
-		return err
+		if len(set.In(m)) > 0 {
+			return migration.ErrOwnVolume
+		}
+		return nil
 	})
 	migrationSvc.SetVolumeIO(func(id string) (migration.VolumeIO, error) { return backupSvc.VolumeIO(id) })
 	if err := migrationSvc.Start(ctx); err != nil {

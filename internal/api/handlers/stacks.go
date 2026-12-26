@@ -350,6 +350,9 @@ func (h *Handlers) RecoverStack(w http.ResponseWriter, r *http.Request) {
 	if !h.stillInScope(w, r, rbac.PermStacksUpdate, name) {
 		return
 	}
+	if h.refuseOwnMountsOfProject(w, r, target.ID(), name) || h.refuseOwnMountsSave(w, r, name, res.YAML, "", target.ID()) {
+		return
+	}
 
 	// Write the reconstructed compose to disk. Three on-disk shapes can
 	// land here, all of which we want to recover into a clean state:
@@ -725,6 +728,9 @@ func (h *Handlers) CreateStack(w http.ResponseWriter, r *http.Request) {
 	if !h.requireStackCreate(w, r, rbac.PermStacksCreate, req.Name, req.HostID) {
 		return
 	}
+	if h.refuseOwnMountsSave(w, r, req.Name, req.Compose, req.Env, req.HostID) {
+		return
+	}
 	d, err := h.Stacks.Create(req.Name, req.Compose, req.Env)
 	if err != nil {
 		writeStackError(w, err)
@@ -916,6 +922,15 @@ func (h *Handlers) CreateStackFromGit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "a stack named "+req.Name+" already exists")
 		return
 	}
+	hostID := req.HostID
+	if hostID == "" && req.Git.AutoDeploy {
+		hostID = "local" // auto-deploys need a recorded host
+	}
+	// Containers a deleted stack left behind belong to the new one.
+	if hostID != "" && h.refuseOwnMountsOfProject(w, r, hostID, req.Name) {
+		h.gitCreateMu.Unlock()
+		return
+	}
 	src, err := h.GitSource.Configure(r.Context(), req.Name, req.Git)
 	if err != nil {
 		h.dropNewGitSource(r, req.Name)
@@ -924,10 +939,6 @@ func (h *Handlers) CreateStackFromGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.gitCreateMu.Unlock()
-	hostID := req.HostID
-	if hostID == "" && req.Git.AutoDeploy {
-		hostID = "local" // auto-deploys need a recorded host
-	}
 	if !h.recordStackTarget(w, r, req.Name, hostID) {
 		h.dropNewGitSource(r, req.Name)
 		return
@@ -1098,6 +1109,17 @@ func (h *Handlers) UpdateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	readEnv := h.canReadStackEnv(r, name)
+	if !h.callerIsAdmin(r) {
+		env := req.Env
+		if !readEnv {
+			if d, err := h.Stacks.Get(name); err == nil {
+				env = d.Env
+			}
+		}
+		if h.refuseOwnMountsUpdate(w, r, name, req.Compose, env) {
+			return
+		}
+	}
 	outside, err := h.Stacks.ModifiedOutside(name)
 	if err != nil {
 		slog.Warn("stack file checksums", "stack", name, "err", err)
@@ -1495,6 +1517,9 @@ func (h *Handlers) AdoptStack(w http.ResponseWriter, r *http.Request) {
 		details["project_files"] = strings.Join(names, ",")
 		details["project_env"] = strconv.FormatBool(fromProject.Env != nil)
 	}
+	if h.refuseOwnMountsAdopt(w, r, adoptReq) {
+		return
+	}
 	result, err := svc.Adopt(r.Context(), adoptReq)
 	if err != nil {
 		writeAdoptError(w, err)
@@ -1519,6 +1544,13 @@ func (h *Handlers) AdoptStack(w http.ResponseWriter, r *http.Request) {
 	details["containers"] = fmt.Sprintf("%d", result.BoundContainers)
 	h.audit(r, audit.ActionStackAdopt, req.Name, details)
 	writeJSON(w, http.StatusCreated, result)
+}
+
+// refuseOwnMountsAdopt refuses a non-admin a project that mounts one of
+// Dockmesh's own volumes, in the file or in its running containers.
+func (h *Handlers) refuseOwnMountsAdopt(w http.ResponseWriter, r *http.Request, req adopt.AdoptRequest) bool {
+	hostID := jobHostID(req.HostID)
+	return h.refuseOwnMountsOfProject(w, r, hostID, req.Name) || h.refuseOwnMountsSave(w, r, req.Name, req.Compose, req.Env, hostID)
 }
 
 // adoptService wires an adopt.Service from the handler's existing
@@ -1689,6 +1721,19 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	}
 	if mergedYAML != "" {
 		composeYAML = mergedYAML
+	}
+	if h.refuseOwnMountsDeploy(w, r.WithContext(deploy.WithSnapshotFiles(r.Context(), snap)), target, name, composeYAML, mergedEnv) {
+		return
+	}
+	for _, dep := range prereqs {
+		depEnv, err := h.mergeGlobalEnv(r.Context(), dep.Detail.Env)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		if h.refuseOwnMountsDeploy(w, r.WithContext(deploy.WithSnapshotFiles(r.Context(), dep)), target, dep.Name, dep.Detail.Compose, depEnv) {
+			return
+		}
 	}
 	nowApplied, ok := h.confirmNowAppliedWithDeps(w, r.WithContext(deploy.WithSnapshotFiles(r.Context(), snap)), target, name, composeYAML, mergedEnv, prereqs)
 	if !ok {

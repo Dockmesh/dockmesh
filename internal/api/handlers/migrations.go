@@ -50,7 +50,7 @@ func (h *Handlers) InitiateMigration(w http.ResponseWriter, r *http.Request) {
 	if h.refuseOwnProject(w, r, req.TargetHostID, name) {
 		return
 	}
-	if h.refuseOwnVolumeMigration(w, r, name) {
+	if h.refuseOwnVolumeMigration(w, r, name, req.TargetHostID) {
 		return
 	}
 	snap, ok := h.checkStack(w, r, name)
@@ -94,8 +94,8 @@ func (h *Handlers) InitiateMigration(w http.ResponseWriter, r *http.Request) {
 }
 
 // refuseOwnVolumeMigration answers a non-admin whose migration of stack
-// would copy one of Dockmesh's own volumes, or when that can't be told.
-func (h *Handlers) refuseOwnVolumeMigration(w http.ResponseWriter, r *http.Request, stack string) bool {
+// mounts one of Dockmesh's own volumes, or when that can't be told.
+func (h *Handlers) refuseOwnVolumeMigration(w http.ResponseWriter, r *http.Request, stack, targetID string) bool {
 	if h.callerIsAdmin(r) || h.Deployments == nil {
 		return false
 	}
@@ -107,7 +107,7 @@ func (h *Handlers) refuseOwnVolumeMigration(w http.ResponseWriter, r *http.Reque
 	if dep == nil || dep.TargetKind == stacks.TargetCluster {
 		return false
 	}
-	err = h.newOwnVolumeCheck().checkMigration(r.Context(), dep.HostID, stack)
+	err = h.newOwnVolumeCheck().checkMigration(r.Context(), dep.HostID, targetID, stack)
 	if errors.Is(err, migration.ErrOwnVolume) {
 		h.denyPerm(w, r, rbac.PermSystemUpdate, err.Error())
 		return true
@@ -214,7 +214,10 @@ func (h *Handlers) RollbackMigration(w http.ResponseWriter, r *http.Request) {
 	if !h.allowedOnMigration(w, r, m, rbac.PermStacksDeploy) {
 		return
 	}
-	if err := h.Migrations.Rollback(r.Context(), m.ID); err != nil {
+	if d, err := h.Stacks.Get(name); err == nil && h.refuseOwnMountsSave(w, r, name, d.Compose, d.Env, m.SourceHostID) {
+		return
+	}
+	if err := h.Migrations.Rollback(r.Context(), m.ID, h.callerIsAdmin(r)); err != nil {
 		if writeMigrationConflict(w, err) {
 			return
 		}
@@ -287,7 +290,7 @@ func (h *Handlers) PreflightMigration(w http.ResponseWriter, r *http.Request) {
 	if h.refuseOwnProject(w, r, req.TargetHostID, name) {
 		return
 	}
-	if h.refuseOwnVolumeMigration(w, r, name) {
+	if h.refuseOwnVolumeMigration(w, r, name, req.TargetHostID) {
 		return
 	}
 	result, err := h.Migrations.Preflight(r.Context(), name, req.TargetHostID)

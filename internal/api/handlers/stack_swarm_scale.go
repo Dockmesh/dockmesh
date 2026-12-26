@@ -91,6 +91,10 @@ func (h *Handlers) scaleOnCluster(w http.ResponseWriter, r *http.Request) bool {
 		writeSwarmBuildError(w, err)
 		return true
 	}
+	// New tasks can start on nodes that ran none before.
+	if h.refuseOwnMountsSwarm(w, r, clusterID, name, swarmMounts(b.req)) {
+		return true
+	}
 	var file *agents.SwarmServiceWrite
 	for i := range b.req.Services {
 		if b.req.Services[i].Spec.Name == full {
@@ -123,6 +127,9 @@ func (h *Handlers) scaleOnCluster(w http.ResponseWriter, r *http.Request) bool {
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"error": "service " + service + " is not in the stack's file; deploy the stack first", "code": "swarm_service_not_in_file",
 		})
+		return true
+	}
+	if h.refuseOwnMountsLive(w, r, clusterID, reader, name, svc.ID) {
 		return true
 	}
 	switch svc.UpdateState {

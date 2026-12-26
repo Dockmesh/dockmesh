@@ -40,7 +40,7 @@ func TestExecuteHookChecksExitCode(t *testing.T) {
 	s := &Service{}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			err := s.executeHook(context.Background(), c.host, "web", "pre_dump", "pg_dump -f /dump")
+			err := s.executeHook(context.Background(), c.host, &Migration{StackName: "web"}, "pre_dump", "pg_dump -f /dump")
 			if c.wantErr == "" {
 				if err != nil {
 					t.Fatalf("err = %v", err)
@@ -60,5 +60,25 @@ func TestOutputTailKeepsTheEnd(t *testing.T) {
 	got := outputTail([]byte(long))
 	if !strings.HasSuffix(got, "the error") || len(got) > 510 {
 		t.Fatalf("outputTail = %q (%d bytes)", got, len(got))
+	}
+}
+
+// A hook runs in the container that is there now, which can still mount
+// what an admin's earlier version of the stack file did.
+func TestHookAsksAboutTheRunningContainer(t *testing.T) {
+	h := &fakeHost{id: "agent0", deployed: true}
+	refused := errors.New("not for you")
+	s := &Service{}
+	var asked string
+	s.SetMountCheck(func(_ context.Context, hostID string, m compose.Mounts, userID string) error {
+		asked = hostID + " " + strings.Join(m.Containers, ",") + " " + userID
+		return refused
+	})
+	err := s.executeHook(context.Background(), h, &Migration{StackName: "web", InitiatedBy: "u1"}, "pre_dump", "cat /d/key")
+	if !errors.Is(err, refused) || len(h.execs) != 0 {
+		t.Errorf("err %v, ran %q", err, h.execs)
+	}
+	if asked != "agent0 agent0-web u1" {
+		t.Errorf("asked %q", asked)
 	}
 }

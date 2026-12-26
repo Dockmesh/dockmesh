@@ -139,7 +139,7 @@ func (h *Handlers) ExecuteDrain(w http.ResponseWriter, r *http.Request) {
 			if e.TargetHostID == "" {
 				continue
 			}
-			if err := own.checkMigration(r.Context(), hostID, e.StackName); err != nil {
+			if err := own.checkMigration(r.Context(), hostID, e.TargetHostID, e.StackName); err != nil {
 				return fmt.Errorf("stack %s: %w", e.StackName, err)
 			}
 		}

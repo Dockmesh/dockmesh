@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/swarm"
 )
 
@@ -57,7 +58,7 @@ func TestSanitizeSwarmServiceDetail(t *testing.T) {
 		EnvKeys:      keys,
 		Labels:       lbl,
 		Secrets:      []SwarmRef{{ID: "x!", Name: "pw"}},
-		Mounts:       make([]SwarmMount, maxListItems+3),
+		Mounts:       make([]SwarmMount, MaxListItems+3),
 	})
 	if len(d.EnvKeys) != maxEnvKeys || d.EnvKeys[0] != "A" {
 		t.Fatalf("env keys %d %v", len(d.EnvKeys), d.EnvKeys[:2])
@@ -71,7 +72,7 @@ func TestSanitizeSwarmServiceDetail(t *testing.T) {
 	if d.Secrets[0].ID != "" || d.Secrets[0].Name != "pw" {
 		t.Fatalf("secret ref %+v", d.Secrets[0])
 	}
-	if len(d.Mounts) != maxListItems {
+	if len(d.Mounts) != MaxListItems {
 		t.Fatalf("%d mounts", len(d.Mounts))
 	}
 	if SanitizeSwarmServiceDetail(SwarmServiceDetail{SwarmService: SwarmService{ID: "bad id", Name: "x"}}).ID != "" {
@@ -170,5 +171,22 @@ func TestServiceImagePinned(t *testing.T) {
 		if got := SwarmServicesFrom([]swarm.Service{s}).Services[0].ImagePinned; got != tc.want {
 			t.Errorf("image %q, label %q: pinned %v, want %v", tc.image, tc.label, got, tc.want)
 		}
+	}
+}
+
+// The server decides about a rollback by the mounts of the previous spec;
+// a service without one is told apart from an agent that doesn't say.
+func TestServiceDetailPreviousMounts(t *testing.T) {
+	spec := func(source string) swarm.ServiceSpec {
+		return swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "web"}, TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{
+			Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: source, Target: "/d"}}}}}
+	}
+	prev := spec("old")
+	d := SwarmServiceDetailFrom(swarm.Service{ID: "s1", Spec: spec("new"), PreviousSpec: &prev})
+	if d.PreviousMounts == nil || len(*d.PreviousMounts) != 1 || (*d.PreviousMounts)[0].Source != "old" {
+		t.Errorf("previous mounts %+v", d.PreviousMounts)
+	}
+	if d := SwarmServiceDetailFrom(swarm.Service{ID: "s1", Spec: spec("new")}); d.PreviousMounts != nil {
+		t.Errorf("mounts of a missing previous spec: %+v", d.PreviousMounts)
 	}
 }

@@ -79,6 +79,7 @@ With **Auto-deploy on new commits** on, every sync that pulls a new commit deplo
 - It runs on the host the stack is deployed on. A stack that was never deployed is deployed on the host it was created for. If it has none, the auto-deploy fails with `the stack has no host yet`; deploy it once by hand. A stack created from Git with auto-deploy on and no host chosen gets the server host. See [Stacks without a recorded host](../concepts/stacks.md#stacks-without-a-recorded-host) for stacks from before 0.7.0.
 - Every image is pulled again, also on agent hosts, so a new image pushed under the same tag is picked up.
 - Global environment variables and the stack's default environment override are applied. If the override file was added or changed since the last manual deploy, the auto-deploy fails with `environment override changed since the last manual deploy`; deploy once by hand after you add or change an override.
+- A stack that mounts one of [Dockmesh's own volumes](./volumes.md) is deployed only if an admin was the last to deploy it by hand and its containers mount that volume already. Otherwise the auto-deploy fails and names the volume.
 - If another operation (a deploy, scaling, a rolling update or an image update) is changing the stack, the auto-deploy waits up to 2 minutes for it to finish. After that the commit stays pending, and it is deployed as soon as the stack is free.
 - The deployment record and the stack's **History** are updated (marked as a git deploy, with the commit SHA), and the result is sent to the notification bell.
 

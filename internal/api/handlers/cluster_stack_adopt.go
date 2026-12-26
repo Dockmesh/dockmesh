@@ -17,6 +17,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/clusters"
+	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
@@ -68,6 +69,8 @@ type adoptBuild struct {
 	adopted *swarmconvert.Adopted
 	labels  agents.SwarmAdoptReq
 	live    []swarm.Service
+	// mounts are those of the file and of the running services.
+	mounts compose.Mounts
 }
 
 var errAdoptNameTaken = errors.New("a Dockmesh stack with this name exists")
@@ -97,7 +100,10 @@ func (h *Handlers) buildAdopt(ctx context.Context, clusterID, stack string) (*ad
 	for _, s := range b.req.Services {
 		built[s.Spec.Name] = s
 	}
-	out := &adoptBuild{adopted: a, labels: agents.SwarmAdoptReq{Stack: stack}, live: exp.Services}
+	out := &adoptBuild{adopted: a, labels: agents.SwarmAdoptReq{Stack: stack}, live: exp.Services, mounts: swarmMounts(b.req)}
+	for _, s := range exp.Services {
+		out.mounts.Add(specMounts(s.Spec))
+	}
 	out.view = adoptPreview{
 		Stack: stack, ClusterID: clusterID, Manager: manager, Compose: a.Compose,
 		EnvKeys: nonNil(a.EnvKeys), NotCarried: nonNil(a.Findings), Refusals: nonNil(b.plan.Refusals),
@@ -279,6 +285,9 @@ func (h *Handlers) SwarmAdopt(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(b.labels.Services) == 0 {
 		writeError(w, http.StatusUnprocessableEntity, "no service of the stack can be adopted")
+		return
+	}
+	if h.refuseOwnMountsSwarm(w, r, clusterID, stack, b.mounts) {
 		return
 	}
 	managers, err := h.Clusters.WriteHosts(r.Context(), clusterID)
