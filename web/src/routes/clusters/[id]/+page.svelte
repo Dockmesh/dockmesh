@@ -184,6 +184,8 @@
       secrets = null;
       configs = null;
       readAt = null;
+      imageOpen = scaleOpen = adoptOpen = drainOpen = removeOpen = joinOpen = false;
+      netCreateOpen = netOpen = objOpen = newObjOpen = copyObjOpen = rotateOpen = false;
       loading = true;
       loadAll();
     });

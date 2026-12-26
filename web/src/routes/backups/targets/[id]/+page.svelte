@@ -39,7 +39,7 @@
       loading = false;
     }
   }
-  $effect(() => { void id; untrack(load); });
+  $effect(() => { void id; target = null; loading = true; untrack(load); });
   $effect(() => autoRefresh(load, 15_000));
 
   let testing = $state(false);

@@ -39,9 +39,9 @@ function createConfirmStore() {
 	let visit = 0;
 
 	async function ask(opts: ConfirmOptions): Promise<boolean> {
+		const asked = visit;
 		// Queue: if a dialog is already open, wait for it to resolve
 		// before opening another. Rare in practice.
-		const asked = visit;
 		while (current !== null) {
 			await new Promise((r) => setTimeout(r, 50));
 		}

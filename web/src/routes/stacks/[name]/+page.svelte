@@ -1077,7 +1077,7 @@
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.body?.code === 'hooks_unconfirmed') {
         toast.error(m.stacks_d_migration_failed(), m.migration_hooks_changed());
-        runPreflight();
+        if (stack === name) runPreflight();
       } else {
         toast.error(m.stacks_d_migration_failed(), err instanceof ApiError ? err.message : undefined);
       }
@@ -1520,10 +1520,11 @@
 
   async function stop() {
     if (anyBusy) return;
+    const [stack, host] = [name, stackHost];
     busy = true;
     try {
-      await stackOps.run(stackHost, name, () => api.stacks.stop(name, stackHost));
-      services = [];
+      await stackOps.run(host, stack, () => api.stacks.stop(stack, host));
+      if (stack === name) services = [];
       toast.info(m.stacks_stopped_toast());
     } catch (err) {
       toast.error(m.stacks_stop_failed(), err instanceof ApiError ? err.message : undefined);
@@ -1682,6 +1683,11 @@
     showYaml = showRollbackConfirm = showDepsEditor = showEnvImport = false;
     showScale = showRolling = showMigrate = showGitDialog = false;
   }
+  $effect(() => {
+    void name;
+    targetLoaded = false;
+    closeDialogs();
+  });
   function openDelete() {
     if (!anyBusy) showDelete = true;
   }
@@ -1689,7 +1695,6 @@
   $effect(() => {
     if (name) {
       saveConflict = null;
-      closeDialogs();
       load();
       stream.start();
     }

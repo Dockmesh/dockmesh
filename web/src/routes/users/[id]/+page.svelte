@@ -76,7 +76,7 @@
 
   $effect(() => {
     void id;
-    untrack(() => { loading = true; loadAll(); });
+    untrack(() => { pwOpen = false; assignOpen = false; user = null; loading = true; loadAll(); });
   });
   $effect(() => {
     if (user) pageContext.set(user.username);

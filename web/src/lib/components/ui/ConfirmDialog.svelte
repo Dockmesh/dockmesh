@@ -9,7 +9,9 @@
 	let typed = $state('');
 
 	afterNavigate(({ from, to }) => {
-		if (from && from.url.pathname !== to?.url.pathname) confirm.leave();
+		// Volumes and images of several hosts differ only in ?host=.
+		const target = (url?: URL) => url && `${url.pathname} ${url.searchParams.get('host') ?? ''}`;
+		if (from && target(from.url) !== target(to?.url)) confirm.leave();
 	});
 
 	$effect(() => {

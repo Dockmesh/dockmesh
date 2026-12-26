@@ -49,7 +49,7 @@
       loading = false;
     }
   }
-  $effect(() => { void id; untrack(load); });
+  $effect(() => { void id; job = null; loading = true; untrack(load); });
   $effect(() => autoRefresh(load, 10_000));
 
   const jobRuns = $derived(job ? runs.filter((r) => r.job_id === job!.id) : []);

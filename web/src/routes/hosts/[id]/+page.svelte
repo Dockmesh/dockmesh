@@ -163,6 +163,8 @@
       migrations = [];
       tags = [];
       tagsDraft = [];
+      showDrain = false;
+      tokenModal.open = false;
       loading = true;
       loadAll();
     });
@@ -287,11 +289,15 @@
   }
 
   async function openDrain() {
+    const planned = id;
     showDrain = true;
     drainPlan = null;
     drainHooksConfirmed = false;
     drainLoading = true;
-    try { drainPlan = await api.drains.plan(id); }
+    try {
+      const plan = await api.drains.plan(planned);
+      if (planned === id) drainPlan = plan;
+    }
     catch (err) { toast.error(m.hosts_plan_failed(), err instanceof ApiError ? err.message : undefined); }
     finally { drainLoading = false; }
   }
@@ -334,8 +340,10 @@
       body: m.hosts_reissue_body(),
       confirmLabel: m.hosts_reissue()
     }))) return;
+    const host = id;
     try {
-      const data = await api.agents.rotateToken(id);
+      const data = await api.agents.rotateToken(host);
+      if (host !== id) return;
       tokenModal = { open: true, token: data.token, install: data.install_hint, expiresAt: data.token_expires_at };
     } catch (err) {
       toast.error(m.hosts_reissue_failed(), err instanceof ApiError ? err.message : undefined);
