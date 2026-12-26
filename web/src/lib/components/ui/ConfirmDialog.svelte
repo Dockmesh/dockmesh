@@ -3,9 +3,15 @@
 	// Globally-mounted dialog for `confirm.ask(opts)`. One dialog at a time.
 	import Modal from './Modal.svelte';
 	import { confirm } from '$lib/stores/confirm.svelte';
+	import { afterNavigate } from '$app/navigation';
 
 	let open = $state(false);
 	let typed = $state('');
+
+	afterNavigate(({ from, to }) => {
+		if (from && from.url.pathname !== to?.url.pathname) confirm.leave();
+	});
+
 	$effect(() => {
 		open = confirm.current !== null;
 		if (confirm.current) typed = '';
