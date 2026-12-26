@@ -1,7 +1,6 @@
 package host
 
 import (
-	"errors"
 	"slices"
 	"testing"
 
@@ -74,11 +73,13 @@ func TestOwnVolumesIn(t *testing.T) {
 	}
 }
 
-// Docker takes a full ID before a name, and a name before the start of an ID.
+// Docker takes a full ID before a name, and a name before the start of an
+// ID. A container behind the one it takes counts too.
 func TestOwnVolumesContainerOrder(t *testing.T) {
 	state := []container.MountPoint{{Type: mount.TypeVolume, Name: "state"}}
 	set := FindOwnVolumes("local", []container.Summary{
 		{ID: "decoy", Names: []string{"/abc123"}, Image: "alpine"},
+		{ID: "decoy2", Names: []string{"/abc12"}, Image: "alpine"},
 		{ID: "abc999", Names: []string{"/other"}, Image: "alpine"},
 		{ID: "abc123", Names: []string{"/server"}, Image: OwnImagePrefix + "dockmesh:1", Mounts: state},
 	})
@@ -88,18 +89,16 @@ func TestOwnVolumesContainerOrder(t *testing.T) {
 	}{
 		{"abc123", "abc123", true},
 		{"/server", "abc123", true},
-		{"dec", "decoy", false},
-		{"abc", "", false},
+		{"abc12", "decoy2", true},
+		{"decoy2", "decoy2", false},
+		{"dec", "", false},
+		{"abc", "", true},
 		{"", "", false},
 		{"./server", "", false},
 	} {
 		id, own := set.Container(tt.ref)
 		if id != tt.id || (len(own) > 0) != tt.own {
 			t.Errorf("%q: %q %v", tt.ref, id, own)
-		}
-		_, err := set.Check(compose.Mounts{Containers: []string{tt.ref}})
-		if errors.Is(err, ErrContainerUnknown) != (tt.id == "") {
-			t.Errorf("%q: check %v", tt.ref, err)
 		}
 	}
 }

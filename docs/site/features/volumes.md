@@ -46,6 +46,7 @@ The same goes for other containers that mount one of these volumes, by its name,
 
 - Only an admin can open their files or a terminal in them, and a backup or migration hook runs in one only if an admin set it up.
 - Only an admin can save, deploy, scale, adopt, recover or migrate a stack that mounts such a volume, also as an `external` volume, from a template or in a Swarm service. The answer names the volume: remove the mount from the stack, or ask an admin to deploy it.
+- While a host can't be asked for its volumes, for example because it is offline, only an admin can create a stack from Git for it, or save a stack for it that mounts a host path or a volume from outside the stack.
 - Containers that run already are left alone. Restarts, image updates and the auto-scaler go on for a stack an admin deployed. A [git auto-deploy](./git-sources.md#auto-deploy) goes on if an admin was the last to deploy the stack by hand and its containers mount the volume already.
 
 A mount of a directory above Docker's volumes, such as `/` or `/var/lib/docker`, reaches every volume of the host and is not checked. Give the right to deploy stacks only to people you would trust with root on the host.

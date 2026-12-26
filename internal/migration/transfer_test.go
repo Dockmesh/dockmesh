@@ -356,9 +356,9 @@ func TestMigrationAsksAboutExternalVolumes(t *testing.T) {
 	}
 }
 
-// The files can change between a migration and its rollback, and another
-// user than the one who migrated can ask for it.
-func TestRollbackAsksForTheUserWhoWantsIt(t *testing.T) {
+// The files can change between a migration and its rollback. A refusal
+// leaves the rollback to an admin.
+func TestRollbackChecksTheStackAgain(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		shortHostWait(t)
 		e := volumeEnv(t)
@@ -367,7 +367,7 @@ func TestRollbackAsksForTheUserWhoWantsIt(t *testing.T) {
 			t.Fatalf("status %s: %s", m.Status, m.ErrorMessage)
 		}
 		refuse := func(_ context.Context, hostID string, m compose.Mounts, userID string) error {
-			if hostID != "agent0" || userID != "u2" || !slices.Contains(m.Volumes, "db_pgdata") {
+			if hostID != "agent0" || userID != "" || !slices.Contains(m.Volumes, "db_pgdata") {
 				t.Errorf("asked about %s %v for %s", hostID, m.Volumes, userID)
 			}
 			return errors.New("not for you")
@@ -375,7 +375,7 @@ func TestRollbackAsksForTheUserWhoWantsIt(t *testing.T) {
 		e.svc.SetMountCheck(refuse)
 		stops := e.target.stopCount()
 		e.source.offline.Store(restart)
-		if err := e.svc.Rollback(context.Background(), m.ID, "u2"); err != nil {
+		if err := e.svc.Rollback(context.Background(), m.ID, false); err != nil {
 			t.Fatal(err)
 		}
 		if restart {
@@ -385,8 +385,18 @@ func TestRollbackAsksForTheUserWhoWantsIt(t *testing.T) {
 			again.Recover(context.Background())
 			e.source.offline.Store(false)
 		}
-		m = e.wait(t, m.ID)
-		if m.Status != StatusFailed || !strings.Contains(m.ErrorMessage, "nothing undone: not for you") {
+		deadline := time.Now().Add(10 * time.Second)
+		for m.ErrorMessage == "" || m.Status == StatusRollingBack {
+			if time.Now().After(deadline) {
+				t.Fatal("the rollback didn't end")
+			}
+			time.Sleep(10 * time.Millisecond)
+			var err error
+			if m, err = e.svc.Store().Get(context.Background(), m.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if m.Status != StatusCompleted || !strings.Contains(m.ErrorMessage, "not rolled back: not for you") {
 			t.Errorf("restart %v: status %s: %s", restart, m.Status, m.ErrorMessage)
 		}
 		if got := e.target.stopCount(); got != stops {
@@ -510,7 +520,7 @@ func TestRollbackOfCompletedMigrationKeepsTargetVolumes(t *testing.T) {
 	if m.Status != StatusCompleted {
 		t.Fatalf("status %s: %s", m.Status, m.ErrorMessage)
 	}
-	if err := e.svc.Rollback(context.Background(), m.ID, "u1"); err != nil {
+	if err := e.svc.Rollback(context.Background(), m.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	m = e.wait(t, m.ID)
@@ -645,7 +655,7 @@ func TestRollbackRefusedAfterPurge(t *testing.T) {
 	if err := e.svc.PurgeSource(context.Background(), m.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.Rollback(context.Background(), m.ID, "u1"); !errors.Is(err, ErrPurged) {
+	if err := e.svc.Rollback(context.Background(), m.ID, true); !errors.Is(err, ErrPurged) {
 		t.Fatalf("rollback after purge: %v", err)
 	}
 }

@@ -1236,11 +1236,10 @@ func main() {
 		if err != nil {
 			return err
 		}
-		own, err := set.Check(m)
-		if len(own) > 0 {
+		if len(set.In(m)) > 0 {
 			return migration.ErrOwnVolume
 		}
-		return err
+		return nil
 	})
 	migrationSvc.SetVolumeIO(func(id string) (migration.VolumeIO, error) { return backupSvc.VolumeIO(id) })
 	if err := migrationSvc.Start(ctx); err != nil {

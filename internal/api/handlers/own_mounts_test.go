@@ -366,19 +366,12 @@ func TestUnlistableHostRefusesMounts(t *testing.T) {
 	e.allowed(t, e.boss, http.MethodPost, "/stacks/plain/deploy", nil, "deploy")
 	e.allowed(t, e.dev, http.MethodPost, "/stacks", map[string]any{"name": "nowhere", "compose": ownMountFiles["external"]}, "")
 
-	// Only a stack someone deployed there before can have an approval left.
-	fromGit := func(name string) int {
-		return e.do(http.MethodPost, "/stacks/from-git", e.dev, map[string]any{"name": name, "host_id": "local",
-			"git": map[string]any{"repo_url": "https://127.0.0.1:1/x.git", "branch": "main"}}).Code
+	git := map[string]any{"repo_url": "https://127.0.0.1:1/x.git", "branch": "main"}
+	if rr := e.do(http.MethodPost, "/stacks/from-git", e.dev, map[string]any{"name": "fresh", "host_id": "local", "git": git}); rr.Code != http.StatusServiceUnavailable {
+		t.Errorf("new stack from git: %d: %s", rr.Code, rr.Body)
 	}
-	if code := fromGit("fresh"); code == http.StatusServiceUnavailable || code == http.StatusForbidden {
-		t.Errorf("new stack from git: %d", code)
-	}
-	if _, err := e.h.DeployHistory.Record(context.Background(), "gone", "local", "services: {}\n", "", "boss", nil); err != nil {
-		t.Fatal(err)
-	}
-	if code := fromGit("gone"); code != http.StatusServiceUnavailable {
-		t.Errorf("stack from git with a history: %d, want 503", code)
+	if rr := e.do(http.MethodPost, "/stacks/plain/git", e.dev, git); rr.Code != http.StatusServiceUnavailable {
+		t.Errorf("git source of a stack that runs there: %d: %s", rr.Code, rr.Body)
 	}
 }
 

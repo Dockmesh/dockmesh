@@ -130,10 +130,10 @@ func TestRestartDuringManualRollback(t *testing.T) {
 		t.Fatalf("migration %s (%s)", m.Status, m.ErrorMessage)
 	}
 	e.source.offline.Store(true)
-	if err := e.svc.Rollback(context.Background(), m.ID, "u1"); err != nil {
+	if err := e.svc.Rollback(context.Background(), m.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.Rollback(context.Background(), m.ID, "u1"); err == nil {
+	if err := e.svc.Rollback(context.Background(), m.ID, true); err == nil {
 		t.Fatal("a second rollback of the same migration started")
 	}
 	restarted := NewService(e.db, fakeHosts{"agent0": e.source, "agent1": e.target}, e.mgr, e.svc.deployments)

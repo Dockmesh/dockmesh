@@ -114,7 +114,7 @@ func TestRollbackLocksOnlyItsWrites(t *testing.T) {
 		t.Fatalf("migration: %s (%s)", m.Status, m.ErrorMessage)
 	}
 	e.target.offline.Store(true)
-	if err := e.svc.Rollback(context.Background(), m.ID, "u1"); err != nil {
+	if err := e.svc.Rollback(context.Background(), m.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -172,7 +172,7 @@ func TestCompletedMigrationRefusedWhileAnotherRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := e.svc.Rollback(ctx, m1.ID, "u1"); !errors.Is(err, ErrMigrationActive) {
+	if err := e.svc.Rollback(ctx, m1.ID, true); !errors.Is(err, ErrMigrationActive) {
 		t.Fatalf("rollback of m1: %v", err)
 	}
 	if err := e.svc.PurgeSource(ctx, m1.ID); !errors.Is(err, ErrMigrationActive) {
@@ -208,7 +208,7 @@ func TestRollbackRechecksAfterWaiting(t *testing.T) {
 		t.Fatalf("migration: %s (%s)", m.Status, m.ErrorMessage)
 	}
 	e.target.offline.Store(true)
-	if err := e.svc.Rollback(context.Background(), m.ID, "u1"); err != nil {
+	if err := e.svc.Rollback(context.Background(), m.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)

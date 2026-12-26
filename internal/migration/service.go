@@ -853,9 +853,12 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 	// re-attaches the pre-migration data.
 	p := m.progress()
 	// The files may have changed since the migration ended.
-	if p.RollbackBy != "" {
-		if err := s.checkSpecMounts(dctx, m.StackName, spec, p.RollbackBy, m.SourceHostID); err != nil {
-			s.recordFailed(ctx, m.ID, "rollback", note("nothing undone: "+err.Error()))
+	if p.CheckRollback {
+		if err := s.checkSpecMounts(dctx, m.StackName, spec, "", m.SourceHostID); err != nil {
+			// Completed again, so an admin can still roll it back.
+			if serr := s.store.updateStatusRetry(ctx, m.ID, StatusCompleted, m.Phase, note("not rolled back: "+err.Error())); serr != nil {
+				slog.Error("rollback refused, but the result could not be recorded", "id", m.ID, "reason", err, "err", serr)
+			}
 			return
 		}
 	}
@@ -1058,8 +1061,8 @@ func (s *Service) Preflight(ctx context.Context, stackName, targetHostID string)
 var ErrPurged = errors.New("the migration was finalised and its volumes on the source removed; it can't be rolled back")
 
 // Rollback triggers a manual rollback for a completed migration, asked for
-// by userID.
-func (s *Service) Rollback(ctx context.Context, migrationID, userID string) error {
+// by an admin or not.
+func (s *Service) Rollback(ctx context.Context, migrationID string, admin bool) error {
 	s.finishMu.Lock()
 	defer s.finishMu.Unlock()
 	m, err := s.store.Get(ctx, migrationID)
@@ -1080,7 +1083,7 @@ func (s *Service) Rollback(ctx context.Context, migrationID, userID string) erro
 		return ErrMigrationActive
 	}
 	// Stored before the claim, so a restart can't resume without it.
-	m.progress().RollbackBy = userID
+	m.progress().CheckRollback = !admin
 	if err := s.store.UpdateProgress(ctx, m.ID, m.Progress); err != nil {
 		return err
 	}

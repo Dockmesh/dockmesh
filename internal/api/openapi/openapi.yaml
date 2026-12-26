@@ -15448,7 +15448,7 @@ components:
               items:
                 type: string
                 enum: [stop_target, remove_target_volumes, keep_target_volumes, restart_source]
-            rollback_by: {type: string, description: ID of the user who rolled the completed migration back.}
+            check_rollback: {type: boolean, description: "Someone who isn't an admin rolled the completed migration back, so its volumes are checked first."}
         started_at: {type: string, format: date-time}
         completed_at: {type: string, format: date-time}
         error_message: {type: string}

@@ -303,8 +303,7 @@ func (c *ownVolumeCheck) checkMigration(ctx context.Context, sourceID, targetID,
 	}
 	for _, id := range []string{sourceID, targetID} {
 		set, err := c.on(ctx, id)
-		own, unknown := set.Check(m)
-		if len(own) > 0 {
+		if len(set.In(m)) > 0 {
 			return migration.ErrOwnVolume
 		}
 		_, unreachable := c.h.hostByID(id)
@@ -313,9 +312,6 @@ func (c *ownVolumeCheck) checkMigration(ctx context.Context, sourceID, targetID,
 		}
 		if err != nil {
 			return fmt.Errorf("check the volumes of %s: %w", stack, err)
-		}
-		if unknown != nil {
-			return unknown
 		}
 	}
 	return nil
@@ -351,8 +347,7 @@ func (h *Handlers) refuseOwnMountsOn(w http.ResponseWriter, r *http.Request, sta
 	c := h.newOwnVolumeCheck()
 	for _, id := range hostIDs {
 		set, err := c.on(r.Context(), id)
-		names, unknown := set.Check(m)
-		if len(names) > 0 {
+		if names := set.In(m); len(names) > 0 {
 			h.denyOwnMounts(w, r, stack, names)
 			return true
 		}
@@ -360,10 +355,6 @@ func (h *Handlers) refuseOwnMountsOn(w http.ResponseWriter, r *http.Request, sta
 			continue
 		}
 		if !h.allowOwnVolume(w, r, false, err) {
-			return true
-		}
-		if unknown != nil {
-			writeError(w, http.StatusConflict, unknown.Error())
 			return true
 		}
 	}
@@ -406,16 +397,6 @@ func (h *Handlers) refuseOwnMountsSave(w http.ResponseWriter, r *http.Request, s
 	return h.refuseOwnMountsOn(w, r, stack, m, onlyOf(stack, m), hostIDs)
 }
 
-// refuseOwnMountsRestart is refuseOwnMountsSave for the rollback of a
-// migration, which waits for an offline host and then checks by itself.
-func (h *Handlers) refuseOwnMountsRestart(w http.ResponseWriter, r *http.Request, stack, composeYAML, stackEnv, hostID string) bool {
-	if h.callerIsAdmin(r) {
-		return false
-	}
-	m, err := h.mountsOfFiles(r.Context(), stack, composeYAML, stackEnv)
-	return err == nil && h.refuseOwnMountsOn(w, r, stack, m, true, []string{hostID})
-}
-
 // onlyOf reports whether m is nothing but volumes named after the stack.
 func onlyOf(stack string, m compose.Mounts) bool {
 	return len(m.Paths) == 0 && len(m.Containers) == 0 &&
@@ -437,8 +418,7 @@ func (h *Handlers) refuseOwnMountsUpdate(w http.ResponseWriter, r *http.Request,
 }
 
 // refuseOwnMountsOfProject is refuseOwnMounts for what the containers of the
-// compose project on hostID mount now. A host that can't be asked is let
-// pass when nobody deployed the stack there: no admin approved anything.
+// compose project on hostID mount now.
 func (h *Handlers) refuseOwnMountsOfProject(w http.ResponseWriter, r *http.Request, hostID, project string) bool {
 	if h.callerIsAdmin(r) {
 		return false
@@ -447,11 +427,6 @@ func (h *Handlers) refuseOwnMountsOfProject(w http.ResponseWriter, r *http.Reque
 	if names := set.OfProject(project); len(names) > 0 {
 		h.denyOwnMounts(w, r, project, names)
 		return true
-	}
-	if err != nil && h.DeployHistory != nil {
-		if by, herr := h.DeployHistory.LastDeployer(r.Context(), project, hostID); herr == nil && by == "" {
-			return false
-		}
 	}
 	return !h.allowOwnVolume(w, r, false, err)
 }
