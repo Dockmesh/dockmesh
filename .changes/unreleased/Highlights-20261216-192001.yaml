@@ -1,3 +1,0 @@
-kind: Highlights
-body: '**Deploys with Docker Compose''s own engine.** Choose per host, on its Maintenance tab, how stacks are deployed. With Compose, nearly every compose setting applies, and a deploy only replaces the services that changed. New installations start with it; upgraded ones stay on the earlier engine, now called Classic, until you switch a host.'
-time: 2026-12-16T19:20:01.000000000Z

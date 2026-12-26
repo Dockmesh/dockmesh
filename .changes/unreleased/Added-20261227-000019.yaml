@@ -1,0 +1,3 @@
+kind: Added
+body: '**Swarm:** **Add worker…** joins a host with a Dockmesh agent to the Swarm after checking the ports to every reachable manager; the join token is never shown or stored. **Remove from cluster…** drains a worker, has it leave and removes the node. **Rotate join tokens…** replaces both join tokens'
+time: 2026-12-27T00:00:19.000000000Z

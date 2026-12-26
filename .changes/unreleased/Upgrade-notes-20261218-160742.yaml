@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: Earlier update check results move to the server host, so updates announced before are not announced again. Agents need this version to look up images in registries only their host reaches; older agents show that on the Updates page.
-time: 2026-12-18T16:07:42.441370235Z
-custom:
-    Audience: all
-    Gate: image-checks-per-platform image-checks-error-reasons
-    Id: image-checks-all-hosts

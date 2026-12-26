@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'If a stack mounts one of Dockmesh''s own volumes (`dockmesh-caddy-data`, `dockmesh-caddy-config`, `dockmesh-agent`, or a volume of a Dockmesh container), its next deploy needs an admin; running containers are left alone. Its Git auto-deploys go on once an admin has deployed it by hand. Backup jobs whose hooks run in its containers have to be saved once by an admin'
+time: 2026-12-27T00:00:04.000000000Z
+custom:
+    Audience: 'admins'
+    Gate: 'none - no stack of the upgrade test mounts a volume of Dockmesh''s own containers'
+    Id: 'own-volumes-other-containers'

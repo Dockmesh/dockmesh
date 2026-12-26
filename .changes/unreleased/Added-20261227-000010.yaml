@@ -1,0 +1,3 @@
+kind: Added
+body: '**Image updates:** A minimum age before an update is announced, as a global setting (the setup wizard suggests 3 days) and as a label per container. Until then the Updates page lists the update with the time it will be announced'
+time: 2026-12-27T00:00:10.000000000Z

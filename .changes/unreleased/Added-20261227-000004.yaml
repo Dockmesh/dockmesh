@@ -1,0 +1,3 @@
+kind: Added
+body: '**Stacks:** Adopting a running compose project reads its compose file, override files, referenced files and, if you tick it, its `.env` from the project folder, on the server and on agent hosts. Likely secrets are hidden in the preview. `dockmesh import compose-dir` and `dmctl stack adopt` merge override files the same way'
+time: 2026-12-27T00:00:04.000000000Z

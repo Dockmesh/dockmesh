@@ -1,3 +1,0 @@
-kind: Added
-body: 'Reverse proxy: DNS challenge for providers without a guided form, through a custom Caddy image set under Caddy and the module''s settings as JSON; the image is never updated by Dockmesh'
-time: 2026-12-20T00:46:29.425522005Z

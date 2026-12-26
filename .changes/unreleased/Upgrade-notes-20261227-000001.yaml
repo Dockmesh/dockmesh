@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'If a service has `env_file: .env`, check whether it needs a global variable: it no longer gets all of them, because global variables now only fill in `${VAR}`. Name the ones it needs under the service''s `environment`. The values in your `.env` files stay as they are: a stack whose `.env` docker compose would read differently (quotes, comments, `$`) keeps the old reading until someone switches it on the stack page'
+time: 2026-12-27T00:00:01.000000000Z
+custom:
+    Audience: 'all'
+    Gate: 'none - seed stacks don''t use env_file: .env; the new fields on GET /stacks/{name} fall under new-build-fields'
+    Id: 'env-reading-and-globals'

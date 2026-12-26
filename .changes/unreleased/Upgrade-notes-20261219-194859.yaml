@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: Uploading the first certificate replaces the proxy container once to mount the certificate files; its image doesn't change.
-time: 2026-12-19T19:48:59.716316183Z
-custom:
-    Audience: admins
-    Gate: none - the permission change is in the proxy-dns-permission note; the container is only replaced on a first upload, which the upgrade test does not do
-    Id: proxy-certs-permission

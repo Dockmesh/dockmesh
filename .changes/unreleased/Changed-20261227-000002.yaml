@@ -1,0 +1,3 @@
+kind: Changed
+body: 'On hosts with the Compose engine a deploy sets the number of containers from `scale` or `deploy.replicas`; a scale from the stack page lasts until the next deploy. Image updates and stop-first rolling updates replace the containers one by one through Docker Compose'
+time: 2026-12-27T00:00:02.000000000Z

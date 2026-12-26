@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: Backup jobs gain the stop option for Swarm stacks, off on every existing job; existing jobs run as before.
-time: 2026-12-20T02:55:54.283987326Z
-custom:
-    Audience: all
-    Gate: none - stop_services is left out of job answers while it is off so existing jobs answer as before; the new table of scaled services starts empty
-    Id: backup-stop-services

@@ -1,0 +1,3 @@
+kind: Changed
+body: 'Dockmesh''s own volumes are for admins also where another container mounts them: the files, terminal and hooks of such a container, and stacks, templates, Git sources and Swarm services that mount such a volume'
+time: 2026-12-27T00:00:08.000000000Z

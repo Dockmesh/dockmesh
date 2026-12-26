@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: The host network API refuses driver overlay and networks with Swarm scope (409 network_swarm_scope); scripts that managed overlays through a manager's host use POST and DELETE /api/v1/clusters/{id}/networks instead
-time: 2026-12-20T11:44:37.404033464Z
-custom:
-    Audience: all
-    Gate: none - the gate cells have no Swarm cluster and host network answers are unchanged
-    Id: host-overlay-refused

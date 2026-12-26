@@ -1,0 +1,3 @@
+kind: Added
+body: '**Swarm:** The cluster page lists secrets and configs with the services that use them, and creates ones that every stack on the cluster can use as `external`. A rotation makes the new value the next version and moves the services of Dockmesh stacks to it in a rolling update. Dockmesh keeps the value, so it can restore one the Swarm lost; secrets need secrets encryption for that. Reading a config''s content needs the new extra **Read Swarm config contents** and is audited'
+time: 2026-12-27T00:00:21.000000000Z

@@ -1,3 +1,0 @@
-kind: Added
-body: "**Swarm:** Swarm stacks can define their own secrets (from a variable of the stack's environment) and configs (from a file in the stack folder, inline content or a variable). A deploy creates them under names that end in a hash of the value, so changing a value rolls the services over to a new version; old versions no service uses are removed, and deleting the stack removes them."
-time: 2026-12-20T17:24:43.177697791Z

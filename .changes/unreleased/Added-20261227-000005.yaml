@@ -1,0 +1,3 @@
+kind: Added
+body: '**Stacks:** Import a `.env` on a stack''s Environment tab: paste or upload it, look at the preview, and choose for each changed key whether to keep or replace it'
+time: 2026-12-27T00:00:05.000000000Z

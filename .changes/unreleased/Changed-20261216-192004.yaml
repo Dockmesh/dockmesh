@@ -1,3 +1,0 @@
-kind: Changed
-body: 'Compose files with a negative memory limit or a malformed size or file mode are refused; such values used to be changed silently.'
-time: 2026-12-16T19:20:04.000000000Z

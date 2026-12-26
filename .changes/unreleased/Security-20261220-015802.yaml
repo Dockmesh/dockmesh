@@ -1,3 +1,0 @@
-kind: Security
-body: The proxy replaces a container named dockmesh-proxy that carries extra host entries, DNS servers or CA and outbound-proxy variables, even when it copies the managed labels
-time: 2026-12-20T01:58:02.367360549Z
