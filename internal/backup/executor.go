@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
@@ -55,6 +56,8 @@ type Executor struct {
 	runOps sync.Map
 	// after is time.After; tests replace it to wait without sleeping.
 	after func(time.Duration) <-chan time.Time
+	// isAdmin reports whether a user is an admin now, nil until wired.
+	isAdmin atomic.Pointer[func(userID string) bool]
 	// waiting holds the ids of jobs whose run waits for its agent.
 	waiting sync.Map
 }
@@ -243,6 +246,10 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 		return fail("resolve host", err), nil, nil
 	}
 	hostTarget := hostBackupTarget(stoppableHost{resolved})
+	guard := e.newOwnVolumeGuard(job, runID)
+	if err := guard.checkSource(ctx); err != nil {
+		return fail("check volumes", err), nil, nil
+	}
 	if job.Encrypt && !canEncrypt(e.secrets) {
 		e.logf(ctx, runID, "error", "%s", ErrEncryptUnavailable)
 		op.StepFail(step, ErrEncryptUnavailable)
@@ -251,6 +258,9 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	target, loc, err := jobTargetAt(ctx, e.store, e.notices, job)
 	if err != nil {
 		return fail("build target", err), nil, nil
+	}
+	if err := guard.recheck(ctx); err != nil {
+		return fail("check volumes", err), nil, nil
 	}
 	op.StepDone(StepPrepare, "")
 
@@ -308,7 +318,7 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	}
 
 	e.logf(ctx, runID, "info", "streaming %d source(s) → %s", len(job.Sources), relPath)
-	if _, err := e.streamSources(ctx, job.Sources, hostTarget, &progressWriter{w: encW, op: op, step: StepArchive, act: act}); err != nil {
+	if _, err := e.streamSources(ctx, job.Sources, guardedVolumes{hostTarget, guard, job.HostID}, &progressWriter{w: encW, op: op, step: StepArchive, act: act}); err != nil {
 		stopAbort()
 		_ = abortWriter(encW)
 		out = fail("stream sources", err)
@@ -345,6 +355,7 @@ func (e *Executor) execute(ctx context.Context, job *Job, runID int64, stop cont
 	e.logf(ctx, runID, "info", "read back %d bytes, sha256 matches", stored.n)
 	op.StepDone(StepVerify, "checksum matches")
 	e.recordHostKey(ctx, runID, target, loc)
+	guard.finish(ctx)
 	return runOutcome{status: StatusSuccess, size: stored.n, path: relPath, sum: sum}, target, loc
 }
 

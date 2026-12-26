@@ -160,6 +160,8 @@ type Handlers struct {
 	attentionCertRoutes func(ctx context.Context) ([]proxy.Route, error)
 	// backupVolumeCheck replaces the volume lookup of backup job writes in tests.
 	backupVolumeCheck func(ctx context.Context, hostID, name string) error
+	// ownVolumeSets replaces how a host's own volumes are listed in tests.
+	ownVolumeSets func(ctx context.Context, hostID string) (host.OwnVolumes, error)
 	// gitWebhookTrigger replaces GitSource.TriggerSync in tests.
 	gitWebhookTrigger func(ctx context.Context, stackName string)
 	// pendingDeleteRuns holds the hosts whose pending stack deletes are

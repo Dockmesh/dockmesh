@@ -194,6 +194,7 @@ func (s *Service) CreateJob(ctx context.Context, in JobInput) (*Job, error) {
 	if err := s.attachTarget(ctx, &in, nil); err != nil {
 		return nil, err
 	}
+	in.approvedOwn = s.ownVolumesOf(ctx, in)
 	id, err := s.store.createJob(ctx, in)
 	if err != nil {
 		return nil, err
@@ -245,8 +246,12 @@ func (s *Service) UpdateJob(ctx context.Context, id int64, in JobInput) (*Job, e
 	if err := s.prepareJobSwitch(ctx, prev, in.TargetID); err != nil {
 		return nil, err
 	}
+	in.approvedOwn = s.ownVolumesOf(ctx, in)
 	if err := s.store.updateJob(ctx, id, in, prev.TargetID != in.TargetID); err != nil {
 		return nil, err
+	}
+	if in.SavedByAdmin != nil && *in.SavedByAdmin {
+		resolveOwnVolumeNotice(ctx, s.notices, id)
 	}
 	j, err := s.store.getJob(ctx, id)
 	if err != nil {
@@ -276,6 +281,9 @@ func (s *Service) SetJobEnabled(ctx context.Context, id int64, enabled bool) (*J
 		return nil, err
 	}
 	j.Enabled = enabled
+	if !enabled {
+		resolveOwnVolumeNotice(ctx, s.notices, id)
+	}
 	_ = s.schedule(j) //nolint:contextcheck // scheduled runs outlive the request
 	return j, nil
 }
@@ -340,9 +348,31 @@ func (s *Service) JobsUsingTarget(ctx context.Context, targetID int64) ([]Job, e
 	return s.store.jobsUsingTarget(ctx, targetID)
 }
 
+// TargetHoldsOwnVolumes reports whether a kept archive on the target is
+// known to hold one of Dockmesh's own volumes.
+func (s *Service) TargetHoldsOwnVolumes(ctx context.Context, targetID int64) (bool, error) {
+	return s.store.keptRunHoldsOwn(ctx, "target_id", targetID)
+}
+
+// RevokeApprovals ends what an admin approved for the jobs that write to a
+// target. It is for changes of the target by others: they could have left
+// a volume out of a stack only while its jobs were checked.
+func (s *Service) RevokeApprovals(ctx context.Context, targetID int64) error {
+	return s.store.revokeApprovals(ctx, 0, targetID)
+}
+
+// RevokeJobApproval is RevokeApprovals for a job with its own target.
+func (s *Service) RevokeJobApproval(ctx context.Context, jobID int64) error {
+	return s.store.revokeApprovals(ctx, jobID, 0)
+}
+
 func (s *Service) DeleteJob(ctx context.Context, id int64) error {
 	s.unschedule(id)
-	return s.store.deleteJob(ctx, id)
+	if err := s.store.deleteJob(ctx, id); err != nil {
+		return err
+	}
+	resolveOwnVolumeNotice(ctx, s.notices, id)
+	return nil
 }
 
 // RunNow runs a job and blocks until it finishes.

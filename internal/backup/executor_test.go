@@ -18,6 +18,7 @@ import (
 
 	"github.com/dockmesh/dockmesh/internal/backup/targets"
 	"github.com/dockmesh/dockmesh/internal/docker"
+	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 )
 
@@ -30,6 +31,10 @@ type fakeHost struct {
 }
 
 func (f *fakeHost) Pick(string) (hostBackupTarget, error) { return f, nil }
+
+func (f *fakeHost) OwnVolumes(context.Context, string) (host.OwnVolumes, error) {
+	return host.OwnVolumes{}, nil
+}
 
 func (f *fakeHost) VolumeTar(_ context.Context, name string) (io.ReadCloser, error) {
 	if tarErr, failing := f.failVol[name]; failing {
