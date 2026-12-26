@@ -645,8 +645,8 @@ func TestRetentionTriesARefusingFormerTargetOnce(t *testing.T) {
 	}
 }
 
-// One archive that can't be deleted doesn't keep the others on the same
-// former target.
+// An archive that can't be deleted doesn't stop retention from deleting
+// the others on the same former target.
 func TestRetentionGoesOnAfterAnUndeletableArchive(t *testing.T) {
 	ctx := context.Background()
 	lt := newLocTest(t, 0)
