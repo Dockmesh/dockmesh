@@ -72,6 +72,30 @@ test('LDAP sign-in posts to the directory and opens the app', async ({ page, req
   expect(localLogins).toBe(0);
 });
 
+test('LDAP sign-in with a second factor asks for the code', async ({ page, request }) => {
+  const login = await request.post('/api/v1/auth/login', { data: { username: ADMIN, password: password() } });
+  expect(login.ok()).toBeTruthy();
+  const session = await login.json();
+
+  await mockProviders(page);
+  await page.route('**/api/v1/auth/ldap/lab/login', (r) => r.fulfill({ json: { mfa_required: true, mfa_token: 'challenge' } }));
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/auth/mfa', (r) => {
+    sent.push(r.request().postDataJSON());
+    return r.fulfill({ json: session });
+  });
+
+  await page.goto('/login');
+  await page.locator('#login-method').selectOption('ldap:lab');
+  await page.locator('#login-username').fill('ann');
+  await page.locator('#login-password').fill('right');
+  await page.locator('form button[type="submit"]').click();
+  await page.locator('#login-code').fill('123456');
+  await page.locator('form button[type="submit"]').click();
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+  expect(sent).toEqual([{ mfa_token: 'challenge', code: '123456' }]);
+});
+
 test('a refused directory shows the translated reason', async ({ page }) => {
   await mockProviders(page);
   await page.route('**/api/v1/auth/ldap/lab/login', (r) =>

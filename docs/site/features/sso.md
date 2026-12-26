@@ -110,7 +110,9 @@ Until then the **Authentication** page and a notice list the accounts that haven
 
 ## Security notes
 
-SSO sign-ins skip the Dockmesh second factor and the local account lockout. The provider is fully responsible for authenticating the user. LDAP sign-ins have [their own limits](./authentication.md#lockout-and-rate-limits).
+OIDC, SAML and OAuth2 sign-ins skip the Dockmesh second factor and the local account lockout. The provider is fully responsible for authenticating the user.
+
+LDAP only checks a password. A user who turned on [two-factor authentication](./authentication.md#two-factor-authentication) in Dockmesh is asked for the code after it, with the same limits, account lockout and recovery codes as a local user. The LDAP password step has [its own limits](./authentication.md#lockout-and-rate-limits). In the audit log, an LDAP sign-in completed with a code is an `auth.login` with `mfa`, like a local one; without a second factor it is an `auth.sso_login`. If the user lost the authenticator and the recovery codes, an admin can [turn off their 2FA](../admin/users.md#passwords-2fa-and-sessions).
 
 The state cookies used during the redirect are `HttpOnly` and get the `Secure` flag when the request came over HTTPS (directly, or through a [trusted proxy](./authentication.md#client-address-and-trusted-proxies) that sends `X-Forwarded-Proto: https`) or when the base URL starts with `https://`. Serve Dockmesh over HTTPS.
 
