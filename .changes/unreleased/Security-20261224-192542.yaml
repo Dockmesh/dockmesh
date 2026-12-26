@@ -1,3 +1,0 @@
-kind: Security
-body: Volumes that Dockmesh's own containers mount, such as the data volume of a server that runs in a container, can only be browsed, downloaded, removed, backed up or migrated by an admin, whatever they are named. So far this covered only the proxy and agent volumes.
-time: 2026-12-24T19:25:42.770075066Z
