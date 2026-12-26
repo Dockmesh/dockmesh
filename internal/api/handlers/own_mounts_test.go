@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/moby/moby/api/types/container"
@@ -18,6 +19,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/gitsource"
 	"github.com/dockmesh/dockmesh/internal/host"
+	"github.com/dockmesh/dockmesh/internal/migration"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacklock"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -362,6 +364,42 @@ func TestUnlistableHostRefusesMounts(t *testing.T) {
 	e.allowed(t, e.dev, http.MethodPut, "/stacks/plain", map[string]any{"compose": mountsPlain + "# x\n"}, "")
 	e.allowed(t, e.dev, http.MethodPost, "/stacks/bare/deploy", nil, "deploy")
 	e.allowed(t, e.boss, http.MethodPost, "/stacks/plain/deploy", nil, "deploy")
+	e.allowed(t, e.dev, http.MethodPost, "/stacks", map[string]any{"name": "nowhere", "compose": ownMountFiles["external"]}, "")
+
+	// Only a stack someone deployed there before can have an approval left.
+	fromGit := func(name string) int {
+		return e.do(http.MethodPost, "/stacks/from-git", e.dev, map[string]any{"name": name, "host_id": "local",
+			"git": map[string]any{"repo_url": "https://127.0.0.1:1/x.git", "branch": "main"}}).Code
+	}
+	if code := fromGit("fresh"); code == http.StatusServiceUnavailable || code == http.StatusForbidden {
+		t.Errorf("new stack from git: %d", code)
+	}
+	if _, err := e.h.DeployHistory.Record(context.Background(), "gone", "local", "services: {}\n", "", "boss", nil); err != nil {
+		t.Fatal(err)
+	}
+	if code := fromGit("gone"); code != http.StatusServiceUnavailable {
+		t.Errorf("stack from git with a history: %d, want 503", code)
+	}
+}
+
+// Rolling a migration back runs the files of today on the source.
+func TestMigrationRollbackOntoOwnVolumeNeedsAdmin(t *testing.T) {
+	e := newOwnMountEnv(t)
+	e.h.Migrations = migration.NewService(e.db, e.h.Hosts, e.h.Stacks, e.h.Deployments)
+	e.h.Migrations.SetLocks(e.h.StackLocks)
+	e.router.With(middleware.NewAuth(e.h.Auth)).Post("/stacks/{name}/migrate/{id}/rollback", e.h.RollbackMigration)
+	if _, err := e.h.Stacks.Create("moved", ownMountFiles["external"], ""); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := e.h.Migrations.Store().Create(context.Background(), &migration.Migration{ID: "m1", StackName: "moved",
+		SourceHostID: "local", TargetHostID: "agent-1", Status: migration.StatusCompleted, StartedAt: &now, InitiatedBy: "boss"}); err != nil {
+		t.Fatal(err)
+	}
+	e.refused(t, http.MethodPost, "/stacks/moved/migrate/m1/rollback", nil)
+	if m, err := e.h.Migrations.Store().Get(context.Background(), "m1"); err != nil || m.Status != migration.StatusCompleted {
+		t.Errorf("migration %+v, %v", m, err)
+	}
 }
 
 // ownOnWorker makes "state" the volume of an agent on the cluster's worker.
@@ -460,7 +498,7 @@ func TestSwarmAdoptWithOwnVolumeNeedsAdmin(t *testing.T) {
 
 // Scaling starts tasks on more nodes, each with that node's own volume.
 func TestSwarmScaleWithOwnVolumeNeedsAdmin(t *testing.T) {
-	e, _ := newServiceEnv(t)
+	e, f := newServiceEnv(t)
 	ownOnWorker(e)
 	e.role("dep", []rbac.Perm{rbac.PermStacksView, rbac.PermStacksDeploy}, rbac.Global)
 	e.user("u-dep", "dep")
@@ -472,6 +510,10 @@ func TestSwarmScaleWithOwnVolumeNeedsAdmin(t *testing.T) {
 		}
 	}
 	scale("u-dep", "web", "web", http.StatusOK)
+	// The file no longer mounts it, the running service still does.
+	f.mounts = []agents.SwarmMount{{Type: "volume", Source: "state", Target: "/d"}}
+	scale("u-dep", "web", "web", http.StatusForbidden)
+	f.mounts = nil
 	if _, err := e.mgr.Create("named", ownMountFiles["another key"], ""); err != nil {
 		t.Fatal(err)
 	}

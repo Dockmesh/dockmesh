@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -94,6 +95,24 @@ func FindOwnVolumes(hostID string, cs []container.Summary) OwnVolumes {
 	return o
 }
 
+// ErrContainerUnknown means a container that a stack takes mounts from isn't
+// there, so its volumes can't be checked.
+var ErrContainerUnknown = errors.New("can't check the volumes of a container that isn't on the host; create it first")
+
+// Check is In that fails when a container of m isn't on the host.
+func (o OwnVolumes) Check(m compose.Mounts) ([]string, error) {
+	own := o.In(m)
+	if len(own) > 0 {
+		return own, nil
+	}
+	for _, ref := range m.Containers {
+		if id, _ := o.Container(ref); id == "" {
+			return nil, fmt.Errorf("%w: %s", ErrContainerUnknown, ref)
+		}
+	}
+	return nil, nil
+}
+
 // In returns the names of Dockmesh's own volumes among m, sorted. A host
 // path counts when it is the directory of such a volume or lies in it.
 func (o OwnVolumes) In(m compose.Mounts) []string {
@@ -152,18 +171,29 @@ func (o OwnVolumes) OfContainer(ref string) []string {
 }
 
 // Container returns the ID of the container with the name or ID ref and
-// Dockmesh's own volumes it mounts. The ID is "" when none matches exactly
-// or by a prefix of its ID.
+// Dockmesh's own volumes it mounts. The ID is "" when none matches or the
+// start of an ID fits several. The order is Docker's, since a container can
+// be named like the ID of another one.
 func (o OwnVolumes) Container(ref string) (id string, own []string) {
-	for _, c := range o.all {
-		if c.ID == ref || slices.Contains(c.Names, "/"+strings.TrimPrefix(ref, "/")) {
-			return c.ID, o.OfMounts(c.Mounts)
-		}
-		if id == "" && ref != "" && strings.HasPrefix(c.ID, ref) {
-			id, own = c.ID, o.OfMounts(c.Mounts)
-		}
+	if ref == "" {
+		return "", nil
 	}
-	return id, own
+	name := "/" + strings.TrimPrefix(ref, "/")
+	for _, match := range []func(container.Summary) bool{
+		func(c container.Summary) bool { return c.ID == ref },
+		func(c container.Summary) bool { return slices.Contains(c.Names, name) },
+		func(c container.Summary) bool { return strings.HasPrefix(c.ID, ref) },
+	} {
+		i := slices.IndexFunc(o.all, match)
+		if i < 0 {
+			continue
+		}
+		if slices.ContainsFunc(o.all[i+1:], match) {
+			return "", nil
+		}
+		return o.all[i].ID, o.OfMounts(o.all[i].Mounts)
+	}
+	return "", nil
 }
 
 // OfProject is OfMounts for all containers of the compose project.
@@ -193,7 +223,9 @@ func OwnVolumesNotKept(ctx context.Context, h Host, stack, composeYAML, envConte
 	if err != nil {
 		return nil, nil, err
 	}
-	own = set.In(m)
+	if own, err = set.Check(m); err != nil {
+		return nil, nil, err
+	}
 	kept := set.OfProject(stack)
 	for _, v := range own {
 		if !slices.Contains(kept, v) {
@@ -231,6 +263,13 @@ func ListOwnVolumes(ctx context.Context, h Host) (OwnVolumes, error) {
 // addAliases runs until nothing is new: an alias can lead into another one.
 func (o *OwnVolumes) addAliases(vols []volume.Volume) {
 	o.aliases = map[string]string{}
+	for _, v := range vols {
+		if o.Has(v.Name) {
+			for _, p := range safepath.VolumePaths(v.Options) {
+				o.dirs[p] = v.Name
+			}
+		}
+	}
 	for found := true; found; {
 		found = false
 		for _, v := range vols {

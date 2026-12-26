@@ -69,6 +69,9 @@ type Progress struct {
 	// Undo lists what the rollback did, in order: UndoStopTarget,
 	// UndoRemoveVolumes, UndoKeepVolumes, UndoRestartSource.
 	Undo []string `json:"undo,omitempty"`
+	// RollbackBy is the user who asked for the rollback of the completed
+	// migration.
+	RollbackBy string `json:"rollback_by,omitempty"`
 }
 
 // CopiedVolume is one volume a migration copied to the target.

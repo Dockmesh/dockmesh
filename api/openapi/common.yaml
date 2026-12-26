@@ -312,6 +312,7 @@ components:
               items:
                 type: string
                 enum: [stop_target, remove_target_volumes, keep_target_volumes, restart_source]
+            rollback_by: {type: string, description: ID of the user who rolled the completed migration back.}
         started_at: {type: string, format: date-time}
         completed_at: {type: string, format: date-time}
         error_message: {type: string}

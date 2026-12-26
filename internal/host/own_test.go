@@ -1,11 +1,13 @@
 package host
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/volume"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
 )
@@ -68,6 +70,71 @@ func TestOwnVolumesIn(t *testing.T) {
 	} {
 		if got := set.In(tt.m); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// Docker takes a full ID before a name, and a name before the start of an ID.
+func TestOwnVolumesContainerOrder(t *testing.T) {
+	state := []container.MountPoint{{Type: mount.TypeVolume, Name: "state"}}
+	set := FindOwnVolumes("local", []container.Summary{
+		{ID: "decoy", Names: []string{"/abc123"}, Image: "alpine"},
+		{ID: "abc999", Names: []string{"/other"}, Image: "alpine"},
+		{ID: "abc123", Names: []string{"/server"}, Image: OwnImagePrefix + "dockmesh:1", Mounts: state},
+	})
+	for _, tt := range []struct {
+		ref, id string
+		own     bool
+	}{
+		{"abc123", "abc123", true},
+		{"/server", "abc123", true},
+		{"dec", "decoy", false},
+		{"abc", "", false},
+		{"", "", false},
+		{"./server", "", false},
+	} {
+		id, own := set.Container(tt.ref)
+		if id != tt.id || (len(own) > 0) != tt.own {
+			t.Errorf("%q: %q %v", tt.ref, id, own)
+		}
+		_, err := set.Check(compose.Mounts{Containers: []string{tt.ref}})
+		if errors.Is(err, ErrContainerUnknown) != (tt.id == "") {
+			t.Errorf("%q: check %v", tt.ref, err)
+		}
+	}
+}
+
+// Other volumes and host paths reach the data of an own volume where its
+// driver options lead.
+func TestOwnVolumeWithDriverOptions(t *testing.T) {
+	set := FindOwnVolumes("local", []container.Summary{
+		{ID: "s", Image: OwnImagePrefix + "dockmesh:1", Mounts: []container.MountPoint{
+			{Type: mount.TypeVolume, Name: "state", Source: "/var/lib/docker/volumes/state/_data"},
+			{Type: mount.TypeVolume, Name: "share", Source: "/var/lib/docker/volumes/share/_data"},
+		}},
+	})
+	bind := func(name, dir string) volume.Volume {
+		return volume.Volume{Name: name, Options: map[string]string{"type": "none", "o": "bind", "device": dir}}
+	}
+	nfs := func(name, addr, export string) volume.Volume {
+		return volume.Volume{Name: name, Options: map[string]string{"type": "nfs", "o": "addr=" + addr, "device": ":" + export}}
+	}
+	set.addAliases([]volume.Volume{
+		bind("second", "/srv/dm"), bind("deeper", "/srv/dm/keys"), bind("state", "/srv/dm"), bind("app", "/srv/app"),
+		nfs("share", "nas", "/export/dm"), nfs("share2", "10.0.0.1", "/export/dm/"), nfs("app-share", "nas", "/export/app"),
+	})
+	for _, tt := range []struct {
+		m    compose.Mounts
+		want []string
+	}{
+		{compose.Mounts{Paths: []string{"/srv/dm"}}, []string{"state"}},
+		{compose.Mounts{Volumes: []string{"second"}}, []string{"state"}},
+		{compose.Mounts{Volumes: []string{"deeper"}}, []string{"state"}},
+		{compose.Mounts{Volumes: []string{"share2"}}, []string{"share"}},
+		{compose.Mounts{Volumes: []string{"app", "app-share"}, Paths: []string{"/srv/dm2"}}, nil},
+	} {
+		if got := set.In(tt.m); !slices.Equal(got, tt.want) {
+			t.Errorf("%+v: %v, want %v", tt.m, got, tt.want)
 		}
 	}
 }

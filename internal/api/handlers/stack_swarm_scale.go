@@ -129,6 +129,9 @@ func (h *Handlers) scaleOnCluster(w http.ResponseWriter, r *http.Request) bool {
 		})
 		return true
 	}
+	if h.refuseOwnMountsLive(w, r, clusterID, reader, name, svc.ID) {
+		return true
+	}
 	switch svc.UpdateState {
 	case "updating", "paused", "rollback_started", "rollback_paused":
 		writeJSON(w, http.StatusConflict, map[string]string{

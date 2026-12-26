@@ -41,6 +41,7 @@ type serviceSwarm struct {
 	// previous are the mounts of the spec a rollback goes back to, nil
 	// from an agent that doesn't tell.
 	previous *[]agents.SwarmMount
+	mounts   []agents.SwarmMount
 }
 
 func (f *serviceSwarm) SwarmRotates(string) bool { return false }
@@ -50,7 +51,7 @@ func (f *serviceSwarm) SwarmServiceRefs(context.Context, string, agents.SwarmSer
 }
 
 func (f *serviceSwarm) SwarmService(_ context.Context, _, service string) (agents.SwarmServiceDetail, error) {
-	return agents.SwarmServiceDetail{SwarmService: agents.SwarmService{ID: service}, PreviousMounts: f.previous}, nil
+	return agents.SwarmServiceDetail{SwarmService: agents.SwarmService{ID: service}, PreviousMounts: f.previous, Mounts: f.mounts}, nil
 }
 
 func (f *serviceSwarm) SwarmObjects(context.Context, string) (agents.SwarmObjectsResp, error) {

@@ -14,6 +14,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/docker"
 	"github.com/dockmesh/dockmesh/internal/host"
 )
@@ -56,13 +57,20 @@ func (s *Service) checkMounts(ctx context.Context, m *Migration) error {
 	if err != nil {
 		return err
 	}
-	proj, err := host.LoadComposeText(dctx, m.StackName, spec.Compose, spec.Env)
+	return s.checkSpecMounts(dctx, m.StackName, spec, m.InitiatedBy, m.SourceHostID, m.TargetHostID)
+}
+
+func (s *Service) checkSpecMounts(dctx context.Context, stack string, spec deploy.Spec, userID string, hostIDs ...string) error {
+	if s.mayMount == nil {
+		return nil
+	}
+	proj, err := host.LoadComposeText(dctx, stack, spec.Compose, spec.Env)
 	if err != nil {
 		return fmt.Errorf("parse compose: %w", err)
 	}
 	mounts := compose.MountsOf(proj)
-	for _, id := range []string{m.SourceHostID, m.TargetHostID} {
-		if err := s.mayMount(ctx, id, mounts, m.InitiatedBy); err != nil {
+	for _, id := range hostIDs {
+		if err := s.mayMount(dctx, id, mounts, userID); err != nil {
 			return err
 		}
 	}

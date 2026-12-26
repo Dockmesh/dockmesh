@@ -852,6 +852,13 @@ func (s *Service) rollback(ctx context.Context, m *Migration, stopTarget bool, r
 	// The source's volumes stay on disk until purge-source, so a restart
 	// re-attaches the pre-migration data.
 	p := m.progress()
+	// The files may have changed since the migration ended.
+	if p.RollbackBy != "" {
+		if err := s.checkSpecMounts(dctx, m.StackName, spec, p.RollbackBy, m.SourceHostID); err != nil {
+			s.recordFailed(ctx, m.ID, "rollback", note("nothing undone: "+err.Error()))
+			return
+		}
+	}
 	committed := s.committed(ctx, m)
 	// Checked before either host is touched: a deploy since then owns the
 	// stack, and on the target it runs on the volumes copied there.
@@ -1050,8 +1057,9 @@ func (s *Service) Preflight(ctx context.Context, stackName, targetHostID string)
 // removed: the source would start on empty volumes.
 var ErrPurged = errors.New("the migration was finalised and its volumes on the source removed; it can't be rolled back")
 
-// Rollback triggers a manual rollback for a completed migration.
-func (s *Service) Rollback(ctx context.Context, migrationID string) error {
+// Rollback triggers a manual rollback for a completed migration, asked for
+// by userID.
+func (s *Service) Rollback(ctx context.Context, migrationID, userID string) error {
 	s.finishMu.Lock()
 	defer s.finishMu.Unlock()
 	m, err := s.store.Get(ctx, migrationID)
@@ -1070,6 +1078,11 @@ func (s *Service) Rollback(ctx context.Context, migrationID string) error {
 		return err
 	} else if active {
 		return ErrMigrationActive
+	}
+	// Stored before the claim, so a restart can't resume without it.
+	m.progress().RollbackBy = userID
+	if err := s.store.UpdateProgress(ctx, m.ID, m.Progress); err != nil {
+		return err
 	}
 	claimed, err := s.store.claimRollback(ctx, m.ID)
 	if err != nil {

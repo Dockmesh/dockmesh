@@ -356,6 +356,45 @@ func TestMigrationAsksAboutExternalVolumes(t *testing.T) {
 	}
 }
 
+// The files can change between a migration and its rollback, and another
+// user than the one who migrated can ask for it.
+func TestRollbackAsksForTheUserWhoWantsIt(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		shortHostWait(t)
+		e := volumeEnv(t)
+		m := e.migrateDB(t)
+		if m.Status != StatusCompleted {
+			t.Fatalf("status %s: %s", m.Status, m.ErrorMessage)
+		}
+		refuse := func(_ context.Context, hostID string, m compose.Mounts, userID string) error {
+			if hostID != "agent0" || userID != "u2" || !slices.Contains(m.Volumes, "db_pgdata") {
+				t.Errorf("asked about %s %v for %s", hostID, m.Volumes, userID)
+			}
+			return errors.New("not for you")
+		}
+		e.svc.SetMountCheck(refuse)
+		stops := e.target.stopCount()
+		e.source.offline.Store(restart)
+		if err := e.svc.Rollback(context.Background(), m.ID, "u2"); err != nil {
+			t.Fatal(err)
+		}
+		if restart {
+			again := NewService(e.db, fakeHosts{"agent0": e.source, "agent1": e.target}, e.mgr, e.svc.deployments)
+			waitForRuns(t, again)
+			again.SetMountCheck(refuse)
+			again.Recover(context.Background())
+			e.source.offline.Store(false)
+		}
+		m = e.wait(t, m.ID)
+		if m.Status != StatusFailed || !strings.Contains(m.ErrorMessage, "nothing undone: not for you") {
+			t.Errorf("restart %v: status %s: %s", restart, m.Status, m.ErrorMessage)
+		}
+		if got := e.target.stopCount(); got != stops {
+			t.Errorf("restart %v: the target was stopped %d times", restart, got-stops)
+		}
+	}
+}
+
 func TestMigrationCopiesNamedVolume(t *testing.T) {
 	e := volumeEnv(t)
 	m := e.migrateDB(t)
@@ -471,7 +510,7 @@ func TestRollbackOfCompletedMigrationKeepsTargetVolumes(t *testing.T) {
 	if m.Status != StatusCompleted {
 		t.Fatalf("status %s: %s", m.Status, m.ErrorMessage)
 	}
-	if err := e.svc.Rollback(context.Background(), m.ID); err != nil {
+	if err := e.svc.Rollback(context.Background(), m.ID, "u1"); err != nil {
 		t.Fatal(err)
 	}
 	m = e.wait(t, m.ID)
@@ -606,7 +645,7 @@ func TestRollbackRefusedAfterPurge(t *testing.T) {
 	if err := e.svc.PurgeSource(context.Background(), m.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.Rollback(context.Background(), m.ID); !errors.Is(err, ErrPurged) {
+	if err := e.svc.Rollback(context.Background(), m.ID, "u1"); !errors.Is(err, ErrPurged) {
 		t.Fatalf("rollback after purge: %v", err)
 	}
 }

@@ -228,8 +228,30 @@ func (h *Handlers) refuseOwnMountsRollback(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusConflict, "can't tell which volumes the previous version mounts; update the agent on "+h.hostDisplayName(r.Context(), reader)+", or ask an admin to roll back")
 		return true
 	}
+	return h.refuseOwnServiceMounts(w, r, clusterID, stack, *d.PreviousMounts)
+}
+
+// refuseOwnMountsLive is refuseOwnMountsSwarm for what the service mounts
+// now, which can differ from the stack's file.
+func (h *Handlers) refuseOwnMountsLive(w http.ResponseWriter, r *http.Request, clusterID, reader, stack, serviceID string) bool {
+	if h.callerIsAdmin(r) {
+		return false
+	}
+	d, err := h.swarmRotations().SwarmService(r.Context(), reader, serviceID)
+	if err != nil {
+		writeClusterReadError(w, err)
+		return true
+	}
+	if len(d.Mounts) >= agents.MaxListItems {
+		writeError(w, http.StatusConflict, "the service has too many mounts to check them; ask an admin")
+		return true
+	}
+	return h.refuseOwnServiceMounts(w, r, clusterID, stack, d.Mounts)
+}
+
+func (h *Handlers) refuseOwnServiceMounts(w http.ResponseWriter, r *http.Request, clusterID, stack string, mounts []agents.SwarmMount) bool {
 	var m compose.Mounts
-	for _, mp := range *d.PreviousMounts {
+	for _, mp := range mounts {
 		switch mount.Type(mp.Type) {
 		case mount.TypeVolume:
 			m.Volumes = append(m.Volumes, mp.Source)

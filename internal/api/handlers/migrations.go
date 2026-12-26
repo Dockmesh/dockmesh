@@ -214,7 +214,10 @@ func (h *Handlers) RollbackMigration(w http.ResponseWriter, r *http.Request) {
 	if !h.allowedOnMigration(w, r, m, rbac.PermStacksDeploy) {
 		return
 	}
-	if err := h.Migrations.Rollback(r.Context(), m.ID); err != nil {
+	if d, err := h.Stacks.Get(name); err == nil && h.refuseOwnMountsRestart(w, r, name, d.Compose, d.Env, m.SourceHostID) {
+		return
+	}
+	if err := h.Migrations.Rollback(r.Context(), m.ID, middleware.UserID(r.Context())); err != nil {
 		if writeMigrationConflict(w, err) {
 			return
 		}

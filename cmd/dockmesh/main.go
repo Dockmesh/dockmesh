@@ -1232,9 +1232,13 @@ func main() {
 		if err != nil {
 			return err
 		}
-		own, err := host.ListOwnVolumes(ctx, h)
-		if err == nil && len(own.In(m)) > 0 {
-			err = migration.ErrOwnVolume
+		set, err := host.ListOwnVolumes(ctx, h)
+		if err != nil {
+			return err
+		}
+		own, err := set.Check(m)
+		if len(own) > 0 {
+			return migration.ErrOwnVolume
 		}
 		return err
 	})
