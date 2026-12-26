@@ -1294,11 +1294,9 @@
       }
       await loadTarget();
       if (cluster || seq !== loadSeq) return;
-      try {
-        services = await api.stacks.status(stack, stackHost);
-      } catch {
-        services = [];
-      }
+      const live = await api.stacks.status(stack, stackHost).catch(() => []);
+      if (seq !== loadSeq) return;
+      services = live;
       await loadReplicaCounts();
     } catch (err) {
       if (seq !== loadSeq) return;
@@ -1756,7 +1754,7 @@
     if (canDeploy && cluster) out.push({ label: m.cl_img_check(), icon: RefreshCw, onclick: () => (showImages = true) });
     if (allowed('stacks.delete')) {
       out.push({ separator: true });
-      out.push({ label: m.stacks_d_delete_stack(), icon: Trash2, danger: true, disabled: anyBusy, onclick: openDelete });
+      out.push({ label: m.stacks_d_delete_stack(), icon: Trash2, danger: true, disabled: anyBusy || !targetLoaded, onclick: openDelete });
     }
     return out;
   });
@@ -2608,7 +2606,7 @@
             {/if}
           </div>
           <div>
-            <button type="button" class="dm-btn dm-btn-danger" onclick={openDelete} disabled={anyBusy}><Trash2 size={13} /> {m.stacks_d_delete_stack()}</button>
+            <button type="button" class="dm-btn dm-btn-danger" onclick={openDelete} disabled={anyBusy || !targetLoaded}><Trash2 size={13} /> {m.stacks_d_delete_stack()}</button>
           </div>
         </div>
       </div>
