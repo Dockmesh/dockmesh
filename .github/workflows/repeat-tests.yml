@@ -1,0 +1,103 @@
+name: repeat tests
+
+# Repeats the Go tests (random order, two CPUs) and the Playwright flows to
+# find tests that fail at random before they stop a PR. Not a required check.
+on:
+  schedule:
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/repeat-tests.yml]
+
+concurrency:
+  group: repeat-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: go (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: handlers 1, group: handlers}
+          - {name: handlers 2, group: handlers}
+          - {name: other packages 1, group: rest}
+          - {name: other packages 2, group: rest}
+    env:
+      GOMAXPROCS: 2
+      ROUNDS: ${{ github.event_name == 'pull_request' && 1 || 5 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: scripts/retry.sh go mod download
+      - name: repeat
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          handlers=github.com/dockmesh/dockmesh/internal/api/handlers
+          if [ "$GROUP" = handlers ]; then
+            pkgs=$handlers
+          else
+            pkgs=$(go list ./... | grep -vxF "$handlers")
+          fi
+          failed=0
+          for round in $(seq "$ROUNDS"); do
+            echo "::group::round $round"
+            go test -race -shuffle=on -count=1 -timeout 30m $pkgs > "$RUNNER_TEMP/out.txt" 2>&1 || {
+              failed=$((failed + 1))
+              cat "$RUNNER_TEMP/out.txt"
+              {
+                echo "Round $round:"
+                echo '```'
+                grep -E '^ *--- FAIL|^FAIL.*\.|DATA RACE|^-test.shuffle' "$RUNNER_TEMP/out.txt"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            }
+            echo "::endgroup::"
+          done
+          echo "$failed of $ROUNDS rounds failed"
+          [ "$failed" -eq 0 ]
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ROUNDS: ${{ github.event_name == 'pull_request' && 1 || 10 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: scripts/retry.sh go mod download
+      - name: build
+        run: |
+          cd web
+          npm ci
+          npm run build
+          # Nothing comes from Microsoft's package source, and it fails at times.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          ../scripts/retry.sh npx playwright install --with-deps chromium
+          mkdir -p ../cmd/dockmesh/web_dist
+          cp -r build/* ../cmd/dockmesh/web_dist/
+          cd ..
+          CGO_ENABLED=0 go build -trimpath -o dockmesh ./cmd/dockmesh
+      - name: repeat
+        run: web/tests/run-ephemeral.sh --repeat-each="$ROUNDS"
