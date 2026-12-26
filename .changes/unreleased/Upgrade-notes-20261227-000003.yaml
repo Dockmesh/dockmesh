@@ -1,5 +1,5 @@
 kind: Upgrade notes
-body: 'If custom roles deploy or roll back Swarm stacks that use secrets or configs, give them the new level Swarm secrets & configs: View on the cluster. Custom roles start at None there, and without it such deploys and rollbacks are refused; the built-in roles have it. Two more rights are new: roles with Hosts: Manage on everything can now add and remove Swarm workers and rotate the join tokens, and the built-in Admin role may manage the proxy''s DNS credentials and certificate keys, which other roles get only when you add it'
+body: 'If custom roles deploy or roll back Swarm stacks that use secrets or configs, give them the new level Swarm secrets & configs: View on the cluster. Custom roles start at None there, and without it such deploys and rollbacks are refused; the built-in roles have it, and Admin and Host Admin can also create, rotate and delete secrets and configs and read the contents of configs. Two more rights are new: roles with Hosts: Manage on everything, a global Host Admin included, can now add and remove Swarm workers and rotate the join tokens, and the built-in Admin role may manage the proxy''s DNS credentials and certificate keys, which other roles get only when you add it'
 time: 2026-12-27T00:00:03.000000000Z
 custom:
     Audience: 'admins'

@@ -52,7 +52,8 @@ In a release PR (title `release: vX.Y.Z`, label `no-changelog`):
 
    `batch` moves the fragments into `.changes/vX.Y.Z.md`; edit that file if something still
    needs changing and run `changie merge` again. Leave out `--header-path` without a summary.
-5. Commit `.changes/` and `CHANGELOG.md` together. CI fails when `CHANGELOG.md` doesn't match
+5. Delete `.changes/unreleased/prerelease.md` if a candidate used it.
+6. Commit `.changes/` and `CHANGELOG.md` together. CI fails when `CHANGELOG.md` doesn't match
    what `changie merge` generates.
 
 After the release PR is merged, tag the merge commit (`git tag vX.Y.Z && git push origin vX.Y.Z`).
@@ -179,8 +180,8 @@ For a candidate the release workflow:
   text, but GHSA ids and advisory links are left out of a candidate's notes and manifest:
   advisories are published with the final release. The fragments themselves are public as soon
   as they are pushed, so an advisory id goes into a fragment only once the advisory is published;
-  `.changes/unreleased/prerelease.md`, if it is there, follows the fixed first sentence of the
-  notes and says what to test. Delete it in the release PR of the final version;
+- puts `.changes/unreleased/prerelease.md`, if it is there, after the fixed opening of the
+  notes; use it to say what to test;
 - builds, packages and checksums every asset exactly as for a release;
 - publishes a GitHub pre-release that never becomes latest, whatever its number, and skips
   the get.dockmesh.dev cache purge and the website sync.

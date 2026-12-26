@@ -1,3 +1,3 @@
 kind: Added
-body: '**Reverse proxy:** Upload your own certificate and key, for example from an internal CA, and serve sites with it. The upload is checked (key matches, chain complete, not expired), the key is stored encrypted and never shown again, and a notice warns 14 days before the certificate expires'
+body: '**Reverse proxy:** Upload your own certificate and key, for example from an internal CA, and serve sites with it. The upload is checked (key matches, chain complete, not expired), the key is stored encrypted, never shown again and handed to Caddy as a read-only file, and a notice warns 14 days before the certificate expires'
 time: 2026-12-27T00:00:15.000000000Z
