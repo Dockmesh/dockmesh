@@ -1330,10 +1330,12 @@
       everDeployed = !!d;
       homeHostId = d?.host_id || entry?.target_host || null;
       cluster = d?.target_kind === 'cluster' ? { id: d.target_id, name: d.target_name || d.target_id, deployedAt: d.deployed_at } : null;
-    } catch {
-      /* keep the last known target */
+      targetLoaded = true;
+    } catch (err) {
+      if (stack !== name) return;
+      // Without a known target, a deploy could start a second copy elsewhere.
+      if (!targetLoaded) toast.error(m.stacks_d_load_failed(), err instanceof ApiError ? err.message : undefined);
     }
-    targetLoaded = true;
     if (cluster) services = [];
     await Promise.all([loadSwarmServices(), loadSwarmChanges()]);
   }
@@ -1349,13 +1351,19 @@
 
   async function refreshStatus() {
     if (cluster) return loadSwarmServices();
+    const stack = name;
+    const host = stackHost;
+    const current = () => stack === name && host === stackHost && !cluster;
     try {
-      services = await api.stacks.status(name, stackHost);
+      const got = await api.stacks.status(stack, host);
+      if (current()) services = got;
     } catch { /* ignore */ }
+    if (!current()) return;
     try {
-      unfinished = await api.stacks.unfinished(name, stackHost);
+      const got = await api.stacks.unfinished(stack, host);
+      if (current()) unfinished = got;
     } catch {
-      unfinished = null;
+      if (current()) unfinished = null;
     }
   }
 

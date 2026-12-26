@@ -1,5 +1,5 @@
-// A confirm dialog is about the page it was opened on. Going back to another
-// stack must neither keep it open nor turn its answer on that stack.
+// A dialog is about the page it was opened on. Going to another one must
+// neither keep it open nor turn its answer on that page.
 import { test, expect, type Page } from '@playwright/test';
 import { ADMIN, ROLE_USERS, password, signIn } from './env';
 

@@ -298,20 +298,23 @@
       const plan = await api.drains.plan(planned);
       if (planned === id) drainPlan = plan;
     }
-    catch (err) { toast.error(m.hosts_plan_failed(), err instanceof ApiError ? err.message : undefined); }
-    finally { drainLoading = false; }
+    catch (err) {
+      if (planned === id) toast.error(m.hosts_plan_failed(), err instanceof ApiError ? err.message : undefined);
+    }
+    finally { if (planned === id) drainLoading = false; }
   }
   async function executeDrain() {
+    const host = id;
     drainBusy = true;
     try {
       const confirmHooks = drainHooksConfirmed ? Object.fromEntries(drainHooks.map((h) => [h.stack, h.hooks.digest])) : {};
-      const d = await api.drains.execute(id, confirmHooks);
+      const d = await api.drains.execute(host, confirmHooks);
       toast.success(m.hosts_drain_started(), m.hosts_drain_queued({ n: d.plan.length }));
-      showDrain = false;
+      if (host === id) showDrain = false;
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.body?.code === 'hooks_unconfirmed') {
         toast.error(m.hosts_drain_failed(), m.migration_hooks_changed());
-        openDrain();
+        if (host === id) openDrain();
       } else {
         toast.error(m.hosts_drain_failed(), err instanceof ApiError ? err.message : undefined);
       }
