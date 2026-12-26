@@ -296,6 +296,10 @@ var preReleaseTag = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|
 // preReleaseSummary opens the notes of every release candidate.
 const preReleaseSummary = "This is a pre-release for testing the next version. Don't install it on a production server; it is offered only to installations on the pre-release update channel."
 
+// preReleaseIntro is an optional file next to the fragments with what to test
+// in the next candidates. header.md is the final release's summary.
+const preReleaseIntro = "prerelease.md"
+
 // preReleaseSection builds a release candidate's section from the fragments
 // that are not released yet: a candidate gets no section in CHANGELOG.md,
 // the final release does.
@@ -307,7 +311,11 @@ func preReleaseSection(fragDir, version string, now time.Time) (*changelog.Secti
 	if err != nil {
 		return nil, err
 	}
-	header := fmt.Sprintf("## [%s] - %s [normal]\n\n%s", strings.TrimPrefix(version, "v"), now.UTC().Format("2006-01-02"), preReleaseSummary)
+	intro, err := os.ReadFile(filepath.Join(fragDir, preReleaseIntro)) //nolint:gosec // repository file
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	header := fmt.Sprintf("## [%s] - %s [normal]\n\n%s\n\n%s", strings.TrimPrefix(version, "v"), now.UTC().Format("2006-01-02"), preReleaseSummary, intro)
 	sections, err := changelog.Parse(renderSection(header, byKind))
 	if err != nil {
 		return nil, fmt.Errorf("fragments: %w", err)

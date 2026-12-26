@@ -1,0 +1,3 @@
+kind: Added
+body: '**Stacks:** Disable a single variable on the Environment tab: it keeps its value but is neither passed to the containers nor used for `${VAR}`, and deploys list it'
+time: 2026-12-27T00:00:06.000000000Z

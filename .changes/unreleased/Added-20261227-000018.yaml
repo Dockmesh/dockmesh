@@ -1,0 +1,3 @@
+kind: Added
+body: '**Swarm:** Set a node to active, pause or drain. A drain first shows where each service''s tasks can go, which data stays on the node and what keeps running. The last active node can''t be paused or drained'
+time: 2026-12-27T00:00:18.000000000Z

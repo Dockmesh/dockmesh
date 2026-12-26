@@ -2646,8 +2646,9 @@ components:
             references from the project folder, re-read on the server. `sum`
             is the one `POST /stacks/adopt/preview` returned; when the files
             differ the adopt is refused with 409 `project_files_changed`.
-            Can't be combined with `env` or `bundle`. The referenced files
-            count as confirmed for the first deploy.
+            Can't be combined with `env` or `bundle`. On the server's host
+            the referenced files count as confirmed for the first deploy;
+            files read on an agent host are confirmed at that deploy.
           required: [sum]
           properties:
             with_env: {type: boolean}

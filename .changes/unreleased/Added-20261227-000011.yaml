@@ -1,0 +1,3 @@
+kind: Added
+body: '**Image updates:** Newer version tags of pinned images, for example `nginx:1.27.3` to `1.28.0`, for containers with the label `dev.dockmesh.update.semver` (`major`, `minor` or `patch`)'
+time: 2026-12-27T00:00:11.000000000Z

@@ -1,0 +1,3 @@
+kind: Security
+body: 'When a failing healthcheck prints values of the stack''s environment, deploy, scale and update errors now show `********` instead; values shorter than 4 characters stay readable. On agent hosts this needs the updated agent'
+time: 2026-12-27T00:00:03.000000000Z

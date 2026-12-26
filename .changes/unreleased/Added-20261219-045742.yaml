@@ -1,3 +1,0 @@
-kind: Added
-body: 'Reverse proxy sites can point at a container on an agent host: Caddy stays on the server and the traffic goes through the agent''s outbound connection, so the container needs no published port. The agent only connects to containers labelled dockmesh.tunnel=true on a port they expose (#299).'
-time: 2026-12-19T04:57:42.528284136Z

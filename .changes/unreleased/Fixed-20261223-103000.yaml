@@ -1,3 +1,0 @@
-kind: Fixed
-body: A deleted host or Swarm cluster disappears from the Updates page at once, together with its stored image checks. An offline host keeps its row
-time: 2026-12-23T10:30:00.000000000Z

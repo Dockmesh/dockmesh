@@ -27,7 +27,7 @@ const CaddyTrack = "2.11.x"
 // MinSerial is the serial of the newest manifest known when this release
 // was built. A fresh install refuses anything older, so an old genuine
 // manifest can't be replayed to it.
-const MinSerial int64 = 1797638400
+const MinSerial int64 = 1798283777
 
 // ManifestURL is where the release workflow of Dockmesh/caddy publishes
 // the manifest; the bundle sits next to it. The location is not trusted,

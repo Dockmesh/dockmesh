@@ -1,0 +1,3 @@
+kind: Changed
+body: 'The role editor and the docs now say that Backups: Manage gives access to everything in the backups, including a `.env` that is stored unencrypted: whoever has this level chooses where backups are written'
+time: 2026-12-27T00:00:07.000000000Z

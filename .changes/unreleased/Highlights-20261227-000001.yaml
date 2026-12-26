@@ -1,0 +1,3 @@
+kind: Highlights
+body: '**Deploys with Docker Compose''s own engine.** Nearly every compose setting now applies, and a deploy only replaces the services that changed. New installations start with it. Upgraded ones stay on the earlier engine, now called Classic, until you switch a host on its Maintenance tab.'
+time: 2026-12-27T00:00:01.000000000Z

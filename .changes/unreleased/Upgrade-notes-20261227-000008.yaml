@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'Your hosts keep deploying with the Classic engine, and nothing changes until you switch a host on its Maintenance tab. 0.8.0 removes Classic, so a notice lists the hosts that still use it. Before you switch, update the host''s agent and run **Check before switching**: settings that Classic ignored start to apply, for example memory limits, but also devices and security options, and the first deploy of each stack replaces its containers once. A stack that Compose takes over keeps its number of containers until you choose **Follow the file** on the stack page'
+time: 2026-12-27T00:00:08.000000000Z
+custom:
+    Audience: 'admins'
+    Gate: 'v07-classic-engine-notice'
+    Id: 'compose-engine'

@@ -18,7 +18,7 @@ import (
 // DefaultDNSImage is Dockmesh's Caddy build with the DNS provider modules
 // this release was tested with. DNS-01 moves the proxy to it when the
 // channel manifest offers no stable release of that image.
-const DefaultDNSImage = "ghcr.io/dockmesh/caddy:2.11.9@sha256:337bb08c56bd76f023b12f3eab32b433998d3075474f8ed1611453ab7880e54e"
+const DefaultDNSImage = "ghcr.io/dockmesh/caddy:2.11.9@sha256:3db3632286487e674c8c245ea4e83c145468dd386ce6543eb2fdd8f35e4fb257"
 
 // dnsImageRepo is the repository path of the images with the DNS modules;
 // a mirror may serve them under another registry host.

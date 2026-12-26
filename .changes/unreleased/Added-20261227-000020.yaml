@@ -1,0 +1,3 @@
+kind: Added
+body: '**Swarm:** A stack can define its own secrets (from a variable of its environment) and configs (from a file in the stack folder, inline content or a variable). Changing a value and deploying rolls the services over to it. Versions no service uses are removed, and deleting the stack removes them all'
+time: 2026-12-27T00:00:20.000000000Z

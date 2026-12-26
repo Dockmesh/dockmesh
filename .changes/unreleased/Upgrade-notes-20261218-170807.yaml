@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: 'Image updates are still announced as soon as they are found: the new minimum age is 0 on existing installs, and updates announced before keep their state. Set it under Settings, Updates.'
-time: 2026-12-18T17:08:07.178135148Z
-custom:
-    Audience: all
-    Gate: none - the only snapshot change is the new min_age_days field on existing results, which new-build-fields takes (value 0 on upgrade)
-    Id: image-update-min-age

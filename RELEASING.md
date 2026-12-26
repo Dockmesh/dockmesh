@@ -52,7 +52,8 @@ In a release PR (title `release: vX.Y.Z`, label `no-changelog`):
 
    `batch` moves the fragments into `.changes/vX.Y.Z.md`; edit that file if something still
    needs changing and run `changie merge` again. Leave out `--header-path` without a summary.
-5. Commit `.changes/` and `CHANGELOG.md` together. CI fails when `CHANGELOG.md` doesn't match
+5. Delete `.changes/unreleased/prerelease.md` if a candidate used it.
+6. Commit `.changes/` and `CHANGELOG.md` together. CI fails when `CHANGELOG.md` doesn't match
    what `changie merge` generates.
 
 After the release PR is merged, tag the merge commit (`git tag vX.Y.Z && git push origin vX.Y.Z`).
@@ -161,8 +162,8 @@ trusts it.
 
 A release candidate `vX.Y.Z-rc.N` is a real, installable build for testing the next release, the
 update path from one candidate to the next included, without offering it to anyone who didn't
-ask for it. Only the maintainer tags candidates; no release PR is needed and nothing in
-`.changes/` or `CHANGELOG.md` changes.
+ask for it. Only the maintainer tags candidates; no release PR is needed and `changie batch` isn't
+run: the fragments stay in `.changes/unreleased/` for the final release.
 
 ```bash
 git fetch origin
@@ -179,6 +180,8 @@ For a candidate the release workflow:
   text, but GHSA ids and advisory links are left out of a candidate's notes and manifest:
   advisories are published with the final release. The fragments themselves are public as soon
   as they are pushed, so an advisory id goes into a fragment only once the advisory is published;
+- puts `.changes/unreleased/prerelease.md`, if it is there, after the fixed opening of the
+  notes; use it to say what to test;
 - builds, packages and checksums every asset exactly as for a release;
 - publishes a GitHub pre-release that never becomes latest, whatever its number, and skips
   the get.dockmesh.dev cache purge and the website sync.

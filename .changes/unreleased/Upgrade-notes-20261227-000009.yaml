@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'Image updates that were announced before are not announced again, and new ones are still announced at once; set a minimum age under Settings → Updates if you want to wait. Update the agents, so that images in registries only their host reaches are checked too'
+time: 2026-12-27T00:00:09.000000000Z
+custom:
+    Audience: 'all'
+    Gate: 'image-checks-per-platform image-checks-error-reasons'
+    Id: 'image-update-checks'
