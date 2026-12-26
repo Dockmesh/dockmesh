@@ -1,6 +1,7 @@
 package safepath
 
 import (
+	"net/url"
 	"path"
 	"strings"
 )
@@ -16,20 +17,27 @@ func VolumePaths(opts map[string]string) []string {
 			out = append(out, path.Clean(p))
 		}
 	}
+	// A bind mount ignores the type, so the device counts whatever it says.
 	dev := opts["device"]
+	add(dev)
 	switch typ := opts["type"]; {
 	case strings.HasPrefix(typ, "nfs"):
 		// An IPv6 server is in brackets.
-		if _, export, ok := strings.Cut(dev[strings.LastIndex(dev, "]")+1:], ":"); ok {
+		addr := dev
+		if strings.HasPrefix(dev, "[") {
+			_, addr, _ = strings.Cut(dev, "]")
+		}
+		if _, export, ok := strings.Cut(addr, ":"); ok {
 			out = append(out, "nfs:"+path.Clean("/"+export))
 		}
 	case typ == "cifs" || strings.HasPrefix(typ, "smb"):
-		// Shares and their folders ignore case.
+		// Shares ignore case, and Docker decodes the address.
+		if d, err := url.PathUnescape(dev); err == nil {
+			dev = d
+		}
 		if _, share, ok := strings.Cut(strings.TrimLeft(strings.ReplaceAll(dev, `\`, "/"), "/"), "/"); ok {
 			out = append(out, "cifs:"+strings.ToLower(path.Clean("/"+share)))
 		}
-	default:
-		add(dev)
 	}
 	// The kernel drops the backslashes in the paths of overlay layers.
 	for _, o := range strings.Split(strings.ReplaceAll(opts["o"], `\`, ""), ",") {
