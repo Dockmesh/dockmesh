@@ -119,9 +119,7 @@ func (o OwnVolumes) In(m compose.Mounts) []string {
 }
 
 func (o OwnVolumes) ofPath(p string) string {
-	if v := o.afterParent(p); v != "" {
-		return v
-	}
+	rest := afterParent(p)
 	p = path.Clean(p)
 	for dir, name := range o.dirs {
 		if p == dir || strings.HasPrefix(p, dir+"/") {
@@ -133,21 +131,9 @@ func (o OwnVolumes) ofPath(p string) string {
 			return name
 		}
 	}
-	return ""
-}
-
-// afterParent is ofPath for a path with "..". A symlink before the ".." can
-// make it lead anywhere, so the rest counts when an own volume's directory
-// ends like it.
-func (o OwnVolumes) afterParent(p string) string {
-	i := strings.LastIndex(p, "/../")
-	if i < 0 {
-		return ""
-	}
-	rest := path.Clean(p[i+len("/.."):]) + "/"
 	for dir, name := range o.dirs {
-		for j := range dir {
-			if dir[j] == '/' && strings.HasPrefix(rest, dir[j:]+"/") {
+		for i := range dir {
+			if dir[0] == '/' && dir[i] == '/' && strings.HasPrefix(rest, dir[i:]+"/") {
 				return name
 			}
 		}
@@ -158,6 +144,16 @@ func (o OwnVolumes) afterParent(p string) string {
 		}
 	}
 	return ""
+}
+
+// afterParent returns what follows the last ".." in p, or "". A symlink
+// before it can make p lead anywhere, so only the rest is known.
+func afterParent(p string) string {
+	i := strings.LastIndex(p, "/../")
+	if i < 0 {
+		return ""
+	}
+	return path.Clean(p[i+len("/.."):]) + "/"
 }
 
 // OfMounts is In for the mounts of a container.
