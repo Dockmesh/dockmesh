@@ -549,7 +549,7 @@ func (h *Handlers) objectStackRefs(ctx context.Context, clusterID, kind string, 
 		if err != nil {
 			continue
 		}
-		b, err := h.buildSwarm(ctx, stack, snap, "", clusterID)
+		b, err := h.buildSwarmRefs(ctx, stack, snap, clusterID)
 		if err != nil || b.plan == nil || b.plan.Result == nil {
 			continue
 		}

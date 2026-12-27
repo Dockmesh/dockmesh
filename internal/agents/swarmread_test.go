@@ -190,3 +190,13 @@ func TestServiceDetailPreviousMounts(t *testing.T) {
 		t.Errorf("mounts of a missing previous spec: %+v", d.PreviousMounts)
 	}
 }
+
+func TestSanitizeKeepsOwnerLabels(t *testing.T) {
+	in := map[string]string{LabelStackNamespace: "web", LabelDockmeshObject: ObjectKindStack, LabelDockmeshKey: "motd"}
+	for i := range maxLabels + 10 {
+		in[fmt.Sprintf("a%03d", i)] = "x"
+	}
+	if out := labels(in); len(out) != maxLabels || !OwnedStackObject(out, "web") {
+		t.Fatalf("%d labels, owner labels lost", len(out))
+	}
+}

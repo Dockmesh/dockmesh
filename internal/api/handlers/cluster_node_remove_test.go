@@ -492,3 +492,18 @@ func TestRotateJoinTokensScrubsTheError(t *testing.T) {
 		t.Fatalf("audit %s", details)
 	}
 }
+
+type noPlacement struct{ *removeHosts }
+
+func (noPlacement) SwarmPlacement(context.Context, string) (agents.SwarmPlacementResp, error) {
+	return agents.SwarmPlacementResp{}, host.ErrAgentNoSwarmNodesWrite
+}
+
+func TestNodeRemoveNamesTheRemoveForOldAgents(t *testing.T) {
+	e, f := newRemoveEnv(t)
+	e.h.SwarmOps = noPlacement{f}
+	code, _, body := e.removePreview("root2", "n2")
+	if code != http.StatusServiceUnavailable || !strings.Contains(body, "agent_too_old") || !strings.Contains(body, "too old to remove nodes") || strings.Contains(body, "availability") {
+		t.Errorf("%d: %s", code, body)
+	}
+}

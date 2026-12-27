@@ -63,20 +63,20 @@ Warnings don't stop a deploy. They name ignored keys (`container_name`, `expose`
 
 A deploy reads `compose.yaml`, the active override, the stack's environment and the files named by `env_file`:
 
-- Paths are relative to the stack folder on the Dockmesh server. Paths outside it are refused, and so is `format: raw`.
+- Paths are relative to the stack folder on the Dockmesh server. Paths outside it are refused. `format: raw` works as in `docker compose`.
 - A missing file is refused unless the entry has `required: false`.
 - Variables under `environment` win over those in a file, and a later file wins over an earlier one.
 - Files are parsed as `docker compose` does: quotes are removed and `${VAR}` is replaced. `docker stack deploy` keeps both as written.
 - The first deploy with an env file asks to confirm it, and so does one after the file changed outside Dockmesh.
 
-The preview names environment variables but hides their values. `include` and `extends` of other files don't work and fail the preview.
+The preview names environment variables but hides their values. `include` and `extends` of other files are refused; move their services into `compose.yaml`.
 
 ## Changes made outside Dockmesh
 
 When a service of a Dockmesh stack is changed on the cluster, for example with `docker service update` or `docker service scale`, the stack page shows **Changed outside Dockmesh** with what differs per service, and the cluster page marks the service and its stack. Image, replicas, ports, networks, mounts and placement constraints show both values, environment variables and labels only their names. Scaling in Dockmesh never counts as a change. Dockmesh restores nothing by itself; there are two ways to resolve it:
 
 - **Redeploy from the files** opens the deploy preview, which lists the changes. The deploy overwrites them only when **Overwrite the changes made outside Dockmesh** is ticked; without it the API answers `409` with code `swarm_changed_outside`. A service scaled outside Dockmesh goes back to the count Dockmesh last set, unless the file sets one.
-- **Keep running state** rewrites the changed services' entries in `compose.yaml` from what runs and moves all their environment values into new variables in the stack's environment file (encrypted unless `DOCKMESH_SECRETS_ENCRYPT_ENV=false`), after showing the changes to the file. Comments and variable references in those entries are lost. Nothing on the cluster changes and no task is replaced. Commands, healthchecks and labels end up readable in `compose.yaml`. It is refused when the stack's files changed outside Dockmesh, when the stack deploys with an environment override, when its files come from git, or when the file can't hold every running setting exactly; edit the file by hand then.
+- **Keep running state** rewrites the changed services' entries in `compose.yaml` from what runs and moves all their environment values into new variables in the stack's environment file (encrypted unless `DOCKMESH_SECRETS_ENCRYPT_ENV=false`), after showing the changes to the file. Comments and variable references in those entries are lost. Nothing on the cluster changes and no task is replaced. Commands, healthchecks and labels end up readable in `compose.yaml`. It is refused when the stack's files changed outside Dockmesh, when the stack deploys with an environment override, when its files come from git, when a changed service still runs an older value of one of the stack's own secrets or configs, or when the file can't hold every running setting exactly; edit the file by hand then.
 
 A service replaced by `docker stack deploy` shows as **no longer marked as deployed by Dockmesh**. Dockmesh refuses to deploy over it, and it can't be kept or adopted again. The cluster page shows the stack as External until then. To get it back, remove it on a manager with `docker service rm <stack>_<service>` and deploy the stack from Dockmesh; the service is down in between.
 
@@ -225,7 +225,7 @@ configs:
 ```
 
 - **Where the value comes from.** A secret takes it from a variable of the stack's environment (`environment:`), never from a file, so it is stored encrypted with the stack's environment. A config takes it from `environment:`, from inline `content:` or from a `file:` inside the stack folder. `docker stack deploy` supports neither `environment:` nor `content:`; Dockmesh does. A missing or empty variable, a file outside the stack folder and a value over 500 KB are refused in the preview.
-- **Names.** Each object is named `<stack>_<key>_<hash>` (or `<name>_<hash>` with `name:`), where the hash comes from the value; for secrets it is a keyed hash, so the name gives nothing away about the value. The file inside the container keeps the name the compose file gives it (`target`, by default the key). A name longer than 64 characters is refused; shorten the stack or key name or set `name:`.
+- **Names.** Each object is named `<stack>_<key>_<hash>` (or `<name>_<hash>` with `name:`), where the hash comes from the value. It is keyed with a value only this Dockmesh server knows, so the name can't be used to guess the value. Configs deployed with v0.7.0-rc.1 have a hash without a key; they keep their name, and their services keep running, until the value changes. The file inside the container keeps the name the compose file gives it (`target`, by default the key). A name longer than 64 characters is refused; shorten the stack or key name or set `name:`.
 - **Changing a value.** Change the variable or the file and deploy. The new value is a new object; Swarm rolls the services over to it as their `update_config` says, so with `order: start-first` or more than one replica there is no gap. The preview shows each object as *new*, *unchanged* or *new version*, the services that use it and, for configs, the size, but never a value.
 - **Old versions.** Before a deploy and once its rollout has finished, Dockmesh removes the stack's secrets and configs that no service uses in its current or previous spec, so the current and the previous version stay and `docker service rollback` keeps working. Nothing is removed while a service of the stack is updating, rolling back or paused; the next deploy whose rollout completes removes what was left, also after a server restart. The previous version does not stay when you deploy again without a change: that moves the previous spec on too, and a rollback no longer returns to the old value. Each removal is audited (`cluster.secret_remove`, `cluster.config_remove`).
 - **Config files.** A config's `file:` is tracked like the stack's other files: a change made outside Dockmesh is listed in the preview and needs a confirmation before the deploy.
@@ -310,7 +310,7 @@ A role can be assigned on a cluster (scope type `cluster`). It covers the cluste
 - service logs with `containers.logs` (Containers: View or Stacks: View);
 - the stack volumes per node with Volumes: View and Hosts: View;
 - deleting a stack on the cluster with `stacks.delete` (Stacks: Manage);
-- adopting an External stack with `stacks.adopt` (Stacks: Manage) and `containers.env`;
+- adopting an External stack with `stacks.adopt` (Stacks: Manage) and `containers.env`, and `secrets.view` or `configs.view` on the cluster when its services use Swarm secrets or configs;
 - deploying a stack that uses Swarm secrets or configs needs `secrets.view` or `configs.view` on the cluster in addition to Stacks: Deploy;
 - deploying the stacks already on the cluster with Stacks: Deploy, which also checks images, scales services, resumes a paused update and keeps the running state;
 - changes made outside Dockmesh with Stacks: View; the changed values, apart from replicas, only with Stacks: Deploy or `containers.env`;

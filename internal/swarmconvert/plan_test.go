@@ -182,3 +182,21 @@ func TestFixturesHaveNoRefusals(t *testing.T) {
 		}
 	}
 }
+
+// compose-go copies scale into deploy.replicas when the service has a
+// deploy section, so it takes effect.
+func TestPlanScaleWithDeploy(t *testing.T) {
+	for src, warned := range map[string]bool{
+		"services:\n  a:\n    image: alpine\n    scale: 2\n":                                 true,
+		"services:\n  a:\n    image: alpine\n    scale: 2\n    deploy: {mode: replicated}\n": false,
+	} {
+		p := planYAML(t, src)
+		got := slices.ContainsFunc(p.Warnings, func(f Finding) bool { return f.Key == "scale" })
+		if got != warned {
+			t.Errorf("%q: warned %v, want %v", src, got, warned)
+		}
+		if n := p.Result.Services[0].Mode.Replicated.Replicas; !warned && (n == nil || *n != 2) {
+			t.Errorf("%q: replicas %v", src, n)
+		}
+	}
+}

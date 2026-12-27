@@ -57,6 +57,24 @@ func TestSwarmScale(t *testing.T) {
 	}
 }
 
+func TestSwarmScaleNamesRefusals(t *testing.T) {
+	e, f := newServiceEnv(t)
+	d, err := e.mgr.Get("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.mgr.Update("web", "include: [other.yaml]\n"+d.Compose, d.Env); err != nil {
+		t.Fatal(err)
+	}
+	code, body := e.scale("root", "web", "web", scaleRequest{Replicas: 2})
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, "swarm_refused") || !strings.Contains(body, "swarm_include") {
+		t.Fatalf("scale with include: %d %s", code, body)
+	}
+	if len(f.actions) != 0 {
+		t.Fatalf("a refused scale was sent: %+v", f.actions)
+	}
+}
+
 func TestSwarmScaleStatefulWarning(t *testing.T) {
 	e, f := newServiceEnv(t)
 	db := "services:\n  db:\n    image: postgres:17\n    volumes:\n      - data:/var/lib/postgresql/data\nvolumes:\n  data: {}\n"
