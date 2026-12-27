@@ -1,0 +1,3 @@
+kind: Fixed
+body: Images that no container uses any more no longer come back on the Updates page while their host is offline or after a restart
+time: 2026-12-27T13:53:11.911885622Z

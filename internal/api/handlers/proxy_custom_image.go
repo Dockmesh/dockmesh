@@ -28,6 +28,7 @@ func (h *Handlers) SetProxyCustomImage(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Image = strings.TrimSpace(req.Image)
 	before, _ := h.Proxy.CustomImage()
+	ranBefore := h.Proxy.VersionInfo().Image
 	ch, err := h.Proxy.SetCustomImage(r.Context(), req.Image)
 	after, _ := h.Proxy.CustomImage()
 	switch {
@@ -54,8 +55,8 @@ func (h *Handlers) SetProxyCustomImage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if before != after {
-		h.auditDetached(r, "proxy.custom_image_update", after, map[string]string{"before": before, "after": after})
+	if ran := ch.Info.Image; before != after || ranBefore != ran {
+		h.auditDetached(r, "proxy.custom_image_update", after, map[string]string{"before": before, "after": after, "image_before": ranBefore, "image_after": ran})
 	}
 	writeJSON(w, http.StatusOK, ch.Info)
 }

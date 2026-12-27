@@ -141,13 +141,21 @@ func (s *Service) EnableProxy(ctx context.Context) error {
 // enableLocked is EnableProxy for callers holding s.lifecycle.
 func (s *Service) enableLocked(ctx context.Context) error {
 	cli := s.docker.Raw()
+	if err := s.pinRunningCustomImage(ctx, cli); err != nil {
+		return err
+	}
 	img := s.currentImage()
 
-	var imageID string
-	if inspected, err := cli.ImageInspect(ctx, img); err == nil {
-		imageID = inspected.ID
-	} else if !cerrdefs.IsNotFound(err) {
-		return fmt.Errorf("image inspect: %w", err)
+	imageID, _, err := s.lookUpImage(ctx, s.localRef(ctx, img))
+	custom := s.customTag() != ""
+	switch {
+	case cerrdefs.IsNotFound(err) && custom:
+		// A container still running the deleted image is kept.
+		imageID = pinDigest(img)
+	case err != nil && !cerrdefs.IsNotFound(err):
+		return err
+	case err == nil && custom:
+		s.keepCustomImage(ctx, img)
 	}
 
 	if err := s.adoptNextContainer(ctx, cli); err != nil {
@@ -166,7 +174,7 @@ func (s *Service) enableLocked(ctx context.Context) error {
 	var adminID string
 	kept := false
 	switch {
-	case err == nil && imageID != "" && s.matchesSpec(&existing, img, imageID):
+	case err == nil && imageID != "" && s.matchesCurrentSpec(&existing, img, imageID):
 		kept = true
 		adminID = existing.Config.Labels[adminIDLabel]
 		if existing.State == nil || !existing.State.Running {
@@ -253,19 +261,53 @@ func redirectsTraffic(env string) bool {
 	return strings.HasSuffix(strings.ToUpper(key), "_PROXY")
 }
 
+// pinRunningCustomImage is pinCustomImage with the proxy container Docker
+// has, if any.
+func (s *Service) pinRunningCustomImage(ctx context.Context, cli containerAPI) error {
+	if tag := s.customTag(); tag == "" || tag != s.currentImage() {
+		return nil
+	}
+	res, err := cli.ContainerInspect(ctx, ProxyContainerName, client.ContainerInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return s.pinCustomImage(ctx, nil)
+	}
+	if err != nil {
+		return fmt.Errorf("inspect proxy container: %w", err)
+	}
+	return s.pinCustomImage(ctx, &res.Container)
+}
+
+// matchesCurrentSpec is matchesSpec that also keeps a container created
+// from the tag of the custom image before it was pinned.
+func (s *Service) matchesCurrentSpec(c *container.InspectResponse, img, imageID string) bool {
+	if s.matchesSpec(c, img, imageID) {
+		return true
+	}
+	tag := s.customTag()
+	return tag != "" && s.matchesSpec(c, tag, imageID)
+}
+
 // ensureImage pulls img if Docker doesn't have it.
 func (s *Service) ensureImage(ctx context.Context, img string) error {
 	if s.pullImage != nil {
 		return s.pullImage(ctx, img)
 	}
 	cli := s.docker.Raw()
-	if _, err := cli.ImageInspect(ctx, img); err != nil {
-		if !cerrdefs.IsNotFound(err) {
-			return fmt.Errorf("image inspect: %w", err)
+	_, _, err := s.lookUpImage(ctx, s.localRef(ctx, img))
+	if err == nil {
+		return nil
+	}
+	if !cerrdefs.IsNotFound(err) {
+		return err
+	}
+	if imageIDRe.MatchString(img) {
+		return ErrCustomImageGone
+	}
+	if err := docker.PullAnonymous(ctx, cli, img); err != nil {
+		if s.customTag() != "" && img == s.currentImage() {
+			return fmt.Errorf("%w (image pull %s: %w)", ErrCustomImageGone, img, err)
 		}
-		if err := docker.PullAnonymous(ctx, cli, img); err != nil {
-			return fmt.Errorf("image pull %s: %w", img, err)
-		}
+		return fmt.Errorf("image pull %s: %w", img, err)
 	}
 	return nil
 }
@@ -324,7 +366,7 @@ func (s *Service) createContainer(ctx context.Context, cli containerAPI, img, na
 	}
 	labelVolumes(ctx, cli)
 	cfg := &container.Config{
-		Image: img,
+		Image: s.localRef(ctx, img),
 		Cmd:   proxyCmd,
 		Env:   labContainerEnv(),
 		Labels: map[string]string{

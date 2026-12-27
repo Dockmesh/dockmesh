@@ -197,7 +197,7 @@
         {:else if canCustom}
           <div class="row">
             <input class="dm-input dm-mono img" bind:value={customImage} placeholder="registry.example.com/caddy-dns:2.11.9" autocomplete="off" spellcheck="false" aria-label={m.proxy_custom_title()} />
-            <button type="button" class="dm-btn" disabled={customBusy || !customImage.trim() || customImage.trim() === info.custom_image} onclick={() => setCustom(customImage.trim())}>{m.proxy_custom_use()}</button>
+            <button type="button" class="dm-btn" disabled={customBusy || !customImage.trim()} onclick={() => setCustom(customImage.trim())}>{m.proxy_custom_use()}</button>
             {#if info.custom_image}
               <button type="button" class="dm-btn dm-btn-ghost" disabled={customBusy} onclick={() => setCustom('')}>{m.proxy_custom_clear()}</button>
             {/if}

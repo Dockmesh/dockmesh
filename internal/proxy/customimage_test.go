@@ -2,24 +2,42 @@ package proxy
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
+
+	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 )
 
 const customImg = "registry.example.com/team/caddy-porkbun:2.11.9"
 
+// fakeRegistry gives every image a digest of its own.
+func fakeRegistry(s *Service) {
+	s.pullImage = func(context.Context, string) error { return nil }
+	s.inspectImage = func(_ context.Context, ref string) (string, []string, error) {
+		repo, _, _ := strings.Cut(ref, ":")
+		sum := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(ref)))
+		return sum, []string{repo + "@" + sum}, nil
+	}
+}
+
 func TestSetCustomImage(t *testing.T) {
 	ctx := context.Background()
-	s, st, started := channelService(t, func(img string) bool { return img != "registry.example.com/broken/caddy:1" })
+	s, st, started := channelService(t, func(img string) bool { return !strings.HasPrefix(img, "registry.example.com/broken/caddy@") })
+	fakeRegistry(s)
 	start := s.currentImage()
 
 	info, err := s.SetCustomImage(ctx, customImg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.currentImage() != customImg || !s.imageOverride.Load() || st[KeyCustomImage] != customImg {
+	pin := s.currentImage()
+	if !strings.HasPrefix(pin, "registry.example.com/team/caddy-porkbun@") || !s.imageOverride.Load() || st[KeyCustomImage] != customImg || st[KeyCustomImagePin] != pin {
 		t.Fatalf("after set: image %q, custom %v, settings %v", s.currentImage(), s.imageOverride.Load(), st)
 	}
 	if info.Info.Managed || info.Info.CustomImage != customImg || info.Info.CustomFromEnv {
@@ -33,7 +51,7 @@ func TestSetCustomImage(t *testing.T) {
 	if _, err := s.SetCustomImage(ctx, "registry.example.com/broken/caddy:1"); !errors.Is(err, ErrVersionSwitchFailed) {
 		t.Fatalf("broken image: %v", err)
 	}
-	if s.currentImage() != customImg || st[KeyCustomImage] != customImg || !s.imageOverride.Load() {
+	if s.currentImage() != pin || st[KeyCustomImage] != customImg || st[KeyCustomImagePin] != pin || !s.imageOverride.Load() {
 		t.Fatalf("after rollback: image %q, settings %v", s.currentImage(), st)
 	}
 
@@ -58,6 +76,7 @@ func TestSetCustomImage(t *testing.T) {
 func TestCustomImageClearedWithDNSGoesToDNSImage(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := channelService(t, func(string) bool { return true })
+	fakeRegistry(s)
 	if _, err := s.SetCustomImage(ctx, customImg); err != nil {
 		t.Fatal(err)
 	}
@@ -188,5 +207,208 @@ func TestCustomDNSProvider(t *testing.T) {
 	res, err := s.TestDNSProvider(ctx, p.ID, good)
 	if err != nil || !res.OK || !strings.Contains(res.Message, "dns.providers.porkbun") {
 		t.Fatalf("test = %+v, %v", res, err)
+	}
+}
+
+func TestCustomImageIsPinned(t *testing.T) {
+	const (
+		repo   = "registry.example.com/team/caddy-porkbun"
+		first  = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		second = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+		other  = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	)
+	pulled := repo + "@" + first
+	tests := []struct {
+		name    string
+		img     string
+		digests []string
+		want    string
+	}{
+		{"from a registry", customImg, []string{"mirror.example.com/x/caddy@" + other, pulled}, pulled},
+		{"built on the server", customImg, nil, first},
+		{"digest of another repository", customImg, []string{"mirror.example.com/x/caddy@" + other}, first},
+		{"given by digest", pulled, nil, pulled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			s, st, started := channelService(t, func(string) bool { return true })
+			s.pullImage = func(context.Context, string) error { return nil }
+			s.inspectImage = func(context.Context, string) (string, []string, error) { return first, tt.digests, nil }
+			if _, err := s.SetCustomImage(ctx, tt.img); err != nil {
+				t.Fatal(err)
+			}
+			if got := (*started)[len(*started)-1]; got != tt.want {
+				t.Errorf("container runs %q, want %q", got, tt.want)
+			}
+			if img, _ := s.CustomImage(); img != tt.img {
+				t.Errorf("shown image = %q", img)
+			}
+			boot := newServiceDB(t)
+			boot.SetSettings(st)
+			if boot.currentImage() != tt.want || !boot.imageOverride.Load() {
+				t.Errorf("image after a restart = %q, want %q", boot.currentImage(), tt.want)
+			}
+		})
+	}
+
+	t.Run("set again after the tag moved", func(t *testing.T) {
+		ctx := context.Background()
+		s, st, started := channelService(t, func(img string) bool { return img != repo+"@"+other })
+		s.pullImage = func(context.Context, string) error { return nil }
+		now := first
+		s.inspectImage = func(context.Context, string) (string, []string, error) { return now, []string{repo + "@" + now}, nil }
+		for _, d := range []string{first, first, second} {
+			now = d
+			if _, err := s.SetCustomImage(ctx, customImg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if want := []string{repo + "@" + first, repo + "@" + second}; !slices.Equal(*started, want) {
+			t.Fatalf("started %v, want %v", *started, want)
+		}
+		now = other
+		if _, err := s.SetCustomImage(ctx, customImg); !errors.Is(err, ErrVersionSwitchFailed) {
+			t.Fatalf("broken image: %v", err)
+		}
+		if s.currentImage() != repo+"@"+second || st[KeyCustomImagePin] != repo+"@"+second {
+			t.Fatalf("after the rollback: image %q, settings %v", s.currentImage(), st)
+		}
+		if _, err := s.SetCustomImage(ctx, ""); err != nil || st[KeyCustomImagePin] != "" {
+			t.Fatalf("after the clear: %v, settings %v", err, st)
+		}
+	})
+}
+
+// A custom image set before images were pinned keeps its container, and is
+// pinned to what that container runs even if the tag names another image by
+// now.
+func TestPinCustomImageOfRunningProxy(t *testing.T) {
+	const (
+		running = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		moved   = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	)
+	ctx := context.Background()
+	setup := func() (*Service, memSettings, *container.InspectResponse) {
+		s := newServiceDB(t)
+		st := memSettings{KeyCustomImage: customImg}
+		s.SetSettings(st)
+		s.pullImage = func(context.Context, string) error { return nil }
+		s.inspectImage = func(_ context.Context, ref string) (string, []string, error) {
+			if ref == running {
+				return running, nil, nil
+			}
+			return moved, nil, nil
+		}
+		return s, st, managedContainer(s, running)
+	}
+
+	s, st, c := setup()
+	if err := s.pinCustomImage(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if s.currentImage() != running || st[KeyCustomImagePin] != running {
+		t.Fatalf("image %q, settings %v", s.currentImage(), st)
+	}
+	if !s.matchesCurrentSpec(c, s.currentImage(), running) {
+		t.Error("the running container would be replaced")
+	}
+	if s.matchesCurrentSpec(c, s.currentImage(), moved) {
+		t.Error("a container of another image would be kept")
+	}
+
+	// The next start changes nothing.
+	again, _, _ := setup()
+	again.SetSettings(st)
+	if err := again.pinCustomImage(ctx, c); err != nil || again.currentImage() != running || st[KeyCustomImagePin] != running {
+		t.Fatalf("second start: %v, image %q, settings %v", err, again.currentImage(), st)
+	}
+	if !again.matchesCurrentSpec(c, again.currentImage(), running) {
+		t.Error("the second start would replace the container")
+	}
+
+	s, st, c = setup()
+	c.HostConfig.Privileged = true
+	if err := s.pinCustomImage(ctx, c); err != nil || st[KeyCustomImagePin] != moved {
+		t.Fatalf("container with a copied label: %v, settings %v", err, st)
+	}
+
+	s, st, _ = setup()
+	if err := s.pinCustomImage(ctx, nil); err != nil || st[KeyCustomImagePin] != moved {
+		t.Fatalf("without a container: %v, settings %v", err, st)
+	}
+}
+
+func TestSetCustomImageWhileProxyIsOff(t *testing.T) {
+	const (
+		first  = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		second = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	)
+	ctx := context.Background()
+	s := newServiceDB(t)
+	st := memSettings{}
+	s.SetSettings(st)
+	if _, err := s.SetCustomImage(ctx, customImg); !errors.Is(err, ErrImagePull) || st[KeyCustomImage] != "" {
+		t.Fatalf("without Docker: %v, settings %v", err, st)
+	}
+	s.pullImage = func(context.Context, string) error { return nil }
+	now := first
+	s.inspectImage = func(context.Context, string) (string, []string, error) { return now, nil, nil }
+	if _, err := s.SetCustomImage(ctx, customImg); err != nil || st[KeyCustomImagePin] != first {
+		t.Fatalf("proxy off: %v, settings %v", err, st)
+	}
+
+	// Wanted but not running: another image is the way out of one that is
+	// gone or doesn't start.
+	s.shouldRun = func() bool { return true }
+	now = second
+	if _, err := s.SetCustomImage(ctx, customImg); err != nil || s.currentImage() != second || st[KeyCustomImagePin] != second {
+		t.Fatalf("other image: %v, image %q, settings %v", err, s.currentImage(), st)
+	}
+	if _, err := s.SetCustomImage(ctx, ""); err != nil || st[KeyCustomImage] != "" {
+		t.Fatalf("clear: %v, settings %v", err, st)
+	}
+	if _, err := s.SetCustomImage(ctx, customImg); !errors.Is(err, ErrProxyNotRunning) {
+		t.Fatalf("from Dockmesh's image: %v", err)
+	}
+}
+
+// Docker's containerd image store finds an image whose tag moved on only by
+// its digest.
+func TestLocalRefOfPinnedImage(t *testing.T) {
+	const (
+		id  = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		pin = "registry.example.com/team/caddy-porkbun@" + id
+	)
+	tests := []struct {
+		name  string
+		have  []string
+		image string
+		want  string
+	}{
+		{"under its own name", []string{pin, id}, pin, pin},
+		{"only the kept tag is left", []string{id}, pin, id},
+		{"deleted", nil, pin, pin},
+		{"image ID", []string{id}, id, id},
+		{"image ID deleted", nil, id, id},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := newServiceDB(t)
+			s.SetSettings(memSettings{KeyCustomImage: customImg, KeyCustomImagePin: tt.image})
+			s.inspectImage = func(_ context.Context, ref string) (string, []string, error) {
+				if !slices.Contains(tt.have, ref) {
+					return "", nil, cerrdefs.ErrNotFound
+				}
+				return id, nil, nil
+			}
+			if got := s.localRef(ctx, s.currentImage()); got != tt.want {
+				t.Errorf("localRef = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	if got := keptImageTag(pin); got != "dockmesh-proxy-custom:111111111111" || got != keptImageTag(id) {
+		t.Errorf("kept tag = %q", got)
 	}
 }

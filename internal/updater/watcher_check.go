@@ -364,7 +364,31 @@ func (w *Watcher) check(ctx context.Context, scans []*scan) {
 		}
 		fresh = append(fresh, w.viaHost(ctx, s, unreachable, auths[i])...)
 	}
+	w.markGone(ctx, scans)
 	w.record(ctx, fresh)
+}
+
+// markGone marks the results of images that a successful read of their
+// host or cluster no longer found. A read cut off at maxImagesPerTarget
+// says nothing about the rest.
+func (w *Watcher) markGone(ctx context.Context, scans []*scan) {
+	var writes []storedResult
+	w.mu.Lock()
+	for _, s := range scans {
+		if s.status.stale() || len(s.images) >= maxImagesPerTarget {
+			continue
+		}
+		for k, info := range w.cache {
+			if k.kind != s.kind || k.id != s.id || info.gone || s.images[k.image] != nil {
+				continue
+			}
+			info.gone = true
+			w.cache[k] = info
+			writes = append(writes, storedResult{info, w.notified[k], w.notifiedTag[k]})
+		}
+	}
+	w.mu.Unlock()
+	w.storeAll(ctx, writes)
 }
 
 func (w *Watcher) authFor(ctx context.Context, hostID string, refs []string) map[string]string {
@@ -494,11 +518,7 @@ func (w *Watcher) viaHost(ctx context.Context, s *scan, refs []string, auth map[
 // doesn't restart the wait.
 func (w *Watcher) record(ctx context.Context, fresh []UpdateInfo) {
 	now := time.Now()
-	type stored struct {
-		info                  UpdateInfo
-		notified, notifiedTag string
-	}
-	var writes []stored
+	var writes []storedResult
 	w.mu.Lock()
 	seen := map[[2]string]time.Time{}
 	tagSeen := map[[2]string]time.Time{}
@@ -557,12 +577,10 @@ func (w *Watcher) record(ctx context.Context, fresh []UpdateInfo) {
 			info.tagSeen = firstSeen(tagSeen, [2]string{info.Image, info.NewerTag}, info.ViaHost)
 		}
 		w.cache[k] = info
-		writes = append(writes, stored{info, w.notified[k], w.notifiedTag[k]})
+		writes = append(writes, storedResult{info, w.notified[k], w.notifiedTag[k]})
 	}
 	w.mu.Unlock()
-	for _, s := range writes {
-		w.store(ctx, s.info, s.notified, s.notifiedTag)
-	}
+	w.storeAll(ctx, writes)
 	w.announceDue(ctx, now)
 }
 

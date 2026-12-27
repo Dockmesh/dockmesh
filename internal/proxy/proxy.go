@@ -161,6 +161,9 @@ type Service struct {
 	probeRoute func(ctx context.Context, host string, useTLS bool) routeHealth
 	// pullImage replaces ensureImage in tests.
 	pullImage func(ctx context.Context, img string) error
+	// inspectImage replaces the lookup of an image's ID and registry digests
+	// in tests.
+	inspectImage func(ctx context.Context, ref string) (id string, digests []string, err error)
 	// imageID replaces the image lookup of isOldManagedContainer in tests.
 	imageID func(ctx context.Context, ref string) string
 	// inContainer reports whether Dockmesh itself runs in a container.

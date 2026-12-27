@@ -1071,3 +1071,47 @@ func TestWatcherForgetsDeletedTargetsBeforeTheLookups(t *testing.T) {
 		t.Errorf("results during the check = %v, want none", during)
 	}
 }
+
+// An image that no container uses any more stays out of the results while
+// its host is offline and after a restart, and is not announced again when
+// it comes back.
+func TestWatcherHidesRemovedImages(t *testing.T) {
+	ctx := context.Background()
+	running := func() *fakeHost { return (&fakeHost{id: "a1"}).run("nginx:1", d("old"), nil) }
+	hosts := newFakeHosts(running())
+	reg := newFakeRegistry()
+	reg.tags["nginx:1"] = imagecheck.Manifest{Digest: d("new")}
+	w, n := newTestWatcher(t, hosts, reg)
+	w.poll(ctx, nil)
+	shown := func(w *Watcher) int {
+		t.Helper()
+		list, _ := w.Results(func(string, string) bool { return true })
+		return len(list)
+	}
+	if shown(w) != 1 || n.count() != 1 {
+		t.Fatalf("before: %d results, %d notifications", shown(w), n.count())
+	}
+
+	hosts.hosts["a1"] = &fakeHost{id: "a1"}
+	w.poll(ctx, nil)
+	hosts.setOffline("a1", true)
+	w.poll(ctx, nil)
+	if got := shown(w); got != 0 {
+		t.Errorf("host offline: %d results", got)
+	}
+	next := NewWatcher(w.db, 0)
+	next.SetHosts(hosts)
+	next.SetRegistry(reg)
+	next.SetNotifier(n)
+	next.load(ctx)
+	if got := shown(next); got != 0 {
+		t.Errorf("after a restart: %d results", got)
+	}
+
+	hosts.setOffline("a1", false)
+	hosts.hosts["a1"] = running()
+	next.poll(ctx, nil)
+	if shown(next) != 1 || n.count() != 1 {
+		t.Errorf("image back: %d results, %d notifications", shown(next), n.count())
+	}
+}

@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +22,11 @@ func (m memSettings) Get(k, def string) string {
 }
 
 func (m memSettings) Set(_ context.Context, k, v string) error { m[k] = v; return nil }
+
+func (m memSettings) SetAll(_ context.Context, values map[string]string) error {
+	maps.Copy(m, values)
+	return nil
+}
 
 func newBootDB(t *testing.T, routes int) *sql.DB {
 	t.Helper()
