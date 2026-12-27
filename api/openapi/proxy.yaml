@@ -392,7 +392,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "409":
-          description: "`DOCKMESH_PROXY_IMAGE` is set, providers of type `custom` still need the image, or the proxy is switched on but its container isn't running."
+          description: "`DOCKMESH_PROXY_IMAGE` is set, providers of type `custom` still need the image, or the proxy is switched on with Dockmesh's image but its container isn't running."
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}

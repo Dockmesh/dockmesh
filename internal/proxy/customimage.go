@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -177,7 +178,7 @@ func (s *Service) customTag() string {
 // names now.
 func (s *Service) pinCustomImage(ctx context.Context, old *container.InspectResponse) error {
 	tag := s.customTag()
-	if tag == "" || s.currentImage() != tag {
+	if tag == "" || s.currentImage() != tag || strings.Contains(tag, "@") {
 		return nil
 	}
 	from := tag
@@ -194,9 +195,6 @@ func (s *Service) pinCustomImage(ctx context.Context, old *container.InspectResp
 	pin, err := s.customPin(ctx, tag, from)
 	if err != nil {
 		return err
-	}
-	if pin == tag {
-		return nil
 	}
 	if err := s.settings.Set(ctx, KeyCustomImagePin, pin); err != nil {
 		return err
@@ -261,17 +259,6 @@ type customSetting struct{ image, pin string }
 
 func (s *Service) storeCustomImage(ctx context.Context, v customSetting) error {
 	return s.settings.SetAll(ctx, map[string]string{KeyCustomImage: v.image, KeyCustomImagePin: v.pin})
-}
-
-// customImageGone reports whether the pinned image was deleted from the
-// server.
-func (s *Service) customImageGone(ctx context.Context) bool {
-	img := s.currentImage()
-	if s.customTag() == "" || s.docker == nil && s.inspectImage == nil {
-		return false
-	}
-	_, _, err := s.lookUpImage(ctx, s.localRef(ctx, img))
-	return cerrdefs.IsNotFound(err)
 }
 
 // SetCustomImage moves the proxy to img, or back to the channel image when
@@ -342,13 +329,17 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 				return ch, err
 			}
 		}
+		if img != "" {
+			s.keepCustomImage(ctx, target)
+		}
 		ch.Info = s.VersionInfo()
 		return ch, nil
 	}
 	if s.legacyAdmin.Load() {
 		return ch, ErrAdminSwitchPending
 	}
-	if !s.Enabled() && s.shouldRun != nil && s.shouldRun() && !s.customImageGone(ctx) {
+	// With a custom image that doesn't start, another one is the way out.
+	if !s.Enabled() && s.shouldRun != nil && s.shouldRun() && s.customTag() == "" {
 		return ch, ErrProxyNotRunning
 	}
 	var before map[string]routeHealth
@@ -379,7 +370,11 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 	if img != "" {
 		s.keepCustomImage(ctx, target)
 	}
-	defer func() { s.dropKeptImages(context.WithoutCancel(ctx)) }()
+	defer func() {
+		dropCtx, dropCancel := context.WithTimeout(parent, time.Minute)
+		defer dropCancel()
+		s.dropKeptImages(dropCtx)
+	}()
 	if !s.Enabled() {
 		ch.Info = s.VersionInfo()
 		return ch, nil

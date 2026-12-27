@@ -352,26 +352,24 @@ func TestSetCustomImageWhileProxyIsOff(t *testing.T) {
 		t.Fatalf("without Docker: %v, settings %v", err, st)
 	}
 	s.pullImage = func(context.Context, string) error { return nil }
-	now, gone := first, false
-	s.inspectImage = func(_ context.Context, ref string) (string, []string, error) {
-		if gone && ref == first {
-			return "", nil, cerrdefs.ErrNotFound
-		}
-		return now, nil, nil
-	}
+	now := first
+	s.inspectImage = func(context.Context, string) (string, []string, error) { return now, nil, nil }
 	if _, err := s.SetCustomImage(ctx, customImg); err != nil || st[KeyCustomImagePin] != first {
 		t.Fatalf("proxy off: %v, settings %v", err, st)
 	}
 
-	// Wanted but not running: refused, unless the pinned image is what is missing.
+	// Wanted but not running: another image is the way out of one that is
+	// gone or doesn't start.
 	s.shouldRun = func() bool { return true }
 	now = second
-	if _, err := s.SetCustomImage(ctx, customImg); !errors.Is(err, ErrProxyNotRunning) || st[KeyCustomImagePin] != first {
-		t.Fatalf("image still there: %v, settings %v", err, st)
-	}
-	gone = true
 	if _, err := s.SetCustomImage(ctx, customImg); err != nil || s.currentImage() != second || st[KeyCustomImagePin] != second {
-		t.Fatalf("image gone: %v, image %q, settings %v", err, s.currentImage(), st)
+		t.Fatalf("other image: %v, image %q, settings %v", err, s.currentImage(), st)
+	}
+	if _, err := s.SetCustomImage(ctx, ""); err != nil || st[KeyCustomImage] != "" {
+		t.Fatalf("clear: %v, settings %v", err, st)
+	}
+	if _, err := s.SetCustomImage(ctx, customImg); !errors.Is(err, ErrProxyNotRunning) {
+		t.Fatalf("from Dockmesh's image: %v", err)
 	}
 }
 
@@ -387,13 +385,12 @@ func TestLocalRefOfPinnedImage(t *testing.T) {
 		have  []string
 		image string
 		want  string
-		gone  bool
 	}{
-		{"under its own name", []string{pin, id}, pin, pin, false},
-		{"only the kept tag is left", []string{id}, pin, id, false},
-		{"deleted", nil, pin, pin, true},
-		{"image ID", []string{id}, id, id, false},
-		{"image ID deleted", nil, id, id, true},
+		{"under its own name", []string{pin, id}, pin, pin},
+		{"only the kept tag is left", []string{id}, pin, id},
+		{"deleted", nil, pin, pin},
+		{"image ID", []string{id}, id, id},
+		{"image ID deleted", nil, id, id},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -408,9 +405,6 @@ func TestLocalRefOfPinnedImage(t *testing.T) {
 			}
 			if got := s.localRef(ctx, s.currentImage()); got != tt.want {
 				t.Errorf("localRef = %q, want %q", got, tt.want)
-			}
-			if got := s.customImageGone(ctx); got != tt.gone {
-				t.Errorf("gone = %v, want %v", got, tt.gone)
 			}
 		})
 	}
