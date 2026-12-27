@@ -10,6 +10,7 @@ import (
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 // KeyCustomImage is a Caddy image the admin built, for example with xcaddy
@@ -30,8 +31,9 @@ var (
 	// ErrCustomImageRef means the image reference is not one Dockmesh
 	// accepts.
 	ErrCustomImageRef = errors.New("the image must be a reference like registry.example.com/caddy:2.11 or …@sha256:<digest>")
-	// ErrCustomImageGone means an image built on the server was deleted.
-	ErrCustomImageGone = errors.New("the custom Caddy image was built on this server and is gone; build it again and set it again under Caddy")
+	// ErrCustomImageGone means the pinned image was deleted from the
+	// server and can't be pulled.
+	ErrCustomImageGone = errors.New("the custom Caddy image is no longer on this server; build or pull it again and set it again under Caddy")
 	// ErrCustomImageInUse means DNS providers without a guided form need
 	// the custom image.
 	ErrCustomImageInUse = errors.New("DNS providers of type \"Other provider\" need the custom image; delete them first")
@@ -88,6 +90,79 @@ func (s *Service) lookUpImage(ctx context.Context, ref string) (id string, diges
 	return res.ID, res.RepoDigests, nil
 }
 
+// keptImageRepo names the tag Dockmesh puts on the pinned image. Docker's
+// containerd image store deletes an image once its last tag moves on, even
+// under a running container, and a failed switch needs the old one back.
+const keptImageRepo = "dockmesh-proxy-custom"
+
+func keptImageTag(pin string) string {
+	hex := strings.TrimPrefix(pinDigest(pin), "sha256:")
+	return keptImageRepo + ":" + hex[:min(12, len(hex))]
+}
+
+// pinDigest is the sha256:… part of a pin.
+func pinDigest(pin string) string {
+	if i := strings.LastIndex(pin, "sha256:"); i >= 0 {
+		return pin[i:]
+	}
+	return ""
+}
+
+// localRef is the name Docker has the image pinned as img under: img, or
+// its digest alone once only the tag of keepCustomImage is left.
+func (s *Service) localRef(ctx context.Context, img string) string {
+	digest := pinDigest(img)
+	if digest == "" || s.customTag() == "" || s.docker == nil && s.inspectImage == nil {
+		return img
+	}
+	if _, _, err := s.lookUpImage(ctx, img); !cerrdefs.IsNotFound(err) {
+		return img
+	}
+	if _, _, err := s.lookUpImage(ctx, digest); err != nil {
+		return img
+	}
+	return digest
+}
+
+// keepCustomImage tags the pinned custom image, so that it stays on the
+// server until another one runs.
+func (s *Service) keepCustomImage(ctx context.Context, pin string) {
+	if s.docker == nil {
+		return
+	}
+	if _, err := s.docker.Raw().ImageTag(ctx, client.ImageTagOptions{Source: s.localRef(ctx, pin), Target: keptImageTag(pin)}); err != nil {
+		slog.Warn("proxy: tagging the custom Caddy image failed", "pin", pin, "err", err)
+	}
+}
+
+// dropKeptImages removes the tags of keepCustomImage the proxy no longer
+// needs.
+func (s *Service) dropKeptImages(ctx context.Context) {
+	if s.docker == nil {
+		return
+	}
+	current := ""
+	if s.customTag() != "" {
+		current = keptImageTag(s.currentImage())
+	}
+	cli := s.docker.Raw()
+	list, err := cli.ImageList(ctx, client.ImageListOptions{Filters: make(client.Filters).Add("reference", keptImageRepo)})
+	if err != nil {
+		slog.Warn("proxy: listing earlier custom Caddy images failed", "err", err)
+		return
+	}
+	for _, img := range list.Items {
+		for _, tag := range img.RepoTags {
+			if !strings.HasPrefix(tag, keptImageRepo+":") || tag == current {
+				continue
+			}
+			if _, err := cli.ImageRemove(ctx, tag, client.ImageRemoveOptions{}); err != nil {
+				slog.Warn("proxy: removing an earlier custom Caddy image failed", "image", tag, "err", err)
+			}
+		}
+	}
+}
+
 // customTag is the custom image as the admin entered it, "" without one or
 // when DOCKMESH_PROXY_IMAGE sets the image.
 func (s *Service) customTag() string {
@@ -107,9 +182,14 @@ func (s *Service) pinCustomImage(ctx context.Context, old *container.InspectResp
 	}
 	from := tag
 	if old != nil && old.Image != "" && s.matchesSpec(old, tag, old.Image) {
-		from = old.Image
-	} else if err := s.ensureImage(ctx, tag); err != nil {
-		return err
+		if _, _, err := s.lookUpImage(ctx, old.Image); !cerrdefs.IsNotFound(err) {
+			from = old.Image
+		}
+	}
+	if from == tag {
+		if err := s.ensureImage(ctx, tag); err != nil {
+			return err
+		}
 	}
 	pin, err := s.customPin(ctx, tag, from)
 	if err != nil {
@@ -183,14 +263,14 @@ func (s *Service) storeCustomImage(ctx context.Context, v customSetting) error {
 	return s.settings.SetAll(ctx, map[string]string{KeyCustomImage: v.image, KeyCustomImagePin: v.pin})
 }
 
-// customImageGone reports whether the proxy can't start because its pinned
-// image was deleted from the server.
+// customImageGone reports whether the pinned image was deleted from the
+// server.
 func (s *Service) customImageGone(ctx context.Context) bool {
 	img := s.currentImage()
-	if !imageIDRe.MatchString(img) || s.docker == nil && s.inspectImage == nil {
+	if s.customTag() == "" || s.docker == nil && s.inspectImage == nil {
 		return false
 	}
-	_, _, err := s.lookUpImage(ctx, img)
+	_, _, err := s.lookUpImage(ctx, s.localRef(ctx, img))
 	return cerrdefs.IsNotFound(err)
 }
 
@@ -296,6 +376,10 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 	}
 	s.setImage(target)
 	s.imageOverride.Store(img != "")
+	if img != "" {
+		s.keepCustomImage(ctx, target)
+	}
+	defer func() { s.dropKeptImages(context.WithoutCancel(ctx)) }()
 	if !s.Enabled() {
 		ch.Info = s.VersionInfo()
 		return ch, nil

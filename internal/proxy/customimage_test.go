@@ -374,3 +374,47 @@ func TestSetCustomImageWhileProxyIsOff(t *testing.T) {
 		t.Fatalf("image gone: %v, image %q, settings %v", err, s.currentImage(), st)
 	}
 }
+
+// Docker's containerd image store finds an image whose tag moved on only by
+// its digest.
+func TestLocalRefOfPinnedImage(t *testing.T) {
+	const (
+		id  = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		pin = "registry.example.com/team/caddy-porkbun@" + id
+	)
+	tests := []struct {
+		name  string
+		have  []string
+		image string
+		want  string
+		gone  bool
+	}{
+		{"under its own name", []string{pin, id}, pin, pin, false},
+		{"only the kept tag is left", []string{id}, pin, id, false},
+		{"deleted", nil, pin, pin, true},
+		{"image ID", []string{id}, id, id, false},
+		{"image ID deleted", nil, id, id, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := newServiceDB(t)
+			s.SetSettings(memSettings{KeyCustomImage: customImg, KeyCustomImagePin: tt.image})
+			s.inspectImage = func(_ context.Context, ref string) (string, []string, error) {
+				if !slices.Contains(tt.have, ref) {
+					return "", nil, cerrdefs.ErrNotFound
+				}
+				return id, nil, nil
+			}
+			if got := s.localRef(ctx, s.currentImage()); got != tt.want {
+				t.Errorf("localRef = %q, want %q", got, tt.want)
+			}
+			if got := s.customImageGone(ctx); got != tt.gone {
+				t.Errorf("gone = %v, want %v", got, tt.gone)
+			}
+		})
+	}
+	if got := keptImageTag(pin); got != "dockmesh-proxy-custom:111111111111" || got != keptImageTag(id) {
+		t.Errorf("kept tag = %q", got)
+	}
+}

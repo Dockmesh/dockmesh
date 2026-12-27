@@ -146,11 +146,16 @@ func (s *Service) enableLocked(ctx context.Context) error {
 	}
 	img := s.currentImage()
 
-	var imageID string
-	if inspected, err := cli.ImageInspect(ctx, img); err == nil {
-		imageID = inspected.ID
-	} else if !cerrdefs.IsNotFound(err) {
-		return fmt.Errorf("image inspect: %w", err)
+	imageID, _, err := s.lookUpImage(ctx, s.localRef(ctx, img))
+	custom := s.customTag() != ""
+	switch {
+	case cerrdefs.IsNotFound(err) && custom:
+		// A container still running the deleted image is kept.
+		imageID = pinDigest(img)
+	case err != nil && !cerrdefs.IsNotFound(err):
+		return err
+	case err == nil && custom:
+		s.keepCustomImage(ctx, img)
 	}
 
 	if err := s.adoptNextContainer(ctx, cli); err != nil {
@@ -288,16 +293,21 @@ func (s *Service) ensureImage(ctx context.Context, img string) error {
 		return s.pullImage(ctx, img)
 	}
 	cli := s.docker.Raw()
-	if _, err := cli.ImageInspect(ctx, img); err != nil {
-		if !cerrdefs.IsNotFound(err) {
-			return fmt.Errorf("image inspect: %w", err)
+	_, _, err := s.lookUpImage(ctx, s.localRef(ctx, img))
+	if err == nil {
+		return nil
+	}
+	if !cerrdefs.IsNotFound(err) {
+		return err
+	}
+	if imageIDRe.MatchString(img) {
+		return ErrCustomImageGone
+	}
+	if err := docker.PullAnonymous(ctx, cli, img); err != nil {
+		if s.customTag() != "" && img == s.currentImage() {
+			return fmt.Errorf("%w (image pull %s: %w)", ErrCustomImageGone, img, err)
 		}
-		if imageIDRe.MatchString(img) {
-			return ErrCustomImageGone
-		}
-		if err := docker.PullAnonymous(ctx, cli, img); err != nil {
-			return fmt.Errorf("image pull %s: %w", img, err)
-		}
+		return fmt.Errorf("image pull %s: %w", img, err)
 	}
 	return nil
 }
@@ -356,7 +366,7 @@ func (s *Service) createContainer(ctx context.Context, cli containerAPI, img, na
 	}
 	labelVolumes(ctx, cli)
 	cfg := &container.Config{
-		Image: img,
+		Image: s.localRef(ctx, img),
 		Cmd:   proxyCmd,
 		Env:   labContainerEnv(),
 		Labels: map[string]string{
