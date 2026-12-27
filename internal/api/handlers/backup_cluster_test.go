@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -372,5 +373,86 @@ func TestClusterRestoreRefusals(t *testing.T) {
 				t.Fatalf("%d %s, want %d %q", rr.Code, rr.Body, tt.want, tt.msg)
 			}
 		})
+	}
+}
+
+// A role on one stack covers the cluster jobs that back up exactly that
+// stack. It sees the stack's jobs on hosts it reaches, but can't change
+// them, and no other job.
+func TestStackRoleReachesOwnClusterJobOnly(t *testing.T) {
+	e := newClusterBackupEnv(t)
+	for _, j := range []struct{ name, sources, cluster, host string }{
+		{"own", `[{"type":"stack","name":"swarmapp"}]`, "c1", ""},
+		{"volume", `[{"type":"volume","name":"swarmapp_data"}]`, "c1", ""},
+		{"other", `[{"type":"stack","name":"billing"}]`, "c1", ""},
+		{"two-stacks", `[{"type":"stack","name":"swarmapp"},{"type":"stack","name":"billing"}]`, "c1", ""},
+		{"and-volume", `[{"type":"stack","name":"swarmapp"},{"type":"volume","name":"x"}]`, "c1", ""},
+		{"host-job", `[{"type":"stack","name":"swarmapp"}]`, "", "agent-1"},
+		{"local-job", `[{"type":"stack","name":"swarmapp"}]`, "", "local"},
+	} {
+		if _, err := e.db.Exec(`INSERT INTO backup_jobs (name, target_type, sources, cluster_id, host_id) VALUES (?, 'local', ?, ?, ?)`,
+			j.name, j.sources, j.cluster, j.host); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.db.Exec(`INSERT INTO backup_runs (job_id, job_name, host_id, cluster_id, status, sources_json)
+			SELECT id, name, host_id, cluster_id, 'success', sources FROM backup_jobs WHERE name = ?`, j.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	perms := []rbac.Perm{rbac.PermBackupsView, rbac.PermBackupsRun, rbac.PermBackupsRestore, rbac.PermBackupsUpdate, rbac.PermBackupsDelete}
+	for role, tt := range map[string]struct {
+		scope rbac.Scope
+		sees  []string
+	}{
+		"stack-anywhere": {rbac.Scope{Type: rbac.ScopeStack, Value: "swarmapp"}, []string{"host-job", "local-job", "own"}},
+		"stack-on-c1":    {rbac.Scope{Type: rbac.ScopeStack, Host: "c1", Value: "swarmapp"}, []string{"own"}},
+	} {
+		e.role(role, perms, tt.scope)
+		e.user("u-"+role, role)
+		tok := e.login("u-" + role).AccessToken
+		for _, path := range []string{"/backups/jobs", "/backups/runs"} {
+			var got []struct {
+				Name    string `json:"name"`
+				JobName string `json:"job_name"`
+			}
+			rr := e.do(http.MethodGet, path, tok, nil)
+			if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+				t.Fatalf("%s: %d %s", path, rr.Code, rr.Body)
+			}
+			var names []string
+			for _, j := range got {
+				names = append(names, j.Name+j.JobName)
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, tt.sees) {
+				t.Errorf("%s lists %s: %v, want %v", role, path, names, tt.sees)
+			}
+		}
+		rows, err := e.db.Query(`SELECT id, name FROM backup_jobs WHERE name <> 'own'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		others := map[int64]string{}
+		for rows.Next() {
+			var id int64
+			var name string
+			if err := rows.Scan(&id, &name); err != nil {
+				t.Fatal(err)
+			}
+			others[id] = name
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for id, name := range others {
+			if rr := e.do(http.MethodDelete, "/backups/jobs/"+strconv.FormatInt(id, 10), tok, nil); rr.Code != http.StatusForbidden {
+				t.Errorf("%s deletes %s: %d", role, name, rr.Code)
+			}
+		}
+		for source, want := range map[string]int{"swarmapp": http.StatusOK, "billing": http.StatusForbidden} {
+			if rr := e.do(http.MethodPost, "/backups/preview", tok, clusterJobBody("p", "stack", source)); rr.Code != want {
+				t.Errorf("%s previews %s: %d, want %d: %s", role, source, rr.Code, want, rr.Body)
+			}
+		}
 	}
 }

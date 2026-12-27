@@ -38,12 +38,12 @@ var envVarUnsafe = regexp.MustCompile(`[^A-Z0-9_]+`)
 // AdoptStack writes the services of stack as a compose file. It covers
 // what Convert maps; Diff names the rest per service.
 func AdoptStack(stack string, services []swarm.Service, networks []network.Summary) (*Adopted, error) {
-	return adoptStack(stack, services, networks, nil)
+	return adoptStack(stack, services, networks, nil, nil)
 }
 
 // adoptStack is AdoptStack with environment variable names that are taken
-// already and must not be used.
-func adoptStack(stack string, services []swarm.Service, networks []network.Summary, taken map[string]bool) (*Adopted, error) {
+// already and must not be used. own is as in KeepLive.
+func adoptStack(stack string, services []swarm.Service, networks []network.Summary, taken map[string]bool, own map[string]string) (*Adopted, error) {
 	a := &Adopted{}
 	netByID := map[string]network.Summary{}
 	for _, n := range networks {
@@ -376,8 +376,11 @@ func adoptStack(stack string, services []swarm.Service, networks []network.Summa
 				a.Findings = append(a.Findings, Finding{Service: name, Key: "secrets", Message: "A secret that is not mounted as a file is not carried over."})
 				continue
 			}
-			key := objKey(stack, r.SecretName, secretKeys)
-			topSecrets[key] = map[string]any{"external": true, "name": esc(r.SecretName)}
+			key, ok := own[agents.SwarmObjectSecret+"/"+r.SecretName]
+			if !ok {
+				key = objKey(stack, r.SecretName, secretKeys)
+				topSecrets[key] = map[string]any{"external": true, "name": esc(r.SecretName)}
+			}
 			secrets = append(secrets, fileRefOut(key, r.File.Name, r.File.UID, r.File.GID, uint32(r.File.Mode)))
 		}
 		if len(secrets) > 0 {
@@ -389,8 +392,11 @@ func adoptStack(stack string, services []swarm.Service, networks []network.Summa
 				a.Findings = append(a.Findings, Finding{Service: name, Key: "configs", Message: "A config that is not mounted as a file is not carried over."})
 				continue
 			}
-			key := objKey(stack, r.ConfigName, configKeys)
-			topConfigs[key] = map[string]any{"external": true, "name": esc(r.ConfigName)}
+			key, ok := own[agents.SwarmObjectConfig+"/"+r.ConfigName]
+			if !ok {
+				key = objKey(stack, r.ConfigName, configKeys)
+				topConfigs[key] = map[string]any{"external": true, "name": esc(r.ConfigName)}
+			}
 			configs = append(configs, fileRefOut(key, r.File.Name, r.File.UID, r.File.GID, uint32(r.File.Mode)))
 		}
 		if len(configs) > 0 {

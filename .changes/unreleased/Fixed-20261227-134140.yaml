@@ -1,0 +1,3 @@
+kind: Fixed
+body: Keeping settings changed outside Dockmesh no longer turns the stack's own Swarm secrets and configs into external ones, which stopped new values from reaching the service
+time: 2026-12-27T13:41:40.372246297Z

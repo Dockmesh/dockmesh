@@ -133,6 +133,15 @@ func (p *nodeRemovePreview) hash() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// errNodeRemoveTooOld is host.ErrAgentNoSwarmNodesWrite worded for a
+// remove; the node routes answer both with agent_too_old.
+type errNodeRemoveTooOld struct{}
+
+func (errNodeRemoveTooOld) Error() string {
+	return "the manager agent is too old to remove nodes; update it"
+}
+func (errNodeRemoveTooOld) Unwrap() error { return host.ErrAgentNoSwarmNodesWrite }
+
 // removeManagerFor picks the first manager that reads the placement and
 // removes nodes; place is its read.
 func (h *Handlers) removeManagerFor(ctx context.Context, clusterID string) (string, agents.SwarmPlacementResp, error) {
@@ -157,8 +166,8 @@ func (h *Handlers) removeManagerFor(ctx context.Context, clusterID string) (stri
 		}
 		return m, place, nil
 	}
-	if errors.Is(last, host.ErrAgentNoSwarmNodeRemove) {
-		last = fmt.Errorf("%w: the manager agent is too old to remove nodes; update it", host.ErrAgentNoSwarmNodesWrite)
+	if errors.Is(last, host.ErrAgentNoSwarmNodeRemove) || errors.Is(last, host.ErrAgentNoSwarmNodesWrite) {
+		last = errNodeRemoveTooOld{}
 	}
 	return "", agents.SwarmPlacementResp{}, last
 }

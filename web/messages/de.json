@@ -7250,7 +7250,7 @@
   "stacks_d_swarm_names_hint": "Auf einem Swarm-Node kann das einen Swarm-Stack behindern. Deploys funktionieren weiterhin.",
   "stacks_swp_env_file_outside": "Die env_file liegt außerhalb des Stack-Ordners. Einen relativen Pfad innerhalb des Ordners verwenden.",
   "stacks_swp_env_file_missing": "Die env_file fehlt im Stack-Ordner. Datei anlegen oder required: false setzen.",
-  "stacks_swp_env_file_format": "Dieses env_file-Format wird nicht unterstützt. format: entfernen.",
+  "stacks_swp_env_file_format": "Dieses env_file-Format wird nicht unterstützt. format: raw verwenden oder format: entfernen.",
   "stacks_swp_env_file_unreadable": "Die env_file kann nicht gelesen werden. Sie muss eine normale Datei mit höchstens 4 MiB sein, die Dockmesh lesen darf.",
   "stacks_swp_env_file_invalid": "Eine env_file enthält eine ungültige Zeile. Jede Zeile muss KEY=WERT sein.",
   "updates_pending_title": "Wartende Updates und neuere Versionen",

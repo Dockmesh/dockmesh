@@ -51,7 +51,7 @@ func TestKeepLiveRoundTrip(t *testing.T) {
 				env.WriteString(k + "=" + v + "\n")
 				taken[k] = true
 			}
-			kept, err := KeepLive(c.Stack(), string(c.Compose), []swarm.Service{changed}, nets, taken, map[string]bool{})
+			kept, err := KeepLive(c.Stack(), string(c.Compose), []swarm.Service{changed}, nets, taken, map[string]bool{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
