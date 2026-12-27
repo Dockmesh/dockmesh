@@ -7,12 +7,20 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+
+	"github.com/moby/moby/api/types/container"
 )
 
 // KeyCustomImage is a Caddy image the admin built, for example with xcaddy
 // and the DNS module of a provider without a guided form. Like
 // DOCKMESH_PROXY_IMAGE it is never updated by Dockmesh.
 const KeyCustomImage = "proxy_custom_image"
+
+// KeyCustomImagePin is what the proxy container is created from while
+// KeyCustomImage is set: the image by registry digest, or by its ID when it
+// was built on the server. A tag alone could name another image later, and
+// the image gets every DNS credential and private key.
+const KeyCustomImagePin = "proxy_custom_image_pin"
 
 var (
 	// ErrCustomImageEnv means DOCKMESH_PROXY_IMAGE sets the image, so the
@@ -21,6 +29,8 @@ var (
 	// ErrCustomImageRef means the image reference is not one Dockmesh
 	// accepts.
 	ErrCustomImageRef = errors.New("the image must be a reference like registry.example.com/caddy:2.11 or …@sha256:<digest>")
+	// ErrCustomImageGone means an image built on the server was deleted.
+	ErrCustomImageGone = errors.New("the custom Caddy image was built on this server and is gone; build it again and set it again under Caddy")
 	// ErrCustomImageInUse means DNS providers without a guided form need
 	// the custom image.
 	ErrCustomImageInUse = errors.New("DNS providers of type \"Other provider\" need the custom image; delete them first")
@@ -33,6 +43,86 @@ var customImageRe = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]{1
 // ValidCustomImage reports whether img may be set as custom image.
 func ValidCustomImage(img string) bool {
 	return len(img) <= 255 && customImageRe.MatchString(img)
+}
+
+var imageIDRe = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+
+func validCustomPin(pin string) bool {
+	return imageIDRe.MatchString(pin) || ValidCustomImage(pin) && strings.Contains(pin, "@")
+}
+
+// customPin names what img is right now by digest. from is the image to
+// look at, img itself or the ID a container runs.
+func (s *Service) customPin(ctx context.Context, img, from string) (string, error) {
+	if strings.Contains(img, "@") {
+		return img, nil
+	}
+	id, digests, err := s.lookUpImage(ctx, from)
+	if err != nil {
+		return "", err
+	}
+	repo := img
+	if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
+		repo = repo[:i]
+	}
+	for _, d := range digests {
+		if strings.HasPrefix(d, repo+"@") && validCustomPin(d) {
+			return d, nil
+		}
+	}
+	if !validCustomPin(id) {
+		return "", fmt.Errorf("image %s has no digest", img)
+	}
+	return id, nil
+}
+
+func (s *Service) lookUpImage(ctx context.Context, ref string) (id string, digests []string, err error) {
+	if s.inspectImage != nil {
+		return s.inspectImage(ctx, ref)
+	}
+	res, err := s.docker.Raw().ImageInspect(ctx, ref)
+	if err != nil {
+		return "", nil, fmt.Errorf("image inspect: %w", err)
+	}
+	return res.ID, res.RepoDigests, nil
+}
+
+// customTag is the custom image as the admin entered it, "" without one or
+// when DOCKMESH_PROXY_IMAGE sets the image.
+func (s *Service) customTag() string {
+	if s.envImage || s.settings == nil || !s.imageOverride.Load() {
+		return ""
+	}
+	return s.settings.Get(KeyCustomImage, "")
+}
+
+// pinCustomImage pins a custom image stored by tag only: to the image of
+// old, the proxy container created from that tag, or to the one the tag
+// names now.
+func (s *Service) pinCustomImage(ctx context.Context, old *container.InspectResponse) error {
+	tag := s.customTag()
+	if tag == "" || s.currentImage() != tag {
+		return nil
+	}
+	from := tag
+	if old != nil && old.Config != nil && old.Image != "" && old.Config.Labels[specLabel] == s.specHashFor(tag) {
+		from = old.Image
+	} else if err := s.ensureImage(ctx, tag); err != nil {
+		return err
+	}
+	pin, err := s.customPin(ctx, tag, from)
+	if err != nil {
+		return err
+	}
+	if pin == tag {
+		return nil
+	}
+	if err := s.settings.Set(ctx, KeyCustomImagePin, pin); err != nil {
+		return err
+	}
+	s.setImage(pin)
+	slog.Info("proxy: pinned the custom Caddy image", "image", tag, "pin", pin)
+	return nil
 }
 
 // applyStoredCustomImage selects the stored custom image at boot, unless
@@ -48,6 +138,9 @@ func (s *Service) applyStoredCustomImage() {
 	if !ValidCustomImage(img) {
 		slog.Warn("proxy: stored custom Caddy image is not a valid reference, ignoring it", "stored", img)
 		return
+	}
+	if pin := s.settings.Get(KeyCustomImagePin, ""); validCustomPin(pin) {
+		img = pin
 	}
 	s.setImage(img)
 	s.imageOverride.Store(true)
@@ -82,6 +175,18 @@ func (s *Service) channelImageAfterCustom() string {
 	return img
 }
 
+// storeCustomImage stores the custom image and its pin.
+func (s *Service) storeCustomImage(ctx context.Context, v [2]string) error {
+	// Cleared first, so a failure in between never leaves the pin of
+	// another image.
+	for _, kv := range [][2]string{{KeyCustomImagePin, ""}, {KeyCustomImage, v[0]}, {KeyCustomImagePin, v[1]}} {
+		if err := s.settings.Set(ctx, kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SetCustomImage moves the proxy to img, or back to the channel image when
 // img is empty. Like an image update the new container must load the
 // config and every site that answered before must still answer;
@@ -100,9 +205,13 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 		return VersionChange{}, errSettingsUnavailable
 	}
 	parent := context.WithoutCancel(ctx)
+	pin := img
 	if img != "" && s.Enabled() && (s.docker != nil || s.pullImage != nil) {
 		pullCtx, cancel := context.WithTimeout(parent, switchTimeout)
 		err := s.ensureImage(pullCtx, img)
+		if err == nil && (s.docker != nil || s.inspectImage != nil) {
+			pin, err = s.customPin(pullCtx, img, img)
+		}
 		cancel()
 		if err != nil {
 			return VersionChange{}, fmt.Errorf("%w: %w", ErrImagePull, err)
@@ -127,13 +236,22 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 	defer cancel()
 
 	oldImage, oldCustom := s.currentImage(), s.imageOverride.Load()
-	oldSetting := s.settings.Get(KeyCustomImage, "")
-	target := img
+	old := [2]string{s.settings.Get(KeyCustomImage, ""), s.settings.Get(KeyCustomImagePin, "")}
+	stored := [2]string{img, pin}
+	if pin == img {
+		stored[1] = ""
+	}
+	target := pin
 	if target == "" {
 		target = s.channelImageAfterCustom()
 	}
 	ch := VersionChange{From: versionOfImage(oldImage), To: versionOfImage(target)}
 	if target == oldImage && oldCustom == (img != "") {
+		if stored != old {
+			if err := s.storeCustomImage(ctx, stored); err != nil {
+				return ch, err
+			}
+		}
 		ch.Info = s.VersionInfo()
 		return ch, nil
 	}
@@ -153,7 +271,7 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 	restore := func() error {
 		s.setImage(oldImage)
 		s.imageOverride.Store(oldCustom)
-		if err := s.settings.Set(parent, KeyCustomImage, oldSetting); err != nil {
+		if err := s.storeCustomImage(parent, old); err != nil {
 			slog.Warn("proxy: restoring the custom image setting failed", "err", err)
 		}
 		if !s.Enabled() {
@@ -163,7 +281,7 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 		defer rbCancel()
 		return s.startAndVerify(rbCtx)
 	}
-	if err := s.settings.Set(ctx, KeyCustomImage, img); err != nil {
+	if err := s.storeCustomImage(ctx, stored); err != nil {
 		return ch, err
 	}
 	s.setImage(target)

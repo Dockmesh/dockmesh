@@ -1,0 +1,3 @@
+kind: Security
+body: A custom Caddy image is pinned to the digest its tag has when it is set, or to the image ID when it was built on the server, so another image never gets the DNS credentials and private keys
+time: 2026-12-27T13:53:10.498910692Z

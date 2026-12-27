@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -191,5 +193,30 @@ func TestVerifyRequiresSCT(t *testing.T) {
 	err = v.Verify(testManifest, sign(t, vs, SignerIdentity, SignerIssuer, testManifest))
 	if !errors.Is(err, ErrSignature) || !strings.Contains(err.Error(), "certificate timestamp") {
 		t.Fatalf("got %v, want an SCT error", err)
+	}
+}
+
+// The published manifest and its signature verify against the embedded
+// root, so a change to the trust policy can't cut installs off updates.
+func TestVerifyPublishedChannel(t *testing.T) {
+	manifest, err := os.ReadFile("testdata/channel.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := os.ReadFile("testdata/channel.json.sigstore.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := NewVerifierFromRoot(publicGoodRoot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Verify(manifest, bundle); err != nil {
+		t.Fatalf("published manifest: %v", err)
+	}
+	changed := slices.Clone(manifest)
+	changed[len(changed)/2] ^= 1
+	if err := v.Verify(changed, bundle); !errors.Is(err, ErrSignature) {
+		t.Fatalf("changed manifest: got %v, want ErrSignature", err)
 	}
 }

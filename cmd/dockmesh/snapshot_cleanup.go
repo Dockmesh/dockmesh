@@ -22,8 +22,8 @@ const (
 	snapshotKeptNoticeKey    = "db.plaintext-snapshot-kept"
 )
 
-// removePlaintextSnapshots deletes the pre-migration snapshots that still
-// hold secrets in plaintext once the upgrade is known to be good: every
+// removePlaintextSnapshots deletes the pre-migration and pre-update
+// snapshots that still hold secrets in plaintext once the upgrade is known to be good: every
 // migration applied, the file intact and every stored secret sealed and
 // readable. The database is compacted afterwards so the plaintext the
 // upgrade rewrote doesn't stay in its free pages either. When a check
@@ -75,8 +75,12 @@ func plaintextSnapshots(ctx context.Context, database *sql.DB) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
+	update, err := db.UpdateSnapshots(database)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
-	for _, p := range snaps {
+	for _, p := range append(snaps, update...) {
 		if db.IsUnfinishedSnapshot(p) {
 			out = append(out, p)
 			continue

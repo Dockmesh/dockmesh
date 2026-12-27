@@ -297,6 +297,25 @@ func pruneSnapshots(dbPath, keep string) {
 // was before a binary update, for the rollback.
 func UpdateSnapshotPath(dbPath string) string { return dbPath + ".pre-update.bak" }
 
+// UpdateSnapshots returns the copy WriteUpdateSnapshot left next to the open
+// database, and an unfinished one.
+func UpdateSnapshots(db *sql.DB) ([]string, error) {
+	path, err := mainDBFile(db)
+	if err != nil || path == "" {
+		return nil, err
+	}
+	var out []string
+	snap := UpdateSnapshotPath(path)
+	for _, p := range []string{snap, snap + tmpSuffix} {
+		if _, err := os.Lstat(p); err == nil {
+			out = append(out, p)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // WriteUpdateSnapshot copies the database at dbPath, its WAL included,
 // to UpdateSnapshotPath. The server must be stopped, so the copy holds
 // everything it wrote. Without a database there is nothing to copy and

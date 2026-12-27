@@ -8333,7 +8333,9 @@ paths:
         module of a provider without a guided form (`provider: custom`). An empty
         `image` clears it: the proxy goes back to the channel or tested version,
         or the image with the DNS modules while DNS providers exist. A custom image
-        is never updated by Dockmesh and gets the DNS credential and certificate
+        is never updated by Dockmesh: it is pinned to the digest its tag has when
+        it is set (to the image ID when it was built on the server), and setting the
+        same tag again pins it anew. It gets the DNS credential and certificate
         key files mounted, so the call needs `proxy.dns.manage` and
         `proxy.certs.manage`. Like an image update the image is pulled first, the
         new container must load the config and sites that answered before must

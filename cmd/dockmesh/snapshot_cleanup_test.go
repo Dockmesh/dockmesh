@@ -67,55 +67,57 @@ func TestRemovePlaintextSnapshots(t *testing.T) {
 		{"failed seal check keeps it", true, []string{preSeal}, plainCfg, false, false, true},
 		{"encryption off leaves it alone", false, []string{preSeal}, "", false, false, false},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
-			dir := t.TempDir()
-			dbPath := filepath.Join(dir, "dockmesh.db")
-			database, err := dbtest.Open(dbPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer database.Close()
-			sec, err := secrets.New(filepath.Join(dir, "key"), tt.encrypt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := targets.NewTargetStore(database, sec).Create(ctx, targets.TargetInput{Name: "s3", Type: "s3",
-				Config: map[string]any{"endpoint": "e", "bucket": "b", "access_key": "a", "secret_key": "s3-secret"}}); err != nil {
-				t.Fatal(err)
-			}
-			snap := dbPath + ".pre-migrate-20261103T091500.000Z.bak"
-			if tt.unfinished {
-				snap += ".tmp"
-			}
-			writeTestSnapshot(t, database, snap, tt.snapEdit...)
-			if tt.liveEdit != "" {
-				if _, err := database.Exec(tt.liveEdit); err != nil {
+	for _, file := range []string{".pre-migrate-20261103T091500.000Z.bak", ".pre-update.bak"} {
+		for _, tt := range tests {
+			t.Run(tt.name+file, func(t *testing.T) {
+				ctx := context.Background()
+				dir := t.TempDir()
+				dbPath := filepath.Join(dir, "dockmesh.db")
+				database, err := dbtest.Open(dbPath)
+				if err != nil {
 					t.Fatal(err)
 				}
-			}
-			n := notices.NewService(database)
+				defer database.Close()
+				sec, err := secrets.New(filepath.Join(dir, "key"), tt.encrypt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := targets.NewTargetStore(database, sec).Create(ctx, targets.TargetInput{Name: "s3", Type: "s3",
+					Config: map[string]any{"endpoint": "e", "bucket": "b", "access_key": "a", "secret_key": "s3-secret"}}); err != nil {
+					t.Fatal(err)
+				}
+				snap := dbPath + file
+				if tt.unfinished {
+					snap += ".tmp"
+				}
+				writeTestSnapshot(t, database, snap, tt.snapEdit...)
+				if tt.liveEdit != "" {
+					if _, err := database.Exec(tt.liveEdit); err != nil {
+						t.Fatal(err)
+					}
+				}
+				n := notices.NewService(database)
 
-			if err := removePlaintextSnapshots(ctx, database, sec, n); err != nil {
-				t.Fatal(err)
-			}
+				if err := removePlaintextSnapshots(ctx, database, sec, n); err != nil {
+					t.Fatal(err)
+				}
 
-			_, statErr := os.Stat(snap)
-			if gone := os.IsNotExist(statErr); gone != tt.wantRemoved {
-				t.Errorf("snapshot gone = %v, want %v", gone, tt.wantRemoved)
-			}
-			open := openNotices(t, n)
-			if _, ok := open[snapshotRemovedNoticeKey]; ok != tt.wantRemoved {
-				t.Errorf("removed notice = %v, want %v", ok, tt.wantRemoved)
-			}
-			if _, ok := open[snapshotKeptNoticeKey]; ok != tt.wantKept {
-				t.Errorf("kept notice = %v, want %v", ok, tt.wantKept)
-			}
-			if r, ok := open[snapshotRemovedNoticeKey]; ok && r.Severity != notices.SevInfo {
-				t.Errorf("removed notice severity %q", r.Severity)
-			}
-		})
+				_, statErr := os.Stat(snap)
+				if gone := os.IsNotExist(statErr); gone != tt.wantRemoved {
+					t.Errorf("snapshot gone = %v, want %v", gone, tt.wantRemoved)
+				}
+				open := openNotices(t, n)
+				if _, ok := open[snapshotRemovedNoticeKey]; ok != tt.wantRemoved {
+					t.Errorf("removed notice = %v, want %v", ok, tt.wantRemoved)
+				}
+				if _, ok := open[snapshotKeptNoticeKey]; ok != tt.wantKept {
+					t.Errorf("kept notice = %v, want %v", ok, tt.wantKept)
+				}
+				if r, ok := open[snapshotRemovedNoticeKey]; ok && r.Severity != notices.SevInfo {
+					t.Errorf("removed notice severity %q", r.Severity)
+				}
+			})
+		}
 	}
 }
 

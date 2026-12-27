@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/moby/moby/api/types/container"
 )
 
 const customImg = "registry.example.com/team/caddy-porkbun:2.11.9"
@@ -188,5 +191,117 @@ func TestCustomDNSProvider(t *testing.T) {
 	res, err := s.TestDNSProvider(ctx, p.ID, good)
 	if err != nil || !res.OK || !strings.Contains(res.Message, "dns.providers.porkbun") {
 		t.Fatalf("test = %+v, %v", res, err)
+	}
+}
+
+func TestCustomImageIsPinned(t *testing.T) {
+	const (
+		repo   = "registry.example.com/team/caddy-porkbun"
+		first  = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		second = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+		other  = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	)
+	ctx := context.Background()
+	pulled := repo + "@" + first
+	tests := []struct {
+		name    string
+		img     string
+		digests []string
+		want    string
+	}{
+		{"from a registry", customImg, []string{"mirror.example.com/x/caddy@" + other, pulled}, pulled},
+		{"built on the server", customImg, nil, first},
+		{"digest of another repository", customImg, []string{"mirror.example.com/x/caddy@" + other}, first},
+		{"given by digest", pulled, nil, pulled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, st, started := channelService(t, func(string) bool { return true })
+			s.pullImage = func(context.Context, string) error { return nil }
+			s.inspectImage = func(context.Context, string) (string, []string, error) { return first, tt.digests, nil }
+			if _, err := s.SetCustomImage(ctx, tt.img); err != nil {
+				t.Fatal(err)
+			}
+			if got := (*started)[len(*started)-1]; got != tt.want {
+				t.Errorf("container runs %q, want %q", got, tt.want)
+			}
+			if img, _ := s.CustomImage(); img != tt.img {
+				t.Errorf("shown image = %q", img)
+			}
+			boot := newServiceDB(t)
+			boot.SetSettings(st)
+			if boot.currentImage() != tt.want || !boot.imageOverride.Load() {
+				t.Errorf("image after a restart = %q, want %q", boot.currentImage(), tt.want)
+			}
+		})
+	}
+
+	t.Run("set again after the tag moved", func(t *testing.T) {
+		s, st, started := channelService(t, func(img string) bool { return img != repo+"@"+other })
+		s.pullImage = func(context.Context, string) error { return nil }
+		now := first
+		s.inspectImage = func(context.Context, string) (string, []string, error) { return now, []string{repo + "@" + now}, nil }
+		for _, d := range []string{first, first, second} {
+			now = d
+			if _, err := s.SetCustomImage(ctx, customImg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if want := []string{repo + "@" + first, repo + "@" + second}; !slices.Equal(*started, want) {
+			t.Fatalf("started %v, want %v", *started, want)
+		}
+		now = other
+		if _, err := s.SetCustomImage(ctx, customImg); !errors.Is(err, ErrVersionSwitchFailed) {
+			t.Fatalf("broken image: %v", err)
+		}
+		if s.currentImage() != repo+"@"+second || st[KeyCustomImagePin] != repo+"@"+second {
+			t.Fatalf("after the rollback: image %q, settings %v", s.currentImage(), st)
+		}
+		if _, err := s.SetCustomImage(ctx, ""); err != nil || st[KeyCustomImagePin] != "" {
+			t.Fatalf("after the clear: %v, settings %v", err, st)
+		}
+	})
+}
+
+// A custom image set before images were pinned keeps its container, and is
+// pinned to what that container runs even if the tag names another image by
+// now.
+func TestPinCustomImageOfRunningProxy(t *testing.T) {
+	const (
+		running = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		moved   = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	)
+	ctx := context.Background()
+	setup := func() (*Service, memSettings, *container.InspectResponse) {
+		s := newServiceDB(t)
+		st := memSettings{KeyCustomImage: customImg}
+		s.SetSettings(st)
+		s.pullImage = func(context.Context, string) error { return nil }
+		s.inspectImage = func(_ context.Context, ref string) (string, []string, error) {
+			if ref == running {
+				return running, nil, nil
+			}
+			return moved, nil, nil
+		}
+		return s, st, managedContainer(s, running)
+	}
+
+	s, st, c := setup()
+	if err := s.pinCustomImage(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if s.currentImage() != running || st[KeyCustomImagePin] != running {
+		t.Fatalf("image %q, settings %v", s.currentImage(), st)
+	}
+	if !s.matchesCurrentSpec(c, s.currentImage(), running) {
+		t.Error("the running container would be replaced")
+	}
+	if s.matchesCurrentSpec(c, s.currentImage(), moved) {
+		t.Error("a container of another image would be kept")
+	}
+
+	s, st, _ = setup()
+	if err := s.pinCustomImage(ctx, nil); err != nil || st[KeyCustomImagePin] != moved {
+		t.Fatalf("without a container: %v, settings %v", err, st)
 	}
 }
