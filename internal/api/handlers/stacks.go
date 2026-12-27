@@ -603,7 +603,7 @@ func (h *Handlers) GetStack(w http.ResponseWriter, r *http.Request) {
 		if d.ModifiedOutside, err = h.Stacks.ModifiedOutside(name); err != nil {
 			slog.Warn("stack file checksums", "stack", name, "err", err)
 		}
-		if v, err := scaling.Check(r.Context(), h.Stacks, name); err != nil {
+		if v, err := scaling.Check(compose.WithEngine(r.Context(), h.stackEngine(r.Context(), name)), h.Stacks, name); err != nil {
 			slog.Warn("auto-scaling check", "stack", name, "err", err)
 		} else {
 			d.ScalerPaused = v.Pause
@@ -1621,7 +1621,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 	if h.refuseMigrating(w, r, name) {
 		return
 	}
-	snap, ok := h.checkStackWith(w, r, name, r.URL.Query().Get("environment"))
+	snap, ok := h.checkStackWith(w, r, target, name, r.URL.Query().Get("environment"))
 	if !ok {
 		return
 	}
@@ -1688,7 +1688,7 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 					"dependency "+depName+" is declared but missing on disk")
 				return
 			}
-			depSnap, ok := h.checkStack(w, r, depName)
+			depSnap, ok := h.checkStack(w, r, target, depName)
 			if !ok {
 				return
 			}
@@ -1833,15 +1833,16 @@ func (h *Handlers) DeployStack(w http.ResponseWriter, r *http.Request) {
 // request confirms them with the confirm_token of the 409; confirmStack records the
 // confirmation. A caller that builds containers from the files must use
 // the returned ones, not a later read of the directory.
-func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, name string) (*stacks.Snapshot, bool) {
-	return h.checkStackWith(w, r, name, "")
+func (h *Handlers) checkStack(w http.ResponseWriter, r *http.Request, target host.Host, name string) (*stacks.Snapshot, bool) {
+	return h.checkStackWith(w, r, target, name, "")
 }
 
 // checkStackWith is checkStack for a deploy with the override env. Its
 // files are read too and listed in the same answer, so a confirmation
 // covers only what was shown.
-func (h *Handlers) checkStackWith(w http.ResponseWriter, r *http.Request, name, env string) (*stacks.Snapshot, bool) {
-	snap, err := h.hostSnapshot(r.Context(), name)
+func (h *Handlers) checkStackWith(w http.ResponseWriter, r *http.Request, target host.Host, name, env string) (*stacks.Snapshot, bool) {
+	ctx := host.WithEngine(r.Context(), target)
+	snap, err := h.hostSnapshot(ctx, name)
 	if err != nil {
 		writeStackError(w, err)
 		return nil, false
@@ -1849,7 +1850,7 @@ func (h *Handlers) checkStackWith(w http.ResponseWriter, r *http.Request, name, 
 	if env != "" && env != snap.ActiveOverride {
 		overlay, err := h.Stacks.OverrideContent(snap, env)
 		if err == nil && overlay != nil {
-			err = deploy.AddReferencedFiles(r.Context(), h.globalVars(), h.Stacks, snap, []byte(snap.Detail.Compose), env, overlay)
+			err = deploy.AddReferencedFiles(ctx, h.globalVars(), h.Stacks, snap, []byte(snap.Detail.Compose), env, overlay)
 		}
 		if err != nil && !errors.Is(err, stacks.ErrModifiedOutside) {
 			writeStackError(w, err)
@@ -1860,7 +1861,8 @@ func (h *Handlers) checkStackWith(w http.ResponseWriter, r *http.Request, name, 
 }
 
 // hostSnapshot is the stack's snapshot with the other files of the stack
-// folder a host deploy reads; deploy.WithSnapshotFiles hands them on.
+// folder a host deploy reads; deploy.WithSnapshotFiles hands them on. ctx
+// carries the host's engine, which decides whether COMPOSE_PROFILES counts.
 func (h *Handlers) hostSnapshot(ctx context.Context, name string) (*stacks.Snapshot, error) {
 	snap, err := h.Stacks.Snapshot(name)
 	if err != nil {

@@ -29,7 +29,7 @@ Stacks read `.env` like docker compose: quotes are removed (`A="two words"` is `
 
 Stacks that existed before the upgrade to this version and whose `.env` reads differently under these rules keep the old reading, where everything after the first `=` counts literally. The upgrade checks each stack once and changes no container. Such a stack shows a notice with the keys that would get another value (names, never values) and a **Use compose's reading** button; switching needs `stacks.update` on the stack, is written to the audit log and applies from the next deploy on. Check databases and apps that were set up with the old value first: `PASSWORD="secret"` was `"secret"` with quotes, and is `secret` after the switch. `POST /api/v1/stacks/{name}/env-reading` with `{"reading": "legacy"}` switches back.
 
-An agent older than the server reads every `.env` the old way, and gives `env_file: .env` the global variables too, until it is updated.
+An agent older than the server reads every `.env` the old way, and gives `env_file: .env` the global variables too, until it is updated. A deploy to such an agent warns when that changes what a container gets.
 
 ## The stack .env
 

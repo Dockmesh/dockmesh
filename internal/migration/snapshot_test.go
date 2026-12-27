@@ -38,7 +38,7 @@ func (e *migrationEnv) withEnvFile(t *testing.T) string {
 // read once, listed, and confirmed with exactly that snapshot.
 func (e *migrationEnv) confirmedStart(t *testing.T) *Migration {
 	t.Helper()
-	snap, err := e.svc.snapshot(context.Background(), "web")
+	snap, err := e.svc.Snapshot(context.Background(), "web", "agent1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestRecoveredRollbackRefusesChangedEnvFile(t *testing.T) {
 
 func mustSnapshot(t *testing.T, e *migrationEnv) *stacks.Snapshot {
 	t.Helper()
-	snap, err := e.svc.snapshot(context.Background(), "web")
+	snap, err := e.svc.Snapshot(context.Background(), "web", "agent1")
 	if err != nil {
 		t.Fatal(err)
 	}

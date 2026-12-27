@@ -3,11 +3,15 @@ package compose
 import (
 	"log/slog"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
+	"gopkg.in/yaml.v3"
+
 	"github.com/dockmesh/dockmesh/internal/composekeys"
+	"github.com/dockmesh/dockmesh/internal/envfile"
 )
 
 // KeyWarning is a compose key a deploy to a host does not apply.
@@ -264,6 +268,65 @@ func OutdatedAgentWarnings(proj *composetypes.Project) []KeyWarning {
 		if len(proj.Services[name].DependsOn) > 0 {
 			out = append(out, KeyWarning{Service: name, Key: "depends_on",
 				Message: "The agent on this host is too old for it and starts services in alphabetical order. Update the agent."})
+		}
+	}
+	return out
+}
+
+// OutdatedAgentEnvWarnings lists what an agent that predates EnvReading and
+// the split of global variables did differently with the environment
+// envContent of a deploy.
+func OutdatedAgentEnvWarnings(composeYAML, envContent string, reading envfile.Reading) []KeyWarning {
+	var out []KeyWarning
+	stackEnv := envfile.StackOnly(envContent)
+	if stackEnv != envContent {
+		for _, name := range namesOwnEnv(composeYAML) {
+			out = append(out, KeyWarning{Service: name, Key: "env_file",
+				Message: "The agent on this host is too old and gives the container every global variable through env_file: .env. Update the agent, then deploy again."})
+		}
+	}
+	if reading == envfile.Compose && strings.Contains(composeYAML, "$") {
+		if keys, unreadable := envfile.Diff(stackEnv); len(keys) > 0 || unreadable {
+			// A line of a quoted multi-line value counts as a key in the
+			// legacy reading, so only names compose reads too are shown.
+			composed, _ := envfile.ReadCompose(stackEnv, nil)
+			named := slices.DeleteFunc(keys, func(k string) bool { _, ok := composed[k]; return !ok })
+			which := "some lines of .env"
+			if len(named) > 0 {
+				which = "these variables of .env"
+			}
+			msg := "The agent on this host is too old and reads " + which + " differently than Docker Compose"
+			if len(named) > 0 {
+				msg += ": " + strings.Join(named, ", ")
+			}
+			out = append(out, KeyWarning{Key: ".env", Message: msg + ". Update the agent, then deploy again."})
+		}
+	}
+	return out
+}
+
+// namesOwnEnv lists the services of a compose file whose env_file names the
+// stack's .env.
+func namesOwnEnv(composeYAML string) []string {
+	var doc struct {
+		Services map[string]struct {
+			EnvFile any `yaml:"env_file"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(composeYAML), &doc); err != nil {
+		return nil
+	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(doc.Services)) {
+		entries, ok := doc.Services[name].EnvFile.([]any)
+		if !ok {
+			entries = []any{doc.Services[name].EnvFile}
+		}
+		if slices.ContainsFunc(entries, func(e any) bool {
+			p, err := envFileEntryPath(e)
+			return err == nil && p != "" && path.Clean(p) == ".env"
+		}) {
+			out = append(out, name)
 		}
 	}
 	return out

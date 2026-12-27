@@ -200,7 +200,7 @@ func (h *LocalHost) DeployStack(ctx context.Context, name, composeYAML, envConte
 	if h.cli == nil || !h.cli.Connected() {
 		return nil, ErrNoDocker
 	}
-	ctx = h.withEngine(ctx)
+	ctx = h.EngineContext(ctx)
 	dir, cleanup, err := writeStagingDir(name, composeYAML, envContent)
 	if err != nil {
 		return nil, err
@@ -228,7 +228,7 @@ func (h *LocalHost) StopStack(ctx context.Context, name string) error {
 	if h.cli == nil || !h.cli.Connected() {
 		return ErrNoDocker
 	}
-	if err := h.newComposeSvc().Stop(h.withEngine(ctx), name); err != nil {
+	if err := h.newComposeSvc().Stop(h.EngineContext(ctx), name); err != nil {
 		return err
 	}
 	clearOps(ctx, h.ops, h.ID(), name)
@@ -561,7 +561,7 @@ func (h *LocalHost) ScaleService(ctx context.Context, name, composeYAML, envCont
 	if h.cli == nil || !h.cli.Connected() {
 		return nil, ErrNoDocker
 	}
-	ctx = h.withEngine(ctx)
+	ctx = h.EngineContext(ctx)
 	dir, cleanup, err := writeStagingDir(name, composeYAML, envContent)
 	if err != nil {
 		return nil, err
@@ -583,7 +583,7 @@ func (h *LocalHost) CheckScale(ctx context.Context, name, composeYAML, envConten
 	if h.cli == nil || !h.cli.Connected() {
 		return nil, ErrNoDocker
 	}
-	ctx = h.withEngine(ctx)
+	ctx = h.EngineContext(ctx)
 	dir, cleanup, err := writeStagingDir(name, composeYAML, envContent)
 	if err != nil {
 		return nil, err
@@ -604,7 +604,7 @@ func (h *LocalHost) RollingReplace(ctx context.Context, name, composeYAML, envCo
 	if h.cli == nil || !h.cli.Connected() {
 		return nil, ErrNoDocker
 	}
-	ctx = h.withEngine(ctx)
+	ctx = h.EngineContext(ctx)
 	dir, cleanup, err := writeStagingDir(name, composeYAML, envContent)
 	if err != nil {
 		return nil, err

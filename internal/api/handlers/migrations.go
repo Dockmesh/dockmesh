@@ -53,8 +53,12 @@ func (h *Handlers) InitiateMigration(w http.ResponseWriter, r *http.Request) {
 	if h.refuseOwnVolumeMigration(w, r, name, req.TargetHostID) {
 		return
 	}
-	snap, ok := h.checkStack(w, r, name)
-	if !ok {
+	snap, err := h.Migrations.Snapshot(r.Context(), name, req.TargetHostID)
+	if err != nil {
+		writeStackError(w, err)
+		return
+	}
+	if !h.checkChanged(w, r, snap) {
 		return
 	}
 	var confirm func(context.Context) error

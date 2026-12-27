@@ -47,6 +47,8 @@ type Controller struct {
 	metrics sampler
 	targets TargetFunc
 	scaleFn ScaleFunc
+	// engine is the compose engine of the host a stack is deployed to.
+	engine func(ctx context.Context, stack string) compose.Engine
 
 	pollInterval time.Duration
 	mu           sync.Mutex
@@ -90,6 +92,12 @@ func NewController(sm *stacks.Manager, mc *metrics.Collector, targets TargetFunc
 	return c
 }
 
+// SetEngine tells which compose engine a stack's host uses. Set it before
+// Start.
+func (c *Controller) SetEngine(f func(ctx context.Context, stack string) compose.Engine) {
+	c.engine = f
+}
+
 func (c *Controller) Start(ctx context.Context) {
 	c.wg.Add(1)
 	go c.loop(ctx)
@@ -119,7 +127,11 @@ func (c *Controller) loop(ctx context.Context) {
 
 func (c *Controller) tick(ctx context.Context) {
 	for _, s := range c.stacks.List() {
-		v, err := Check(ctx, c.stacks, s.Name)
+		checkCtx := ctx
+		if c.engine != nil {
+			checkCtx = compose.WithEngine(ctx, c.engine(ctx, s.Name))
+		}
+		v, err := Check(checkCtx, c.stacks, s.Name)
 		if err != nil {
 			slog.Debug("scaling: check stack", "stack", s.Name, "err", err)
 			continue
@@ -367,6 +379,9 @@ func CheckedScale(sm *stacks.Manager, locks *stacklock.Locks, deployments *stack
 		}
 		if d == nil || d.Status != "deployed" || d.TargetKind != stacks.TargetHost || stacklock.Host(d.HostID) != t.LockKey().Target {
 			return fmt.Errorf("%w: stack %s is not deployed there", errCountChanged, stack)
+		}
+		if ht, ok := t.(*HostTarget); ok {
+			ctx = host.WithEngine(ctx, ht.host)
 		}
 		v, err := Check(ctx, sm, stack)
 		if err != nil {

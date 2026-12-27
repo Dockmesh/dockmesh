@@ -143,7 +143,7 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 	}
 	// A current file over the limit must not block going back to a version
 	// within it.
-	snap, err := h.hostSnapshot(r.Context(), name)
+	snap, err := h.hostSnapshot(host.WithEngine(r.Context(), target), name)
 	if err != nil && !errors.Is(err, compose.ErrFileLimit) {
 		writeStackError(w, err)
 		return
@@ -183,7 +183,7 @@ func (h *Handlers) RollbackToDeployment(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	if err := deploy.AddReferencedFiles(r.Context(), h.globalVars(), h.Stacks, snap, []byte(entry.ComposeYAML), entry.Environment, overlay); err != nil {
+	if err := deploy.AddReferencedFiles(host.WithEngine(r.Context(), target), h.globalVars(), h.Stacks, snap, []byte(entry.ComposeYAML), entry.Environment, overlay); err != nil {
 		writeStackError(w, err)
 		return
 	}

@@ -9,7 +9,6 @@ import (
 	"github.com/compose-spec/compose-go/v2/types"
 
 	"github.com/dockmesh/dockmesh/internal/agents"
-	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/host"
 )
 
@@ -97,7 +96,7 @@ func (s *Service) runPreflight(ctx context.Context, m *Migration) (*PreflightRes
 	}
 
 	// 4. The stack's needs against what the target has free.
-	proj, projErr := s.loadProject(ctx, m)
+	projs, projErr := s.loadProjects(ctx, m, target)
 	tgtImages, err := target.ListImages(ctx, false)
 	if err != nil {
 		slog.Warn("migration preflight target images", "id", m.ID, "err", err)
@@ -118,7 +117,7 @@ func (s *Service) runPreflight(ctx context.Context, m *Migration) (*PreflightRes
 			slog.Warn("migration preflight source images", "id", m.ID, "err", err)
 		}
 		usage := s.measuredUsage(ctx, m.SourceHostID, m.StackName, srcList, srcMetrics.CPUCores)
-		for _, c := range capacityChecks(computeNeeds(proj, usage, srcImages, tgtImages), tgtMetrics) {
+		for _, c := range capacityChecks(computeNeeds(projs[0], usage, srcImages, tgtImages), tgtMetrics) {
 			addStatus(c.Name, c.Status, c.Detail)
 		}
 	}
@@ -143,7 +142,7 @@ func (s *Service) runPreflight(ctx context.Context, m *Migration) (*PreflightRes
 				tgtImageSet[tag] = true
 			}
 		}
-		for _, svc := range proj.Services {
+		for _, svc := range projs[0].Services {
 			if svc.Image != "" && !tgtImageSet[svc.Image] {
 				missing = append(missing, svc.Image)
 			}
@@ -163,21 +162,17 @@ func (s *Service) runPreflight(ctx context.Context, m *Migration) (*PreflightRes
 	return result, nil
 }
 
-// loadProject parses the stack of m: from the files the migration was
-// started with while it runs, else (a preflight on its own) as they are now.
-func (s *Service) loadProject(ctx context.Context, m *Migration) (*types.Project, error) {
-	if snap := s.startedWith(m.ID); snap != nil {
-		return project(ctx, snap)
+// loadProjects is projects for m: from the files the migration was started
+// with while it runs, else (a preflight on its own) as they are now.
+func (s *Service) loadProjects(ctx context.Context, m *Migration, hosts ...host.Host) ([]*types.Project, error) {
+	snap := s.startedWith(m.ID)
+	if snap == nil {
+		var err error
+		if snap, err = s.Snapshot(ctx, m.StackName, m.TargetHostID); err != nil {
+			return nil, err
+		}
 	}
-	detail, err := s.stacks.Get(m.StackName)
-	if err != nil {
-		return nil, err
-	}
-	dir, err := s.stacks.Dir(m.StackName)
-	if err != nil {
-		return nil, err
-	}
-	return compose.LoadProject(ctx, dir, m.StackName, detail.Env)
+	return s.projects(ctx, snap, hosts...)
 }
 
 // archCheck compares the platforms the two daemons report. A host whose

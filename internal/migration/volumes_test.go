@@ -4,17 +4,11 @@ import (
 	"context"
 	"reflect"
 	"testing"
-
-	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
 func TestNamedVolumes(t *testing.T) {
-	mgr, err := stacks.NewManager(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { mgr.Close() })
-	s := &Service{stacks: mgr}
+	e := newMigrationEnv(t)
+	mgr, s := e.mgr, e.svc
 
 	tests := []struct {
 		stack, compose string
@@ -30,7 +24,7 @@ func TestNamedVolumes(t *testing.T) {
 			if _, err := mgr.Create(tt.stack, tt.compose, ""); err != nil {
 				t.Fatal(err)
 			}
-			got, err := s.namedVolumes(context.Background(), tt.stack)
+			got, err := s.namedVolumes(context.Background(), tt.stack, "agent0", "agent1")
 			if err != nil {
 				t.Fatal(err)
 			}

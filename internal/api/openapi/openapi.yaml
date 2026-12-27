@@ -17129,10 +17129,10 @@ components:
               target: {type: string}
     ScalerPause:
       type: object
-      description: Set while the auto-scaler leaves the stack alone. A deploy confirms changed files or the default override; invalid rules need saving again.
+      description: Set while the auto-scaler leaves the stack alone. A deploy confirms changed files or the default override; invalid rules need saving again, and too many referenced files a smaller compose.yaml.
       required: [reason]
       properties:
-        reason: {type: string, enum: [modified_outside, override_unconfirmed, invalid_rules]}
+        reason: {type: string, enum: [modified_outside, override_unconfirmed, invalid_rules, file_limit]}
         files:
           type: array
           items: {type: string}
@@ -17142,7 +17142,7 @@ components:
           description: Default environment override no manual deploy confirmed (`override_unconfirmed`).
         error:
           type: string
-          description: Why the rules or the meta file don't validate (`invalid_rules`).
+          description: Why the rules or the meta file don't validate (`invalid_rules`), or which limit the files compose.yaml reads are over (`file_limit`).
     StackModifiedOnDisk:
       type: object
       required: [error, code, stack, files, current]

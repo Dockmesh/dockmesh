@@ -37,6 +37,7 @@ type fakeHost struct {
 	images     []image.Summary
 	containers []container.Summary
 	vols       *fakeVolumes
+	engine     compose.Engine
 	// onDeploy runs at the start of every DeployStack, onStop at the start
 	// of every StopStack, both outside mu.
 	onDeploy func()
@@ -52,6 +53,10 @@ type fakeHost struct {
 	files    []map[string][]byte // the referenced files per deploy
 	deployed bool
 	execs    []string
+}
+
+func (f *fakeHost) EngineContext(ctx context.Context) context.Context {
+	return compose.WithEngine(ctx, f.engine)
 }
 
 func (f *fakeHost) isDeployed() bool {
