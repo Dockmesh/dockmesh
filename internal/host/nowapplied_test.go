@@ -14,7 +14,7 @@ type engineHost struct {
 	engine compose.Engine
 }
 
-func (h *engineHost) withEngine(ctx context.Context) context.Context {
+func (h *engineHost) EngineContext(ctx context.Context) context.Context {
 	return compose.WithEngine(ctx, h.engine)
 }
 

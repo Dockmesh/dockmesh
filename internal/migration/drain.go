@@ -333,7 +333,7 @@ func (s *DrainService) Plan(ctx context.Context, sourceHostID string) (*DrainPla
 	}
 	for i := range plan.Entries {
 		e := &plan.Entries[i]
-		vols, err := s.migSvc.namedVolumes(ctx, e.StackName)
+		vols, err := s.migSvc.namedVolumes(ctx, e.StackName, sourceHostID, e.TargetHostID)
 		if err == nil && len(vols) > 0 {
 			err = fmt.Errorf("%w: %s", ErrNamedVolumes, strings.Join(vols, ", "))
 		}

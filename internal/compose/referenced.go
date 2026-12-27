@@ -94,6 +94,29 @@ func StackFilesOf(ctx context.Context) map[string][]byte {
 	return files
 }
 
+type missingFileCtxKey struct{}
+
+// WithMissingFile carries the error ReferencedFiles returned for a file the
+// stack folder doesn't have, nil for none. No file is staged then, so a
+// load of the staged copy fails on whichever reference it meets first; it
+// returns err instead.
+func WithMissingFile(ctx context.Context, err error) context.Context {
+	if err == nil && missingStackFile(ctx) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, missingFileCtxKey{}, &err)
+}
+
+func missingStackFile(ctx context.Context) error {
+	if p, ok := ctx.Value(missingFileCtxKey{}).(*error); ok {
+		return *p
+	}
+	return nil
+}
+
+// HasMissingFile reports whether ctx carries an error from WithMissingFile.
+func HasMissingFile(ctx context.Context) bool { return missingStackFile(ctx) != nil }
+
 // StageStackFiles writes the files of ctx into a staging directory, so the
 // load of the staged compose file finds them where the stack folder has
 // them. Paths come from ReferencedFiles; one that would leave dir is

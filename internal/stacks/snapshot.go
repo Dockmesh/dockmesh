@@ -32,10 +32,12 @@ type Snapshot struct {
 	// missing).
 	ActiveOverride string
 	OverrideFile   []byte
-	// EnvFiles are the files env_file entries and the file: of the stack's
-	// configs name, by path in the stack folder. Only Swarm deploys read
-	// them.
+	// EnvFiles are the other files of the stack folder a deploy reads
+	// (env_file, include, configs, ...), by path in the folder.
 	EnvFiles map[string]EnvFile
+	// MissingFile is the error for a referenced file the stack folder
+	// doesn't have, nil when none is missing.
+	MissingFile error
 	// Changed lists the tracked files and env files that differ from what
 	// Dockmesh recorded.
 	Changed []string

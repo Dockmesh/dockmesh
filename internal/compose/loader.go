@@ -47,6 +47,14 @@ const (
 // encrypted, so an env_file entry naming it never opens the file:
 // loadForDeploy uses envContent for it.
 func loadChecked(ctx context.Context, stackDir string, composeFiles []string, stackName, envContent string, mode loadMode) (*types.Project, error) {
+	proj, err := loadCheckedFiles(ctx, stackDir, composeFiles, stackName, envContent, mode)
+	if why := missingStackFile(ctx); why != nil && IsMissingFile(err) {
+		return nil, why
+	}
+	return proj, err
+}
+
+func loadCheckedFiles(ctx context.Context, stackDir string, composeFiles []string, stackName, envContent string, mode loadMode) (*types.Project, error) {
 	files, err := openStackFiles(stackDir)
 	if err != nil {
 		return nil, err

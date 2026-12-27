@@ -151,16 +151,17 @@ func (m *Manager) HoldGitDeploy(ctx context.Context, name string, changed []stri
 // Deployed clears the held-back git deploy notice after a deploy, unless
 // the stack files still differ from what Dockmesh recorded: a deploy that
 // skipped the confirmation (a migration, for one) leaves git deploys held.
-func (m *Manager) Deployed(ctx context.Context, name string) {
+// changed reads the files with those compose.yaml names, as a deploy does.
+func (m *Manager) Deployed(ctx context.Context, name string, changed func() ([]string, error)) {
 	if m.notices == nil {
 		return
 	}
-	changed, err := m.ModifiedOutside(name)
+	files, err := changed()
 	if err != nil {
 		slog.Warn("check stack files after deploy", "stack", name, "err", err)
 		return
 	}
-	if len(changed) == 0 {
+	if len(files) == 0 {
 		m.resolveNotice(ctx, GitDeployHeldNoticeKey(name))
 		m.resolveNotice(ctx, linkHeldNoticeKey(name))
 	}
@@ -701,11 +702,12 @@ const (
 	PauseModifiedOutside     = "modified_outside"
 	PauseOverrideUnconfirmed = "override_unconfirmed"
 	PauseInvalidRules        = "invalid_rules"
+	PauseFileLimit           = "file_limit"
 )
 
 // ScalerPause is why the auto-scaler does not scale a stack: files changed
-// outside Dockmesh, a default override no manual deploy confirmed, or
-// scaling rules that don't validate.
+// outside Dockmesh, a default override no manual deploy confirmed, scaling
+// rules that don't validate, or too many or too large referenced files.
 type ScalerPause struct {
 	Reason   string   `json:"reason"`
 	Files    []string `json:"files,omitempty"`
@@ -729,6 +731,8 @@ func (m *Manager) HoldScaler(ctx context.Context, name string, p ScalerPause) {
 		body = i18n.Msg("notice.scaler_held.files", strings.Join(p.Files, ", "))
 	case PauseOverrideUnconfirmed:
 		body = i18n.Msg("notice.scaler_held.override", p.Override)
+	case PauseFileLimit:
+		body = i18n.Msg("notice.scaler_held.limit", p.Error)
 	default:
 		body = i18n.Msg("notice.scaler_held.rules", p.Error)
 	}
