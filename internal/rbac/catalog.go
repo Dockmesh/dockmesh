@@ -41,7 +41,7 @@ var Areas = []Area{
 			Perms: []Perm{PermStacksView, PermContainersLogs, PermTemplatesView}},
 		{Key: "operate", Label: "Operate", Items: []string{"Stop stacks", "Start, stop and restart their containers"},
 			Perms: []Perm{PermStacksOperate, PermContainersUpdate}},
-		{Key: "deploy", Label: "Deploy", Items: []string{"Deploy and redeploy", "Edit compose and .env", "Roll back to an earlier deploy", "Deploy from a template", "Reaches the whole host: a compose file can mount any directory of it"},
+		{Key: "deploy", Label: "Deploy", Items: []string{"Deploy and redeploy", "Edit compose and .env", "Roll back to an earlier deploy", "Deploy from a template", "Reaches the whole host: a compose file can mount any host directory"},
 			Perms: []Perm{PermStacksDeploy, PermStacksUpdate}},
 		{Key: "manage", Label: "Manage", Items: []string{"Create and delete stacks", "Migrate to another host", "Adopt existing containers", "Connect git repositories", "Create, edit and delete templates"},
 			Perms: []Perm{PermStacksCreate, PermStacksDelete, PermStacksMigrate, PermStacksAdopt, PermStacksGit, PermTemplatesCreate, PermTemplatesUpdate, PermTemplatesDelete}},

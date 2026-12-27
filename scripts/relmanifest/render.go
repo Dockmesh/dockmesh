@@ -71,8 +71,8 @@ func RenderNotes(s *changelog.Section) string {
 
 const repoURL = "https://github.com/Dockmesh/dockmesh"
 
-// RenderBody produces the short GitHub release body: what to run, what to
-// check afterwards and where the advisories and the full changelog are.
+// RenderBody produces the short GitHub release body: the upgrade notes,
+// what to run and where the advisories and the full changelog are.
 func RenderBody(s *changelog.Section) string {
 	var b strings.Builder
 	switch s.Severity {

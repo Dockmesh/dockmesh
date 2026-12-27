@@ -151,7 +151,7 @@ Both need `stacks.deploy`. The notice goes away after the next successful deploy
 
 A dependency circle or a dependency on a service that doesn't exist is refused before anything changes.
 
-Scaling up, rolling updates and image updates of a single service check its dependencies the same way, but don't start them: when one is stopped, unhealthy or failed, the action is refused; a one-off container that finished is fine. Start the dependency or deploy the stack. A one-off container that was pruned since the last deploy does not block the action; the log says that its result is unknown.
+Scaling up, rolling updates and image updates of a single service check its dependencies the same way, but don't start them: when one is missing, unhealthy or ended with an error, the action is refused, or only warns when it has `required: false`. A container that finished with exit code 0 is fine unless `service_healthy` is asked for. Start the dependency or deploy the stack. A one-off container that was pruned since the last deploy does not block the action; the log says that its result is unknown.
 
 Starting, stopping or restarting a single container from the container list acts on that container only. An agent older than 0.6.1 still starts services in alphabetical order; the deploy says so in a warning.
 
@@ -251,7 +251,7 @@ These fields have no effect on the container. A deploy goes ahead without them a
 | `dns`, `dns_search`, `dns_opt` | Docker's DNS settings apply. |
 | `domainname` | The container has no domain name. |
 | `mac_address` | Docker assigns the address. |
-| `links` | The start order is kept, and the service is restarted after a rolling or image update of the linked one. Services reach each other by name, or with networks aliases. |
+| `links` | The start order is kept, and the service is restarted after a rolling or image update of the linked one unless depends_on names it too. Services reach each other by name, or with networks aliases. |
 | `external_links` | Attach both containers to the same network instead. |
 | `net` | Use network_mode: instead. |
 | `networks.ipv4_address`, `networks.ipv6_address`, `networks.link_local_ips`, `networks.mac_address` | Docker assigns the address. |

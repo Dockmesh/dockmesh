@@ -240,6 +240,7 @@
   let filesLoading = $state(false);
   let filesFailed = $state(false);
   let saving = $state(false);
+  let savingStack = '';
   const filesLocked = $derived(saving || filesLoading || filesOf !== name);
   let loadSeq = 0;
   let saves = 0;
@@ -1256,7 +1257,8 @@
     const seq = ++loadSeq;
     const stack = name;
     const savesBefore = saves;
-    const savingBefore = saving;
+    const isSaving = () => saving && savingStack === stack;
+    const savingBefore = isSaving();
     if (filesOf !== stack) {
       compose = '';
       env = '';
@@ -1277,7 +1279,7 @@
       if (savesBefore !== saves) return load(); // may be from before the save
       // A save of this stack that is running or was refused meanwhile
       // still needs the text it sent.
-      if (filesOf !== stack || !(savingBefore || saving)) {
+      if (filesOf !== stack || !(savingBefore || isSaving())) {
         compose = detail.compose;
         env = detail.env ?? '';
         setLoadedVersions(detail);
@@ -1400,6 +1402,7 @@
     const stack = name;
     busy = true;
     saving = true;
+    savingStack = stack;
     try {
       const res = await stackOps.run(stackHost, stack, () =>
         api.stacks.update(stack, compose, env || undefined, { composeVersion, envVersion, force: opts.force })

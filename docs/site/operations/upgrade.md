@@ -38,13 +38,13 @@ Agents don't have a channel of their own: the server updates them to its own ver
 
 ### Release notes
 
-Read the release notes before you upgrade. If you skip versions, read the upgrade notes of every version in between too, because a release only lists its own. They are generated from [`CHANGELOG.md`](https://github.com/dockmesh/dockmesh/blob/main/CHANGELOG.md):
+Read the release notes before you upgrade. If you skip versions, read the upgrade notes of every version in between too, because a release only lists its own. The release notes are generated from [`CHANGELOG.md`](https://github.com/dockmesh/dockmesh/blob/main/CHANGELOG.md):
 
 | Part | Meaning |
 |---|---|
 | Severity in the release header | `security` (upgrade as soon as possible), `recommended` or `normal` |
 | **Highlights** | Three or four lines on what changed most; every minor release has them |
-| **Upgrade notes** | Things someone has to do after the upgrade; notes only admins have to act on are marked **Admins** |
+| **Upgrade notes** | Things someone has to do because of the upgrade. Read them before you start. Notes only admins have to act on are marked **Admins** |
 | "Direct upgrades are supported from X.Y.Z or later" | Older installs must first upgrade to that version. Neither the installer nor the server checks this, so check it yourself |
 
 The release notes of the running version are also compiled into the binary. `GET /api/v1/system/whats-new` returns them, together with the notes of a newer release if one was found. The web UI does not show them; use the [releases page](https://github.com/dockmesh/dockmesh/releases) instead.

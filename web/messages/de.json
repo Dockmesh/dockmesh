@@ -4935,7 +4935,7 @@
   "stacks_d_files_not_loaded": "Die Dateien dieses Stacks konnten nicht geladen werden und lassen sich deshalb noch nicht bearbeiten.",
   "stacks_d_saved_elsewhere": "{name} gespeichert",
   "stacks_d_saved_not_deployed": "{name} gespeichert, nicht deployt",
-  "stacks_d_saved_not_deployed_body": "Die Seite hat vor dem Ende des Speicherns zu einem anderen Stack gewechselt. {name} auf der eigenen Seite deployen.",
+  "stacks_d_saved_not_deployed_body": "Vor dem Ende des Speicherns wurde ein anderer Stack geöffnet. {name} auf der Seite dieses Stacks deployen.",
   "stacks_swp_menu": "Swarm-Deploy-Vorschau…",
   "stacks_swp_title": "Swarm-Deploy-Vorschau: {name}",
   "stacks_swp_intro": "Zeigt, was ein Deploy dieses Stacks auf einen Swarm-Cluster anlegen würde und was Dockmesh ablehnt oder anmerkt. Deployt wird erst, wenn du den Plan mit Deployen bestätigst.",

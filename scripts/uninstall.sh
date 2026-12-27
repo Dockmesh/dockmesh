@@ -461,6 +461,13 @@ remove_binaries() {
 # stop_root_updater keeps the root updater from picking up a request while
 # the server is taken down.
 stop_root_updater() {
+  if [ "$DRYRUN" = "1" ]; then
+    run systemctl disable --now dockmesh-update.path dockmesh-update.service
+    return 0
+  fi
+  if systemctl is-active dockmesh-update.service 2>/dev/null | grep -q activ; then
+    info "an update is running; waiting until it has rolled back (up to 30 minutes)"
+  fi
   run systemctl disable --now dockmesh-update.path dockmesh-update.service 2>/dev/null || true
 }
 

@@ -51,7 +51,7 @@ const TEXTS = new Map<string, () => string>([
   ["Edit compose and .env", m.rbac_edit_compose_and_env],
   ["Roll back to an earlier deploy", m.rbac_roll_back_to_an_earlier_deploy],
   ["Deploy from a template", m.rbac_deploy_from_a_template],
-  ["Reaches the whole host: a compose file can mount any directory of it", m.rbac_reaches_the_whole_host],
+  ["Reaches the whole host: a compose file can mount any host directory", m.rbac_reaches_the_whole_host],
   ["Create and delete stacks", m.rbac_create_and_delete_stacks],
   ["Migrate to another host", m.rbac_migrate_to_another_host],
   ["Adopt existing containers", m.rbac_adopt_existing_containers],
