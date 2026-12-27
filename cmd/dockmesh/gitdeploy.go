@@ -20,18 +20,20 @@ import (
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
 
+type hostPicker interface {
+	Pick(id string) (host.Host, error)
+}
+
 // gitDeployer runs the deploy after a git sync brought a new commit.
 type gitDeployer struct {
 	stacks      *stacks.Manager
 	deployments *stacks.DeploymentStore
 	history     *stacks.HistoryStore
-	hosts       interface {
-		Pick(id string) (host.Host, error)
-	}
-	globals deploy.GlobalVars
-	notifs  *notifications.Service
-	notices *notices.Service
-	commit  func(ctx context.Context, stack string) string
+	hosts       hostPicker
+	globals     deploy.GlobalVars
+	notifs      *notifications.Service
+	notices     *notices.Service
+	commit      func(ctx context.Context, stack string) string
 	// clearPending drops the stack's pending commit once the deploy holds
 	// the stack, since it deploys the stack's current files.
 	clearPending func(ctx context.Context, stack string) error
@@ -83,6 +85,33 @@ func (g *gitDeployer) deployNow(ctx context.Context, stackName string) (any, err
 	return g.deployLocked(ctx, stackName, hostID)
 }
 
+// stackSnapshot reads the files of a stack with those a deploy on hostID
+// reads besides them. A host that can't be reached counts as one with the
+// classic engine.
+func stackSnapshot(ctx context.Context, sm *stacks.Manager, globals deploy.GlobalVars, hosts hostPicker, hostID, stack string) (*stacks.Snapshot, error) {
+	snap, err := sm.Snapshot(stack)
+	if err != nil {
+		return nil, err
+	}
+	if h, err := hosts.Pick(hostID); err == nil {
+		ctx = host.WithEngine(ctx, h)
+	}
+	if err := deploy.AddReferencedFiles(ctx, globals, sm, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile); err != nil {
+		return nil, err
+	}
+	return snap, nil
+}
+
+// changedStackFiles lists the files of a stack that differ from what was
+// last confirmed, as the next deploy on hostID would.
+func changedStackFiles(ctx context.Context, sm *stacks.Manager, globals deploy.GlobalVars, hosts hostPicker, hostID, stack string) ([]string, error) {
+	snap, err := stackSnapshot(ctx, sm, globals, hosts, hostID, stack)
+	if err != nil {
+		return nil, err
+	}
+	return snap.Changed, nil
+}
+
 func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string) (any, error) {
 	if g.migrating != nil {
 		if active, err := g.migrating(ctx, stackName); err != nil {
@@ -107,11 +136,8 @@ func (g *gitDeployer) deployLocked(ctx context.Context, stackName, hostID string
 	if err := g.stacks.CheckGitDeploy(ctx, stackName); err != nil {
 		return nil, err
 	}
-	snap, err := g.stacks.Snapshot(stackName)
+	snap, err := stackSnapshot(ctx, g.stacks, g.globals, g.hosts, hostID, stackName)
 	if err != nil {
-		return nil, err
-	}
-	if err := deploy.AddReferencedFiles(ctx, g.globals, g.stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile); err != nil {
 		return nil, err
 	}
 	if len(snap.Changed) > 0 {

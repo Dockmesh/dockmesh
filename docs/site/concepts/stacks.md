@@ -3,7 +3,7 @@ title: Stacks
 description: How Dockmesh stores stacks as Compose files on disk, what it keeps in the database, and exactly what a deploy does with your compose.yaml.
 ---
 
-A stack is one Compose project: a directory under the stacks root with a `compose.yaml` in it. The directory name is the stack name and the Compose project name, so every container Dockmesh creates for the stack carries the label `com.docker.compose.project=<name>`.
+A stack is one Compose project: a directory under the stacks root with a `compose.yaml` in it. The directory name is the stack name and the Compose project name, so every container Dockmesh creates for the stack carries the label `com.docker.compose.project=<name>`. Labels starting with `com.docker.compose.` or `dockmesh.` are reserved: a deploy refuses a compose file that sets one, except for `com.docker.compose.project` and `com.docker.compose.service` with the value the container gets anyway.
 
 ## The filesystem is the source of truth
 

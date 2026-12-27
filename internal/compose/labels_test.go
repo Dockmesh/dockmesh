@@ -18,7 +18,13 @@ func TestCheckReservedLabels(t *testing.T) {
 	}{
 		{name: "no labels"},
 		{name: "own labels", service: composetypes.Labels{"traefik.enable": "true", "com.example.team": "web"}},
-		{name: "other compose labels", service: composetypes.Labels{"com.docker.compose.oneoff": "False"}},
+		{name: "service names a project folder", service: composetypes.Labels{"com.docker.compose.project.working_dir": "/etc"},
+			wantErr: `service "web": label "com.docker.compose.project.working_dir"`},
+		{name: "service names an env file", service: composetypes.Labels{"com.docker.compose.project.environment_file": "/etc/shadow"},
+			wantErr: `service "web": label "com.docker.compose.project.environment_file"`},
+		{name: "volume with a compose label", volume: composetypes.Labels{"com.docker.compose.volume": "x"},
+			wantErr: `volume "data": label "com.docker.compose.volume"`},
+		{name: "a label that only starts like compose's", service: composetypes.Labels{"com.docker.composer": "x"}},
 		{name: "tracking labels repeated unchanged", service: composetypes.Labels{
 			LabelProject: "shop", LabelService: "web", LabelManaged: "true"}},
 		{name: "service claims another project", service: composetypes.Labels{LabelProject: "billing"},

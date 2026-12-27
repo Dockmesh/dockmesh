@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 
+	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/docker"
@@ -49,15 +51,19 @@ func (s *Service) checkMounts(ctx context.Context, m *Migration) error {
 	if snap == nil {
 		return errNoSnapshot
 	}
+	source, err := s.hosts.Pick(m.SourceHostID)
+	if err != nil {
+		return fmt.Errorf("source host: %w", err)
+	}
 	target, err := s.hosts.Pick(m.TargetHostID)
 	if err != nil {
 		return fmt.Errorf("target host: %w", err)
 	}
-	dctx, spec, err := s.spec(ctx, snap, target)
+	projs, err := s.projects(ctx, snap, source, target)
 	if err != nil {
 		return err
 	}
-	return s.checkSpecMounts(dctx, m.StackName, spec, m.InitiatedBy, m.SourceHostID, m.TargetHostID)
+	return s.checkProjectMounts(ctx, projs, m.InitiatedBy, m.SourceHostID, m.TargetHostID)
 }
 
 func (s *Service) checkSpecMounts(dctx context.Context, stack string, spec deploy.Spec, userID string, hostIDs ...string) error {
@@ -68,9 +74,20 @@ func (s *Service) checkSpecMounts(dctx context.Context, stack string, spec deplo
 	if err != nil {
 		return fmt.Errorf("parse compose: %w", err)
 	}
-	mounts := compose.MountsOf(proj)
+	return s.checkProjectMounts(dctx, []*types.Project{proj}, userID, hostIDs...)
+}
+
+func (s *Service) checkProjectMounts(ctx context.Context, projs []*types.Project, userID string, hostIDs ...string) error {
+	var mounts compose.Mounts
+	for _, p := range projs {
+		mounts.Add(compose.MountsOf(p))
+	}
+	for _, l := range []*[]string{&mounts.Volumes, &mounts.Paths, &mounts.Containers} {
+		slices.Sort(*l)
+		*l = slices.Compact(*l)
+	}
 	for _, id := range hostIDs {
-		if err := s.mayMount(dctx, id, mounts, userID); err != nil {
+		if err := s.mayMount(ctx, id, mounts, userID); err != nil {
 			return err
 		}
 	}
@@ -86,29 +103,36 @@ type stackVolume struct {
 	driverOpts map[string]string
 }
 
-// stackVolumes returns the stack's named volumes by Docker name.
-func (s *Service) stackVolumes(ctx context.Context, m *Migration) ([]stackVolume, error) {
-	proj, err := s.loadProject(ctx, m)
+// stackVolumes returns the stack's named volumes by Docker name, those it
+// has on the source and those it gets on the target.
+func (s *Service) stackVolumes(ctx context.Context, m *Migration, source, target host.Host) ([]stackVolume, error) {
+	projs, err := s.loadProjects(ctx, m, source, target)
 	if err != nil {
 		return nil, fmt.Errorf("parse compose: %w", err)
 	}
+	return volumesOf(projs), nil
+}
+
+func volumesOf(projs []*types.Project) []stackVolume {
 	byName := map[string]stackVolume{}
-	for _, svc := range proj.Services {
-		for _, v := range svc.Volumes {
-			if v.Type != "volume" || v.Source == "" {
-				continue
-			}
-			sv := stackVolume{name: v.Source, project: proj.Name}
-			if vol, ok := proj.Volumes[v.Source]; ok {
-				sv.name = vol.Name
-				if sv.name == "" {
-					sv.name = proj.Name + "_" + v.Source
+	for _, proj := range projs {
+		for _, svc := range proj.Services {
+			for _, v := range svc.Volumes {
+				if v.Type != "volume" || v.Source == "" {
+					continue
 				}
-				sv.external = bool(vol.External)
-				sv.driver = vol.Driver
-				sv.driverOpts = vol.DriverOpts
+				sv := stackVolume{name: v.Source, project: proj.Name}
+				if vol, ok := proj.Volumes[v.Source]; ok {
+					sv.name = vol.Name
+					if sv.name == "" {
+						sv.name = proj.Name + "_" + v.Source
+					}
+					sv.external = bool(vol.External)
+					sv.driver = vol.Driver
+					sv.driverOpts = vol.DriverOpts
+				}
+				byName[sv.name] = sv
 			}
-			byName[sv.name] = sv
 		}
 	}
 	out := make([]stackVolume, 0, len(byName))
@@ -116,7 +140,7 @@ func (s *Service) stackVolumes(ctx context.Context, m *Migration) ([]stackVolume
 		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
-	return out, nil
+	return out
 }
 
 // volumeToCopy is a volume a migration copies, with the labels the copy
@@ -130,7 +154,7 @@ type volumeToCopy struct {
 // returns the ones to copy. External volumes are not copied; they must
 // exist on the target.
 func (s *Service) volumePlan(ctx context.Context, m *Migration, source, target host.Host) ([]volumeToCopy, error) {
-	vols, err := s.stackVolumes(ctx, m)
+	vols, err := s.stackVolumes(ctx, m, source, target)
 	if err != nil {
 		return nil, err
 	}

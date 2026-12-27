@@ -284,3 +284,21 @@ func (f *fakeInspect) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(f.info)
 }
+
+// On the compose engine COMPOSE_PROFILES switches services on, and their
+// files count like those of the updated service.
+func TestStackTargetReadsActiveProfiles(t *testing.T) {
+	m, s, info, dir := newStackTargetEnv(t)
+	if _, err := m.Update("app", "services:\n  web:\n    image: nginx:1\n  db:\n    image: x\n    profiles: [data]\n    env_file: db.env\n", "COMPOSE_PROFILES=data\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "db.env"), []byte("PW=one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.stackTarget(compose.WithEngine(t.Context(), compose.EngineCompose), info); !errors.Is(err, stacks.ErrModifiedOutside) {
+		t.Errorf("compose engine: err = %v, want ErrModifiedOutside", err)
+	}
+	if _, err := s.stackTarget(compose.WithEngine(t.Context(), compose.EngineClassic), info); err != nil {
+		t.Errorf("classic engine: %v", err)
+	}
+}

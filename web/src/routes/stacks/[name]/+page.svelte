@@ -2006,6 +2006,8 @@
             {m.stacks_d_scaler_paused_files({ files: (scalerPaused.files ?? []).join(', ') })}
           {:else if scalerPaused.reason === 'override_unconfirmed'}
             {m.stacks_d_scaler_paused_override({ env: scalerPaused.override ?? '' })}
+          {:else if scalerPaused.reason === 'file_limit'}
+            {m.stacks_d_scaler_paused_limit({ error: scalerPaused.error ?? '' })}
           {:else}
             {m.stacks_d_scaler_paused_rules({ error: scalerPaused.error ?? '' })}
           {/if}

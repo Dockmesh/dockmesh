@@ -36,6 +36,9 @@ type Snapshot struct {
 	// configs name, by path in the stack folder. Only Swarm deploys read
 	// them.
 	EnvFiles map[string]EnvFile
+	// MissingFile is why the referenced files could not be listed when one
+	// isn't in the stack folder.
+	MissingFile error
 	// Changed lists the tracked files and env files that differ from what
 	// Dockmesh recorded.
 	Changed []string

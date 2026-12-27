@@ -2,9 +2,11 @@ package scaling
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
@@ -81,5 +83,48 @@ func TestUnconfirmedEnvFileDoesNotPause(t *testing.T) {
 	}
 	if len(v.Files.EnvFiles) > 0 {
 		t.Errorf("unconfirmed files passed on: %v", v.Files.EnvFiles)
+	}
+}
+
+// A stack over the file limit pauses with a reason instead of being
+// skipped in silence.
+func TestFileLimitPauses(t *testing.T) {
+	m, _, dir, _ := scalingEnvDB(t)
+	var files strings.Builder
+	for i := range 200 {
+		fmt.Fprintf(&files, "{path: e%d.env, required: false},", i)
+		outside(t, dir, fmt.Sprintf("e%d.env", i), "A=1\n")
+	}
+	if _, err := m.Update("app", "services: {web: {image: x, env_file: ["+files.String()+"]}}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	saveMeta(t, m, dir, validRules)
+	v, err := Check(t.Context(), m, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Rules != nil || v.Pause == nil || v.Pause.Reason != stacks.PauseFileLimit || v.Pause.Error == "" {
+		t.Errorf("rules %v, pause %+v", v.Rules, v.Pause)
+	}
+}
+
+// The env_file of a service behind COMPOSE_PROFILES counts on the compose
+// engine.
+func TestEnvFileOfAnActiveProfilePauses(t *testing.T) {
+	m, _, dir, _ := scalingEnvDB(t)
+	if _, err := m.Update("app", "services: {web: {image: x}, db: {image: x, profiles: [data], env_file: db.env}}\n", "COMPOSE_PROFILES=data\n"); err != nil {
+		t.Fatal(err)
+	}
+	saveMeta(t, m, dir, validRules)
+	if err := m.RecordEnvFile("app", "db.env", []byte("PW=one\n")); err != nil {
+		t.Fatal(err)
+	}
+	outside(t, dir, "db.env", "PW=two\n")
+	v, err := Check(compose.WithEngine(t.Context(), compose.EngineCompose), m, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Pause == nil || !slices.Equal(v.Pause.Files, []string{"db.env"}) {
+		t.Errorf("pause %+v", v.Pause)
 	}
 }

@@ -610,9 +610,8 @@ func (s *Service) stackTarget(ctx context.Context, info *container.InspectRespon
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
 	// A confirmation covers the referenced files too, so it only matches a
-	// snapshot that has them: the ones the request's check lists, which
-	// doesn't know the engine and so reads no profiles.
-	if err := deploy.AddReferencedFiles(compose.WithEngine(ctx, compose.EngineClassic), s.globals, s.stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile); err != nil {
+	// snapshot that has them.
+	if err := deploy.AddReferencedFiles(ctx, s.globals, s.stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile); err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
 	}
 	confirmed, err := stacks.RequireConfirmed(ctx, snap)

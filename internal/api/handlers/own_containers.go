@@ -386,7 +386,7 @@ func (h *Handlers) refuseOwnMountsSave(w http.ResponseWriter, r *http.Request, s
 		return false
 	}
 	m, err := h.mountsOfFiles(r.Context(), stack, composeYAML, stackEnv)
-	if err != nil {
+	if err != nil && m.Empty() {
 		return false
 	}
 	if names := (host.OwnVolumes{}).In(m); len(names) > 0 {
@@ -431,13 +431,26 @@ func (h *Handlers) refuseOwnMountsOfProject(w http.ResponseWriter, r *http.Reque
 	return !h.allowOwnVolume(w, r, false, err)
 }
 
-// mountsOfFiles is what a deploy of composeYAML would mount, with the
-// stack's active override and the files it refers to.
+// mountsOfFiles is what a deploy of composeYAML would mount on either
+// engine, with the stack's active override and the files it refers to:
+// COMPOSE_PROFILES adds services on the compose engine only. The mounts
+// found come back with an error too.
 func (h *Handlers) mountsOfFiles(ctx context.Context, stack, composeYAML, stackEnv string) (compose.Mounts, error) {
 	env, err := h.mergeGlobalEnv(ctx, stackEnv)
 	if err != nil {
 		return compose.Mounts{}, err
 	}
+	var all compose.Mounts
+	var errs []error
+	for _, e := range []compose.Engine{compose.EngineClassic, compose.EngineCompose} {
+		m, err := h.mountsOnEngine(compose.WithEngine(ctx, e), stack, composeYAML, env)
+		all.Add(m)
+		errs = append(errs, err)
+	}
+	return all, errors.Join(errs...)
+}
+
+func (h *Handlers) mountsOnEngine(ctx context.Context, stack, composeYAML, env string) (compose.Mounts, error) {
 	if dir, err := h.Stacks.Dir(stack); err == nil && h.Stacks.DirExists(stack) {
 		spec, err := deploy.Resolve(ctx, nil, dir, stack, composeYAML, env, true)
 		if err != nil {

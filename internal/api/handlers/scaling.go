@@ -10,6 +10,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/deploy"
+	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/safepath"
 	"github.com/dockmesh/dockmesh/internal/scaling"
@@ -74,7 +75,7 @@ func (h *Handlers) ScaleService(w http.ResponseWriter, r *http.Request) {
 	if h.refuseMigrating(w, r, name) {
 		return
 	}
-	snap, ok := h.checkStack(w, r, name)
+	snap, ok := h.checkStack(w, r, target, name)
 	if !ok {
 		return
 	}
@@ -218,7 +219,7 @@ func (h *Handlers) RollingUpdateService(w http.ResponseWriter, r *http.Request) 
 	if h.refuseMigrating(w, r, name) {
 		return
 	}
-	snap, ok := h.checkStack(w, r, name)
+	snap, ok := h.checkStack(w, r, target, name)
 	if !ok {
 		return
 	}
@@ -285,7 +286,7 @@ func (h *Handlers) GetScale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snap, err := h.hostSnapshot(r.Context(), name)
+	snap, err := h.hostSnapshot(host.WithEngine(r.Context(), target), name)
 	if err != nil {
 		writeStackError(w, err)
 		return

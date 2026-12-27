@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -258,7 +257,7 @@ func (s *Service) Initiate(ctx context.Context, stackName, targetHostID, userID,
 func (s *Service) initiate(ctx context.Context, stackName, from, targetHostID, userID, confirmHooks string, snap *stacks.Snapshot, confirm func(context.Context) error) (*Migration, error) {
 	if snap == nil {
 		var err error
-		if snap, err = s.snapshot(ctx, stackName); err != nil {
+		if snap, err = s.Snapshot(ctx, stackName, targetHostID); err != nil {
 			return nil, fmt.Errorf("stack %q: %w", stackName, err)
 		}
 	}
@@ -323,7 +322,7 @@ func (s *Service) initiate(ctx context.Context, stackName, from, targetHostID, u
 	}()
 	// snap was read before the locks; a save in between would otherwise
 	// be undone by deploying the older bytes.
-	now, err := s.snapshot(ctx, stackName)
+	now, err := s.Snapshot(ctx, stackName, targetHostID)
 	if err != nil {
 		return nil, fmt.Errorf("stack %q: %w", stackName, err)
 	}
@@ -481,24 +480,52 @@ func (s *Service) phasePreflight(ctx context.Context, m *Migration) error {
 	return nil
 }
 
+// Snapshot reads the files of stack name once for a migration to
+// targetHostID, as a manual deploy checks them. A rollback deploys them on
+// the stack's current host, so they are what either host reads.
+func (s *Service) Snapshot(ctx context.Context, name, targetHostID string) (*stacks.Snapshot, error) {
+	dep, err := s.deployments.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	var hostIDs []string
+	if dep != nil && dep.TargetKind != stacks.TargetCluster {
+		hostIDs = append(hostIDs, dep.HostID)
+	}
+	return s.snapshot(ctx, name, append(hostIDs, targetHostID)...)
+}
+
 // snapshot reads the stack's files once, with the files besides
-// compose.yaml a host deploy reads (env_file, include, ...), as a manual
-// deploy checks them.
-func (s *Service) snapshot(ctx context.Context, name string) (*stacks.Snapshot, error) {
+// compose.yaml that a deploy on the given hosts reads (env_file, include,
+// ...). Their engines differ in whether COMPOSE_PROFILES counts. A host
+// that is offline or unknown counts as one with the classic engine.
+func (s *Service) snapshot(ctx context.Context, name string, hostIDs ...string) (*stacks.Snapshot, error) {
 	snap, err := s.stacks.Snapshot(name)
 	if err != nil {
 		return nil, err
 	}
-	if err := deploy.AddReferencedFiles(ctx, s.globals, s.stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile); err != nil {
-		return nil, err
+	read := map[compose.Engine]bool{}
+	for _, id := range hostIDs {
+		hctx := ctx
+		if h, err := s.hosts.Pick(id); err == nil {
+			hctx = host.WithEngine(ctx, h)
+		}
+		e := compose.EngineOf(hctx)
+		if read[e] {
+			continue
+		}
+		read[e] = true
+		if err := deploy.AddReferencedFiles(hctx, s.globals, s.stacks, snap, []byte(snap.Detail.Compose), snap.ActiveOverride, snap.OverrideFile); err != nil {
+			return nil, err
+		}
 	}
 	return snap, nil
 }
 
 // unchangedSnapshot is snapshot for a deploy nobody confirms: it refuses
 // files changed outside Dockmesh.
-func (s *Service) unchangedSnapshot(ctx context.Context, name string) (*stacks.Snapshot, error) {
-	snap, err := s.snapshot(ctx, name)
+func (s *Service) unchangedSnapshot(ctx context.Context, name, hostID string) (*stacks.Snapshot, error) {
+	snap, err := s.snapshot(ctx, name, hostID)
 	if err != nil {
 		return nil, err
 	}
@@ -526,24 +553,41 @@ func (s *Service) startedWith(id string) *stacks.Snapshot {
 
 // spec is the compose and env a migration deploys to target from snap:
 // the same globals and default override as a manual deploy. The returned
-// ctx carries the referenced files of snap for the host.
+// ctx carries the referenced files of snap and the engine of the host.
 func (s *Service) spec(ctx context.Context, snap *stacks.Snapshot, target host.Host) (context.Context, deploy.Spec, error) {
 	dir, err := s.stacks.Dir(snap.Name)
 	if err != nil {
 		return nil, deploy.Spec{}, err
 	}
-	ctx = deploy.WithSnapshotFiles(ctx, snap)
-	spec, err := deploy.ResolveSnapshot(host.WithEngine(ctx, target), s.globals, s.stacks, dir, snap, host.ResolvesStackPaths(target))
+	ctx = deploy.WithSnapshotFiles(host.WithEngine(ctx, target), snap)
+	spec, err := deploy.ResolveSnapshot(ctx, s.globals, s.stacks, dir, snap, host.ResolvesStackPaths(target))
 	if err != nil {
 		return nil, deploy.Spec{}, err
 	}
 	return ctx, spec, nil
 }
 
-// project parses the compose file of snap from a staging copy, with its
-// referenced files, as a deploy does.
-func project(ctx context.Context, snap *stacks.Snapshot) (*types.Project, error) {
-	return host.LoadComposeText(deploy.WithSnapshotFiles(ctx, snap), snap.Name, snap.Detail.Compose, snap.Detail.Env)
+// project is the project a deploy of snap to h starts: with the default
+// override and, on the compose engine, the services of COMPOSE_PROFILES.
+func (s *Service) project(ctx context.Context, snap *stacks.Snapshot, h host.Host) (*types.Project, error) {
+	dctx, spec, err := s.spec(ctx, snap, h)
+	if err != nil {
+		return nil, err
+	}
+	return host.LoadComposeText(dctx, snap.Name, spec.Compose, spec.Env)
+}
+
+// projects is project on each of the hosts, in their order.
+func (s *Service) projects(ctx context.Context, snap *stacks.Snapshot, hosts ...host.Host) ([]*types.Project, error) {
+	var out []*types.Project
+	for _, h := range hosts {
+		p, err := s.project(ctx, snap, h)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
@@ -556,16 +600,12 @@ func (s *Service) phasePrepare(ctx context.Context, m *Migration) error {
 	if err != nil {
 		return fmt.Errorf("target host: %w", err)
 	}
-	if _, _, err := s.spec(ctx, snap, target); err != nil {
-		return err
-	}
-
 	if err := s.checkMounts(ctx, m); err != nil {
 		return err
 	}
 
 	// Images are pulled by the deploy in phaseStarting; count them for progress.
-	proj, err := project(ctx, snap)
+	proj, err := s.project(ctx, snap, target)
 	if err != nil {
 		return fmt.Errorf("parse compose: %w", err)
 	}
@@ -649,41 +689,26 @@ func (s *Service) phaseSyncing(ctx context.Context, m *Migration) error {
 	return s.copyVolumes(ctx, m, target, vols)
 }
 
-// namedVolumes returns the Docker volume names the stack's services use.
+// namedVolumes returns the Docker volume names the stack's services use on
+// either engine.
 func (s *Service) namedVolumes(ctx context.Context, stackName string) ([]string, error) {
 	detail, err := s.stacks.Get(stackName)
 	if err != nil {
 		return nil, err
 	}
 	dir, _ := s.stacks.Dir(stackName)
-	proj, err := compose.LoadProject(ctx, dir, stackName, detail.Env)
-	if err != nil {
-		return nil, fmt.Errorf("parse compose: %w", err)
-	}
-
-	volumeSet := make(map[string]bool)
-	for _, svc := range proj.Services {
-		for _, v := range svc.Volumes {
-			if v.Type == "volume" && v.Source != "" {
-				// Resolve actual Docker volume name.
-				actual := v.Source
-				if vol, ok := proj.Volumes[v.Source]; ok {
-					if vol.Name != "" {
-						actual = vol.Name
-					} else {
-						actual = proj.Name + "_" + v.Source
-					}
-				}
-				volumeSet[actual] = true
-			}
+	var projs []*types.Project
+	for _, e := range []compose.Engine{compose.EngineClassic, compose.EngineCompose} {
+		proj, err := compose.LoadProject(compose.WithEngine(ctx, e), dir, stackName, detail.Env)
+		if err != nil {
+			return nil, fmt.Errorf("parse compose: %w", err)
 		}
+		projs = append(projs, proj)
 	}
-
-	volumes := make([]string, 0, len(volumeSet))
-	for v := range volumeSet {
-		volumes = append(volumes, v)
+	volumes := []string{}
+	for _, v := range volumesOf(projs) {
+		volumes = append(volumes, v.name)
 	}
-	sort.Strings(volumes)
 	return volumes, nil
 }
 
@@ -752,7 +777,7 @@ func (s *Service) rollbackSnapshot(ctx context.Context, m *Migration) (*stacks.S
 	if snap := s.startedWith(m.ID); snap != nil {
 		return snap, nil
 	}
-	return s.unchangedSnapshot(ctx, m.StackName)
+	return s.unchangedSnapshot(ctx, m.StackName, m.SourceHostID)
 }
 
 // rollbackSpec is spec on the files of rollbackSnapshot.

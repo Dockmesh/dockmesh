@@ -17,6 +17,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/globalenv"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/migration"
+	"github.com/dockmesh/dockmesh/internal/notices"
 	"github.com/dockmesh/dockmesh/internal/notifications"
 	"github.com/dockmesh/dockmesh/internal/stacks"
 )
@@ -399,5 +400,52 @@ func TestGitDeployWithOwnVolume(t *testing.T) {
 				t.Errorf("the error does not name the volume: %v", err)
 			}
 		})
+	}
+}
+
+// A deploy that skipped the confirmation leaves git deploys held while a
+// file compose.yaml names still differs from the confirmed one.
+func TestChangedStackFilesListsReferencedFiles(t *testing.T) {
+	ctx := t.Context()
+	database, err := dbtest.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	mgr, err := stacks.NewManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	mgr.SetSumStore(stacks.NewSumStore(database))
+	n := notices.NewService(database)
+	mgr.SetNotices(n)
+	if _, err := mgr.Create("web", "services:\n  web:\n    image: nginx\n    env_file: app.env\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := mgr.Dir("web")
+	writeGitTestFile(t, dir, "app.env", "A=1\n")
+	hosts := gitFakeHosts{"local": {id: "local"}}
+	changed := func() ([]string, error) { return changedStackFiles(ctx, mgr, nil, hosts, "local", "web") }
+	held := func() bool {
+		open, err := n.Open(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(open) > 0
+	}
+	if err := mgr.HoldGitDeploy(ctx, "web", []string{"app.env"}); !errors.Is(err, stacks.ErrModifiedOutside) {
+		t.Fatal(err)
+	}
+	mgr.Deployed(ctx, "web", changed)
+	if !held() {
+		t.Error("the notice went although app.env is unconfirmed")
+	}
+	if err := mgr.RecordEnvFile("web", "app.env", []byte("A=1\n")); err != nil {
+		t.Fatal(err)
+	}
+	mgr.Deployed(ctx, "web", changed)
+	if held() {
+		t.Error("the notice stays after the confirmation")
 	}
 }

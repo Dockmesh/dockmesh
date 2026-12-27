@@ -262,13 +262,21 @@ func resolveSwap(ctx context.Context, cli *client.Client, id string, m swapMark)
 	return finishSwap(ctx, cli, c, m, present)
 }
 
+// undoSettle is how long an old container must stay up before the new one,
+// whose mark is the only trace of the swap, is removed.
+var undoSettle = 2 * time.Second
+
 // undoSwap brings the old containers back up and removes the new one. One
 // that is running may still be about to exit from the stop that came
-// before the crash; a restart waits for that.
+// before the crash; a restart waits for that. When Docker goes away or
+// stops a container again meanwhile, the swap stays open for the next look;
+// one that was started before and stopped again is reported instead.
 func undoSwap(ctx context.Context, cli *client.Client, c *container.InspectResponse, m swapMark, old []presentOld) (string, error) {
 	var errs []error
+	open := false
 	for _, o := range old {
-		if !o.up || startedSince(o.InspectResponse, c) {
+		tried := startedSince(o.InspectResponse, c)
+		if !o.up || tried && o.State.Running {
 			continue
 		}
 		if !sameService(o.InspectResponse, c) {
@@ -277,7 +285,20 @@ func undoSwap(ctx context.Context, cli *client.Client, c *container.InspectRespo
 		}
 		if _, err := cli.ContainerRestart(ctx, o.ID, client.ContainerRestartOptions{}); err != nil {
 			errs = append(errs, fmt.Errorf("start %s: %w", strings.TrimPrefix(o.Name, "/"), err))
+			open = open || client.IsErrConnectionFailed(err)
+			continue
 		}
+		up, err := staysUp(ctx, cli, o.ID)
+		if err != nil {
+			errs = append(errs, err)
+			open = true
+		} else if !up {
+			errs = append(errs, fmt.Errorf("%s stopped right after it was started", strings.TrimPrefix(o.Name, "/")))
+			open = open || !tried
+		}
+	}
+	if open {
+		return "", errors.Join(errs...)
 	}
 	// The restart may have used up the time.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), swapWait)
@@ -288,10 +309,33 @@ func undoSwap(ctx context.Context, cli *client.Client, c *container.InspectRespo
 	return SwapUndone, errors.Join(errs...)
 }
 
-// startedSince reports whether old was started after c was created, so an
-// undo whose last step failed doesn't restart it on every try.
+// staysUp reports whether container id keeps running for undoSettle. One
+// that Docker restarts by its policy counts as running.
+func staysUp(ctx context.Context, cli *client.Client, id string) (bool, error) {
+	deadline := time.Now().Add(undoSettle)
+	for {
+		c, err := inspectIfThere(ctx, cli, id)
+		if err != nil {
+			return false, err
+		}
+		if c == nil || c.State == nil || !c.State.Running && !c.State.Restarting {
+			return false, nil
+		}
+		if time.Now().After(deadline) {
+			return true, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(undoSettle / 8):
+		}
+	}
+}
+
+// startedSince reports whether old was started after c was created: by an
+// undo that didn't get to its end.
 func startedSince(old, c *container.InspectResponse) bool {
-	if old.State == nil || !old.State.Running {
+	if old.State == nil {
 		return false
 	}
 	started, err := time.Parse(time.RFC3339Nano, old.State.StartedAt)

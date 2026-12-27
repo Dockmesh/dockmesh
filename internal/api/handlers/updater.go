@@ -119,6 +119,10 @@ func (h *Handlers) RollbackContainer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
+	if errors.Is(err, compose.ErrFileLimit) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -197,7 +201,12 @@ func (h *Handlers) allowStackRebuild(w http.ResponseWriter, r *http.Request, con
 		h.denyPerm(w, r, rbac.PermStacksDeploy, "updating a container of stack "+stack+" needs the stacks.deploy permission")
 		return nil, false
 	}
-	snap, ok := h.checkStack(w, r, stack)
+	target, err := h.Hosts.Pick("local")
+	if err != nil {
+		writeStackTargetError(w, err)
+		return nil, false
+	}
+	snap, ok := h.checkStack(w, r, target, stack)
 	if !ok {
 		return nil, false
 	}

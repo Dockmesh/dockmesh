@@ -22,7 +22,12 @@ import (
 
 type filesHost struct {
 	recordingHost
-	got []map[string][]byte
+	got    []map[string][]byte
+	engine compose.Engine
+}
+
+func (f *filesHost) EngineContext(ctx context.Context) context.Context {
+	return compose.WithEngine(ctx, f.engine)
 }
 
 func (f *filesHost) DeployStack(ctx context.Context, name, _, _ string) (*compose.DeployResult, error) {
@@ -196,5 +201,49 @@ func TestRollbackFromAFileOverTheLimit(t *testing.T) {
 	}
 	if calls := local.took(); !slices.Equal(calls, []string{"deploy app"}) {
 		t.Errorf("calls = %v", calls)
+	}
+}
+
+// COMPOSE_PROFILES switches a service on only on the compose engine; its
+// env_file is confirmed and sent there, and not asked about on classic.
+func TestDeployConfirmsFilesOfAnActiveProfile(t *testing.T) {
+	for _, engine := range []compose.Engine{compose.EngineCompose, compose.EngineClassic} {
+		t.Run(string(engine), func(t *testing.T) {
+			local := &filesHost{recordingHost: recordingHost{id: "local"}, engine: engine}
+			e := targetHostEnv(t, &projectHost{}, &projectHost{}, "other")
+			e.h.Hosts = host.NewFixedRegistry(local)
+			e.h.Stacks.SetSumStore(stacks.NewSumStore(e.db))
+			e.h.Audit = audit.NewService(e.db, "")
+			if _, err := e.h.Stacks.Create("app", "services:\n  web:\n    image: x\n  db:\n    image: x\n    profiles: [data]\n    env_file: db.env\n", "COMPOSE_PROFILES=data\n"); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.h.Deployments.Set(t.Context(), "app", "local", "deployed"); err != nil {
+				t.Fatal(err)
+			}
+			dir, err := e.h.Stacks.Dir("app")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeOutside(t, dir, "db.env", "PW=one\n")
+			e.user("root", "admin")
+			tok := e.login("root").AccessToken
+			rr := e.do(http.MethodPost, "/api/v1/stacks/app/deploy", tok, nil)
+			if engine == compose.EngineClassic {
+				if rr.Code != http.StatusOK || len(local.got[0]) != 0 {
+					t.Fatalf("deploy: %d %s, files %v", rr.Code, rr.Body, local.got)
+				}
+				return
+			}
+			if rr.Code != http.StatusConflict {
+				t.Fatalf("deploy: %d %s, want a confirmation", rr.Code, rr.Body)
+			}
+			rr = e.do(http.MethodPost, "/api/v1/stacks/app/deploy?confirm_external="+confirmTokenOf(t, rr), tok, nil)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("confirmed: %d %s", rr.Code, rr.Body)
+			}
+			if got := string(local.got[0]["db.env"]); got != "PW=one\n" {
+				t.Errorf("the host got %q", got)
+			}
+		})
 	}
 }
