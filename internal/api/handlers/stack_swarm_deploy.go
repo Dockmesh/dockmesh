@@ -78,6 +78,9 @@ func (h *Handlers) buildSwarm(ctx context.Context, name string, snap *stacks.Sna
 	if env != "" && snap.OverrideFile == nil {
 		return nil, fmt.Errorf("%w: compose.%s.yaml", compose.ErrEnvironmentNotFound, env)
 	}
+	if refusals := otherComposeFiles(ownFiles(snap, "", env)); len(refusals) > 0 {
+		return &swarmBuild{env: env, plan: &swarmconvert.Plan{Refusals: refusals}}, nil
+	}
 	staged, envContent, cleanup, err := h.stageSwarm(ctx, snap, env)
 	if err != nil {
 		return nil, err
@@ -124,13 +127,20 @@ func (h *Handlers) buildSwarm(ctx context.Context, name string, snap *stacks.Sna
 			b.plan.Refusals = append(b.plan.Refusals, refusals...)
 			return b, nil
 		}
-		var key []byte
-		if slices.ContainsFunc(objs, func(o swarmconvert.StackObject) bool { return o.Kind == agents.SwarmObjectSecret }) {
-			if key, err = h.swarmNamingKey(ctx); err != nil {
-				return nil, fmt.Errorf("swarm secret naming key: %w", err)
+		key, err := h.swarmNamingKey(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("naming key of swarm secrets and configs: %w", err)
+		}
+		var live map[string]bool
+		if slices.ContainsFunc(objs, func(o swarmconvert.StackObject) bool { return o.Kind == agents.SwarmObjectConfig }) {
+			if live, err = h.liveStackConfigs(ctx, clusterID, name); err != nil {
+				slog.Info("swarm: read the stack's configs", "stack", name, "cluster", clusterID, "err", err)
+				b.plan.Refusals = append(b.plan.Refusals, swarmconvert.Finding{Key: "configs", Code: "swarm_configs_unknown",
+					Message: "The cluster's configs can't be read, so the names of this stack's configs are unknown. Check that a manager is online and try again."})
+				return b, nil
 			}
 		}
-		writes, refusals := b.plan.Result.BindObjects(name, data, key)
+		writes, refusals := b.plan.Result.BindObjects(name, data, key, live)
 		if len(refusals) > 0 {
 			b.plan.Refusals = append(b.plan.Refusals, refusals...)
 			return b, nil

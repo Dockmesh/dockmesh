@@ -189,6 +189,10 @@ func NewPlan(project, unresolved *types.Project, stack string) *Plan {
 		if n.Service != "" && n.Key == "depends_on" && waitsForCondition(project.Services[n.Service]) {
 			key = "depends_on.condition"
 		}
+		// compose-go fills deploy.replicas from scale when deploy: has none.
+		if n.Service != "" && n.Key == "scale" && replicasSet(project.Services[n.Service]) {
+			continue
+		}
 		if n.Service != "" && n.Key == "build" && project.Services[n.Service].Image == "" {
 			continue
 		}
@@ -200,6 +204,10 @@ func NewPlan(project, unresolved *types.Project, stack string) *Plan {
 	}
 	p.sort()
 	return p
+}
+
+func replicasSet(svc types.ServiceConfig) bool {
+	return svc.Deploy != nil && svc.Deploy.Replicas != nil && svc.Scale != nil && *svc.Deploy.Replicas == *svc.Scale
 }
 
 // foreignNames finds networks and volumes whose `name:` reaches outside

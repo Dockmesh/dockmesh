@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -227,5 +228,46 @@ func TestSwarmAdoptAccess(t *testing.T) {
 	_, p, _ := e.adoptPreview(t, "u-adopt-c1", "shop")
 	if code, body := e.adoptShop("u-adopt-c1", p.PlanHash); code != http.StatusCreated {
 		t.Fatalf("adopt with a cluster role: %d: %s", code, body)
+	}
+}
+
+// The file written from the services names their secrets and configs, so
+// an adopter needs the right to see those names.
+func TestSwarmAdoptNeedsViewOfSecretNames(t *testing.T) {
+	base := []rbac.Perm{rbac.PermStacksView, rbac.PermStacksAdopt, rbac.PermContainersEnv}
+	for _, tt := range []struct {
+		name  string
+		use   func(*swarm.ContainerSpec)
+		perms []rbac.Perm
+		want  int
+	}{
+		{"secret unseen", func(cs *swarm.ContainerSpec) {
+			cs.Secrets = []*swarm.SecretReference{{SecretID: "s1", SecretName: "payroll_key", File: &swarm.SecretReferenceFileTarget{Name: "k"}}}
+		}, nil, http.StatusForbidden},
+		{"config unseen", func(cs *swarm.ContainerSpec) {
+			cs.Configs = []*swarm.ConfigReference{{ConfigID: "c1", ConfigName: "payroll_key", File: &swarm.ConfigReferenceFileTarget{Name: "k"}}}
+		}, nil, http.StatusForbidden},
+		{"secret seen", func(cs *swarm.ContainerSpec) {
+			cs.Secrets = []*swarm.SecretReference{{SecretID: "s1", SecretName: "payroll_key", File: &swarm.SecretReferenceFileTarget{Name: "k"}}}
+		}, []rbac.Perm{rbac.PermSecretsView}, http.StatusOK},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e, f := newAdoptEnv(t)
+			cs := *f.services[0].Spec.TaskTemplate.ContainerSpec
+			cs.Secrets, cs.Configs = nil, nil
+			tt.use(&cs)
+			f.services[0].Spec.TaskTemplate.ContainerSpec = &cs
+			e.role("adopter", append(slices.Clone(base), tt.perms...), rbac.Scope{Type: rbac.ScopeCluster, Host: "c1"})
+			e.user("u", "adopter")
+			code, _, body := e.adoptPreview(t, "u", "shop")
+			if code != tt.want || strings.Contains(body, "payroll_key") != (tt.want == http.StatusOK) {
+				t.Errorf("preview %d, want %d: %s", code, tt.want, body)
+			}
+			if tt.want == http.StatusForbidden {
+				if code, body := e.adoptShop("u", "x"); code != tt.want || strings.Contains(body, "payroll_key") {
+					t.Errorf("adopt %d: %s", code, body)
+				}
+			}
+		})
 	}
 }

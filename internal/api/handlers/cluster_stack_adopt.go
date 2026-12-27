@@ -190,6 +190,27 @@ func (h *Handlers) adoptAllowed(w http.ResponseWriter, r *http.Request) (cluster
 	return clusterID, stack, true
 }
 
+// refuseUnseenRefs refuses to adopt services that use secrets or configs
+// whose names the caller may not see: the file written from them has them.
+func (h *Handlers) refuseUnseenRefs(w http.ResponseWriter, r *http.Request, clusterID string, svcs []swarm.Service) bool {
+	res := rbac.Resource{ClusterID: clusterID}
+	uses := func(f func(*swarm.ContainerSpec) bool) bool {
+		return slices.ContainsFunc(svcs, func(s swarm.Service) bool {
+			cs := s.Spec.TaskTemplate.ContainerSpec
+			return cs != nil && f(cs)
+		})
+	}
+	if uses(func(cs *swarm.ContainerSpec) bool { return len(cs.Secrets) > 0 }) && !middleware.AllowedOn(r.Context(), rbac.PermSecretsView, res) {
+		h.writeScopeDenied(w, r, rbac.PermSecretsView, res, "secrets of cluster "+clusterID)
+		return true
+	}
+	if uses(func(cs *swarm.ContainerSpec) bool { return len(cs.Configs) > 0 }) && !middleware.AllowedOn(r.Context(), rbac.PermConfigsView, res) {
+		h.writeScopeDenied(w, r, rbac.PermConfigsView, res, "configs of cluster "+clusterID)
+		return true
+	}
+	return false
+}
+
 func writeAdoptBuildError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, agents.ErrSwarmWriteRefused):
@@ -213,6 +234,9 @@ func (h *Handlers) SwarmAdoptPreview(w http.ResponseWriter, r *http.Request) {
 	b, err := h.buildAdopt(r.Context(), clusterID, stack)
 	if err != nil {
 		writeAdoptBuildError(w, err)
+		return
+	}
+	if h.refuseUnseenRefs(w, r, clusterID, b.live) {
 		return
 	}
 	writeJSON(w, http.StatusOK, b.view)
@@ -269,6 +293,9 @@ func (h *Handlers) SwarmAdopt(w http.ResponseWriter, r *http.Request) {
 	b, err := h.buildAdopt(r.Context(), clusterID, stack)
 	if err != nil {
 		writeAdoptBuildError(w, err)
+		return
+	}
+	if h.refuseUnseenRefs(w, r, clusterID, b.live) {
 		return
 	}
 	if b.view.PlanHash != body.PlanHash {

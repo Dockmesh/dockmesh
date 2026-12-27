@@ -173,31 +173,39 @@ func usedObjects(project *types.Project) (secrets, configs map[string]bool) {
 func (o StackObject) DataKey() string { return o.Kind + "/" + o.Key }
 
 // ObjectName is the Swarm name of o with value data: the name before the
-// hash, then the first 8 hex digits of a hash of the value. Configs use
-// SHA-256 of the data; secrets an HMAC with namingKey over stack, key and
-// value, so the name doesn't give away a hash of a short password that
-// could be guessed offline.
+// hash, then the first 8 hex digits of an HMAC with namingKey over stack,
+// key and value. A plain hash would let anyone who sees the name guess a
+// short password offline, and configs carry those too.
 func ObjectName(o StackObject, stack string, data, namingKey []byte) string {
-	var sum []byte
-	if o.Kind == agents.SwarmObjectSecret {
-		m := hmac.New(sha256.New, namingKey)
-		m.Write([]byte(stack))
-		m.Write([]byte{0})
-		m.Write([]byte(o.Key))
-		m.Write([]byte{0})
-		m.Write(data)
-		sum = m.Sum(nil)
-	} else {
-		h := sha256.Sum256(data)
-		sum = h[:]
+	m := hmac.New(sha256.New, namingKey)
+	parts := []string{stack, o.Key}
+	if o.Kind == agents.SwarmObjectConfig {
+		// Without the kind, a config and a secret of the same key and
+		// value would show that they are equal.
+		parts = append([]string{o.Kind}, parts...)
 	}
-	return o.Name + "_" + hex.EncodeToString(sum[:4])
+	for _, p := range parts {
+		m.Write([]byte(p))
+		m.Write([]byte{0})
+	}
+	m.Write(data)
+	return o.Name + "_" + hex.EncodeToString(m.Sum(nil)[:4])
+}
+
+// plainConfigName is the name v0.7.0-rc.1 gave a config, after a hash
+// without a key.
+func plainConfigName(o StackObject, data []byte) string {
+	h := sha256.Sum256(data)
+	return o.Name + "_" + hex.EncodeToString(h[:4])
 }
 
 // BindObjects names every stack object after its value, points the
 // service references at those names and returns what the deploy writes.
 // data holds each value by DataKey; a missing value refuses the object.
-func (r *Result) BindObjects(stack string, data map[string][]byte, namingKey []byte) ([]agents.SwarmObjectWrite, []Finding) {
+// live holds the names of the configs the cluster has of the stack: one
+// named by v0.7.0-rc.1 keeps its name while its value stays, so the
+// services that use it are not redeployed.
+func (r *Result) BindObjects(stack string, data map[string][]byte, namingKey []byte, live map[string]bool) ([]agents.SwarmObjectWrite, []Finding) {
 	var (
 		out      []agents.SwarmObjectWrite
 		refusals []Finding
@@ -209,6 +217,11 @@ func (r *Result) BindObjects(stack string, data map[string][]byte, namingKey []b
 			continue
 		}
 		name := ObjectName(o, stack, v, namingKey)
+		if o.Kind == agents.SwarmObjectConfig {
+			if old := plainConfigName(o, v); live[old] {
+				name = old
+			}
+		}
 		if !agents.ValidStackObjectName(name) {
 			refusals = append(refusals, Finding{Key: o.Kind + "s." + o.Key, Code: "swarm_object_name",
 				Message: fmt.Sprintf("%s name %s would be longer than Docker allows (%d) or has characters Docker refuses. Shorten the stack or %s name, or set name:.",

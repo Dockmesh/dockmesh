@@ -1,0 +1,3 @@
+kind: Security
+body: Adopting a Swarm stack that uses secrets or configs needs the right to view them on the cluster, since the preview shows their names
+time: 2026-12-27T13:21:53.99948335Z

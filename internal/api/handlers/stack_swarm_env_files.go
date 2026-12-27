@@ -2,8 +2,13 @@ package handlers
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"os"
+	"path"
+	"slices"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/envfile"
@@ -126,8 +131,8 @@ func swarmEnvFiles(snap *stacks.Snapshot, refs []compose.EnvFileRef, envContent,
 			if ref.Required {
 				refuse("swarm_env_file_missing", "The env_file doesn't exist in the stack folder. Create it or set required: false.")
 			}
-		case ref.Format != "" && ref.Format != ".env":
-			refuse("swarm_env_file_format", "This env_file format is not supported. Remove format:.")
+		case ref.Format != "" && ref.Format != ".env" && ref.Format != "raw":
+			refuse("swarm_env_file_format", "This env_file format is not supported. Use format: raw or remove format:.")
 		case isOwn:
 			out[ref.Path] = content
 		case !read || file.Err != nil:
@@ -137,4 +142,36 @@ func swarmEnvFiles(snap *stacks.Snapshot, refs []compose.EnvFileRef, envContent,
 		}
 	}
 	return out, refusals
+}
+
+// otherComposeFiles refuses include and extends of files besides the
+// stack's own: a Swarm deploy reads those only. A file that doesn't parse
+// is left to the load, which reports it.
+func otherComposeFiles(own map[string][]byte) []swarmconvert.Finding {
+	var out []swarmconvert.Finding
+	for _, name := range slices.Sorted(maps.Keys(own)) {
+		var doc struct {
+			Include  any `yaml:"include"`
+			Services map[string]struct {
+				Extends any `yaml:"extends"`
+			} `yaml:"services"`
+		}
+		if err := yaml.Unmarshal(own[name], &doc); err != nil {
+			continue
+		}
+		if doc.Include != nil {
+			out = append(out, swarmconvert.Finding{Key: "include", Code: "swarm_include",
+				Message: "A Swarm deploy doesn't read included files. Move their services into compose.yaml."})
+		}
+		for _, svc := range slices.Sorted(maps.Keys(doc.Services)) {
+			ext, _ := doc.Services[svc].Extends.(map[string]any)
+			file, _ := ext["file"].(string)
+			if file == "" || own[path.Clean(file)] != nil {
+				continue
+			}
+			out = append(out, swarmconvert.Finding{Service: svc, Key: "extends", Code: "swarm_extends_file",
+				Message: "A Swarm deploy doesn't read other files for extends. Move the service it extends into compose.yaml."})
+		}
+	}
+	return out
 }

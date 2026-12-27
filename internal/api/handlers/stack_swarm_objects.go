@@ -152,12 +152,12 @@ var processNamingKey = func() []byte {
 	return k
 }()
 
-// swarmNamingKey is the per-install key the names of stack secrets are
-// hashed with, created on first use and stored sealed in the settings
+// swarmNamingKey is the per-install key the names of stack secrets and
+// configs are hashed with, created on first use and stored sealed in the settings
 // table. It is read from the table, not the settings cache, so a key
 // rotation that seals it again is seen at once. A malformed key is
-// replaced: every stack secret then gets a new name on its next deploy and
-// rolls out once.
+// replaced: every stack secret and config then gets a new name on its next
+// deploy and rolls out once.
 func (h *Handlers) swarmNamingKey(ctx context.Context) ([]byte, error) {
 	if h.DB == nil {
 		return processNamingKey, nil
@@ -179,7 +179,7 @@ func (h *Handlers) swarmNamingKey(ctx context.Context) ([]byte, error) {
 		if k, err := hex.DecodeString(plain); err == nil && len(k) == 32 {
 			return k, nil
 		}
-		slog.Warn("swarm secret naming key is malformed; making a new one, stack secrets roll out once on their next deploy")
+		slog.Warn("swarm secret naming key is malformed; making a new one, stack secrets and configs roll out once on their next deploy")
 	}
 	k := make([]byte, 32)
 	if _, err := rand.Read(k); err != nil {
@@ -194,6 +194,36 @@ func (h *Handlers) swarmNamingKey(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	return k, nil
+}
+
+// liveStackConfigs is the names of the configs Dockmesh created for stack
+// on the cluster. No manager with an agent new enough to create them means
+// there are none.
+func (h *Handlers) liveStackConfigs(ctx context.Context, clusterID, stack string) (map[string]bool, error) {
+	if clusterID == "" || h.Clusters == nil {
+		return nil, nil
+	}
+	managers, err := h.Clusters.WriteHosts(ctx, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range managers {
+		if !h.swarm().SwarmTakesStackObjects(m) {
+			continue
+		}
+		list, err := h.swarmObjectReads().SwarmObjects(ctx, m)
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]bool{}
+		for _, o := range list.Configs {
+			if agents.OwnedStackObject(o.Labels, stack) {
+				out[o.Name] = true
+			}
+		}
+		return out, nil
+	}
+	return nil, nil
 }
 
 // Status of a stack secret or config in a preview.

@@ -229,7 +229,7 @@ A run of a cluster job lists every volume with its copies. For each volume pick 
 
 A node-local volume that doesn't exist on the node yet is created there with the stack's namespace label, so Swarm uses it when a task lands on that node. A network volume (NFS, CIFS or a volume plugin) has to exist on the picked node already; its data is restored once. A node-local volume with driver options (a bind to a node path) has to exist on the node too.
 
-Dockmesh doesn't stop or scale services for a restore. While a running task of a service sees the volume (on the picked node, or anywhere for a network volume), the volume is marked **in use** with a link to scale that service to 0, and the restore is refused with `409` (`volume_in_use`), in both modes. Scale the service back up afterwards. When the service isn't pinned to the node you restored to, the dialog warns that it may start on another node and see an empty volume, and shows the constraint that pins it, for example `deploy.placement.constraints: [node.hostname == m2]`. Dockmesh doesn't change the compose file for you.
+Dockmesh doesn't stop or scale services for a restore. While a running task of a service sees the volume (on the picked node, or anywhere for a network volume), the volume is marked **in use** with a link to scale that service to 0, and the restore is refused with `409` (`volume_in_use`), in both modes. Scale the service back up afterwards. If the restore brought back a config file that changed since the backup, the scale first asks to confirm it as changed outside Dockmesh; confirm it, or deploy the stack. When the service isn't pinned to the node you restored to, the dialog warns that it may start on another node and see an empty volume, and shows the constraint that pins it, for example `deploy.placement.constraints: [node.hostname == m2]`. Dockmesh doesn't change the compose file for you.
 
 Stack files go to the stack directory on the server, as for host stacks. Restoring under another name works if that stack is not deployed or runs on the same cluster. While a restore runs, the stacks of its volumes can't be deployed or scaled on the cluster. In the API, `POST /api/v1/backups/runs/{id}/restore-plan` shows the same choices, defaults and checks without writing anything, and `volumes` in the restore request picks copy and node per volume.
 
@@ -256,7 +256,7 @@ Apart from **Check again** on a run with a missing archive, verification has no 
 
 ## Permissions
 
-Backup permissions come from the **Backups** area of a role, on assignments that cover the job's host (everything, a host or a host tag). An assignment on a single stack does not reach backup jobs.
+Backup permissions come from the **Backups** area of a role, on assignments that cover the job's host (everything, a host or a host tag). An assignment on a single stack covers a cluster job that backs up exactly that stack, with its runs. Host jobs of that stack are listed for it, but running, changing and restoring them needs an assignment that covers the host. It reaches no volume job and no job of another stack.
 
 | Backups level or extra | Allows |
 |---|---|
@@ -272,7 +272,7 @@ Further rules:
 - The host of a run is the one it was taken on, even if its job was moved later; viewing and restoring a run, and where a restore goes by default, follow that host. Restoring onto another host needs that host in scope too.
 - Restoring a stack run writes the stack's compose file and environment, so it also needs **Deploy** on that stack (**Manage** to create a new one), on the restore host and on the host the stack is deployed on.
 - Restoring a stack run under another stack name also needs the right to read the environment of the stack in the backup, on the host or cluster the run was taken on: **Deploy** on that stack or the **See environment values** extra. The copy contains that environment, so everyone who may read the copy's environment sees the original's.
-- A cluster job and its runs need the Backups level on the cluster (a `cluster` assignment, or one on everything), narrowed to the stack for a stack job. A role on a host that is a node of the cluster does not reach them, also not for that node's copy. **Where the data is** needs View there and lists only the volumes of the job's source. Restoring a cluster run needs Operate there; its stack files also need **Deploy** on the stack on the cluster (**Manage** to create a new one).
+- A cluster job and its runs need the Backups level on the cluster (a `cluster` assignment, or one on everything), narrowed to the stack for a stack job: a role on that stack covers it too. A role on a host that is a node of the cluster does not reach them, also not for that node's copy. **Where the data is** needs View there and lists only the volumes of the job's source. Restoring a cluster run needs Operate there; its stack files also need **Deploy** on the stack on the cluster (**Manage** to create a new one).
 - Testing, editing or deleting a saved target needs access to every job that uses it.
 - System backup jobs, their runs and their targets are admin-only (Settings & audit: Manage on everything), as is the target the audit log is archived to. Jobs and runs that back up Dockmesh's own volumes are admin-only too, since those volumes hold the proxy's TLS keys.
 
