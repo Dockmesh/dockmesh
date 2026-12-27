@@ -14,7 +14,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/moby/moby/api/types/swarm"
+
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/secrets"
 	"github.com/dockmesh/dockmesh/internal/settings"
@@ -437,6 +440,54 @@ func TestSwarmConfigNamesDontGiveTheValueAway(t *testing.T) {
 			t.Fatalf("refusals %+v", p.Refusals)
 		}
 	})
+	t.Run("list cut off", func(t *testing.T) {
+		e := newSwarmDeployEnv(t)
+		newObjectStack(t, e)
+		e.fake.objects.Truncated = true
+		if got := names(e.preview(t, "sec"))["motd"]; got.Name == motd {
+			t.Fatal("a stack without services got the plain name")
+		}
+		e.fake.applied = true
+		e.fake.deploys = []agents.SwarmDeployReq{{Stack: "sec", Services: []agents.SwarmServiceWrite{{Spec: swarm.ServiceSpec{
+			Annotations: swarm.Annotations{Name: "sec_web", Labels: map[string]string{agents.LabelStackNamespace: "sec"}},
+			TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{
+				Image: "nginx", Configs: []*swarm.ConfigReference{{ConfigName: motd}},
+			}},
+		}}}}}
+		if got := names(e.preview(t, "sec"))["motd"]; got.Name != motd {
+			t.Fatalf("a running config was renamed to %s", got.Name)
+		}
+		e.fake.exportErr = errors.New("timeout")
+		if p := e.preview(t, "sec"); p.Deployable {
+			t.Fatal("deployable although the running configs are unknown")
+		}
+	})
+}
+
+func TestStackConfigsAsksTheNextManager(t *testing.T) {
+	e := newSwarmDeployEnv(t)
+	e.fake.objects.Configs = []agents.SwarmObject{{ID: "c1", Name: "sec_motd_1", Labels: map[string]string{
+		agents.LabelStackNamespace: "sec", agents.LabelDockmeshObject: agents.ObjectKindStack, agents.LabelDockmeshKey: "motd",
+	}}}
+	e.h.SwarmOps = &offlineManagers{fakeSwarm: e.fake, offline: map[string]bool{"m1": true}}
+	if live, err := e.h.stackConfigsOn(t.Context(), []string{"m1", "m2"}, "c1", "sec"); err != nil || !live["sec_motd_1"] {
+		t.Errorf("first manager offline: %v, %v", live, err)
+	}
+	if live, err := e.h.stackConfigsOn(t.Context(), []string{"m1"}, "c1", "sec"); !errors.Is(err, host.ErrAgentOffline) {
+		t.Errorf("every manager offline: %v, %v", live, err)
+	}
+}
+
+type offlineManagers struct {
+	*fakeSwarm
+	offline map[string]bool
+}
+
+func (o *offlineManagers) SwarmObjects(ctx context.Context, id string) (agents.SwarmObjectsResp, error) {
+	if o.offline[id] {
+		return agents.SwarmObjectsResp{}, host.ErrAgentOffline
+	}
+	return o.fakeSwarm.SwarmObjects(ctx, id)
 }
 
 type unreadableObjects struct{ *fakeSwarm }

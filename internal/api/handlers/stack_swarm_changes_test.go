@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -262,6 +263,35 @@ func TestSwarmKeepLive(t *testing.T) {
 	}
 	if rr := e.do(http.MethodGet, "/api/v1/stacks/web/swarm-keep-live", e.login("root").AccessToken, nil); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "swarm_not_changed_outside") {
 		t.Fatalf("nothing left to keep: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestSwarmKeepLiveNeedsViewOfForeignSecrets(t *testing.T) {
+	e, f := newChangesEnv(t)
+	f.changeOutside("web_web", func(s *swarm.ServiceSpec) {
+		s.TaskTemplate.ContainerSpec.Secrets = append(s.TaskTemplate.ContainerSpec.Secrets, &swarm.SecretReference{
+			SecretID: "x1", SecretName: "payroll_key", File: &swarm.SecretReferenceFileTarget{Name: "payroll_key", UID: "0", GID: "0", Mode: 0o444},
+		})
+	})
+	perms := []rbac.Perm{rbac.PermStacksView, rbac.PermStacksDeploy, rbac.PermStacksUpdate, rbac.PermContainersEnv}
+	e.role("keeper", perms, rbac.Scope{Type: rbac.ScopeStack, Host: "c1", Value: "web"})
+	e.user("keeper", "keeper")
+	tok := e.login("keeper").AccessToken
+	const path = "/api/v1/stacks/web/swarm-keep-live"
+	for _, rr := range []*httptest.ResponseRecorder{
+		e.do(http.MethodGet, path, tok, nil),
+		e.do(http.MethodPost, path, tok, keepLiveRequest{PlanHash: "x"}),
+	} {
+		if rr.Code != http.StatusForbidden || strings.Contains(rr.Body.String(), "payroll_key") {
+			t.Errorf("without secrets.view: %d %s", rr.Code, rr.Body)
+		}
+	}
+	if rr := e.do(http.MethodGet, path, e.login("root").AccessToken, nil); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "payroll_key") {
+		t.Errorf("admin: %d %s", rr.Code, rr.Body)
+	}
+	f.changeOutside("web_web", addEnv("DEBUG=on"))
+	if rr := e.do(http.MethodGet, path, tok, nil); rr.Code != http.StatusOK {
+		t.Errorf("only an env change: %d %s", rr.Code, rr.Body)
 	}
 }
 

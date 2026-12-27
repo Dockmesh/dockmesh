@@ -180,8 +180,8 @@ func ObjectName(o StackObject, stack string, data, namingKey []byte) string {
 	m := hmac.New(sha256.New, namingKey)
 	parts := []string{stack, o.Key}
 	if o.Kind == agents.SwarmObjectConfig {
-		// Without the kind, a config and a secret of the same key and
-		// value would show that they are equal.
+		// Keeps a config and a secret of the same key and value from showing
+		// they are equal. Secrets go without, so deployed names stay the same.
 		parts = append([]string{o.Kind}, parts...)
 	}
 	for _, p := range parts {

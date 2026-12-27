@@ -98,8 +98,8 @@ func (h *Handlers) stageSwarm(ctx context.Context, snap *stacks.Snapshot, env st
 	return staged, envContent, cleanup, nil
 }
 
-// ownFiles are the files of a stack an env_file entry takes from the
-// snapshot instead of the disk; .env without the global variables.
+// ownFiles are the stack's own files as the snapshot has them, by name;
+// .env without the global variables.
 func ownFiles(snap *stacks.Snapshot, envContent, env string) map[string][]byte {
 	out := map[string][]byte{"compose.yaml": []byte(snap.Detail.Compose)}
 	if env != "" && snap.OverrideFile != nil {

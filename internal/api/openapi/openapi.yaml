@@ -10843,8 +10843,9 @@ paths:
         (`environment: VAR`); a config from `environment:`, inline `content:` or a
         `file:` inside the stack folder (at most 500 KB). Each is named
         `<name>_<h8>`, where `<name>` is `name:` or `<stack>_<key>` and `<h8>` is a
-        hash of the value (keyed for secrets), so a changed value is a new
-        object and the plan hash changes with it. A secret `file:`, `driver:`,
+        keyed hash of the value, so a changed value is a new object and the
+        plan hash changes with it. A config named by v0.7.0-rc.1 keeps its
+        unkeyed hash until its value changes. A secret `file:`, `driver:`,
         `driver_opts:` and `template_driver:` are refused; so is a value that is
         missing, empty or too large, and a name longer than Docker allows
         (`swarm_object_*` and `swarm_config_file_*` codes). A manager agent too
@@ -11109,7 +11110,9 @@ paths:
         outside Dockmesh (`modified_outside`), an active environment override
         (`swarm_keep_live_override`) or a git source (`swarm_keep_live_git`).
         Needs `stacks.deploy` and `stacks.update` on the stack on its cluster
-        and the right to read its env.
+        and the right to read its env, and `secrets.view` or `configs.view` on
+        the cluster when a running service uses a secret or config the
+        stack's file doesn't name.
       parameters:
         - $ref: "#/components/parameters/StackNamePath"
         - name: service
@@ -11860,7 +11863,7 @@ paths:
         For a stack deployed to a Swarm cluster the replica count of the replicated service is set through a verified
         manager (`stacks.deploy` on the stack on its cluster); Swarm starts or stops the tasks. Global and job services
         answer 409 `swarm_not_replicated`, a service whose update is running or paused 409 `swarm_update_unfinished`, a
-        service no longer in the stack's file 409 `swarm_service_not_in_file`. The `container_name` and host-port guards don't apply there; the 0..100 limit,
+        service no longer in the stack's file 409 `swarm_service_not_in_file`, files a deploy would refuse 422 `swarm_refused`. The `container_name` and host-port guards don't apply there; the 0..100 limit,
         the stateful warning and the migration guard do. When the compose file sets `deploy.replicas`, `file_replicas`
         says so: the next deploy sets the service back to it.
       parameters:

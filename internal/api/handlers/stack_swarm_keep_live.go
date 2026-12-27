@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -48,6 +49,8 @@ type keepLiveBuild struct {
 	snap     *stacks.Snapshot
 	env      string
 	selected []swarmChangedService
+	// want is the stack's file converted, by service name.
+	want map[string]swarm.ServiceSpec
 }
 
 type keepLiveRequest struct {
@@ -177,7 +180,7 @@ func (h *Handlers) buildKeepLive(ctx context.Context, clusterID, name string, se
 		env += "\n"
 	}
 	env += kept.Env
-	out := &keepLiveBuild{snap: snap, env: env, selected: selected}
+	out := &keepLiveBuild{snap: snap, env: env, selected: selected, want: want}
 	out.view = keepLivePreview{
 		Stack: name, ClusterID: clusterID, Services: []string{}, Compose: kept.Compose, CurrentCompose: snap.Detail.Compose,
 		EnvKeys: nonNil(kept.EnvKeys), NotCarried: nonNil(kept.Findings),
@@ -244,6 +247,44 @@ func (h *Handlers) buildKeepLive(ctx context.Context, clusterID, name string, se
 	return out, nil
 }
 
+var stackObjectHash = regexp.MustCompile(`_[0-9a-f]{8}$`)
+
+// refuseUnseenKeepLive is refuseUnseenRefs for the running services of b,
+// leaving out the secrets and configs the stack's file names itself, in
+// whatever version.
+func (h *Handlers) refuseUnseenKeepLive(w http.ResponseWriter, r *http.Request, clusterID string, b *keepLiveBuild) bool {
+	base := func(name string) string { return stackObjectHash.ReplaceAllString(name, "") }
+	secrets, configs := map[string]bool{}, map[string]bool{}
+	for _, spec := range b.want {
+		for _, ref := range spec.TaskTemplate.ContainerSpec.Secrets {
+			secrets[base(ref.SecretName)] = true
+		}
+		for _, ref := range spec.TaskTemplate.ContainerSpec.Configs {
+			configs[base(ref.ConfigName)] = true
+		}
+	}
+	var svcs []swarm.Service
+	for _, s := range b.selected {
+		cs := s.live.Spec.TaskTemplate.ContainerSpec
+		if cs == nil {
+			continue
+		}
+		foreign := &swarm.ContainerSpec{}
+		for _, ref := range cs.Secrets {
+			if !secrets[base(ref.SecretName)] {
+				foreign.Secrets = append(foreign.Secrets, ref)
+			}
+		}
+		for _, ref := range cs.Configs {
+			if !configs[base(ref.ConfigName)] {
+				foreign.Configs = append(foreign.Configs, ref)
+			}
+		}
+		svcs = append(svcs, swarm.Service{Spec: swarm.ServiceSpec{TaskTemplate: swarm.TaskSpec{ContainerSpec: foreign}}})
+	}
+	return h.refuseUnseenRefs(w, r, clusterID, svcs)
+}
+
 func (h *Handlers) writeKeepLiveError(w http.ResponseWriter, err error) {
 	var ke *keepLiveError
 	switch {
@@ -271,6 +312,9 @@ func (h *Handlers) SwarmKeepLivePreview(w http.ResponseWriter, r *http.Request) 
 	b, err := h.buildKeepLive(r.Context(), clusterID, name, r.URL.Query()["service"])
 	if err != nil {
 		h.writeKeepLiveError(w, err)
+		return
+	}
+	if h.refuseUnseenKeepLive(w, r, clusterID, b) {
 		return
 	}
 	writeJSON(w, http.StatusOK, b.view)
@@ -308,6 +352,9 @@ func (h *Handlers) SwarmKeepLive(w http.ResponseWriter, r *http.Request) {
 	b, err := h.buildKeepLive(r.Context(), clusterID, name, body.Services)
 	if err != nil {
 		h.writeKeepLiveError(w, err)
+		return
+	}
+	if h.refuseUnseenKeepLive(w, r, clusterID, b) {
 		return
 	}
 	if b.view.PlanHash != body.PlanHash {
