@@ -121,7 +121,7 @@ var IgnoredKeys = []IgnoredKey{
 	{"dns_opt", "Docker's DNS settings apply."},
 	{"domainname", "The container has no domain name."},
 	{"mac_address", "Docker assigns the address."},
-	{"links", "Only the start order is kept. Services reach each other by name, or with networks aliases."},
+	{"links", "The start order is kept, and the service is restarted after a rolling or image update of the linked one unless depends_on names it too. Services reach each other by name, or with networks aliases."},
 	{"external_links", "Attach both containers to the same network instead."},
 	{"net", "Use network_mode: instead."},
 	{"networks.ipv4_address", "Docker assigns the address."},

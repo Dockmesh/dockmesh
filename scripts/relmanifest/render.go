@@ -71,8 +71,8 @@ func RenderNotes(s *changelog.Section) string {
 
 const repoURL = "https://github.com/Dockmesh/dockmesh"
 
-// RenderBody produces the short GitHub release body: what to run, what to
-// check afterwards and where the advisories and the full changelog are.
+// RenderBody produces the short GitHub release body: the upgrade notes,
+// what to run and where the advisories and the full changelog are.
 func RenderBody(s *changelog.Section) string {
 	var b strings.Builder
 	switch s.Severity {
@@ -89,21 +89,22 @@ func RenderBody(s *changelog.Section) string {
 		b.WriteString(s.Summary + "\n\n")
 	}
 
-	if s.Prerelease() {
-		fmt.Fprintf(&b, "## How to install\n\nRun the installer of this pre-release; get.dockmesh.dev keeps installing the latest stable release.\n\n```\ncurl -fsSL %s/releases/download/v%s/install.sh | sudo bash -s -- --version v%s\n```\n\n", repoURL, s.Version, s.Version)
-		fmt.Fprintf(&b, "Then check that the version shown in the UI or printed by `dockmesh version` is %s. Agents follow the server: update them from the Hosts page.\n\n", s.Version)
-	} else {
-		b.WriteString("## How to upgrade\n\n```\ncurl -fsSL https://get.dockmesh.dev | sudo bash && sudo systemctl restart dockmesh\n```\n\n")
-		fmt.Fprintf(&b, "If you run Dockmesh in a container you built yourself, rebuild it from the v%s tag and recreate the container. Then check that the version shown in the UI or printed by `dockmesh version` is %s; if it is not, the old version is still running. Finally update the agents from the Hosts page.\n\n", s.Version, s.Version)
-	}
-
 	if len(s.Actions) > 0 {
-		b.WriteString("## After upgrading, check\n\n")
+		b.WriteString("## Upgrade notes\n\nRead them before you upgrade.\n\n")
 		for _, a := range s.Actions {
 			b.WriteString("- " + changelog.FormatAction(a) + "\n")
 		}
 		b.WriteString("\n")
 	}
+
+	if s.Prerelease() {
+		fmt.Fprintf(&b, "## How to install\n\nRun the installer of this pre-release; get.dockmesh.dev keeps installing the latest stable release.\n\n```\ncurl -fsSL %s/releases/download/v%s/install.sh | sudo bash -s -- --version v%s\n```\n\n", repoURL, s.Version, s.Version)
+		fmt.Fprintf(&b, "Then check that the version shown in the UI or printed by `dockmesh version` is %s. Agents follow the server: update them from the Hosts page.\n\n", s.Version)
+	} else {
+		b.WriteString("## How to upgrade\n\n```\ncurl -fsSL https://get.dockmesh.dev | sudo bash\n```\n\n")
+		fmt.Fprintf(&b, "If you run Dockmesh in a container you built yourself, rebuild it from the v%s tag and recreate the container. Then check that the version shown in the UI or printed by `dockmesh version` is %s; if it is not, the old version is still running. Finally update the agents from the Hosts page.\n\n", s.Version, s.Version)
+	}
+
 	if len(s.Advisories) > 0 {
 		b.WriteString("## Security\n\n")
 		for _, a := range s.Advisories {

@@ -450,12 +450,39 @@ is_mountpoint() {
 # next to them belongs to the agent and stays.
 remove_binaries() {
   local f
-  for f in "$1/dockmesh" "$1/dockmesh.bak" "$1/dmctl"; do
+  for f in "$1/dockmesh" "$1/dockmesh.bak" "$1/dockmesh.prev" "$1/dmctl"; do
     if [ -f "$f" ] || [ -L "$f" ]; then
       run rm -f -- "$f"
       removed "$f"
     fi
   done
+}
+
+# stop_root_updater keeps the root updater from picking up a request while
+# the server is taken down.
+stop_root_updater() {
+  if [ "$DRYRUN" = "1" ]; then
+    run systemctl disable --now dockmesh-update.path dockmesh-update.service
+    return 0
+  fi
+  if systemctl is-active dockmesh-update.service 2>/dev/null | grep -q activ; then
+    info "an update is running; waiting until it has rolled back (up to 30 minutes)"
+  fi
+  run systemctl disable --now dockmesh-update.path dockmesh-update.service 2>/dev/null || true
+}
+
+# remove_root_updater UNIT_DIR STATE_DIR removes the updater's units and
+# its working directory, which only root can write.
+remove_root_updater() {
+  local f
+  for f in "$1/dockmesh-update.path" "$1/dockmesh-update.service"; do
+    if [ -f "$f" ] || [ -L "$f" ]; then
+      remove_file "$f" || true
+    fi
+  done
+  if [ -d "$2" ] && [ ! -L "$2" ]; then
+    if run rm -rf -- "$2"; then removed "$2"; else keep "$2" "could not be removed"; fi
+  fi
 }
 
 remove_file() {
@@ -934,6 +961,7 @@ done
 
 # Service file / label per platform.
 SYSTEMD_UNIT="/etc/systemd/system/dockmesh.service"
+UPDATE_STATE_DIR="/var/lib/dockmesh-update"
 LAUNCHD_PLIST="/Library/LaunchDaemons/dev.dockmesh.service.plist"
 LAUNCHD_LABEL="system/dev.dockmesh.service"
 
@@ -1031,6 +1059,7 @@ if [ "$DO_STOP" = "1" ]; then
   case "$OS" in
     linux)
       if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files dockmesh.service >/dev/null 2>&1; then
+        stop_root_updater
         run systemctl disable --now dockmesh.service 2>/dev/null || true
         ok "stopped + disabled dockmesh.service"
       else
@@ -1059,11 +1088,13 @@ fi
 if [ "$DO_UNIT" = "1" ]; then
   case "$OS" in
     linux)
+      stop_root_updater
+      remove_root_updater "$(dirname "$SYSTEMD_UNIT")" "$UPDATE_STATE_DIR"
       if [ -f "$SYSTEMD_UNIT" ]; then
         run rm -f "$SYSTEMD_UNIT"
-        run systemctl daemon-reload 2>/dev/null || true
         ok "removed $SYSTEMD_UNIT"
       fi
+      run systemctl daemon-reload 2>/dev/null || true
       ;;
     darwin)
       if [ -f "$LAUNCHD_PLIST" ]; then

@@ -109,6 +109,8 @@ sudo -u dockmesh dockmesh admin create --username <name> --role admin
 sudo systemctl restart dockmesh
 ```
 
+If the server runs in a container, use [the container commands](../admin/users.md#get-back-in-from-the-server).
+
 Then correct the provider under **Settings → Authentication** (for SAML, turn on **The identity provider sends all groups in one value** if your IdP does that). The SSO users get their mapped roles back at their next sign-in. See [Roles from groups](../features/sso.md#roles-from-groups).
 
 ### "This account is locked. Try again in 15 minutes."

@@ -241,7 +241,7 @@ sudo -u dockmesh dockmesh admin unlock --user admin
 | `unlock` | `--user` (username or ID, required) | Clears a login lockout and the failed-attempt counters; the password stays |
 | `list-users` | none | Prints ID, username, assignments, email and MFA status |
 
-After `admin create` on a running server, restart the service (`sudo systemctl restart dockmesh`): until then the new account can sign in, but its role has no effect.
+After `admin create` on a running server, restart the service (`sudo systemctl restart dockmesh`): until then the new account can sign in, but its role has no effect. For a server in a container, see [Get back in from the server](../admin/users.md#get-back-in-from-the-server).
 
 When `--password` is omitted, the command prompts without echo, or reads the password from stdin when stdin is not a terminal. Prefer the prompt or stdin over `--password`, which ends up in shell history and `ps`. Passwords must meet the password policy. See [Permissions](../concepts/permissions.md) for the roles.
 

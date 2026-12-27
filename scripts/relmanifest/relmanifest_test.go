@@ -200,7 +200,7 @@ Fixes two issues.
 	for _, want := range []string{
 		"This is a security release. It fixes 2 vulnerabilities;",
 		"Fixes two issues.",
-		"sudo systemctl restart dockmesh",
+		"curl -fsSL https://get.dockmesh.dev | sudo bash\n",
 		"rebuild it from the v0.4.0 tag",
 		"`dockmesh version` is 0.4.0",
 		"- Sign in again once.\n- **Admins:** Re-save each SFTP target.\n",
@@ -211,7 +211,10 @@ Fixes two issues.
 			t.Errorf("body lacks %q\n%s", want, got)
 		}
 	}
-	for _, bad := range []string{"Long list entry", "### "} {
+	if strings.Index(got, "## Upgrade notes") > strings.Index(got, "## How to upgrade") {
+		t.Error("the upgrade notes come after the upgrade command")
+	}
+	for _, bad := range []string{"Long list entry", "### ", "systemctl restart"} {
 		if strings.Contains(got, bad) {
 			t.Errorf("body contains %q", bad)
 		}

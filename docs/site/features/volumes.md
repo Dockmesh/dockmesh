@@ -69,9 +69,10 @@ Up to 0.6.1, every redeploy of a stack gave its containers new, empty anonymous 
 2. On the **Volumes** page, choose the host and the filter **orphan** or **anon**. The names are 64 random characters and don't say which stack they belonged to, so compare the creation time and look into the **Files** tab.
 3. Back up what the stack holds now if you need it; step 5 replaces it.
 4. Give the path a named volume in `compose.yaml`, for example `db-data:/var/lib/postgresql/data` with `db-data:` under the top-level `volumes:`. Deploy once, so that the volume exists, then **Stop** the stack.
-5. On the host, copy the old volume into the new one, which is called `<stack>_db-data`:
+5. On the host, copy the old volume into the new one, which is called `<stack>_db-data`. The copy empties the new volume first, so it only runs when `docker volume inspect` finds the old one; with a mistyped name Docker would copy from a new, empty volume:
 
    ```bash
+   docker volume inspect <old volume> && \
    docker run --rm -v <old volume>:/from:ro -v <stack>_db-data:/to alpine \
      sh -c 'find /to -mindepth 1 -delete && cp -a /from/. /to/'
    ```

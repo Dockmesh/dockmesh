@@ -238,7 +238,9 @@
   // the answer replaces what the editors hold, or marks it as saved.
   let filesOf = $state(''); // the stack whose files the editors hold
   let filesLoading = $state(false);
+  let filesFailed = $state(false);
   let saving = $state(false);
+  let savingStack = '';
   const filesLocked = $derived(saving || filesLoading || filesOf !== name);
   let loadSeq = 0;
   let saves = 0;
@@ -1255,8 +1257,18 @@
     const seq = ++loadSeq;
     const stack = name;
     const savesBefore = saves;
+    const isSaving = () => saving && savingStack === stack;
+    const savingBefore = isSaving();
+    if (filesOf !== stack) {
+      compose = '';
+      env = '';
+      filesOf = '';
+      dirty = false;
+      composeEditing = false;
+    }
     loading = true;
     filesLoading = true;
+    filesFailed = false;
     externalChange = null;
     loadGitSource();
     loadDeps();
@@ -1265,11 +1277,15 @@
       const detail = await api.stacks.get(stack);
       if (seq !== loadSeq) return;
       if (savesBefore !== saves) return load(); // may be from before the save
-      compose = detail.compose;
-      env = detail.env ?? '';
-      setLoadedVersions(detail);
-      dirty = false;
-      filesOf = stack;
+      // A save of this stack that is running or was refused meanwhile
+      // still needs the text it sent.
+      if (filesOf !== stack || !(savingBefore || isSaving())) {
+        compose = detail.compose;
+        env = detail.env ?? '';
+        setLoadedVersions(detail);
+        dirty = false;
+        filesOf = stack;
+      }
       filesLoading = false;
       envHidden = !!detail.env_hidden;
       modifiedOutside = detail.modified_outside ?? [];
@@ -1300,6 +1316,7 @@
       await loadReplicaCounts();
     } catch (err) {
       if (seq !== loadSeq) return;
+      filesFailed = filesOf !== stack;
       toast.error(m.stacks_d_load_failed(), err instanceof ApiError ? err.message : undefined);
     } finally {
       if (seq === loadSeq) {
@@ -1385,12 +1402,17 @@
     const stack = name;
     busy = true;
     saving = true;
+    savingStack = stack;
     try {
       const res = await stackOps.run(stackHost, stack, () =>
         api.stacks.update(stack, compose, env || undefined, { composeVersion, envVersion, force: opts.force })
       );
       // The page shows another stack by now; its files stay untouched.
-      if (stack !== name) return false;
+      if (stack !== name) {
+        if (opts.deployAfter) toast.warning(m.stacks_d_saved_not_deployed({ name: stack }), m.stacks_d_saved_not_deployed_body({ name: stack }));
+        else toast.success(m.stacks_d_saved_elsewhere({ name: stack }));
+        return false;
+      }
       saves++;
       compose = res.compose;
       env = res.env ?? '';
@@ -1703,7 +1725,7 @@
   $effect(() => {
     if (name) {
       saveConflict = null;
-      load();
+      untrack(() => load());
       stream.start();
     }
     return stream.stop;
@@ -1914,6 +1936,17 @@
     <div class="stk-notice warn">
       <div class="stk-notice-h"><AlertTriangle size={15} /><b>{m.stacks_d_review_recovered()}</b></div>
       <ul>{#each recoverWarnings as w}<li>{w}</li>{/each}</ul>
+    </div>
+  {/if}
+
+  {#if filesFailed}
+    <div class="stk-notice warn stk-notice-row" role="alert">
+      <AlertTriangle size={15} />
+      <div class="stk-notice-t">
+        <b>{m.stacks_d_load_failed()}</b>
+        <span>{m.stacks_d_files_not_loaded()}</span>
+      </div>
+      <Button size="sm" variant="secondary" onclick={load}><RefreshCw size={13} /> {m.common_retry()}</Button>
     </div>
   {/if}
 

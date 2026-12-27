@@ -1,0 +1,3 @@
+kind: Changed
+body: 'The Stacks: Deploy level now states that it reaches the whole host, because a compose file can mount any host directory'
+time: 2026-12-27T14:22:33.415845959Z

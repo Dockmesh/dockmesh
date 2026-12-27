@@ -24,6 +24,21 @@ async function createStack(page: Page, name: string) {
   expect(res.ok(), await res.text()).toBeTruthy();
 }
 
+// A dependency gives the first stack's page a link to the second one.
+async function dependOn(page: Page, first: string, second: string) {
+  const res = await page.request.put(`/api/v1/stacks/${first}/dependencies`, {
+    headers: await authorization(page),
+    data: { depends_on: [second] }
+  });
+  expect(res.ok(), await res.text()).toBeTruthy();
+}
+
+async function goToStack(page: Page, name: string) {
+  await page.getByRole('tab', { name: /^(Overview|Übersicht)/ }).click();
+  await page.getByRole('link', { name }).click();
+  await page.waitForURL(`**/stacks/${name}`);
+}
+
 async function editAndSave(page: Page, file: string) {
   await page.getByRole('tab', { name: 'Compose' }).click();
   await page.locator('.stk-toolbar').getByRole('button', { name: /^(Edit|Bearbeiten)$/ }).click();
@@ -132,11 +147,7 @@ test('a refused save asks nothing on the page of another stack', async ({ page }
   await signIn(page, ADMIN);
   await createStack(page, first);
   await createStack(page, second);
-  const deps = await page.request.put(`/api/v1/stacks/${first}/dependencies`, {
-    headers: await authorization(page),
-    data: { depends_on: [second] }
-  });
-  expect(deps.ok(), await deps.text()).toBeTruthy();
+  await dependOn(page, first, second);
 
   await page.goto(`/stacks/${first}`);
   await page.getByRole('tab', { name: 'Compose' }).click();
@@ -146,11 +157,82 @@ test('a refused save asks nothing on the page of another stack', async ({ page }
   const release = await holdAnswer(page, `**/api/v1/stacks/${first}`, 'PUT');
   const refused = page.waitForResponse((r) => r.request().method() === 'PUT' && r.status() === 409);
   await page.locator('.stk-toolbar').getByRole('button', { name: /^(Save|Speichern)$/ }).click();
-  await page.getByRole('tab', { name: /^(Overview|Übersicht)/ }).click();
-  await page.getByRole('link', { name: second }).click();
-  await page.waitForURL(`**/stacks/${second}`);
+  await goToStack(page, second);
   release();
   await refused;
   await expect(page.getByText(/^(Save failed|Speichern fehlgeschlagen)$/)).toBeVisible();
   await expect(page.getByTestId('save-conflict')).toBeHidden();
+});
+
+test('a failed first load can be retried and shows no other stack', async ({ page }, info) => {
+  const [first, second] = ['a', 'b'].map((s) => `retry-${s}-${info.project.name}-${Date.now()}`);
+  await signIn(page, ADMIN);
+  await createStack(page, first);
+  await createStack(page, second);
+  await dependOn(page, first, second);
+  await page.goto(`/stacks/${first}`);
+  await page.getByRole('tab', { name: 'Compose' }).click();
+  await expect(page.locator('.stk-yaml-view')).toContainText('busybox:1');
+
+  let fail = true;
+  await page.route(`**/api/v1/stacks/${second}`, (route) =>
+    fail ? route.fulfill({ status: 500, json: { error: 'no answer' } }) : route.fallback()
+  );
+  await goToStack(page, second);
+  const retry = page.getByRole('button', { name: /^(Retry|Erneut versuchen)$/ });
+  await expect(retry).toBeVisible();
+  await page.getByRole('tab', { name: 'Compose' }).click();
+  await expect(page.locator('.stk-yaml-view')).not.toContainText('busybox:1');
+  fail = false;
+  await retry.click();
+  await expect(page.locator('.stk-yaml-view')).toContainText('busybox:1');
+  await expect(retry).toBeHidden();
+});
+
+test('save and deploy says that it did not deploy after a change to another stack', async ({ page }, info) => {
+  const [first, second] = ['a', 'b'].map((s) => `left-${s}-${info.project.name}-${Date.now()}`);
+  await signIn(page, ADMIN);
+  await createStack(page, first);
+  await createStack(page, second);
+  await dependOn(page, first, second);
+  await page.goto(`/stacks/${first}`);
+  await page.getByRole('tab', { name: 'Compose' }).click();
+  await page.locator('.stk-toolbar').getByRole('button', { name: /^(Edit|Bearbeiten)$/ }).click();
+  await page.getByLabel('compose.yaml').fill(mine);
+  const release = await holdAnswer(page, `**/api/v1/stacks/${first}`, 'PUT');
+  const sent = page.waitForRequest((r) => r.method() === 'PUT');
+  await page.locator('.stk-toolbar').locator('.dm-btn-primary').click();
+  await sent;
+  await goToStack(page, second);
+  release();
+  await expect(page.getByText(new RegExp(`${first} (saved, not deployed|gespeichert, nicht deployt)`))).toBeVisible();
+});
+
+test('a reload during a save that is refused keeps the text', async ({ page }, info) => {
+  test.skip(!root, 'needs DOCKMESH_STACKS_ROOT');
+  const name = `reload-${info.project.name}-${Date.now()}`;
+  await signIn(page, ADMIN);
+  await createStack(page, name);
+  await page.goto(`/stacks/${name}`);
+  await page.getByRole('tab', { name: 'Compose' }).click();
+  await page.locator('.stk-toolbar').getByRole('button', { name: /^(Edit|Bearbeiten)$/ }).click();
+  await page.getByLabel('compose.yaml').fill(mine);
+  // The server ignores changes to a file for a moment after writing it itself.
+  const reload = page.getByRole('button', { name: /^(Reload|Neu laden)$/ });
+  await expect(async () => {
+    writeFileSync(join(root!, name, 'compose.yaml'), onDisk);
+    await expect(reload).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  const release = await holdAnswer(page, `**/api/v1/stacks/${name}`, 'PUT');
+  const sent = page.waitForRequest((r) => r.method() === 'PUT');
+  await page.locator('.stk-toolbar').getByRole('button', { name: /^(Save|Speichern)$/ }).click();
+  await sent;
+  const reloaded = page.waitForResponse((r) => r.request().method() === 'GET' && r.url().endsWith(`/api/v1/stacks/${name}`));
+  await reload.click();
+  await reloaded;
+  release();
+  await expect(page.getByTestId('save-conflict')).toBeVisible();
+  await expect(page.getByTestId('diff-view')).toContainText('busybox:mine');
+  await page.getByTestId('save-conflict-cancel').click();
+  await expect(page.getByLabel('compose.yaml')).toHaveValue(mine);
 });

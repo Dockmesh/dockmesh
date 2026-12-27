@@ -19,9 +19,9 @@ It asks one question per component:
 
 | Question | Default | Removes |
 |---|---|---|
-| Stop the running service? | yes | `systemctl disable --now dockmesh.service` (macOS: `launchctl bootout`), then kills remaining `/usr/local/bin/dockmesh` processes |
-| Remove service unit / plist? | yes | `/etc/systemd/system/dockmesh.service` (macOS: `/Library/LaunchDaemons/dev.dockmesh.service.plist`) |
-| Remove the dockmesh binary? | yes | `dockmesh`, `dockmesh.bak` and `dmctl` in `/usr/local/bin` (or `DOCKMESH_INSTALL_DIR`) |
+| Stop the running service? | yes | `systemctl disable --now` for `dockmesh.service` and the root updater (`dockmesh-update.path`, `dockmesh-update.service`) (macOS: `launchctl bootout`), then kills remaining `/usr/local/bin/dockmesh` processes |
+| Remove service unit / plist? | yes | `dockmesh.service`, `dockmesh-update.path` and `dockmesh-update.service` in `/etc/systemd/system`, and the updater's working directory `/var/lib/dockmesh-update` (macOS: `/Library/LaunchDaemons/dev.dockmesh.service.plist`) |
+| Remove the dockmesh binary? | yes | `dockmesh`, `dockmesh.bak`, `dockmesh.prev` and `dmctl` in `/usr/local/bin` (or `DOCKMESH_INSTALL_DIR`) |
 | Remove agent installer + bundled binaries? | yes | The asset directory, normally `/usr/local/share/dockmesh` |
 | Remove data directory (DB, stacks, age-keys)? | **no** | Dockmesh's files in the data root, see below |
 | Remove the 'dockmesh' service user? | yes | `userdel dockmesh` (Linux only), after killing its processes. Kept as long as the data root or `/etc/dockmesh` is kept |
@@ -85,15 +85,6 @@ The decrypted `.env` stays on disk; delete it when you no longer need it.
 ```bash
 sudo docker rm -f dockmesh-proxy
 sudo docker volume rm dockmesh-caddy-data dockmesh-caddy-config
-```
-
-**Root updater.** The updater's units and files stay. Remove them with:
-
-```bash
-sudo systemctl disable --now dockmesh-update.path dockmesh-update.service
-sudo rm -f /etc/systemd/system/dockmesh-update.path /etc/systemd/system/dockmesh-update.service /usr/local/bin/dockmesh.prev
-sudo rm -rf /var/lib/dockmesh-update
-sudo systemctl daemon-reload
 ```
 
 **Drop-ins.** Your changes to the service in `/etc/systemd/system/dockmesh.service.d/` stay. Remove them with `sudo rm -r /etc/systemd/system/dockmesh.service.d` and `sudo systemctl daemon-reload`.
