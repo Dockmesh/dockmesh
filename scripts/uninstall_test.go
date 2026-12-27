@@ -709,13 +709,13 @@ func TestUninstallLeavesAgentAlone(t *testing.T) {
 	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
-	buildTree(t, bin, map[string]string{"dockmesh": "s", "dockmesh.bak": "s", "dmctl": "s", "dockmesh-agent": "a", "grype": "g"})
+	buildTree(t, bin, map[string]string{"dockmesh": "s", "dockmesh.bak": "s", "dockmesh.prev": "s", "dmctl": "s", "dockmesh-agent": "a", "grype": "g"})
 	cmd := exec.Command("bash", "-c", purgeScript(t, `remove_binaries "$1"`), "uninstall-test", filepath.ToSlash(bin))
 	cmd.Env = append(os.Environ(), "NO_COLOR=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("remove_binaries: %v\n%s", err, out)
 	}
-	for name, want := range map[string]bool{"dockmesh": false, "dockmesh.bak": false, "dmctl": false, "dockmesh-agent": true, "grype": true} {
+	for name, want := range map[string]bool{"dockmesh": false, "dockmesh.bak": false, "dockmesh.prev": false, "dmctl": false, "dockmesh-agent": true, "grype": true} {
 		_, err := os.Lstat(filepath.Join(bin, name))
 		if got := err == nil; got != want {
 			t.Errorf("%s present = %v, want %v", name, got, want)
@@ -764,6 +764,32 @@ func TestUninstallLeavesAgentAlone(t *testing.T) {
 	}
 	if strings.Contains(s, "dockmesh-agent\"\n") || regexp.MustCompile(`rm [^\n]*dockmesh-agent`).MatchString(s) {
 		t.Error("uninstall.sh removes an agent file")
+	}
+}
+
+func TestUninstallRemovesRootUpdater(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	files := map[string]string{
+		"units/dockmesh-update.path": "u", "units/dockmesh-update.service": "u",
+		"units/dockmesh-agent-update.path": "a", "units/dockmesh-agent-update.service": "a",
+		"state/journal.json": "{}", "state/staged/dockmesh": "b",
+	}
+	for _, dryRun := range []string{"0", "1"} {
+		dir := t.TempDir()
+		buildTree(t, dir, files)
+		cmd := exec.Command("bash", "-c", purgeScript(t, `remove_root_updater "$1/units" "$1/state"; remove_root_updater "$1/units" "$1/state"`), "uninstall-test", filepath.ToSlash(dir))
+		cmd.Env = append(os.Environ(), "NO_COLOR=1", "DRYRUN="+dryRun)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("remove_root_updater: %v\n%s", err, out)
+		}
+		for name := range files {
+			_, err := os.Lstat(filepath.Join(dir, name))
+			if got, want := err == nil, dryRun == "1" || strings.Contains(name, "agent"); got != want {
+				t.Errorf("dry run %s: %s present = %v, want %v", dryRun, name, got, want)
+			}
+		}
 	}
 }
 

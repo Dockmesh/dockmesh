@@ -38,7 +38,7 @@ Agents don't have a channel of their own: the server updates them to its own ver
 
 ### Release notes
 
-Read the release notes before you upgrade. They are generated from [`CHANGELOG.md`](https://github.com/dockmesh/dockmesh/blob/main/CHANGELOG.md):
+Read the release notes before you upgrade. If you skip versions, read the upgrade notes of every version in between too, because a release only lists its own. They are generated from [`CHANGELOG.md`](https://github.com/dockmesh/dockmesh/blob/main/CHANGELOG.md):
 
 | Part | Meaning |
 |---|---|

@@ -1,0 +1,3 @@
+kind: Fixed
+body: The stack page offers Retry when the first load fails, keeps your text when a reload meets a running save, and says so when a stack was saved but not deployed because you left its page
+time: 2026-12-27T14:22:34.325999468Z
