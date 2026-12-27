@@ -1722,7 +1722,7 @@
   $effect(() => {
     if (name) {
       saveConflict = null;
-      load();
+      untrack(() => load());
       stream.start();
     }
     return stream.stop;
