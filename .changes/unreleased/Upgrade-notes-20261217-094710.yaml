@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: Stacks the compose engine takes over from the classic engine keep the number of containers each service runs; Follow the file on the stack page lets them use scale and deploy.replicas.
-time: 2026-12-17T09:47:10.57055857Z
-custom:
-    Audience: all
-    Gate: none - hosts stay on the classic engine on upgrade; the new fields on GET /stacks/{name} fall under new-build-fields
-    Id: replicas-adopted-stacks

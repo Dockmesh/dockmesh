@@ -1,0 +1,3 @@
+kind: Added
+body: '**Reverse proxy:** Sites can point at a container on an agent host. Caddy stays on the server and the traffic goes through the agent''s outbound connection, so the container needs no published port. The container opts in with the label `dockmesh.tunnel=true`; ports its image doesn''t expose go into `dockmesh.tunnel.ports` (for example `8080,9000`). Both labels can be set in the compose file (#299)'
+time: 2026-12-27T00:00:12.000000000Z

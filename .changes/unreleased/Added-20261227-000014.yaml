@@ -1,0 +1,3 @@
+kind: Added
+body: '**Reverse proxy:** Certificates by DNS challenge (DNS-01), including wildcards, through Cloudflare, Google Cloud DNS, Route 53, Hetzner, OVHcloud or DuckDNS. Credentials are stored encrypted, never shown again and handed to Caddy as read-only files. Other providers work through a custom Caddy image and the module''s settings as JSON; Dockmesh never updates that image'
+time: 2026-12-27T00:00:14.000000000Z

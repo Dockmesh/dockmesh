@@ -1,3 +1,0 @@
-kind: Added
-body: 'Compose engine per host (page, API and audit log). The first deploy after a switch takes over the running containers: names, networks, volumes and the number of replicas stay.'
-time: 2026-12-16T19:20:02.000000000Z

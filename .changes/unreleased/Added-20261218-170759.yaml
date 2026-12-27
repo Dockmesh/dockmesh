@@ -1,3 +1,0 @@
-kind: Added
-body: Newer version tags of pinned images (for example nginx:1.27.3 to 1.28.0) for containers that opt in with a label, shown on the Updates page and announced once per tag.
-time: 2026-12-18T17:07:59.320793726Z

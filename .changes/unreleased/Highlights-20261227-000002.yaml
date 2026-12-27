@@ -1,0 +1,3 @@
+kind: Highlights
+body: '**Docker Swarm leaves preview.** The cluster page manages overlay networks, secrets, configs and workers. Backups cover Swarm stacks and volumes, and proxy sites can point at Swarm services.'
+time: 2026-12-27T00:00:02.000000000Z

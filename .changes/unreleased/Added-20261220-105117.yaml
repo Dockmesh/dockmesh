@@ -1,3 +1,0 @@
-kind: Added
-body: 'Swarm: set a node to active, pause or drain on the cluster page. A drain first shows where each service''s tasks can go, which data stays on the node and what keeps running; the last active node can''t be paused or drained, and a paused or drained node shows a notice.'
-time: 2026-12-20T10:51:17.249650308Z

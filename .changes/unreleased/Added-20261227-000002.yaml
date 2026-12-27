@@ -1,0 +1,3 @@
+kind: Added
+body: '**Compose engine:** **Check before switching** on the Maintenance tab, or `dmctl hosts engine-check`, lists per stack what Compose would change: settings that start to apply, refused keys, replica counts that stay, and the `.env` keys that read differently (names only). The first deploy that takes a stack over lists the settings again and asks; Git auto-deploys go ahead and raise a notice with the list'
+time: 2026-12-27T00:00:02.000000000Z

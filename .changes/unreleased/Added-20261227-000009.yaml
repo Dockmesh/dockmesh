@@ -1,0 +1,3 @@
+kind: Added
+body: '**Image updates:** Checks cover agent hosts and the services of Swarm clusters. The Updates page shows results and errors per host, marks offline hosts as stale and has Check now per host and for everything'
+time: 2026-12-27T00:00:09.000000000Z

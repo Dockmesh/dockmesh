@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'If you use the reverse proxy: from 10 minutes after the start, its official Caddy image follows newer 2.11.x versions by itself. To decide yourself, choose notify only or pinned under Reverse proxy → Caddy. This also applies if you chose a Caddy version in 0.6: that choice doesn''t pin it, only one you make from now on does. An image set with `DOCKMESH_PROXY_IMAGE` is never updated. The proxy container is also replaced when you add the first DNS provider, which needs Dockmesh''s own Caddy build, and when you upload the first certificate'
+time: 2026-12-27T00:00:07.000000000Z
+custom:
+    Audience: 'admins'
+    Gate: 'proxy-image-channel-version proxy-image-updated-notice'
+    Id: 'proxy-image-updates'

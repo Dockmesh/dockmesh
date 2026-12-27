@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: 'Roles with Hosts: Manage on everything, Admin and a global Host Admin included, can now join hosts to Swarm clusters as workers, remove workers and rotate the join tokens (clusters.nodes); nothing changes until someone uses it'
-time: 2026-12-20T13:05:00.000000000Z
-custom:
-    Audience: admins
-    Gate: clusters-nodes-permission clusters-nodes-admin-permission clusters-nodes-catalog-item proxy-dns-admin-permission
-    Id: clusters-nodes-permission

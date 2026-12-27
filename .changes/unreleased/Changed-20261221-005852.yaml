@@ -1,3 +1,0 @@
-kind: Changed
-body: '**Swarm:** Docker Swarm support is no longer a preview; the Preview label is gone from the cluster, host, stack and topology pages'
-time: 2026-12-21T00:58:52.43270079Z

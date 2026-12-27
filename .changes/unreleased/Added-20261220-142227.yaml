@@ -1,3 +1,0 @@
-kind: Added
-body: '**Swarm:** Remove from cluster… takes a worker out of the Swarm: Dockmesh drains it, has its agent leave and removes the node once it is down, or only removes a node that is down already. Managers and running workers without an agent are refused, and nothing is forced. Rotate join tokens… replaces both join tokens.'
-time: 2026-12-20T14:22:27.013486182Z

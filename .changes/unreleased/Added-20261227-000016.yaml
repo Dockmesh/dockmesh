@@ -1,0 +1,3 @@
+kind: Added
+body: '**Reverse proxy:** The Caddy image updates itself within the 2.11.x versions: Dockmesh follows a signed list, checks the signature, rolls out in stages and goes back when a site stops answering. The modes automatic (default), notify only and pinned are under Reverse proxy → Caddy and in the setup wizard'
+time: 2026-12-27T00:00:16.000000000Z

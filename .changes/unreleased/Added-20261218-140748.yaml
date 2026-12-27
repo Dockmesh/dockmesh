@@ -1,3 +1,0 @@
-kind: Added
-body: 'Check before switching, on a host''s Maintenance tab and as dmctl hosts engine-check, lists per stack what the Compose engine would change: settings that start to apply, refused keys, replica counts that stay, and the .env keys that read differently (names only). It changes nothing and is recorded in the audit log.'
-time: 2026-12-18T14:07:48.147699249Z

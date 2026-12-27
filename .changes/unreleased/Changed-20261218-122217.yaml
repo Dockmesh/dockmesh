@@ -1,3 +1,0 @@
-kind: Changed
-body: On hosts with the Compose engine, image updates and stop-first rolling updates (on failure pause or rollback) replace replicas through Docker Compose one by one, so services with hooks and inline secrets or configs can be updated without a redeploy
-time: 2026-12-18T12:22:17.808559986Z

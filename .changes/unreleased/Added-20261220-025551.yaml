@@ -1,3 +1,0 @@
-kind: Added
-body: 'Backup jobs of Swarm stacks can stop the stack''s services for each run: they are scaled to 0 after the pre-hooks and back to their count once the volumes are read; a server that stopped mid-run scales them back after its next start. Hooks of a service at 0 replicas are skipped with a warning instead of failing the run.'
-time: 2026-12-20T02:55:51.10918498Z

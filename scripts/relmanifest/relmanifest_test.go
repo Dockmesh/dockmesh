@@ -539,6 +539,36 @@ func TestReleasePreRelease(t *testing.T) {
 	}
 }
 
+func TestReleasePreReleaseIntro(t *testing.T) {
+	dir := t.TempDir()
+	cl := writeFile(t, dir, "CHANGELOG.md", sample)
+	fd := writeFragments(t, dir, map[string]string{
+		"Fixed-1.yaml":  "kind: Fixed\nbody: A fix.\n",
+		"prerelease.md": "Make a backup first.\n\n- test this\n",
+	})
+	body, manifest := filepath.Join(dir, "b.md"), filepath.Join(dir, "m.json")
+	if err := run([]string{"release", "-changelog", cl, "-fragments", fd, "-version", "v0.6.0-rc.1", "-notes", filepath.Join(dir, "n.md"), "-body", body, "-manifest", manifest}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m changelog.Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if want := preReleaseSummary + "\n\nMake a backup first.\n\n- test this"; m.Summary != want {
+		t.Errorf("summary = %q, want %q", m.Summary, want)
+	}
+	if len(m.Changes.Fixed) != 1 {
+		t.Errorf("fixed = %v", m.Changes.Fixed)
+	}
+	if b, err = os.ReadFile(body); err != nil || !strings.HasPrefix(string(b), m.Summary) {
+		t.Errorf("body = %s, %v", b, err)
+	}
+}
+
 func TestReleasePreReleaseErrors(t *testing.T) {
 	dir := t.TempDir()
 	cl := writeFile(t, dir, "CHANGELOG.md", sample)

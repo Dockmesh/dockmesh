@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: 'Agent install commands from before 0.6.0, with /install/agent.sh?token= on the web port, stop with a message; copy a new command from Hosts › Add host. Installed agents are not affected: the web port keeps serving the agent binaries, which 0.3.x agents need for their update.'
-time: 2026-12-25T01:00:02Z
-custom:
-    Audience: admins
-    Gate: none - the upgrade test uses the install command the server shows
-    Id: web-port-installer-removed

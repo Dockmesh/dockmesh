@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: A stack without a recorded host gets one when the containers Dockmesh deployed for it run on exactly one host; admins get a notice and the audit log an entry stack.host_recorded. Stacks on several hosts or on none, and adopted stacks that Dockmesh never deployed, still need one deploy by hand.
-time: 2026-12-17T17:23:34.365918997Z
-custom:
-    Audience: admins
-    Gate: v07-host-recorded-notice v07-host-recorded-notice-scoped v07-host-recorded-scoped v07-host-recorded-reads-were-empty v07-host-recorded-status v07-host-recorded-scale v07-host-recorded-cleanup-preview v07-host-recorded-cleanup-preview-empty
-    Id: stack-host-recorded

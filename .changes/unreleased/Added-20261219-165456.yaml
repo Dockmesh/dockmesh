@@ -1,3 +1,0 @@
-kind: Added
-body: 'Backup hooks on Swarm cluster jobs: a hook names a service and runs in its task on every node whose copy is backed up, so each copy gets a fresh dump.'
-time: 2026-12-19T16:54:56.417228965Z

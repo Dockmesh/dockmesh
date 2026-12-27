@@ -1,0 +1,7 @@
+kind: Upgrade notes
+body: 'A stack without a recorded host gets one when the containers Dockmesh deployed for it run on exactly one host; a notice and the audit log name it. The others are listed in one notice, under Stacks → Without a host and by `dmctl stacks hostless`, each with the reason. Deploy those once by hand'
+time: 2026-12-27T00:00:06.000000000Z
+custom:
+    Audience: 'admins'
+    Gate: 'v07-host-recorded-notice v07-host-recorded-notice-scoped v07-host-recorded-scoped v07-host-recorded-reads-were-empty v07-host-recorded-status v07-host-recorded-scale v07-host-recorded-cleanup-preview v07-host-recorded-cleanup-preview-empty v07-hostless-notice v07-hostless-attention'
+    Id: 'stacks-without-host'

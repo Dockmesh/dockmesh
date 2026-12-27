@@ -1,3 +1,0 @@
-kind: Added
-body: 'Import .env on a stack''s Environment tab: paste or upload, preview read like docker compose, likely secrets hidden, and for each changed key choose to keep or replace.'
-time: 2026-12-17T15:49:09.853332183Z

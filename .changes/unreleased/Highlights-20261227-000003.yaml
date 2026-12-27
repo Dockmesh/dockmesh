@@ -1,0 +1,3 @@
+kind: Highlights
+body: '**Reverse proxy: wildcard certificates, your own certificates and containers on other hosts.** Certificates by DNS challenge or upload, sites that reach a container on an agent host without a published port, and a Caddy that keeps itself up to date.'
+time: 2026-12-27T00:00:03.000000000Z

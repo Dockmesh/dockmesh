@@ -1,7 +1,0 @@
-kind: Upgrade notes
-body: 'The installer no longer accepts DOCKMESH_CHANNEL=testing: while it is set, install.sh stops before it changes anything. Unset it and name a pre-release with --version <tag>.'
-time: 2026-12-25T01:00:00Z
-custom:
-    Audience: admins
-    Gate: none - the upgrade test never sets DOCKMESH_CHANNEL
-    Id: install-channel-removed

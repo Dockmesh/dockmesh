@@ -1,3 +1,0 @@
-kind: Added
-body: 'Proxy sites can point at a Swarm service: each connection goes through the agent tunnel of a node that runs one of its tasks, with no published port. Services only on internal overlay networks can''t be proxied yet.'
-time: 2026-12-20T15:17:20.395523801Z
