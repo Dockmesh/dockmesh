@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,11 @@ func (m memSettings) Get(k, def string) string {
 }
 
 func (m memSettings) Set(_ context.Context, k, v string) error { m[k] = v; return nil }
+
+func (m memSettings) SetAll(_ context.Context, values map[string]string) error {
+	maps.Copy(m, values)
+	return nil
+}
 
 type fakeProxy struct {
 	image     string

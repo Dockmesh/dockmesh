@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -922,5 +924,31 @@ func TestStackRestoreTargetNeedsStackRights(t *testing.T) {
 	}
 	if rr := e.do(http.MethodPost, "/backups/runs/12/restore-stack", srest, map[string]any{"target_stack": "web-copy"}); rr.Code == http.StatusForbidden {
 		t.Errorf("in-scope copy refused: %s", rr.Body)
+	}
+
+	// A stack that can't be read is still replaced, not created.
+	mgr, err := stacks.NewManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mgr.Close() })
+	e.h.Stacks = mgr
+	if _, err := mgr.Create("web", "services: {}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := mgr.Dir("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env.age"), []byte("not a sealed file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Get("web"); err == nil {
+		t.Fatal("the stack can be read")
+	}
+	e.role("deploy-restorer", []rbac.Perm{rbac.PermBackupsView, rbac.PermBackupsRestore, rbac.PermStacksUpdate, rbac.PermStacksDeploy, rbac.PermContainersEnv})
+	e.user("drest", "deploy-restorer")
+	if rr := e.do(http.MethodPost, "/backups/runs/12/restore-stack", e.login("drest").AccessToken, map[string]any{"target_stack": "web"}); rr.Code == http.StatusForbidden {
+		t.Errorf("restoring over an unreadable stack with stacks.update: %d %s", rr.Code, rr.Body)
 	}
 }

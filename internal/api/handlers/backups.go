@@ -671,7 +671,9 @@ func checksumState(run *backup.Run) string {
 func (h *Handlers) requireStackRestoreTarget(w http.ResponseWriter, r *http.Request, stack, hostID string) bool {
 	perm := rbac.PermStacksCreate
 	if h.Stacks != nil {
-		if _, err := h.Stacks.Get(stack); err == nil || errors.Is(err, stacks.ErrLinkHeld) {
+		// A stack whose files can't be read, for example a .env the key
+		// doesn't open, is still replaced.
+		if h.Stacks.DirExists(stack) {
 			perm = rbac.PermStacksUpdate
 		}
 	}

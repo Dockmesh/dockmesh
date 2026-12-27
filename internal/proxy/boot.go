@@ -15,6 +15,7 @@ import (
 type SettingsStore interface {
 	Get(key, def string) string
 	Set(ctx context.Context, key, value string) error
+	SetAll(ctx context.Context, values map[string]string) error
 }
 
 // KeyEnabled is the settings key holding the operator's proxy on/off choice.

@@ -3719,7 +3719,7 @@
   "proxy_custom_image": "custom image",
   "proxy_custom_image_hint": "A custom image is set, so the version is managed outside Dockmesh.",
   "proxy_custom_title": "Custom image",
-  "proxy_custom_hint": "A Caddy image you built, for example with xcaddy and the DNS module of a provider without a guided form. Dockmesh never updates it, and it gets the DNS credential and certificate key files mounted.",
+  "proxy_custom_hint": "A Caddy image you built, for example with xcaddy and the DNS module of a provider without a guided form. Dockmesh keeps the exact image the tag named when you set it. For a newer one, pull or build it on the server and choose “Use image” again. It gets the DNS credential and certificate key files mounted.",
   "proxy_custom_from_env": "Set with DOCKMESH_PROXY_IMAGE; change it there.",
   "proxy_custom_use": "Use image",
   "proxy_custom_clear": "Back to Dockmesh's images",

@@ -73,6 +73,8 @@ type UpdateInfo struct {
 	minAge        int
 	seen, tagSeen time.Time
 	tagFailed     bool
+	// gone marks an image the target's last successful check did not see.
+	gone bool
 }
 
 // TargetStatus is the outcome of the last check of a host or cluster.
@@ -455,8 +457,7 @@ func (w *Watcher) Snapshot(hostID string) map[string]UpdateInfo {
 }
 
 // Results returns the results of the images still in use and the target
-// statuses that visible accepts, sorted by image, then target. An image
-// left out of a target's last successful check no longer runs there.
+// statuses that visible accepts, sorted by image, then target.
 func (w *Watcher) Results(visible func(kind, id string) bool) ([]UpdateInfo, []TargetStatus) {
 	checks, targets := []UpdateInfo{}, []TargetStatus{}
 	if w == nil {
@@ -465,15 +466,11 @@ func (w *Watcher) Results(visible func(kind, id string) bool) ([]UpdateInfo, []T
 	now := time.Now()
 	w.mu.RLock()
 	for k, v := range w.cache {
-		if !visible(k.kind, k.id) {
-			continue
-		}
-		t, ok := w.targets[checkKey{kind: k.kind, id: k.id}]
-		if ok && !t.stale() && v.CheckedAt.Before(t.CheckedAt) {
+		if v.gone || !visible(k.kind, k.id) {
 			continue
 		}
 		v = w.present(v, now)
-		v.Stale = t.stale()
+		v.Stale = w.targets[checkKey{kind: k.kind, id: k.id}].stale()
 		checks = append(checks, v)
 	}
 	for k, s := range w.targets {
@@ -568,20 +565,31 @@ func (w *Watcher) present(info UpdateInfo, now time.Time) UpdateInfo {
 	return info
 }
 
+// storedResult is a cached result with what was announced for it.
+type storedResult struct {
+	info                  UpdateInfo
+	notified, notifiedTag string
+}
+
+func (w *Watcher) storeAll(ctx context.Context, results []storedResult) {
+	for _, r := range results {
+		w.store(ctx, r.info, r.notified, r.notifiedTag)
+	}
+}
+
 // announceDue raises the bell once per remote digest and once per newer
 // tag, as soon as each is older than the minimum age: a pending update
 // doesn't notify on every poll or restart, a newer release does. The hosts
 // that reach the age together share one notification per image.
 func (w *Watcher) announceDue(ctx context.Context, now time.Time) {
-	type stored struct {
-		info                  UpdateInfo
-		notified, notifiedTag string
-	}
 	digests := map[string][]UpdateInfo{}
 	tags := map[[2]string][]UpdateInfo{}
-	var writes []stored
+	var writes []storedResult
 	w.mu.Lock()
 	for k, raw := range w.cache {
+		if raw.gone {
+			continue
+		}
 		p := w.present(raw, now)
 		changed := false
 		if p.UpdateAvailable && raw.RemoteDigest != "" && raw.RemoteDigest != w.notified[k] {
@@ -596,13 +604,11 @@ func (w *Watcher) announceDue(ctx context.Context, now time.Time) {
 			changed = true
 		}
 		if changed {
-			writes = append(writes, stored{raw, w.notified[k], w.notifiedTag[k]})
+			writes = append(writes, storedResult{raw, w.notified[k], w.notifiedTag[k]})
 		}
 	}
 	w.mu.Unlock()
-	for _, s := range writes {
-		w.store(ctx, s.info, s.notified, s.notifiedTag)
-	}
+	w.storeAll(ctx, writes)
 	if w.notifs == nil {
 		return
 	}
@@ -632,7 +638,7 @@ func (w *Watcher) load(ctx context.Context) {
 	rows, err := w.db.QueryContext(ctx, `
 		SELECT target_kind, target_id, image, update_available, local_digest, remote_digest, platform,
 		       via_host, error, notified_digest, checked_at, min_age_days, remote_seen_at,
-		       newer_tag, newer_tag_seen_at, notified_tag
+		       newer_tag, newer_tag_seen_at, notified_tag, gone
 		FROM image_update_results`)
 	if err != nil {
 		slog.Warn("image-update watcher: load stored checks failed", "err", err)
@@ -647,7 +653,7 @@ func (w *Watcher) load(ctx context.Context) {
 		var seen, tagSeen sql.NullTime
 		if err := rows.Scan(&info.Kind, &id, &info.Image, &info.UpdateAvailable, &info.LocalDigest, &info.RemoteDigest,
 			&info.Platform, &info.ViaHost, &info.Error, &notified, &info.CheckedAt, &info.minAge, &seen,
-			&info.NewerTag, &tagSeen, &notifiedTag); err != nil {
+			&info.NewerTag, &tagSeen, &notifiedTag, &info.gone); err != nil {
 			slog.Warn("image-update watcher: load stored check failed", "err", err)
 			return
 		}
@@ -676,8 +682,8 @@ func (w *Watcher) store(ctx context.Context, info UpdateInfo, notified, notified
 		INSERT INTO image_update_results
 			(target_kind, target_id, image, update_available, local_digest, remote_digest, platform,
 			 via_host, error, notified_digest, checked_at, min_age_days, remote_seen_at,
-			 newer_tag, newer_tag_seen_at, notified_tag)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 newer_tag, newer_tag_seen_at, notified_tag, gone)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(target_kind, target_id, image) DO UPDATE SET
 			update_available = excluded.update_available,
 			local_digest     = excluded.local_digest,
@@ -691,10 +697,11 @@ func (w *Watcher) store(ctx context.Context, info UpdateInfo, notified, notified
 			remote_seen_at   = excluded.remote_seen_at,
 			newer_tag        = excluded.newer_tag,
 			newer_tag_seen_at = excluded.newer_tag_seen_at,
-			notified_tag     = excluded.notified_tag`,
+			notified_tag     = excluded.notified_tag,
+			gone             = excluded.gone`,
 		k.kind, k.id, k.image, info.UpdateAvailable, info.LocalDigest, info.RemoteDigest, info.Platform,
 		info.ViaHost, info.Error, notified, info.CheckedAt.UTC(), info.minAge, nullTime(info.seen),
-		info.NewerTag, nullTime(info.tagSeen), notifiedTag)
+		info.NewerTag, nullTime(info.tagSeen), notifiedTag, info.gone)
 	if err != nil {
 		slog.Warn("image-update watcher: store check failed", "image", info.Image, "target", k.id, "err", err)
 	}

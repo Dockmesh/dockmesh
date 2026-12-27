@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "serial": 1798370844,
+  "issued_at": "2026-12-27T11:27:24Z",
+  "expires_at": "2027-01-03T11:27:24Z",
+  "images": {
+    "dockmesh": {
+      "repository": "ghcr.io/dockmesh/caddy",
+      "tracks": {
+        "2.11.x": {
+          "canary": {
+            "version": "2.11.9",
+            "digest": "sha256:3db3632286487e674c8c245ea4e83c145468dd386ce6543eb2fdd8f35e4fb257",
+            "previous": {
+              "version": "2.11.9",
+              "digest": "sha256:337bb08c56bd76f023b12f3eab32b433998d3075474f8ed1611453ab7880e54e"
+            },
+            "security": false,
+            "since": "2026-12-23T08:59:21Z",
+            "rollout": {
+              "percent": 100,
+              "started": "2026-12-23T08:59:21Z"
+            },
+            "checks": {
+              "gate": "pass",
+              "lab": "pass"
+            },
+            "inputs": {
+              "caddy": "2.11.9",
+              "go": "go1.27.5",
+              "commit": "a0f6bab09c7bced9fa241e884b35e801176cfd33"
+            }
+          },
+          "stable": {
+            "version": "2.11.9",
+            "digest": "sha256:3db3632286487e674c8c245ea4e83c145468dd386ce6543eb2fdd8f35e4fb257",
+            "previous": {
+              "version": "2.11.9",
+              "digest": "sha256:337bb08c56bd76f023b12f3eab32b433998d3075474f8ed1611453ab7880e54e"
+            },
+            "security": false,
+            "since": "2026-12-24T04:19:30Z",
+            "rollout": {
+              "percent": 100,
+              "started": "2026-12-24T04:19:30Z"
+            },
+            "inputs": {
+              "caddy": "2.11.9",
+              "go": "go1.27.5",
+              "commit": "a0f6bab09c7bced9fa241e884b35e801176cfd33"
+            }
+          }
+        }
+      }
+    },
+    "official": {
+      "repository": "docker.io/library/caddy",
+      "tracks": {
+        "2.11.x": {
+          "canary": {
+            "version": "2.11.9",
+            "digest": "sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7",
+            "security": false,
+            "since": "2026-12-19T10:07:21Z",
+            "rollout": {
+              "percent": 100,
+              "started": "2026-12-19T10:07:21Z"
+            },
+            "checks": {
+              "gate": "pass",
+              "lab": "pass"
+            },
+            "inputs": {
+              "caddy": "2.11.9"
+            }
+          },
+          "stable": {
+            "version": "2.11.9",
+            "digest": "sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7",
+            "security": false,
+            "since": "2026-12-19T23:38:15Z",
+            "rollout": {
+              "percent": 100,
+              "started": "2026-12-19T23:38:15Z"
+            },
+            "inputs": {
+              "caddy": "2.11.9"
+            }
+          }
+        }
+      }
+    }
+  }
+}
