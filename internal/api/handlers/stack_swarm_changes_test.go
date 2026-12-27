@@ -285,6 +285,14 @@ func TestSwarmKeepLiveKeepsOwnObjects(t *testing.T) {
 	if len(p.Services) != 2 || len(p.NotCarried) != 0 || strings.Contains(p.Compose, "external: true") || !strings.Contains(p.Compose, "source: db_pw") {
 		t.Fatalf("services %v, not carried %+v\n%s", p.Services, p.NotCarried, p.Compose)
 	}
+
+	if _, err := e.mgr.Update("sec", objectStack, "DB_PW=hunter3-secret\nGREETING=world\n"); err != nil {
+		t.Fatal(err)
+	}
+	rr = e.do(http.MethodGet, "/api/v1/stacks/sec/swarm-keep-live", e.login("root").AccessToken, nil)
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "secret db_pw") {
+		t.Fatalf("with a new value not deployed yet: %d %s", rr.Code, rr.Body)
+	}
 }
 
 func TestSwarmKeepLiveNeedsViewOfForeignSecrets(t *testing.T) {

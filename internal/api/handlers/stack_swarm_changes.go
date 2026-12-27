@@ -129,19 +129,23 @@ func swarmNetNames(stack string, nets []network.Summary) map[string]string {
 }
 
 // fileSpecs converts the stack's files as a deploy would, by service name;
-// nil when a deploy would refuse them. own are the compose keys of the
-// secrets and configs the files define, by kind and name in the Swarm.
-func (h *Handlers) fileSpecs(ctx context.Context, name, clusterID string, snap *stacks.Snapshot) (specs map[string]swarm.ServiceSpec, own map[string]string) {
+// nil when a deploy would refuse them. own are the secrets and configs the
+// files define.
+func (h *Handlers) fileSpecs(ctx context.Context, name, clusterID string, snap *stacks.Snapshot) (specs map[string]swarm.ServiceSpec, own ownObjects) {
 	b, err := h.buildSwarm(ctx, name, snap, "", clusterID)
 	if err != nil || b.plan.Result == nil || len(b.plan.Refusals) > 0 {
-		return nil, nil
+		return nil, ownObjects{}
 	}
-	specs, own = map[string]swarm.ServiceSpec{}, map[string]string{}
+	specs = map[string]swarm.ServiceSpec{}
+	own = ownObjects{keys: map[string]string{}, bases: map[string]string{}}
 	for _, s := range b.plan.Result.Services {
 		specs[s.Name] = s
 	}
 	for _, o := range b.req.Objects {
-		own[o.Kind+"/"+o.Name] = o.Labels[agents.LabelDockmeshKey]
+		own.keys[o.Kind+"/"+o.Name] = o.Labels[agents.LabelDockmeshKey]
+	}
+	for _, o := range b.plan.Result.Objects {
+		own.bases[o.Kind+"/"+o.Name] = o.Key
 	}
 	return specs, own
 }

@@ -69,18 +69,17 @@ type swarmBuild struct {
 // what gets written. clusterID resolves the names of the secrets and
 // configs created on that cluster's page; "" leaves them as written.
 func (h *Handlers) buildSwarm(ctx context.Context, name string, snap *stacks.Snapshot, env, clusterID string) (*swarmBuild, error) {
-	return h.buildSwarmWith(ctx, name, snap, env, clusterID, h.liveStackConfigs)
+	return h.buildSwarmWith(ctx, name, snap, env, clusterID, true)
 }
 
 // buildSwarmRefs is buildSwarm for the callers that only look at the
 // external networks, secrets and configs a stack references: it doesn't
 // read the stack's own configs from the cluster.
 func (h *Handlers) buildSwarmRefs(ctx context.Context, name string, snap *stacks.Snapshot, clusterID string) (*swarmBuild, error) {
-	return h.buildSwarmWith(ctx, name, snap, "", clusterID, func(context.Context, string, string) (map[string]bool, error) { return nil, nil })
+	return h.buildSwarmWith(ctx, name, snap, "", clusterID, false)
 }
 
-func (h *Handlers) buildSwarmWith(ctx context.Context, name string, snap *stacks.Snapshot, env, clusterID string,
-	liveConfigs func(ctx context.Context, clusterID, stack string) (map[string]bool, error)) (*swarmBuild, error) {
+func (h *Handlers) buildSwarmWith(ctx context.Context, name string, snap *stacks.Snapshot, env, clusterID string, readLive bool) (*swarmBuild, error) {
 	if env == "" {
 		env = snap.ActiveOverride
 	}
@@ -144,8 +143,8 @@ func (h *Handlers) buildSwarmWith(ctx context.Context, name string, snap *stacks
 			return nil, fmt.Errorf("naming key of swarm secrets and configs: %w", err)
 		}
 		var live map[string]bool
-		if slices.ContainsFunc(objs, func(o swarmconvert.StackObject) bool { return o.Kind == agents.SwarmObjectConfig }) {
-			if live, err = liveConfigs(ctx, clusterID, name); err != nil {
+		if readLive && slices.ContainsFunc(objs, func(o swarmconvert.StackObject) bool { return o.Kind == agents.SwarmObjectConfig }) {
+			if live, err = h.liveStackConfigs(ctx, clusterID, name); err != nil {
 				slog.Info("swarm: read the stack's configs", "stack", name, "cluster", clusterID, "err", err)
 				b.plan.Refusals = append(b.plan.Refusals, swarmconvert.Finding{Key: "configs", Code: "swarm_configs_unknown",
 					Message: "The cluster's configs can't be read, so the names of this stack's configs are unknown. Check that a manager is online and try again."})

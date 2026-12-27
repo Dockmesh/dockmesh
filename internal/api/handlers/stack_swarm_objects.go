@@ -244,7 +244,7 @@ func (h *Handlers) stackConfigsOn(ctx context.Context, managers []string, cluste
 func (h *Handlers) usedStackConfigs(ctx context.Context, clusterID, stack string) (map[string]bool, error) {
 	exp, _, err := h.exportSwarmStack(ctx, clusterID, stack)
 	if errors.Is(err, agents.ErrSwarmWriteRefused) {
-		// The stack has no services there yet.
+		// The stack has no services there, or more than a deploy writes.
 		return nil, nil
 	}
 	if err != nil {

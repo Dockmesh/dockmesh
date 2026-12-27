@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/moby/moby/api/types/swarm"
 
+	"github.com/dockmesh/dockmesh/internal/agents"
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/envfile"
@@ -143,7 +144,7 @@ func (h *Handlers) buildKeepLive(ctx context.Context, clusterID, name string, se
 	}
 	want, own := h.fileSpecs(ctx, name, clusterID, snap)
 	if want == nil {
-		return nil, keepLiveConflict("swarm_refused", "the stack's file does not convert to Swarm services; fix it first")
+		return nil, keepLiveConflict("swarm_refused", "the stack can't be deployed to the Swarm right now; its deploy preview says why")
 	}
 	ch, err := h.readSwarmChanges(ctx, clusterID, name, want)
 	if err != nil {
@@ -166,12 +167,17 @@ func (h *Handlers) buildKeepLive(ctx context.Context, clusterID, name string, se
 	live := make([]swarm.Service, 0, len(selected))
 	keepReplicas := map[string]bool{}
 	for _, s := range selected {
+		if cs := s.live.Spec.TaskTemplate.ContainerSpec; cs != nil {
+			if o := own.olderObject(cs); o != "" {
+				return nil, keepLiveConflict("swarm_keep_live_refused", "service "+s.Service+" still runs another value of "+o+" than the stack's files have; put the old value back, keep the running settings, then deploy the new value")
+			}
+		}
 		live = append(live, s.live)
 		if w, ok := want[s.Name]; s.ReplicasChanged || ok && w.Mode.Replicated != nil && w.Mode.Replicated.Replicas != nil {
 			keepReplicas[s.Service] = true
 		}
 	}
-	kept, err := swarmconvert.KeepLive(name, snap.Detail.Compose, live, ch.networks, envNames(snap.Detail.Env), keepReplicas, own)
+	kept, err := swarmconvert.KeepLive(name, snap.Detail.Compose, live, ch.networks, envNames(snap.Detail.Env), keepReplicas, own.keys)
 	if err != nil {
 		return nil, keepLiveConflict("swarm_keep_live_refused", err.Error())
 	}
@@ -247,20 +253,50 @@ func (h *Handlers) buildKeepLive(ctx context.Context, clusterID, name string, se
 	return out, nil
 }
 
+// ownObjects are the secrets and configs a stack's files define: their
+// compose keys by <kind>/<name in the Swarm> and by <kind>/<name before the
+// hash>.
+type ownObjects struct {
+	keys, bases map[string]string
+}
+
 var stackObjectHash = regexp.MustCompile(`_[0-9a-f]{8}$`)
 
+// olderKey is the compose key of the secret or config that name is another
+// version of than the files give; "" when it is none.
+func (o ownObjects) olderKey(kind, name string) string {
+	if o.keys[kind+"/"+name] != "" || !stackObjectHash.MatchString(name) {
+		return ""
+	}
+	return o.bases[kind+"/"+stackObjectHash.ReplaceAllString(name, "")]
+}
+
+// olderObject names the secret or config of the stack that cs runs with
+// another value than the files have.
+func (o ownObjects) olderObject(cs *swarm.ContainerSpec) string {
+	for _, ref := range cs.Secrets {
+		if k := o.olderKey(agents.SwarmObjectSecret, ref.SecretName); k != "" {
+			return "secret " + k
+		}
+	}
+	for _, ref := range cs.Configs {
+		if k := o.olderKey(agents.SwarmObjectConfig, ref.ConfigName); k != "" {
+			return "config " + k
+		}
+	}
+	return ""
+}
+
 // refuseUnseenKeepLive is refuseUnseenRefs for the running services of b,
-// leaving out the secrets and configs the stack's file names itself, in
-// whatever version.
+// leaving out the secrets and configs the stack's files name themselves.
 func (h *Handlers) refuseUnseenKeepLive(w http.ResponseWriter, r *http.Request, clusterID string, b *keepLiveBuild) bool {
-	base := func(name string) string { return stackObjectHash.ReplaceAllString(name, "") }
 	secrets, configs := map[string]bool{}, map[string]bool{}
 	for _, spec := range b.want {
 		for _, ref := range spec.TaskTemplate.ContainerSpec.Secrets {
-			secrets[base(ref.SecretName)] = true
+			secrets[ref.SecretName] = true
 		}
 		for _, ref := range spec.TaskTemplate.ContainerSpec.Configs {
-			configs[base(ref.ConfigName)] = true
+			configs[ref.ConfigName] = true
 		}
 	}
 	var svcs []swarm.Service
@@ -271,12 +307,12 @@ func (h *Handlers) refuseUnseenKeepLive(w http.ResponseWriter, r *http.Request, 
 		}
 		foreign := &swarm.ContainerSpec{}
 		for _, ref := range cs.Secrets {
-			if !secrets[base(ref.SecretName)] {
+			if !secrets[ref.SecretName] {
 				foreign.Secrets = append(foreign.Secrets, ref)
 			}
 		}
 		for _, ref := range cs.Configs {
-			if !configs[base(ref.ConfigName)] {
+			if !configs[ref.ConfigName] {
 				foreign.Configs = append(foreign.Configs, ref)
 			}
 		}

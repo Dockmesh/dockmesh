@@ -42,7 +42,7 @@ func AdoptStack(stack string, services []swarm.Service, networks []network.Summa
 }
 
 // adoptStack is AdoptStack with environment variable names that are taken
-// already and must not be used.
+// already and must not be used. own is as in KeepLive.
 func adoptStack(stack string, services []swarm.Service, networks []network.Summary, taken map[string]bool, own map[string]string) (*Adopted, error) {
 	a := &Adopted{}
 	netByID := map[string]network.Summary{}
