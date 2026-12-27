@@ -6324,6 +6324,7 @@
   "stacks_d_scaler_paused_title": "Auto-scaling is paused for this stack",
   "stacks_d_scaler_paused_files": "{files} changed outside Dockmesh. Review the files, then deploy the stack once to confirm them; auto-scaling resumes after that.",
   "stacks_d_scaler_paused_override": "The default environment override {env} was not confirmed by a manual deploy. Deploy the stack once; auto-scaling resumes after that.",
+  "stacks_d_scaler_paused_limit": "The files compose.yaml reads are over the limit ({error}). Reference fewer or smaller files and deploy the stack.",
   "stacks_d_scaler_paused_rules": "The scaling rules are invalid ({error}). Save them again through the API.",
   "hosts_add_pin_hint": "The command pins this server's agent certificate, so it only runs against this server.",
   "hosts_add_new_command": "New command",

@@ -86,10 +86,13 @@ curl -X PUT -H "Authorization: Bearer $DOCKMESH_TOKEN" \
 The auto-scaler builds new replicas from the files on disk with nobody there to review them, so it pauses a stack while:
 
 - a stack file (`compose.yaml`, `.env`, `.dockmesh.meta.json`, a `compose.<env>.yaml` override, or a file such as an `env_file` that a deploy confirmed) was changed or removed outside Dockmesh,
-- the stack's default environment override was never confirmed by a manual deploy, or
+- the stack's default environment override was never confirmed by a manual deploy,
+- the files the compose file names are more or larger than Dockmesh reads for one stack, or
 - the stored rules are invalid.
 
-Users who may deploy the stack get an **Auto-scaling of &lt;stack&gt; is paused** notice that says why, and the stack page shows the same as a banner. Review the files and deploy the stack once (or save the rules again when they are invalid); auto-scaling resumes on its next evaluation. The pause is not stored: it is checked again on every evaluation, so it lasts across restarts and upgrades as long as its cause does. Cooldowns are kept in memory and start over after a restart.
+An `env_file` with `required: false` that no deploy has confirmed yet doesn't pause the stack; new replicas start without it.
+
+Users who may deploy the stack get an **Auto-scaling of &lt;stack&gt; is paused** notice that says why, and the stack page shows the same as a banner. Review the files and deploy the stack once (or save the rules again when they are invalid, or name fewer or smaller files when there are too many); auto-scaling resumes on its next evaluation. The pause is not stored: it is checked again on every evaluation, so it lasts across restarts and upgrades as long as its cause does. Cooldowns are kept in memory and start over after a restart.
 
 Before you rely on it, note the limits:
 

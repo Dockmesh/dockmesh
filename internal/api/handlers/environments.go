@@ -29,8 +29,9 @@ func (h *Handlers) resolveEnvOverride(r *http.Request, target host.Host, snap *s
 		return "", "", err
 	}
 	base := []byte(snap.Detail.Compose)
+	engineCtx := host.WithEngine(r.Context(), target)
 	if requested != snap.ActiveOverride {
-		if err := deploy.AddReferencedFiles(r.Context(), h.globalVars(), h.Stacks, snap, base, requested, overlay); err != nil {
+		if err := deploy.AddReferencedFiles(engineCtx, h.globalVars(), h.Stacks, snap, base, requested, overlay); err != nil {
 			return "", "", err
 		}
 	}
@@ -38,7 +39,7 @@ func (h *Handlers) resolveEnvOverride(r *http.Request, target host.Host, snap *s
 	if err != nil {
 		return "", "", err
 	}
-	ctx := deploy.WithSnapshotFiles(host.WithEngine(r.Context(), target), snap)
+	ctx := deploy.WithSnapshotFiles(engineCtx, snap)
 	merged, err := compose.MergeEnvironmentContent(ctx, dir, snap.Name, envContent, requested, base, overlay, host.ResolvesStackPaths(target))
 	if err != nil {
 		return "", "", err

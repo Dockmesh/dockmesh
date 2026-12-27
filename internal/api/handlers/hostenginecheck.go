@@ -164,6 +164,7 @@ func (h *Handlers) checkStackSwitch(r *http.Request, name string, res rbac.Resou
 	if err != nil {
 		return fail(err)
 	}
+	ctx = deploy.WithSnapshotFiles(ctx, snap)
 	spec, err := deploy.ResolveSnapshot(ctx, h.globalVars(), h.Stacks, dir, snap, true)
 	if err != nil {
 		return fail(err)
@@ -172,7 +173,7 @@ func (h *Handlers) checkStackSwitch(r *http.Request, name string, res rbac.Resou
 		out.Error = "the compose file is too large to check here"
 		return out
 	}
-	proj, err := host.LoadComposeText(deploy.WithSnapshotFiles(ctx, snap), name, spec.Compose, spec.Env)
+	proj, err := host.LoadComposeText(ctx, name, spec.Compose, spec.Env)
 	if err != nil {
 		return fail(err)
 	}

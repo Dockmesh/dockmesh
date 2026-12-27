@@ -109,12 +109,15 @@ func TestGitDeployHoldNotice(t *testing.T) {
 		release  func(m *Manager) error
 		wantOpen bool
 	}{
-		{"deploy with files still changed", func(m *Manager) error { m.Deployed(ctx, "web"); return nil }, true},
+		{"deploy with files still changed", func(m *Manager) error {
+			m.Deployed(ctx, "web", func() ([]string, error) { return m.ModifiedOutside("web") })
+			return nil
+		}, true},
 		{"deploy after rewrite", func(m *Manager) error {
 			if _, err := m.Update("web", "services: {}\n", "A=1\n"); err != nil {
 				return err
 			}
-			m.Deployed(ctx, "web")
+			m.Deployed(ctx, "web", func() ([]string, error) { return m.ModifiedOutside("web") })
 			return nil
 		}, false},
 		{"accept", func(m *Manager) error { return m.AcceptExternal(ctx, "web") }, false},

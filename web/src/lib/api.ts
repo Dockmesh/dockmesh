@@ -1235,7 +1235,7 @@ export interface ComposeKeyWarning {
 
 // Why the auto-scaler leaves a stack alone.
 export interface ScalerPause {
-  reason: 'modified_outside' | 'override_unconfirmed' | 'invalid_rules';
+  reason: 'modified_outside' | 'override_unconfirmed' | 'invalid_rules' | 'file_limit';
   files?: string[];
   override?: string;
   error?: string;

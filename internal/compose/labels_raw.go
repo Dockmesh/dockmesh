@@ -217,7 +217,7 @@ func checkRawLabels(kind, name string, raw yaml.Node) error {
 		case strings.Contains(k, "$"):
 			return fmt.Errorf("%s %q: label %q uses a variable: %w", kind, name, k, ErrLabelsNeedAgent)
 		case kind == kindService && tunnel.OptInLabel(k):
-		case strings.HasPrefix(k, "com.docker.compose.") || strings.HasPrefix(k, reservedLabelPrefix):
+		case reservedLabel(k):
 			return fmt.Errorf("%s %q: label %q is reserved for Dockmesh; remove it from the compose file", kind, name, k)
 		}
 	}

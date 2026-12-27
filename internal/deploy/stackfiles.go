@@ -30,6 +30,10 @@ func AddReferencedFiles(ctx context.Context, globals GlobalVars, sm *stacks.Mana
 		return err
 	}
 	refs, links, err := compose.ReferencedFiles(ctx, dir, snap.Name, env, override, base, overlay)
+	snap.MissingFile = nil
+	if compose.IsMissingFile(err) {
+		snap.MissingFile = err
+	}
 	if lerr := sm.AddMountLinks(snap, links); lerr != nil {
 		return lerr
 	}
@@ -60,5 +64,5 @@ func WithSnapshotFiles(ctx context.Context, snap *stacks.Snapshot) context.Conte
 	if snap == nil {
 		return ctx
 	}
-	return compose.WithStackFiles(ctx, stacks.ReadableFiles(snap.EnvFiles))
+	return compose.WithStackFiles(compose.WithMissingFile(ctx, snap.MissingFile), stacks.ReadableFiles(snap.EnvFiles))
 }

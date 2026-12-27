@@ -113,7 +113,7 @@ func (h *Handlers) adoptRefusedDirs() []string {
 	dirs := []string{h.Stacks.Root()}
 	if c := h.RestoreConfig; c != nil {
 		dirs = append(dirs, c.DataDir, c.StacksRoot)
-		for _, f := range []string{c.DBPath, c.SecretsPath, c.SecretsKeyPath} {
+		for _, f := range []string{c.DBPath, c.SecretsPath, c.SecretsKeyPath, c.TLSKeyFile, c.AuditGenesisPath} {
 			if f != "" {
 				dirs = append(dirs, filepath.Dir(f))
 			}

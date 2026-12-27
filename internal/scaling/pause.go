@@ -26,8 +26,9 @@ type Verdict struct {
 // Check reads the stack files of name once and returns its rules when the
 // auto-scaler may act on them. It pauses the stack instead while the files
 // changed outside Dockmesh, the default override was not confirmed by a
-// manual deploy or the rules don't validate: a replica is built from the
-// files on disk with nobody there to review them.
+// manual deploy, the rules don't validate or the referenced files are over
+// the limit: a replica is built from the files on disk with nobody there to
+// review them. ctx carries the engine of the stack's host.
 func Check(ctx context.Context, sm *stacks.Manager, name string) (Verdict, error) {
 	dir, err := sm.Dir(name)
 	if err != nil {
@@ -58,7 +59,8 @@ func Check(ctx context.Context, sm *stacks.Manager, name string) (Verdict, error
 	refs, links, err := compose.ReferencedFiles(ctx, dir, name, snap.Detail.Env, "", []byte(snap.Detail.Compose), nil)
 	// Any other error means the compose file didn't load; a scale says why.
 	if errors.Is(err, compose.ErrFileLimit) {
-		return Verdict{}, err
+		v.Pause = &stacks.ScalerPause{Reason: stacks.PauseFileLimit, Error: err.Error()}
+		return v, nil
 	}
 	if err := sm.AddMountLinks(snap, links); err != nil {
 		return Verdict{}, err

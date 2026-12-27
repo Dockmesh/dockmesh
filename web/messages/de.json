@@ -6324,6 +6324,7 @@
   "stacks_d_scaler_paused_title": "Auto-Scaling ist für diesen Stack pausiert",
   "stacks_d_scaler_paused_files": "Außerhalb von Dockmesh geändert: {files}. Die Dateien prüfen und den Stack einmal deployen, um sie zu bestätigen; danach skaliert der Auto-Scaler wieder.",
   "stacks_d_scaler_paused_override": "Der Standard-Override {env} wurde noch nicht durch ein manuelles Deployment bestätigt. Den Stack einmal deployen; danach skaliert der Auto-Scaler wieder.",
+  "stacks_d_scaler_paused_limit": "Die Dateien, die die compose.yaml einbindet, sind über dem Limit ({error}). Weniger oder kleinere Dateien einbinden und den Stack deployen.",
   "stacks_d_scaler_paused_rules": "Die Skalierungsregeln sind ungültig ({error}). Die Regeln über die API erneut speichern.",
   "hosts_add_pin_hint": "Der Befehl pinnt das Agent-Zertifikat dieses Servers und läuft deshalb nur gegen diesen Server.",
   "hosts_add_new_command": "Neuer Befehl",

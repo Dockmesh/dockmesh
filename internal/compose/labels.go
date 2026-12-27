@@ -19,6 +19,14 @@ const kindService = "service"
 // the server treats a container carrying one as its own.
 const reservedLabelPrefix = "dockmesh."
 
+// composeLabelPrefix marks what docker compose keeps about its projects,
+// such as the folder and files a project was started from.
+const composeLabelPrefix = "com.docker.compose."
+
+func reservedLabel(k string) bool {
+	return strings.HasPrefix(k, reservedLabelPrefix) || strings.HasPrefix(k, composeLabelPrefix)
+}
+
 // withTrackingLabels returns the user's labels plus Dockmesh's tracking
 // labels. A user label may repeat a tracking label with the same value
 // (copied from `docker inspect`), but not change it: the project label
@@ -33,7 +41,7 @@ func withTrackingLabels(kind, name string, tracking map[string]string, user comp
 			continue
 		}
 		want, tracked := tracking[k]
-		if (tracked && v != want) || (!tracked && strings.HasPrefix(k, reservedLabelPrefix)) {
+		if (tracked && v != want) || (!tracked && reservedLabel(k)) {
 			return nil, fmt.Errorf("%s %q: label %q is reserved for Dockmesh; remove it from the compose file", kind, name, k)
 		}
 		out[k] = v

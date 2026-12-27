@@ -978,7 +978,9 @@ func main() {
 		slog.Error("record the links in the stack folders; the next start tries again", "err", err)
 	}
 	hostRegistry.SetAfterDeploy(func(ctx context.Context, hostID, stack string, res *compose.DeployResult) {
-		stacksMgr.Deployed(ctx, stack)
+		stacksMgr.Deployed(ctx, stack, func() ([]string, error) {
+			return changedStackFiles(ctx, stacksMgr, globalEnvStore.List, hostRegistry, hostID, stack)
+		})
 		reportBindCopies(ctx, noticesSvc, hostID, stack, res)
 		if err := noticesSvc.Resolve(ctx, interruptedNoticeKey(hostID, stack)); err != nil {
 			slog.Warn("interrupted redeploy notice", "stack", stack, "err", err)
@@ -1114,6 +1116,16 @@ func main() {
 			return scaling.NewHostTarget(h, stack, service), nil
 		},
 		scaling.CheckedScale(stacksMgr, stackLocks, deployStore, migrationStore.HasActive))
+	scaleController.SetEngine(func(ctx context.Context, stack string) compose.Engine {
+		hostID, err := deployStore.HostOf(ctx, stack)
+		if err != nil {
+			if !errors.Is(err, stacks.ErrClusterTarget) {
+				slog.Warn("auto-scaler: host of the stack", "stack", stack, "err", err)
+			}
+			return compose.EngineClassic
+		}
+		return hostRegistry.Engine(hostID).Active
+	})
 	jobGate.Run(ctx, "auto-scaler", func() { scaleController.Start(ctx) })
 	defer scaleController.Stop()
 
@@ -1224,7 +1236,7 @@ func main() {
 	backupSvc.SetGlobalEnv(globalEnvStore.List)
 	migrationSvc.SetLocks(stackLocks)
 	migrationSvc.SetUsage(metricsCol)
-	migrationSvc.SetMountCheck(func(ctx context.Context, hostID string, m compose.Mounts, userID string) error {
+	mayMount := func(ctx context.Context, hostID string, m compose.Mounts, userID string) error {
 		if isAdmin(userID) || m.Empty() {
 			return nil
 		}
@@ -1240,6 +1252,14 @@ func main() {
 			return migration.ErrOwnVolume
 		}
 		return nil
+	}
+	migrationSvc.SetMountCheck(mayMount)
+	updaterSvc.SetMountCheck(func(ctx context.Context, m compose.Mounts, userID string) error {
+		err := mayMount(ctx, "local", m, userID)
+		if errors.Is(err, migration.ErrOwnVolume) {
+			return updater.ErrOwnVolume
+		}
+		return err
 	})
 	migrationSvc.SetVolumeIO(func(id string) (migration.VolumeIO, error) { return backupSvc.VolumeIO(id) })
 	if err := migrationSvc.Start(ctx); err != nil {

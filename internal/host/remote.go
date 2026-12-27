@@ -303,7 +303,7 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	if err := h.SetupError(ctx); err != nil {
 		return nil, err
 	}
-	referenced, err := h.referencedFiles(ctx)
+	referenced, err := h.referencedFiles(ctx, name, composeYAML, envContent)
 	if err != nil {
 		return nil, err
 	}
@@ -349,6 +349,7 @@ func (h *RemoteHost) DeployStack(ctx context.Context, name, composeYAML, envCont
 	if ag, err := h.live(); err == nil && !ag.Hello.Has(agents.CapComposeDependsOn) {
 		out.ComposeWarnings = outdatedAgentWarnings(ctx, name, composeYAML, envContent)
 	}
+	out.ComposeWarnings = append(out.ComposeWarnings, h.outdatedEnvWarnings(ctx, name, composeYAML, envContent)...)
 	if h.afterDeploy != nil {
 		h.afterDeploy(ctx, h.id, name, &out)
 	}
@@ -377,7 +378,13 @@ const maxReferencedBytes = 2 << 20
 // server read and checked for this request (ctx), to send to the agent. An
 // agent that can't stage them refuses the stack, since its copy holds only
 // compose.yaml and .env.
-func (h *RemoteHost) referencedFiles(ctx context.Context) (map[string][]byte, error) {
+func (h *RemoteHost) referencedFiles(ctx context.Context, name, composeYAML, envContent string) (map[string][]byte, error) {
+	// The agent would only say that its copy lacks a file.
+	if compose.HasMissingFile(ctx) {
+		if _, err := LoadComposeText(WithEngine(ctx, h), name, composeYAML, envContent); compose.IsMissingFile(err) {
+			return nil, err
+		}
+	}
 	files := compose.StackFilesOf(ctx)
 	if len(files) == 0 {
 		return nil, nil
@@ -447,6 +454,17 @@ func outdatedAgentWarnings(ctx context.Context, name, composeYAML, envContent st
 		return nil
 	}
 	return append(compose.OutdatedAgentWarnings(proj), compose.ComposeWarnings(proj, compose.EngineClassic)...)
+}
+
+// outdatedEnvWarnings are the warnings about the environment an agent older
+// than CapReferencedFiles gave the stack: it reads .env the legacy way and
+// hands the global variables to env_file: .env too.
+func (h *RemoteHost) outdatedEnvWarnings(ctx context.Context, name, composeYAML, envContent string) []compose.KeyWarning {
+	ag, err := h.live()
+	if err != nil || ag.Hello.Has(agents.CapReferencedFiles) {
+		return nil
+	}
+	return compose.OutdatedAgentEnvWarnings(composeYAML, envContent, compose.EnvReadingFor(ctx, name))
 }
 
 func (h *RemoteHost) StopStack(ctx context.Context, name string) error {
@@ -1100,7 +1118,7 @@ func (h *RemoteHost) ScaleService(ctx context.Context, name, composeYAML, envCon
 	if err := h.SetupError(ctx); err != nil {
 		return nil, err
 	}
-	referenced, err := h.referencedFiles(ctx)
+	referenced, err := h.referencedFiles(ctx, name, composeYAML, envContent)
 	if err != nil {
 		return nil, err
 	}
@@ -1135,7 +1153,7 @@ func (h *RemoteHost) CheckScale(ctx context.Context, name, composeYAML, envConte
 	if err := h.SetupError(ctx); err != nil {
 		return nil, err
 	}
-	referenced, err := h.referencedFiles(ctx)
+	referenced, err := h.referencedFiles(ctx, name, composeYAML, envContent)
 	if err != nil {
 		return nil, err
 	}

@@ -159,21 +159,23 @@ func engineIssue(ag *agents.ConnectedAgent) string {
 // the compose files it deploys there.
 func WithEngine(ctx context.Context, h Host) context.Context {
 	if e, ok := h.(interface {
-		withEngine(context.Context) context.Context
+		EngineContext(context.Context) context.Context
 	}); ok {
-		return e.withEngine(ctx)
+		return e.EngineContext(ctx)
 	}
 	return ctx
 }
 
-func (h *RemoteHost) withEngine(ctx context.Context) context.Context {
+// EngineContext is WithEngine for this host.
+func (h *RemoteHost) EngineContext(ctx context.Context) context.Context {
 	if h.engine() == "" {
-		return ctx
+		return compose.WithEngine(ctx, compose.EngineClassic)
 	}
 	return compose.WithEngine(ctx, compose.EngineCompose)
 }
 
-func (h *LocalHost) withEngine(ctx context.Context) context.Context {
+// EngineContext is WithEngine for this host.
+func (h *LocalHost) EngineContext(ctx context.Context) context.Context {
 	if h.engines == nil {
 		return ctx
 	}

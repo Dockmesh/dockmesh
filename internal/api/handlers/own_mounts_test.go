@@ -544,3 +544,21 @@ func TestSwarmDeployWithOfflineMember(t *testing.T) {
 		}
 	}
 }
+
+// An image update or rollback rebuilds a stack's container from the file
+// on disk, which a git sync may have changed since the last deploy.
+func TestRebuildFromFilesWithOwnVolumeNeedsAdmin(t *testing.T) {
+	e := newOwnMountEnv(t)
+	if _, err := e.h.Stacks.Create("synced", "services:\n  web:\n    image: x\n    volumes: [state:/d]\nvolumes:\n  state: {name: state, external: true}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.h.Stacks.Create("harmless", "services:\n  web:\n    image: x\n    volumes: [data:/d]\nvolumes:\n  data: {}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	e.router.With(middleware.NewAuth(e.h.Auth)).Post("/rebuild/{name}", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = e.h.allowRebuildFromFiles(w, r, chi.URLParam(r, "name"))
+	})
+	e.refused(t, http.MethodPost, "/rebuild/synced", nil)
+	e.allowed(t, e.boss, http.MethodPost, "/rebuild/synced", nil, "")
+	e.allowed(t, e.dev, http.MethodPost, "/rebuild/harmless", nil, "")
+}

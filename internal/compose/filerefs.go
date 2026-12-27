@@ -203,14 +203,26 @@ const (
 // ownEnv is the path of the stack's .env in the folder.
 func (s *stackFiles) ownEnv() string { return filepath.Join(s.dir, ".env") }
 
+// missingFileError is the refusal of a reference to a file that isn't there.
+type missingFileError struct{ err error }
+
+func (e *missingFileError) Error() string { return e.err.Error() }
+func (e *missingFileError) Unwrap() error { return e.err }
+
+// IsMissingFile reports whether err refuses a reference to a missing file.
+func IsMissingFile(err error) bool {
+	var m *missingFileError
+	return errors.As(err, &m)
+}
+
 // missing is the error for a file that isn't in the folder. A staging
-// directory holds only the compose files and .env, so there the file may
-// well exist in the stack folder and the message says what to do instead.
+// directory that isn't filled from the stack folder may lack a file the
+// folder has, so the message says what to do instead.
 func (s *stackFiles) missing(key, p, instead string) error {
-	if stagingBase(s.dir) == s.dir {
-		return refused("%s %s not found in the stack folder", key, s.display(p))
+	if s.from != nil || stagingBase(s.dir) == s.dir {
+		return &missingFileError{refused("%s %s not found in the stack folder", key, s.display(p))}
 	}
-	return s.notRead(key, p, instead)
+	return &missingFileError{s.notRead(key, p, instead)}
 }
 
 func (s *stackFiles) notRead(key, p, instead string) error {

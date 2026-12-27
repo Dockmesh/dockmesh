@@ -63,6 +63,8 @@ type engine struct {
 	dead     bool
 	// keep is a container that can't be removed.
 	keep string
+	// exitOnStart is how many starts end with the container stopped again.
+	exitOnStart int
 }
 
 func newEngine(images map[string]behaviour) *engine { return &engine{images: images} }
@@ -282,6 +284,10 @@ func (e *engine) serve(w http.ResponseWriter, r *http.Request) {
 	case action == "start" || action == "restart":
 		e.events = append(e.events, action+" "+c.name)
 		c.state, c.polls, c.started = container.StateRunning, 0, time.Now()
+		if e.exitOnStart > 0 {
+			e.exitOnStart--
+			c.state = container.StateExited
+		}
 		reply(http.StatusNoContent, nil)
 	case action == "stop":
 		if c.state == container.StateRunning {
