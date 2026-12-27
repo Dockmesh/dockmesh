@@ -141,7 +141,7 @@ func (h *Handlers) buildKeepLive(ctx context.Context, clusterID, name string, se
 			return nil, err
 		}
 	}
-	want := h.fileSpecs(ctx, name, clusterID, snap)
+	want, own := h.fileSpecs(ctx, name, clusterID, snap)
 	if want == nil {
 		return nil, keepLiveConflict("swarm_refused", "the stack's file does not convert to Swarm services; fix it first")
 	}
@@ -171,7 +171,7 @@ func (h *Handlers) buildKeepLive(ctx context.Context, clusterID, name string, se
 			keepReplicas[s.Service] = true
 		}
 	}
-	kept, err := swarmconvert.KeepLive(name, snap.Detail.Compose, live, ch.networks, envNames(snap.Detail.Env), keepReplicas)
+	kept, err := swarmconvert.KeepLive(name, snap.Detail.Compose, live, ch.networks, envNames(snap.Detail.Env), keepReplicas, own)
 	if err != nil {
 		return nil, keepLiveConflict("swarm_keep_live_refused", err.Error())
 	}
