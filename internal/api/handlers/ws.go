@@ -154,7 +154,8 @@ func (h *Handlers) wsWatchRefresh(r *http.Request, conn *websocket.Conn, perm rb
 	if t == nil {
 		return
 	}
-	go func(ctx context.Context) {
+	ctx := r.Context()
+	h.wsWatchers.Go(func() {
 		tick := time.NewTicker(wsRecheckInterval)
 		defer tick.Stop()
 		for {
@@ -179,7 +180,7 @@ func (h *Handlers) wsWatchRefresh(r *http.Request, conn *websocket.Conn, perm rb
 			_ = conn.Close()
 			return
 		}
-	}(r.Context())
+	})
 }
 
 // wsContainerAccess checks perm on the container and returns its resource

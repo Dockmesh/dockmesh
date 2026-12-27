@@ -32,6 +32,23 @@ func busyWith(t *testing.T, l *stacklock.Locks, key stacklock.Key) string {
 	return busy.Operation
 }
 
+// wantFree waits for key to be free: a run records its final status before
+// it gives the locks back.
+func wantFree(t *testing.T, l *stacklock.Locks, key stacklock.Key) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		op := busyWith(t, l, key)
+		if op == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%v still held by %s", key, op)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 var (
 	sourceKey = stacklock.HostKey("agent0", "web")
 	targetKey = stacklock.HostKey("agent1", "web")
@@ -83,9 +100,7 @@ func TestMigrationHoldsStackLocks(t *testing.T) {
 		t.Fatalf("during the target deploy source/target held by %q", got)
 	}
 	for _, k := range []stacklock.Key{sourceKey, targetKey} {
-		if op := busyWith(t, l, k); op != "" {
-			t.Fatalf("%v still held by %s after the migration", k, op)
-		}
+		wantFree(t, l, k)
 	}
 }
 
@@ -127,9 +142,7 @@ func TestRollbackLocksOnlyItsWrites(t *testing.T) {
 		t.Fatalf("rollback: %s (%s)", got.Status, got.ErrorMessage)
 	}
 	for _, k := range []stacklock.Key{sourceKey, targetKey} {
-		if op := busyWith(t, l, k); op != "" {
-			t.Fatalf("%v still held by %s after the rollback", k, op)
-		}
+		wantFree(t, l, k)
 	}
 }
 

@@ -17,9 +17,10 @@
   let {
     site,
     readonly = false,
+    saving = $bindable(false),
     onsaved,
     onoptions
-  }: { site: Site; readonly?: boolean; onsaved: (s: Site) => void; onoptions: () => void } = $props();
+  }: { site: Site; readonly?: boolean; saving?: boolean; onsaved: (s: Site) => void; onoptions: () => void } = $props();
 
   // Rows carry a stable key so the expanded row survives re-sorting.
   type Row = { key: number; form: PathForm };
@@ -33,7 +34,6 @@
   let errors = $state<Record<number, Record<string, string>>>({});
   let fbErrors = $state<Record<string, string>>({});
   let banner = $state('');
-  let saving = $state(false);
   let baseline = $state('');
 
   const snapshot = () => JSON.stringify([sortForms(rows).map((r) => toPathPayload(r.form)), fallback]);
@@ -108,19 +108,21 @@
     }
     const fbChanged = JSON.stringify(fallback) !== JSON.stringify(toFallbackForm(site.options?.routing?.fallback));
     saving = true;
+    const target = site;
     try {
       // The fallback lives in the options, which go back whole: read them
       // fresh, so a change saved meanwhile on the Options tab is kept.
       let options: object | undefined;
       if (fbChanged) {
-        const fresh = ((await api.proxy.listRoutes()) as Site[]).find((s) => s.id === site.id) ?? site;
+        const fresh = ((await api.proxy.listRoutes()) as Site[]).find((s) => s.id === target.id) ?? target;
         const opts = toForm(fresh.options);
         options = toPayload({ ...opts, routing: { ...opts.routing, fallback } });
       }
-      const updated = (await api.proxy.updateRoute(site.id, site.upstream, site.tls_mode, undefined, options, order.map((r) => toPathPayload(r.form)))) as Site;
+      const updated = (await api.proxy.updateRoute(target.id, target.upstream, target.tls_mode, undefined, options, order.map((r) => toPathPayload(r.form)))) as Site;
       baseline = '';
+      seen = '';
       onsaved(updated);
-      toast.success(m.proxy_paths_saved(), site.host);
+      toast.success(m.proxy_paths_saved(), target.host);
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : String(e);
       const pe = parsePathError(msg);
@@ -292,7 +294,8 @@
   </div>
 {/snippet}
 
-<section class="paths">
+<!-- The answer of a save replaces the rows, so nothing may be edited meanwhile. -->
+<section class="paths" inert={saving}>
   <div class="sec-h">
     <span class="dm-sub">{m.proxy_paths_intro()} <a class="docs" href={docsUrl('features/reverse-proxy#path-routes')} target="_blank" rel="noopener">{m.proxy_paths_docs()}</a></span>
     <span class="dm-sp"></span>
