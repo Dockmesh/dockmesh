@@ -86,8 +86,6 @@ func TestUnconfirmedEnvFileDoesNotPause(t *testing.T) {
 	}
 }
 
-// A stack over the file limit pauses with a reason instead of being
-// skipped in silence.
 func TestFileLimitPauses(t *testing.T) {
 	m, _, dir, _ := scalingEnvDB(t)
 	var files strings.Builder

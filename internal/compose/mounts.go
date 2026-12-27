@@ -30,6 +30,14 @@ func (m *Mounts) Add(o Mounts) {
 	m.Volumes = append(m.Volumes, o.Volumes...)
 	m.Paths = append(m.Paths, o.Paths...)
 	m.Containers = append(m.Containers, o.Containers...)
+	m.normalize()
+}
+
+func (m *Mounts) normalize() {
+	for _, l := range []*[]string{&m.Volumes, &m.Paths, &m.Containers} {
+		slices.Sort(*l)
+		*l = slices.Compact(*l)
+	}
 }
 
 // MountsOf collects what the services of proj and their pre_start hooks
@@ -59,10 +67,7 @@ func MountsOf(proj *composetypes.Project) Mounts {
 			}
 		}
 	}
-	for _, l := range []*[]string{&m.Volumes, &m.Paths, &m.Containers} {
-		slices.Sort(*l)
-		*l = slices.Compact(*l)
-	}
+	m.normalize()
 	return m
 }
 

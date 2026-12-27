@@ -89,7 +89,7 @@ func (g *gitDeployer) deployNow(ctx context.Context, stackName string) (any, err
 // reads besides them. A host that can't be reached counts as one with the
 // classic engine.
 func stackSnapshot(ctx context.Context, sm *stacks.Manager, globals deploy.GlobalVars, hosts hostPicker, hostID, stack string) (*stacks.Snapshot, error) {
-	snap, err := sm.Snapshot(stack)
+	snap, err := sm.Snapshot(stack) //nolint:contextcheck // reads files only
 	if err != nil {
 		return nil, err
 	}

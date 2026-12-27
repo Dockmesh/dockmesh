@@ -287,8 +287,19 @@ func OutdatedAgentEnvWarnings(composeYAML, envContent string, reading envfile.Re
 	}
 	if reading == envfile.Compose && strings.Contains(composeYAML, "$") {
 		if keys, unreadable := envfile.Diff(stackEnv); len(keys) > 0 || unreadable {
-			out = append(out, KeyWarning{Key: ".env",
-				Message: "The agent on this host is too old and reads these variables of .env differently than Docker Compose: " + strings.Join(keys, ", ") + ". Update the agent, then deploy again."})
+			// A line of a quoted multi-line value counts as a key in the
+			// legacy reading, so only names compose reads too are shown.
+			composed, _ := envfile.ReadCompose(stackEnv, nil)
+			named := slices.DeleteFunc(keys, func(k string) bool { _, ok := composed[k]; return !ok })
+			which := "some lines of .env"
+			if len(named) > 0 {
+				which = "these variables of .env"
+			}
+			msg := "The agent on this host is too old and reads " + which + " differently than Docker Compose"
+			if len(named) > 0 {
+				msg += ": " + strings.Join(named, ", ")
+			}
+			out = append(out, KeyWarning{Key: ".env", Message: msg + ". Update the agent, then deploy again."})
 		}
 	}
 	return out

@@ -96,6 +96,7 @@ type Service struct {
 	rollbackKeep int
 
 	locks     *stacklock.Locks
+	mayMount  func(ctx context.Context, m compose.Mounts, userID string) error
 	migrating func(ctx context.Context, stack string) (bool, error)
 	target    func(ctx context.Context, stack string) (stacks.Target, error)
 	engine    func() compose.Engine
@@ -124,6 +125,17 @@ func (s *Service) SetMigrating(f func(ctx context.Context, stack string) (bool, 
 // server's.
 func (s *Service) SetTargets(f func(ctx context.Context, stack string) (stacks.Target, error)) {
 	s.target = f
+}
+
+// ErrOwnVolume refuses to rebuild a container from a stack that mounts one
+// of Dockmesh's own volumes for someone who is no admin.
+var ErrOwnVolume = errors.New("only an admin can update a container of a stack that uses Dockmesh's own volumes")
+
+// SetMountCheck wires in whether userID may run a stack that mounts m on
+// this host. An update applies the compose file on disk, which may have
+// changed since the last deploy.
+func (s *Service) SetMountCheck(f func(ctx context.Context, m compose.Mounts, userID string) error) {
+	s.mayMount = f
 }
 
 // localStack returns the stack a container on this host belongs to, or ""
@@ -316,7 +328,7 @@ func (s *Service) Update(ctx context.Context, containerID, userID string) (*Resu
 	if err := swarmtask.Refuse(containerLabels(&info)); err != nil {
 		return nil, err
 	}
-	st, err := s.stackTarget(ctx, &info)
+	st, err := s.stackTarget(ctx, &info, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -494,7 +506,7 @@ func (s *Service) Rollback(ctx context.Context, containerID string, historyID in
 		return nil, fmt.Errorf("inspect rollback image: %w", err)
 	}
 
-	st, err := s.stackTarget(ctx, &info)
+	st, err := s.stackTarget(ctx, &info, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -599,7 +611,7 @@ func (t *stackTarget) accept(ctx context.Context) error {
 // stackTarget returns nil for containers outside any managed stack
 // (plain `docker run`, compose projects Dockmesh doesn't own, a stack of
 // another host with the same name).
-func (s *Service) stackTarget(ctx context.Context, info *container.InspectResponse) (*stackTarget, error) {
+func (s *Service) stackTarget(ctx context.Context, info *container.InspectResponse, userID string) (*stackTarget, error) {
 	stack, err := s.localStack(ctx, info.Config)
 	if err != nil || stack == "" {
 		return nil, err
@@ -631,6 +643,11 @@ func (s *Service) stackTarget(ctx context.Context, info *container.InspectRespon
 	proj, err := loadChecked(deploy.WithSnapshotFiles(ctx, snap), dir, stack, detail.Compose, env)
 	if err != nil {
 		return nil, fmt.Errorf("load stack %s: %w", stack, err)
+	}
+	if s.mayMount != nil {
+		if err := s.mayMount(ctx, compose.MountsOf(proj), userID); err != nil {
+			return nil, err
+		}
 	}
 	svc, ok := proj.Services[service]
 	if !ok {

@@ -1236,7 +1236,7 @@ func main() {
 	backupSvc.SetGlobalEnv(globalEnvStore.List)
 	migrationSvc.SetLocks(stackLocks)
 	migrationSvc.SetUsage(metricsCol)
-	migrationSvc.SetMountCheck(func(ctx context.Context, hostID string, m compose.Mounts, userID string) error {
+	mayMount := func(ctx context.Context, hostID string, m compose.Mounts, userID string) error {
 		if isAdmin(userID) || m.Empty() {
 			return nil
 		}
@@ -1252,6 +1252,14 @@ func main() {
 			return migration.ErrOwnVolume
 		}
 		return nil
+	}
+	migrationSvc.SetMountCheck(mayMount)
+	updaterSvc.SetMountCheck(func(ctx context.Context, m compose.Mounts, userID string) error {
+		err := mayMount(ctx, "local", m, userID)
+		if errors.Is(err, migration.ErrOwnVolume) {
+			return updater.ErrOwnVolume
+		}
+		return err
 	})
 	migrationSvc.SetVolumeIO(func(id string) (migration.VolumeIO, error) { return backupSvc.VolumeIO(id) })
 	if err := migrationSvc.Start(ctx); err != nil {

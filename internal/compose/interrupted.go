@@ -285,7 +285,7 @@ func undoSwap(ctx context.Context, cli *client.Client, c *container.InspectRespo
 		}
 		if _, err := cli.ContainerRestart(ctx, o.ID, client.ContainerRestartOptions{}); err != nil {
 			errs = append(errs, fmt.Errorf("start %s: %w", strings.TrimPrefix(o.Name, "/"), err))
-			open = open || client.IsErrConnectionFailed(err)
+			open = open || !tried || client.IsErrConnectionFailed(err)
 			continue
 		}
 		up, err := staysUp(ctx, cli, o.ID)

@@ -297,7 +297,13 @@ func (c *ownVolumeCheck) checkMigration(ctx context.Context, sourceID, targetID,
 	if err != nil {
 		return err
 	}
-	m, err := c.h.mountsOfFiles(ctx, stack, d.Compose, d.Env)
+	var engines []compose.Engine
+	for _, id := range []string{sourceID, targetID} {
+		if t, err := c.h.hostByID(id); err == nil {
+			engines = append(engines, compose.EngineOf(host.WithEngine(ctx, t)))
+		}
+	}
+	m, err := c.h.mountsOfFiles(ctx, stack, d.Compose, d.Env, engines...)
 	if err != nil || m.Empty() {
 		return err
 	}
@@ -385,7 +391,7 @@ func (h *Handlers) refuseOwnMountsSave(w http.ResponseWriter, r *http.Request, s
 	if h.callerIsAdmin(r) {
 		return false
 	}
-	m, err := h.mountsOfFiles(r.Context(), stack, composeYAML, stackEnv)
+	m, err := h.mountsOfFiles(r.Context(), stack, composeYAML, stackEnv, compose.EngineClassic, compose.EngineCompose)
 	if err != nil && m.Empty() {
 		return false
 	}
@@ -431,18 +437,19 @@ func (h *Handlers) refuseOwnMountsOfProject(w http.ResponseWriter, r *http.Reque
 	return !h.allowOwnVolume(w, r, false, err)
 }
 
-// mountsOfFiles is what a deploy of composeYAML would mount on either
-// engine, with the stack's active override and the files it refers to:
+// mountsOfFiles is what a deploy of composeYAML would mount on any of the
+// engines, with the stack's active override and the files it refers to:
 // COMPOSE_PROFILES adds services on the compose engine only. The mounts
 // found come back with an error too.
-func (h *Handlers) mountsOfFiles(ctx context.Context, stack, composeYAML, stackEnv string) (compose.Mounts, error) {
+func (h *Handlers) mountsOfFiles(ctx context.Context, stack, composeYAML, stackEnv string, engines ...compose.Engine) (compose.Mounts, error) {
 	env, err := h.mergeGlobalEnv(ctx, stackEnv)
 	if err != nil {
 		return compose.Mounts{}, err
 	}
 	var all compose.Mounts
 	var errs []error
-	for _, e := range []compose.Engine{compose.EngineClassic, compose.EngineCompose} {
+	slices.Sort(engines)
+	for _, e := range slices.Compact(engines) {
 		m, err := h.mountsOnEngine(compose.WithEngine(ctx, e), stack, composeYAML, env)
 		all.Add(m)
 		errs = append(errs, err)

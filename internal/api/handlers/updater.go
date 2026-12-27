@@ -9,6 +9,7 @@ import (
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
 	"github.com/dockmesh/dockmesh/internal/audit"
 	"github.com/dockmesh/dockmesh/internal/compose"
+	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/operations"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -50,6 +51,10 @@ func (h *Handlers) UpdateContainer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if writeMigrationConflict(w, err) {
+		return
+	}
+	if errors.Is(err, updater.ErrOwnVolume) {
+		h.denyPerm(w, r, rbac.PermSystemUpdate, err.Error())
 		return
 	}
 	if errors.Is(err, updater.ErrBusy) || errors.Is(err, updater.ErrNoHost) || errors.Is(err, operations.ErrCancelled) || errors.Is(err, stacks.ErrModifiedOutside) || errors.Is(err, stacks.ErrLinkHeld) ||
@@ -104,6 +109,10 @@ func (h *Handlers) RollbackContainer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if writeMigrationConflict(w, err) {
+		return
+	}
+	if errors.Is(err, updater.ErrOwnVolume) {
+		h.denyPerm(w, r, rbac.PermSystemUpdate, err.Error())
 		return
 	}
 	if errors.Is(err, updater.ErrHistoryNotFound) {
@@ -189,7 +198,7 @@ func trim(s string) string {
 // allowStackRebuild additionally requires stacks.deploy when the update
 // rebuilds the container from its stack's compose.yaml, since that
 // applies compose changes saved since the last deploy, and refuses stack
-// files changed outside Dockmesh like a deploy does. The returned request
+// files a deploy would refuse. The returned request
 // carries a confirmation of such changes; the updater records it once it
 // holds the stack.
 func (h *Handlers) allowStackRebuild(w http.ResponseWriter, r *http.Request, containerID string) (*http.Request, bool) {
@@ -201,6 +210,13 @@ func (h *Handlers) allowStackRebuild(w http.ResponseWriter, r *http.Request, con
 		h.denyPerm(w, r, rbac.PermStacksDeploy, "updating a container of stack "+stack+" needs the stacks.deploy permission")
 		return nil, false
 	}
+	return h.allowRebuildFromFiles(w, r, stack)
+}
+
+// allowRebuildFromFiles checks the stack's files for a rebuild on the
+// server's host: confirmed changes, and Dockmesh's own volumes only for an
+// admin, as for a deploy.
+func (h *Handlers) allowRebuildFromFiles(w http.ResponseWriter, r *http.Request, stack string) (*http.Request, bool) {
 	target, err := h.Hosts.Pick("local")
 	if err != nil {
 		writeStackTargetError(w, err)
@@ -208,6 +224,14 @@ func (h *Handlers) allowStackRebuild(w http.ResponseWriter, r *http.Request, con
 	}
 	snap, ok := h.checkStack(w, r, target, stack)
 	if !ok {
+		return nil, false
+	}
+	env, err := h.mergeGlobalEnv(r.Context(), snap.Detail.Env)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return nil, false
+	}
+	if h.refuseOwnMountsDeploy(w, r.WithContext(deploy.WithSnapshotFiles(r.Context(), snap)), target, stack, snap.Detail.Compose, env) {
 		return nil, false
 	}
 	if c := h.confirmation(r, snap); c != nil {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -67,7 +68,7 @@ func TestStackTargetRefusesOutsideChanges(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			st, err := s.stackTarget(context.Background(), info)
+			st, err := s.stackTarget(context.Background(), info, "u1")
 			if tt.wantErr {
 				if !errors.Is(err, stacks.ErrModifiedOutside) {
 					t.Fatalf("err = %v, want ErrModifiedOutside", err)
@@ -101,7 +102,7 @@ func TestStackTargetTakesConfirmation(t *testing.T) {
 		accepted++
 		return m.AcceptSnapshot(ctx, shown)
 	}})
-	st, err := s.stackTarget(ctx, info)
+	st, err := s.stackTarget(ctx, info, "u1")
 	if err != nil || st.svc.Image != "nginx:2" {
 		t.Fatalf("stackTarget = %+v, %v", st, err)
 	}
@@ -113,7 +114,7 @@ func TestStackTargetTakesConfirmation(t *testing.T) {
 	}
 
 	write("nginx:3")
-	if _, err := s.stackTarget(ctx, info); !errors.Is(err, stacks.ErrModifiedOutside) {
+	if _, err := s.stackTarget(ctx, info, "u1"); !errors.Is(err, stacks.ErrModifiedOutside) {
 		t.Fatalf("file changed after the confirmation: err = %v", err)
 	}
 }
@@ -153,7 +154,7 @@ func TestStackTargetReferencedFiles(t *testing.T) {
 	}
 	mode := func(ctx context.Context) (string, *stackTarget) {
 		t.Helper()
-		st, err := s.stackTarget(ctx, info)
+		st, err := s.stackTarget(ctx, info, "u1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +167,7 @@ func TestStackTargetReferencedFiles(t *testing.T) {
 
 	for _, value := range []string{"one", "two"} {
 		write(value)
-		if _, err := s.stackTarget(t.Context(), info); !errors.Is(err, stacks.ErrModifiedOutside) {
+		if _, err := s.stackTarget(t.Context(), info, "u1"); !errors.Is(err, stacks.ErrModifiedOutside) {
 			t.Fatalf("%s unconfirmed: err = %v, want ErrModifiedOutside", value, err)
 		}
 		ctx := confirm()
@@ -185,7 +186,7 @@ func TestStackTargetReferencedFiles(t *testing.T) {
 	write("three")
 	ctx := confirm()
 	write("four")
-	if _, err := s.stackTarget(ctx, info); !errors.Is(err, stacks.ErrModifiedOutside) {
+	if _, err := s.stackTarget(ctx, info, "u1"); !errors.Is(err, stacks.ErrModifiedOutside) {
 		t.Fatalf("changed after the confirmation: err = %v, want ErrModifiedOutside", err)
 	}
 }
@@ -214,14 +215,14 @@ func TestStackTargetConfirmedFileRemoved(t *testing.T) {
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.stackTarget(ctx, info); !errors.Is(err, stacks.ErrModifiedOutside) || !strings.Contains(err.Error(), "web.env") {
+	if _, err := s.stackTarget(ctx, info, "u1"); !errors.Is(err, stacks.ErrModifiedOutside) || !strings.Contains(err.Error(), "web.env") {
 		t.Fatalf("err = %v, want ErrModifiedOutside naming web.env", err)
 	}
 
 	if err := os.WriteFile(file, []byte("AUTH=on\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := s.stackTarget(ctx, info)
+	st, err := s.stackTarget(ctx, info, "u1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,14 +230,14 @@ func TestStackTargetConfirmedFileRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The next container of a bulk update carries the same confirmation.
-	if _, err := s.stackTarget(ctx, info); err != nil {
+	if _, err := s.stackTarget(ctx, info, "u1"); err != nil {
 		t.Fatalf("after the confirmation was recorded: %v", err)
 	}
 
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.stackTarget(t.Context(), info); !errors.Is(err, stacks.ErrModifiedOutside) || !strings.Contains(err.Error(), "web.env") {
+	if _, err := s.stackTarget(t.Context(), info, "u1"); !errors.Is(err, stacks.ErrModifiedOutside) || !strings.Contains(err.Error(), "web.env") {
 		t.Fatalf("removed later: err = %v, want ErrModifiedOutside naming web.env", err)
 	}
 }
@@ -264,7 +265,7 @@ func TestStackTargetOnlyForStacksOfThisHost(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, s, info, _ := newStackTargetEnv(t)
 			s.SetTargets(func(context.Context, string) (stacks.Target, error) { return tt.target, tt.lookup })
-			st, err := s.stackTarget(t.Context(), info)
+			st, err := s.stackTarget(t.Context(), info, "u1")
 			if !errors.Is(err, tt.wantErr) || (st != nil) != tt.rebuild {
 				t.Errorf("stackTarget = %+v, %v", st, err)
 			}
@@ -295,10 +296,31 @@ func TestStackTargetReadsActiveProfiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "db.env"), []byte("PW=one\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.stackTarget(compose.WithEngine(t.Context(), compose.EngineCompose), info); !errors.Is(err, stacks.ErrModifiedOutside) {
+	if _, err := s.stackTarget(compose.WithEngine(t.Context(), compose.EngineCompose), info, "u1"); !errors.Is(err, stacks.ErrModifiedOutside) {
 		t.Errorf("compose engine: err = %v, want ErrModifiedOutside", err)
 	}
-	if _, err := s.stackTarget(compose.WithEngine(t.Context(), compose.EngineClassic), info); err != nil {
+	if _, err := s.stackTarget(compose.WithEngine(t.Context(), compose.EngineClassic), info, "u1"); err != nil {
 		t.Errorf("classic engine: %v", err)
+	}
+}
+
+// The compose file on disk may mount one of Dockmesh's own volumes since
+// the last deploy, for example after a git sync.
+func TestStackTargetAsksAboutMounts(t *testing.T) {
+	m, s, info, _ := newStackTargetEnv(t)
+	if _, err := m.Update("app", "services:\n  web:\n    image: nginx:2\n    volumes: [state:/d]\nvolumes:\n  state: {name: state, external: true}\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.SetMountCheck(func(_ context.Context, m compose.Mounts, userID string) error {
+		if userID != "admin" && slices.Contains(m.Volumes, "state") {
+			return ErrOwnVolume
+		}
+		return nil
+	})
+	if _, err := s.stackTarget(t.Context(), info, "u1"); !errors.Is(err, ErrOwnVolume) {
+		t.Errorf("err = %v, want ErrOwnVolume", err)
+	}
+	if _, err := s.stackTarget(t.Context(), info, "admin"); err != nil {
+		t.Errorf("admin: %v", err)
 	}
 }

@@ -689,21 +689,22 @@ func (s *Service) phaseSyncing(ctx context.Context, m *Migration) error {
 	return s.copyVolumes(ctx, m, target, vols)
 }
 
-// namedVolumes returns the Docker volume names the stack's services use on
-// either engine.
-func (s *Service) namedVolumes(ctx context.Context, stackName string) ([]string, error) {
-	detail, err := s.stacks.Get(stackName)
+// namedVolumes returns the Docker volume names a deploy of the stack to any
+// of the given hosts uses. A host that isn't known is left out.
+func (s *Service) namedVolumes(ctx context.Context, stackName string, hostIDs ...string) ([]string, error) {
+	snap, err := s.snapshot(ctx, stackName, hostIDs...)
 	if err != nil {
 		return nil, err
 	}
-	dir, _ := s.stacks.Dir(stackName)
-	var projs []*types.Project
-	for _, e := range []compose.Engine{compose.EngineClassic, compose.EngineCompose} {
-		proj, err := compose.LoadProject(compose.WithEngine(ctx, e), dir, stackName, detail.Env)
-		if err != nil {
-			return nil, fmt.Errorf("parse compose: %w", err)
+	var hosts []host.Host
+	for _, id := range hostIDs {
+		if h, err := s.hosts.Pick(id); err == nil {
+			hosts = append(hosts, h)
 		}
-		projs = append(projs, proj)
+	}
+	projs, err := s.projects(ctx, snap, hosts...)
+	if err != nil {
+		return nil, fmt.Errorf("parse compose: %w", err)
 	}
 	volumes := []string{}
 	for _, v := range volumesOf(projs) {

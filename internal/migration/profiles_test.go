@@ -83,9 +83,10 @@ func TestMigrationFromProfilesToClassic(t *testing.T) {
 	}
 }
 
-// A volume that only the default override adds holds data as well.
-func TestMigrationCopiesVolumesOfTheOverride(t *testing.T) {
-	e := volumeEnv(t)
+// moveVolumeToOverride leaves the volume of stack db to its default
+// override alone.
+func moveVolumeToOverride(t *testing.T, e *migrationEnv) {
+	t.Helper()
 	if _, err := e.mgr.Update("db", "services:\n  db:\n    image: postgres\n", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -107,10 +108,33 @@ func TestMigrationCopiesVolumesOfTheOverride(t *testing.T) {
 	if err := e.mgr.RecordOverride("db", "prod"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A volume that only the default override adds holds data as well.
+func TestMigrationCopiesVolumesOfTheOverride(t *testing.T) {
+	e := volumeEnv(t)
+	moveVolumeToOverride(t, e)
 	if m := e.migrateDB(t); m.Status != StatusCompleted {
 		t.Fatalf("status %s: %s", m.Status, m.ErrorMessage)
 	}
 	if !e.target.vols.hasPG() {
 		t.Error("the volume of the override was not copied")
+	}
+}
+
+func TestDrainPlanSeesVolumesOfTheOverride(t *testing.T) {
+	e := volumeEnv(t)
+	moveVolumeToOverride(t, e)
+	plan, err := NewDrainService(e.svc, e.svc.db).Plan(t.Context(), "agent0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range plan.Entries {
+		if entry.StackName == "db" && (entry.Feasible || !strings.Contains(entry.Detail, "db_pgdata")) {
+			t.Errorf("db: %+v, want it refused for its volume", entry)
+		}
+	}
+	if plan.Feasible {
+		t.Error("the drain would start")
 	}
 }

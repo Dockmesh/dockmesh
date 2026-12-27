@@ -56,6 +56,7 @@ func TestOutdatedAgentGetsEnvWarnings(t *testing.T) {
 		{"no globals", []string{agents.CapComposeDependsOn}, plain, envfile.Compose, nil},
 		{"quotes", []string{agents.CapComposeDependsOn}, "TAG=\"1\"\n", envfile.Compose, []string{":.env"}},
 		{"quotes, legacy reading", []string{agents.CapComposeDependsOn}, "TAG=\"1\"\n", envfile.Legacy, nil},
+		{"multi-line value", []string{agents.CapComposeDependsOn}, "TAG=1\nKEY=\"begin\nMIIBkey==\nend\"\n", envfile.Compose, []string{":.env"}},
 		{"current agent", []string{agents.CapComposeDependsOn, agents.CapReferencedFiles}, envfile.WithGlobals([]string{"TOKEN=t"}, "TAG=\"1\"\n"), envfile.Compose, nil},
 	}
 	for _, tt := range tests {
@@ -68,8 +69,8 @@ func TestOutdatedAgentGetsEnvWarnings(t *testing.T) {
 			var got []string
 			for _, w := range res.ComposeWarnings {
 				got = append(got, w.Service+":"+w.Key)
-				if strings.Contains(w.Message, "TOKEN") {
-					t.Errorf("names a global variable: %s", w.Message)
+				if strings.Contains(w.Message, "TOKEN") || strings.Contains(w.Message, "MIIB") {
+					t.Errorf("shows a global variable or a value: %s", w.Message)
 				}
 			}
 			if !slices.Equal(got, tt.want) {

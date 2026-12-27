@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dockmesh/dockmesh/internal/api/middleware"
+	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/config"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/stacks"
@@ -32,7 +33,7 @@ func TestMountsOfFilesReadsActiveProfiles(t *testing.T) {
 		env  string
 		want bool
 	}{{"COMPOSE_PROFILES=data\n", true}, {"", false}} {
-		m, err := h.mountsOfFiles(t.Context(), "app", yaml, tt.env)
+		m, err := h.mountsOfFiles(t.Context(), "app", yaml, tt.env, compose.EngineClassic, compose.EngineCompose)
 		if err != nil {
 			t.Fatal(err)
 		}

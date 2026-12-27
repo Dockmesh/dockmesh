@@ -6,15 +6,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 
-	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/dockmesh/dockmesh/internal/compose"
 	"github.com/dockmesh/dockmesh/internal/deploy"
 	"github.com/dockmesh/dockmesh/internal/docker"
@@ -81,10 +80,6 @@ func (s *Service) checkProjectMounts(ctx context.Context, projs []*types.Project
 	var mounts compose.Mounts
 	for _, p := range projs {
 		mounts.Add(compose.MountsOf(p))
-	}
-	for _, l := range []*[]string{&mounts.Volumes, &mounts.Paths, &mounts.Containers} {
-		slices.Sort(*l)
-		*l = slices.Compact(*l)
 	}
 	for _, id := range hostIDs {
 		if err := s.mayMount(ctx, id, mounts, userID); err != nil {
