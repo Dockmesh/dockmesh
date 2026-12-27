@@ -565,18 +565,26 @@ func (w *Watcher) present(info UpdateInfo, now time.Time) UpdateInfo {
 	return info
 }
 
+// storedResult is a cached result with what was announced for it.
+type storedResult struct {
+	info                  UpdateInfo
+	notified, notifiedTag string
+}
+
+func (w *Watcher) storeAll(ctx context.Context, results []storedResult) {
+	for _, r := range results {
+		w.store(ctx, r.info, r.notified, r.notifiedTag)
+	}
+}
+
 // announceDue raises the bell once per remote digest and once per newer
 // tag, as soon as each is older than the minimum age: a pending update
 // doesn't notify on every poll or restart, a newer release does. The hosts
 // that reach the age together share one notification per image.
 func (w *Watcher) announceDue(ctx context.Context, now time.Time) {
-	type stored struct {
-		info                  UpdateInfo
-		notified, notifiedTag string
-	}
 	digests := map[string][]UpdateInfo{}
 	tags := map[[2]string][]UpdateInfo{}
-	var writes []stored
+	var writes []storedResult
 	w.mu.Lock()
 	for k, raw := range w.cache {
 		if raw.gone {
@@ -596,13 +604,11 @@ func (w *Watcher) announceDue(ctx context.Context, now time.Time) {
 			changed = true
 		}
 		if changed {
-			writes = append(writes, stored{raw, w.notified[k], w.notifiedTag[k]})
+			writes = append(writes, storedResult{raw, w.notified[k], w.notifiedTag[k]})
 		}
 	}
 	w.mu.Unlock()
-	for _, s := range writes {
-		w.store(ctx, s.info, s.notified, s.notifiedTag)
-	}
+	w.storeAll(ctx, writes)
 	if w.notifs == nil {
 		return
 	}

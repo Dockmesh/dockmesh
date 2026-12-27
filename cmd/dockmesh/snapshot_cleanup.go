@@ -23,9 +23,9 @@ const (
 )
 
 // removePlaintextSnapshots deletes the pre-migration and pre-update
-// snapshots that still hold secrets in plaintext once the upgrade is known to be good: every
-// migration applied, the file intact and every stored secret sealed and
-// readable. The database is compacted afterwards so the plaintext the
+// snapshots that still hold secrets in plaintext once the upgrade is known
+// to be good: every migration applied, the file intact and every stored
+// secret sealed and readable. The database is compacted afterwards so the plaintext the
 // upgrade rewrote doesn't stay in its free pages either. When a check
 // fails the snapshots stay as the way back and admins are told why.
 // Without secrets encryption the live database holds the same values, so

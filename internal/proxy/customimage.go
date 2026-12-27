@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 )
 
@@ -105,7 +106,7 @@ func (s *Service) pinCustomImage(ctx context.Context, old *container.InspectResp
 		return nil
 	}
 	from := tag
-	if old != nil && old.Config != nil && old.Image != "" && old.Config.Labels[specLabel] == s.specHashFor(tag) {
+	if old != nil && old.Image != "" && s.matchesSpec(old, tag, old.Image) {
 		from = old.Image
 	} else if err := s.ensureImage(ctx, tag); err != nil {
 		return err
@@ -175,16 +176,22 @@ func (s *Service) channelImageAfterCustom() string {
 	return img
 }
 
-// storeCustomImage stores the custom image and its pin.
-func (s *Service) storeCustomImage(ctx context.Context, v [2]string) error {
-	// Cleared first, so a failure in between never leaves the pin of
-	// another image.
-	for _, kv := range [][2]string{{KeyCustomImagePin, ""}, {KeyCustomImage, v[0]}, {KeyCustomImagePin, v[1]}} {
-		if err := s.settings.Set(ctx, kv[0], kv[1]); err != nil {
-			return err
-		}
+// customSetting is the stored custom image and its pin.
+type customSetting struct{ image, pin string }
+
+func (s *Service) storeCustomImage(ctx context.Context, v customSetting) error {
+	return s.settings.SetAll(ctx, map[string]string{KeyCustomImage: v.image, KeyCustomImagePin: v.pin})
+}
+
+// customImageGone reports whether the proxy can't start because its pinned
+// image was deleted from the server.
+func (s *Service) customImageGone(ctx context.Context) bool {
+	img := s.currentImage()
+	if !imageIDRe.MatchString(img) || s.docker == nil && s.inspectImage == nil {
+		return false
 	}
-	return nil
+	_, _, err := s.lookUpImage(ctx, img)
+	return cerrdefs.IsNotFound(err)
 }
 
 // SetCustomImage moves the proxy to img, or back to the channel image when
@@ -204,12 +211,15 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 	if s.settings == nil {
 		return VersionChange{}, errSettingsUnavailable
 	}
+	if img != "" && s.docker == nil && s.pullImage == nil {
+		return VersionChange{}, fmt.Errorf("%w: docker unavailable", ErrImagePull)
+	}
 	parent := context.WithoutCancel(ctx)
 	pin := img
-	if img != "" && s.Enabled() && (s.docker != nil || s.pullImage != nil) {
+	if img != "" {
 		pullCtx, cancel := context.WithTimeout(parent, switchTimeout)
 		err := s.ensureImage(pullCtx, img)
-		if err == nil && (s.docker != nil || s.inspectImage != nil) {
+		if err == nil {
 			pin, err = s.customPin(pullCtx, img, img)
 		}
 		cancel()
@@ -236,10 +246,10 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 	defer cancel()
 
 	oldImage, oldCustom := s.currentImage(), s.imageOverride.Load()
-	old := [2]string{s.settings.Get(KeyCustomImage, ""), s.settings.Get(KeyCustomImagePin, "")}
-	stored := [2]string{img, pin}
+	old := customSetting{s.settings.Get(KeyCustomImage, ""), s.settings.Get(KeyCustomImagePin, "")}
+	stored := customSetting{img, pin}
 	if pin == img {
-		stored[1] = ""
+		stored.pin = ""
 	}
 	target := pin
 	if target == "" {
@@ -258,7 +268,7 @@ func (s *Service) SetCustomImage(ctx context.Context, img string) (VersionChange
 	if s.legacyAdmin.Load() {
 		return ch, ErrAdminSwitchPending
 	}
-	if !s.Enabled() && s.shouldRun != nil && s.shouldRun() {
+	if !s.Enabled() && s.shouldRun != nil && s.shouldRun() && !s.customImageGone(ctx) {
 		return ch, ErrProxyNotRunning
 	}
 	var before map[string]routeHealth
