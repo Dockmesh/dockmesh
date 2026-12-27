@@ -3,6 +3,9 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -11,7 +14,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/moby/moby/api/types/swarm"
+
 	"github.com/dockmesh/dockmesh/internal/agents"
+	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/rbac"
 	"github.com/dockmesh/dockmesh/internal/secrets"
 	"github.com/dockmesh/dockmesh/internal/settings"
@@ -375,5 +381,130 @@ func TestSwarmNamingKey(t *testing.T) {
 		if entry.Key == settings.KeySwarmSecretNaming {
 			t.Fatal("the naming key is listed in the settings")
 		}
+	}
+}
+
+// A config named after a plain hash by v0.7.0-rc.1 keeps its name, and so
+// its service, until its value changes; new names carry a keyed hash.
+func TestSwarmConfigNamesDontGiveTheValueAway(t *testing.T) {
+	plain := func(key, value string) string {
+		h := sha256.Sum256([]byte(value))
+		return "sec_" + key + "_" + hex.EncodeToString(h[:4])
+	}
+	names := func(p swarmPreviewResponse) map[string]swarmObjectPlan {
+		out := map[string]swarmObjectPlan{}
+		for _, o := range p.Objects {
+			out[o.Key] = o
+		}
+		return out
+	}
+	own := map[string]string{agents.LabelStackNamespace: "sec", agents.LabelDockmeshObject: agents.ObjectKindStack, agents.LabelDockmeshKey: "motd"}
+	motd := plain("motd", "hello world")
+
+	t.Run("new stack", func(t *testing.T) {
+		e := newSwarmDeployEnv(t)
+		newObjectStack(t, e)
+		got := names(e.preview(t, "sec"))
+		if got["motd"].Name == motd || got["app_conf"].Name == plain("app_conf", "listen 8080\n") {
+			t.Fatalf("plain hash in %+v", got)
+		}
+	})
+	t.Run("config of the release candidate", func(t *testing.T) {
+		e := newSwarmDeployEnv(t)
+		newObjectStack(t, e)
+		e.fake.objects.Configs = []agents.SwarmObject{{ID: "c1", Name: motd, Labels: own}}
+		if got := names(e.preview(t, "sec"))["motd"]; got.Name != motd || got.Status != objectUnchanged {
+			t.Fatalf("motd %+v, want %s unchanged", got, motd)
+		}
+		if _, err := e.mgr.Update("sec", objectStack, "DB_PW=hunter2-secret\nGREETING=moon\n"); err != nil {
+			t.Fatal(err)
+		}
+		if got := names(e.preview(t, "sec"))["motd"]; got.Name == plain("motd", "hello moon") || got.Status != objectNewVersion {
+			t.Fatalf("motd after a change %+v", got)
+		}
+	})
+	t.Run("same name from someone else", func(t *testing.T) {
+		e := newSwarmDeployEnv(t)
+		newObjectStack(t, e)
+		e.fake.objects.Configs = []agents.SwarmObject{{ID: "c1", Name: motd}}
+		if got := names(e.preview(t, "sec"))["motd"]; got.Name == motd {
+			t.Fatalf("took over %s", motd)
+		}
+	})
+	t.Run("configs unreadable", func(t *testing.T) {
+		e := newSwarmDeployEnv(t)
+		newObjectStack(t, e)
+		e.h.SwarmOps = &unreadableObjects{fakeSwarm: e.fake}
+		p := e.preview(t, "sec")
+		if p.Deployable || !slices.ContainsFunc(p.Refusals, func(f swarmconvert.Finding) bool { return f.Code == "swarm_configs_unknown" }) {
+			t.Fatalf("refusals %+v", p.Refusals)
+		}
+	})
+	t.Run("list cut off", func(t *testing.T) {
+		e := newSwarmDeployEnv(t)
+		newObjectStack(t, e)
+		e.fake.objects.Truncated = true
+		if got := names(e.preview(t, "sec"))["motd"]; got.Name == motd {
+			t.Fatal("a stack without services got the plain name")
+		}
+		e.fake.applied = true
+		e.fake.deploys = []agents.SwarmDeployReq{{Stack: "sec", Services: []agents.SwarmServiceWrite{{Spec: swarm.ServiceSpec{
+			Annotations: swarm.Annotations{Name: "sec_web", Labels: map[string]string{agents.LabelStackNamespace: "sec"}},
+			TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{
+				Image: "nginx", Configs: []*swarm.ConfigReference{{ConfigName: motd}},
+			}},
+		}}}}}
+		if got := names(e.preview(t, "sec"))["motd"]; got.Name != motd {
+			t.Fatalf("a running config was renamed to %s", got.Name)
+		}
+		e.fake.exportErr = errors.New("timeout")
+		if p := e.preview(t, "sec"); p.Deployable {
+			t.Fatal("deployable although the running configs are unknown")
+		}
+	})
+}
+
+func TestStackConfigsAsksTheNextManager(t *testing.T) {
+	e := newSwarmDeployEnv(t)
+	e.fake.objects.Configs = []agents.SwarmObject{{ID: "c1", Name: "sec_motd_1", Labels: map[string]string{
+		agents.LabelStackNamespace: "sec", agents.LabelDockmeshObject: agents.ObjectKindStack, agents.LabelDockmeshKey: "motd",
+	}}}
+	e.h.SwarmOps = &offlineManagers{fakeSwarm: e.fake, offline: map[string]bool{"m1": true}}
+	if live, err := e.h.stackConfigsOn(t.Context(), []string{"m1", "m2"}, "c1", "sec"); err != nil || !live["sec_motd_1"] {
+		t.Errorf("first manager offline: %v, %v", live, err)
+	}
+	if live, err := e.h.stackConfigsOn(t.Context(), []string{"m1"}, "c1", "sec"); !errors.Is(err, host.ErrAgentOffline) {
+		t.Errorf("every manager offline: %v, %v", live, err)
+	}
+}
+
+type offlineManagers struct {
+	*fakeSwarm
+	offline map[string]bool
+}
+
+func (o *offlineManagers) SwarmObjects(ctx context.Context, id string) (agents.SwarmObjectsResp, error) {
+	if o.offline[id] {
+		return agents.SwarmObjectsResp{}, host.ErrAgentOffline
+	}
+	return o.fakeSwarm.SwarmObjects(ctx, id)
+}
+
+type unreadableObjects struct{ *fakeSwarm }
+
+func (*unreadableObjects) SwarmObjects(context.Context, string) (agents.SwarmObjectsResp, error) {
+	return agents.SwarmObjectsResp{}, errors.New("timeout")
+}
+
+func TestObjectNamesDifferByKind(t *testing.T) {
+	key := bytes.Repeat([]byte{7}, 32)
+	secret := swarmconvert.StackObject{Kind: agents.SwarmObjectSecret, Key: "pw", Name: "sec_pw"}
+	config := swarmconvert.StackObject{Kind: agents.SwarmObjectConfig, Key: "pw", Name: "sec_pw"}
+	if swarmconvert.ObjectName(secret, "sec", []byte("x"), key) == swarmconvert.ObjectName(config, "sec", []byte("x"), key) {
+		t.Error("a config and a secret of the same value share a hash")
+	}
+	// The names of deployed secrets must not change between releases.
+	if got := swarmconvert.ObjectName(secret, "sec", []byte("x"), key); got != "sec_pw_15f7a590" {
+		t.Errorf("secret name %s", got)
 	}
 }

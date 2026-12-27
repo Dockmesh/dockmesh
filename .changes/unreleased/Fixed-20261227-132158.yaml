@@ -1,0 +1,3 @@
+kind: Fixed
+body: Removing a Swarm node through an outdated manager agent says that the agent is too old to remove nodes
+time: 2026-12-27T13:21:58.239617691Z

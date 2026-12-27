@@ -102,7 +102,7 @@ func TestSwarmDeployRefusesEnvFiles(t *testing.T) {
 		{"symlink", "link.env", "swarm_env_file_unreadable"},
 		{"optionalsymlink", "{path: link.env, required: false}", "swarm_env_file_unreadable"},
 		{"directory", "conf", "swarm_env_file_unreadable"},
-		{"raw", "{path: ok.env, format: raw}", "swarm_env_file_format"},
+		{"format", "{path: ok.env, format: yaml}", "swarm_env_file_format"},
 		{"broken", "bad.env", "swarm_env_file_invalid"},
 		{"noname", "noname.env", "swarm_env_file_invalid"},
 	}
@@ -190,5 +190,50 @@ func TestSwarmEnvFileGetsNoGlobals(t *testing.T) {
 	}
 	if got := string(out[".env"]); got != "A=1\n" {
 		t.Errorf(".env for env_file = %q, want the stack's own lines", got)
+	}
+}
+
+func TestSwarmRawEnvFile(t *testing.T) {
+	e := newSwarmDeployEnv(t)
+	if _, err := e.mgr.Create("web", "services:\n  web:\n    image: nginx\n    env_file: [{path: raw.env, format: raw}]\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	writeStackFiles(t, e, "web", map[string]string{"raw.env": "A=\"${B}\"\n"})
+	snap, err := e.h.swarmSnapshot(t.Context(), "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := e.h.buildSwarm(t.Context(), "web", snap, "", "")
+	if err != nil || len(b.plan.Refusals) > 0 {
+		t.Fatalf("build: %v %+v", err, b)
+	}
+	if env := b.req.Services[0].Spec.TaskTemplate.ContainerSpec.Env; !slices.Contains(env, `A="${B}"`) {
+		t.Errorf("env %q", env)
+	}
+}
+
+func TestSwarmRefusesOtherComposeFiles(t *testing.T) {
+	e := newSwarmDeployEnv(t)
+	for name, tt := range map[string]struct{ src, code string }{
+		"include": {"include: [more.yaml]\nservices:\n  web:\n    image: nginx\n", "swarm_include"},
+		"extends": {"services:\n  web:\n    extends: {file: more.yaml, service: base}\n", "swarm_extends_file"},
+		"same":    {"services:\n  base:\n    image: nginx\n  web:\n    extends: {file: compose.yaml, service: base}\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := e.mgr.Create(name, tt.src, ""); err != nil {
+				t.Fatal(err)
+			}
+			writeStackFiles(t, e, name, map[string]string{"more.yaml": "services:\n  base:\n    image: nginx\n"})
+			p := e.preview(t, name)
+			if tt.code == "" {
+				if !p.Deployable {
+					t.Fatalf("refused: %+v", p.Refusals)
+				}
+				return
+			}
+			if p.Deployable || len(p.Refusals) != 1 || p.Refusals[0].Code != tt.code {
+				t.Fatalf("refusals %+v", p.Refusals)
+			}
+		})
 	}
 }

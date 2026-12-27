@@ -129,17 +129,25 @@ func swarmNetNames(stack string, nets []network.Summary) map[string]string {
 }
 
 // fileSpecs converts the stack's files as a deploy would, by service name;
-// nil when they don't convert.
-func (h *Handlers) fileSpecs(ctx context.Context, name, clusterID string, snap *stacks.Snapshot) map[string]swarm.ServiceSpec {
+// nil when a deploy would refuse them. own are the secrets and configs the
+// files define.
+func (h *Handlers) fileSpecs(ctx context.Context, name, clusterID string, snap *stacks.Snapshot) (specs map[string]swarm.ServiceSpec, own ownObjects) {
 	b, err := h.buildSwarm(ctx, name, snap, "", clusterID)
-	if err != nil || b.plan.Result == nil {
-		return nil
+	if err != nil || b.plan.Result == nil || len(b.plan.Refusals) > 0 {
+		return nil, ownObjects{}
 	}
-	out := map[string]swarm.ServiceSpec{}
+	specs = map[string]swarm.ServiceSpec{}
+	own = ownObjects{keys: map[string]string{}, bases: map[string]string{}}
 	for _, s := range b.plan.Result.Services {
-		out[s.Name] = s
+		specs[s.Name] = s
 	}
-	return out
+	for _, o := range b.req.Objects {
+		own.keys[o.Kind+"/"+o.Name] = o.Labels[agents.LabelDockmeshKey]
+	}
+	for _, o := range b.plan.Result.Objects {
+		own.bases[o.Kind+"/"+o.Name] = o.Key
+	}
+	return specs, own
 }
 
 func rolledBack(s swarm.Service) bool {
@@ -299,7 +307,7 @@ func (h *Handlers) SwarmChanges(w http.ResponseWriter, r *http.Request) {
 
 			var want map[string]swarm.ServiceSpec
 			if snap, err := h.swarmSnapshot(ctx, name); err == nil {
-				want = h.fileSpecs(ctx, name, clusterID, snap)
+				want, _ = h.fileSpecs(ctx, name, clusterID, snap)
 			}
 			fresh, err := h.readSwarmChanges(ctx, clusterID, name, want)
 			if err != nil {

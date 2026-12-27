@@ -29,9 +29,11 @@ type Kept struct {
 // doesn't define are added. The rest of the file stays as it is. envTaken
 // are the variables the environment file has already. A service keeps
 // deploy.replicas only when keepReplicas names it, so a file that leaves
-// the count to the running service still does.
-func KeepLive(stack, current string, live []swarm.Service, networks []network.Summary, envTaken, keepReplicas map[string]bool) (*Kept, error) {
-	a, err := adoptStack(stack, live, networks, envTaken)
+// the count to the running service still does. own maps the secrets and
+// configs the file defines itself, as <kind>/<name in the Swarm>, to their
+// compose keys; a service keeps using them by that key.
+func KeepLive(stack, current string, live []swarm.Service, networks []network.Summary, envTaken, keepReplicas map[string]bool, own map[string]string) (*Kept, error) {
+	a, err := adoptStack(stack, live, networks, envTaken, own)
 	if err != nil {
 		return nil, err
 	}
@@ -65,10 +67,10 @@ func KeepLive(stack, current string, live []swarm.Service, networks []network.Su
 			setKey(services, name, svc)
 		}
 	}
-	own := map[string]bool{}
+	ownNets := map[string]bool{}
 	for _, n := range networks {
 		if n.Labels[agents.LabelDockmeshStack] == stack {
-			own[n.Name] = true
+			ownNets[n.Name] = true
 		}
 	}
 	for _, section := range []string{"networks", "volumes", "secrets", "configs"} {
@@ -82,7 +84,7 @@ func KeepLive(stack, current string, live []swarm.Service, networks []network.Su
 			if mapValue(dst, key) != nil {
 				continue
 			}
-			if section == "networks" && own[stack+"_"+key] {
+			if section == "networks" && ownNets[stack+"_"+key] {
 				// A network Dockmesh created for the stack stays one the
 				// file creates; default needs no definition.
 				if key == "default" {

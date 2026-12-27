@@ -7250,7 +7250,7 @@
   "stacks_d_swarm_names_hint": "On a Swarm node this can get in the way of a Swarm stack. Deploys still work.",
   "stacks_swp_env_file_outside": "The env_file is outside the stack folder. Use a relative path inside it.",
   "stacks_swp_env_file_missing": "The env_file doesn't exist in the stack folder. Create it or set required: false.",
-  "stacks_swp_env_file_format": "This env_file format is not supported. Remove format:.",
+  "stacks_swp_env_file_format": "This env_file format is not supported. Use format: raw or remove format:.",
   "stacks_swp_env_file_unreadable": "The env_file can't be read. It must be a regular file of at most 4 MiB that Dockmesh may read.",
   "stacks_swp_env_file_invalid": "An env_file has a line that can't be parsed. Every line must be KEY=VALUE.",
   "updates_pending_title": "Waiting updates and newer versions",

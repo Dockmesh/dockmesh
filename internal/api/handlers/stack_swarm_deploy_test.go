@@ -149,7 +149,7 @@ func (f *fakeSwarm) SwarmObjects(context.Context, string) (agents.SwarmObjectsRe
 	defer f.mu.Unlock()
 	return agents.SwarmObjectsResp{
 		Secrets: append([]agents.SwarmObject{}, f.objects.Secrets...),
-		Configs: append([]agents.SwarmObject{}, f.objects.Configs...),
+		Configs: append([]agents.SwarmObject{}, f.objects.Configs...), Truncated: f.objects.Truncated,
 	}, nil
 }
 

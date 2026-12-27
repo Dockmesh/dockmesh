@@ -643,7 +643,14 @@ func labels(in map[string]string) map[string]string {
 	for k := range in {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	// Labels that say who owns an object are kept over any other.
+	owner := func(k string) bool { return k == LabelStackNamespace || strings.HasPrefix(k, "dockmesh.") }
+	sort.Slice(keys, func(i, j int) bool {
+		if a, b := owner(keys[i]), owner(keys[j]); a != b {
+			return a
+		}
+		return keys[i] < keys[j]
+	})
 	out := make(map[string]string, min(len(keys), maxLabels))
 	for _, k := range keys {
 		if len(out) == maxLabels {

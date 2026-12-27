@@ -91,6 +91,12 @@ func (h *Handlers) scaleOnCluster(w http.ResponseWriter, r *http.Request) bool {
 		writeSwarmBuildError(w, err)
 		return true
 	}
+	if len(b.plan.Refusals) > 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error": "the stack can't be deployed to the Swarm right now, so its services can't be scaled", "code": "swarm_refused", "refusals": b.plan.Refusals,
+		})
+		return true
+	}
 	// New tasks can start on nodes that ran none before.
 	if h.refuseOwnMountsSwarm(w, r, clusterID, name, swarmMounts(b.req)) {
 		return true

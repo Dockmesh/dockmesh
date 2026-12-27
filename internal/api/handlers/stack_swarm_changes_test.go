@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -262,6 +263,64 @@ func TestSwarmKeepLive(t *testing.T) {
 	}
 	if rr := e.do(http.MethodGet, "/api/v1/stacks/web/swarm-keep-live", e.login("root").AccessToken, nil); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "swarm_not_changed_outside") {
 		t.Fatalf("nothing left to keep: %d %s", rr.Code, rr.Body)
+	}
+}
+
+// Kept as external ones, a new value of the stack's own secret or config
+// would no longer reach the service.
+func TestSwarmKeepLiveKeepsOwnObjects(t *testing.T) {
+	e, f := newChangesEnv(t)
+	newObjectStack(t, e)
+	if code, body := e.confirmedDeploy(t); code != http.StatusOK {
+		t.Fatalf("deploy %d: %s", code, body)
+	}
+	for _, svc := range []string{"api", "web"} {
+		f.changeOutside("sec_"+svc, addEnv("DEBUG=on"))
+	}
+	rr := e.do(http.MethodGet, "/api/v1/stacks/sec/swarm-keep-live", e.login("root").AccessToken, nil)
+	var p keepLivePreview
+	if err := json.Unmarshal(rr.Body.Bytes(), &p); rr.Code != http.StatusOK || err != nil {
+		t.Fatalf("preview %d: %s", rr.Code, rr.Body)
+	}
+	if len(p.Services) != 2 || len(p.NotCarried) != 0 || strings.Contains(p.Compose, "external: true") || !strings.Contains(p.Compose, "source: db_pw") {
+		t.Fatalf("services %v, not carried %+v\n%s", p.Services, p.NotCarried, p.Compose)
+	}
+
+	if _, err := e.mgr.Update("sec", objectStack, "DB_PW=hunter3-secret\nGREETING=world\n"); err != nil {
+		t.Fatal(err)
+	}
+	rr = e.do(http.MethodGet, "/api/v1/stacks/sec/swarm-keep-live", e.login("root").AccessToken, nil)
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "secret db_pw") {
+		t.Fatalf("with a new value not deployed yet: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestSwarmKeepLiveNeedsViewOfForeignSecrets(t *testing.T) {
+	e, f := newChangesEnv(t)
+	f.changeOutside("web_web", func(s *swarm.ServiceSpec) {
+		s.TaskTemplate.ContainerSpec.Secrets = append(s.TaskTemplate.ContainerSpec.Secrets, &swarm.SecretReference{
+			SecretID: "x1", SecretName: "payroll_key", File: &swarm.SecretReferenceFileTarget{Name: "payroll_key", UID: "0", GID: "0", Mode: 0o444},
+		})
+	})
+	perms := []rbac.Perm{rbac.PermStacksView, rbac.PermStacksDeploy, rbac.PermStacksUpdate, rbac.PermContainersEnv}
+	e.role("keeper", perms, rbac.Scope{Type: rbac.ScopeStack, Host: "c1", Value: "web"})
+	e.user("keeper", "keeper")
+	tok := e.login("keeper").AccessToken
+	const path = "/api/v1/stacks/web/swarm-keep-live"
+	for _, rr := range []*httptest.ResponseRecorder{
+		e.do(http.MethodGet, path, tok, nil),
+		e.do(http.MethodPost, path, tok, keepLiveRequest{PlanHash: "x"}),
+	} {
+		if rr.Code != http.StatusForbidden || strings.Contains(rr.Body.String(), "payroll_key") {
+			t.Errorf("without secrets.view: %d %s", rr.Code, rr.Body)
+		}
+	}
+	if rr := e.do(http.MethodGet, path, e.login("root").AccessToken, nil); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "payroll_key") {
+		t.Errorf("admin: %d %s", rr.Code, rr.Body)
+	}
+	f.changeOutside("web_web", addEnv("DEBUG=on"))
+	if rr := e.do(http.MethodGet, path, tok, nil); rr.Code != http.StatusOK {
+		t.Errorf("only an env change: %d %s", rr.Code, rr.Body)
 	}
 }
 
