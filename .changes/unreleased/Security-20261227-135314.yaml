@@ -1,3 +1,0 @@
-kind: Security
-body: 'After an upgrade from 0.4 the database copy `dockmesh.db.pre-update.bak` is deleted once the upgrade checks pass, like the other copies from before, because it holds secrets in plaintext'
-time: 2026-12-27T13:53:14.755698556Z

@@ -1,3 +1,0 @@
-kind: Security
-body: 'GHSA-59gv-wmwc-cgjg (high): Dockmesh''s own volumes are for admins also where another container mounts them: only an admin can open that container''s files or a terminal in it, and backup hooks run in it only if an admin set them up. Before, other users with these rights on such a container, for example a backup container that mounts the server''s data volume, could read what the volume holds. Stacks, templates, Git sources and Swarm services that mount such a volume need an admin too. Affects 0.6.5 and earlier'
-time: 2026-12-27T00:00:00.000000000Z

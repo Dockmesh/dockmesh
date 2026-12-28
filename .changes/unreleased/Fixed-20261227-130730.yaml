@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'Migrating a stack also copies the named volumes of its default environment override; before, their data stayed on the old host'
-time: 2026-12-27T13:07:30.334757905Z

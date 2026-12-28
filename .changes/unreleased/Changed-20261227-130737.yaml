@@ -1,3 +1,0 @@
-kind: Changed
-body: 'A deploy to an agent older than 0.7 warns when that agent reads `.env` differently or gives global variables to a container'
-time: 2026-12-27T13:07:37.43028753Z

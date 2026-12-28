@@ -1,3 +1,0 @@
-kind: Security
-body: 'Compose files can no longer set `com.docker.compose.*` labels, on either compose engine; only the project and service labels may be repeated unchanged'
-time: 2026-12-27T13:07:38.843471084Z

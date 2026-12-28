@@ -1,3 +1,0 @@
-kind: Security
-body: 'GHSA-3wcq-fhj7-8h49 (moderate): Dockmesh no longer reads a stack file through a link into its own data, configuration or key folders, and uses a link into another stack''s folder only after someone who may read that stack''s environment confirms it. Before, a container that can write to its stack folder could make Dockmesh read another stack''s environment through a link. Deploys, scaling and image updates also refuse to mount a path of the stack folder that a link leads into another stack''s folder, Dockmesh''s own folders or to the Docker socket. Update the agents too. Affects 0.6.5 and earlier'
-time: 2026-12-27T00:00:01.000000000Z
