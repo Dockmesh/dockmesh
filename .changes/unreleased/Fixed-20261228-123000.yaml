@@ -1,3 +1,3 @@
 kind: Fixed
-body: 'The **Backup overdue** alert no longer fires when no run was due, for example at the weekend for a weekday schedule or at night for one that runs in office hours. It now names the run that was missed, follows the backup time zone and expects nothing from before a schedule was changed or resumed. Alerts that are open by mistake close by themselves after the update'
+body: 'The **Backup overdue** alert no longer fires when no run was due, for example at the weekend for a weekday schedule or at night for one that runs in office hours. It now names the run that was missed, follows the backup time zone and expects nothing from before a schedule was changed or resumed, unless the missed run was reported already. Alerts that are open by mistake close by themselves after the update'
 time: 2026-12-28T12:30:00.000000000Z

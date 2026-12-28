@@ -834,7 +834,7 @@ func (s *Service) evalBackupMissed(ctx context.Context, r *Rule, now time.Time) 
 				j.last.start = start
 			}
 		} else if finished != nil {
-			slog.Warn("alerts: unreadable time of a backup run", "job", j.name, "finished_at", finished)
+			slog.Debug("alerts: unreadable time of a backup run", "job", j.name, "finished_at", finished)
 		}
 		jobs = append(jobs, j)
 	}
@@ -848,24 +848,22 @@ func (s *Service) evalBackupMissed(ctx context.Context, r *Rule, now time.Time) 
 		}
 		key := keyOf(r.ID, target{name: j.name})
 		firing := s.isFiring(key)
-		var due time.Time
-		overdue := false
+		due, overdue := "", false
 		if j.enabled && strings.TrimSpace(j.schedule) != "" {
-			due, overdue = missedBackup(j.schedule, j.last, j.changed, now)
+			at, missed := missedBackup(j.schedule, j.last, j.changed, now)
+			due, overdue = at.Format("2006-01-02 15:04"), missed
 			// A new schedule or a pause doesn't make up for the run that was missed.
 			if !overdue && j.changed.After(j.last.end) {
-				if overdue, err = s.missedSince(ctx, r.ID, j.name, j.last.end); err != nil {
+				if due, err = s.missedSince(ctx, r.ID, j.name, j.last.end); err != nil {
 					return err
 				}
-				if overdue {
-					due, _ = missedBackup(j.schedule, j.last, time.Time{}, now)
-				}
+				overdue = firing || due != ""
 			}
 		}
 		switch {
 		case overdue && !firing:
 			s.fireRule(ctx, r, target{name: j.name}, i18n.Msg("alert.backup_run_missed",
-				j.name, j.last.end.In(now.Location()).Format("2006-01-02 15:04"), due.Format("2006-01-02 15:04")), 0, now)
+				j.name, j.last.end.In(now.Location()).Format("2006-01-02 15:04"), due), 0, now)
 		case !overdue && firing:
 			s.resolveRule(ctx, r, target{name: j.name}, i18n.Msg("alert.backup_on_schedule", j.name), 0, now)
 		}
@@ -873,15 +871,20 @@ func (s *Service) evalBackupMissed(ctx context.Context, r *Rule, now time.Time) 
 	return nil
 }
 
-// missedSince reports whether the rule found a missed run of the job after
-// its last successful one.
-func (s *Service) missedSince(ctx context.Context, ruleID int64, job string, last time.Time) (bool, error) {
-	var found bool
+// missedSince returns when the run was due that the rule last reported as
+// missed after the job's last successful one, "" if none. Alerts with the
+// older text alert.backup_missed could fire without a missed run.
+func (s *Service) missedSince(ctx context.Context, ruleID int64, job string, last time.Time) (string, error) {
+	var due string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT EXISTS (SELECT 1 FROM alert_history
+		SELECT COALESCE(json_extract(message_i18n, '$.args[2].s'), '') FROM alert_history
 		 WHERE rule_id = ? AND host_id = '' AND container_name = ? AND status = 'fired' AND occurred_at > ?
-		   AND message_i18n LIKE '%"alert.backup_run_missed"%')`, ruleID, job, dbTime(last)).Scan(&found)
-	return found, err
+		   AND message_i18n LIKE '%"alert.backup_run_missed"%'
+		 ORDER BY id DESC LIMIT 1`, ruleID, job, dbTime(last)).Scan(&due)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return due, err
 }
 
 // runTime reads a run's timestamp. The driver returns those it can't parse

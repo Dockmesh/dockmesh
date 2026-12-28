@@ -508,7 +508,7 @@ func TestBackupMissedOutlivesScheduleChanges(t *testing.T) {
 	if err := database.QueryRow(`SELECT message FROM alert_history ORDER BY id DESC LIMIT 1`).Scan(&msg); err != nil {
 		t.Fatal(err)
 	}
-	if want := "since 2026-12-21 02:05 (one was due at 2026-12-21 04:00)"; !strings.Contains(msg, want) {
+	if want := "since 2026-12-21 02:05 (one was due at 2026-12-22 02:00)"; !strings.Contains(msg, want) {
 		t.Fatalf("message = %q, want %q in it", msg, want)
 	}
 	backupRun(t, database, "success", start.AddDate(0, 0, 2).Add(2*time.Hour))

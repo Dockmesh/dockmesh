@@ -77,7 +77,7 @@ func (s *Service) SetTimezone(ctx context.Context, name string) error {
 	return s.scheduleAll(ctx)
 }
 
-// ChangeTimezone is SetTimezone for a changed setting. Runs the new zone
+// ChangeTimezone is SetTimezone for a changed setting. Runs a different zone
 // puts before the change were never due, so every schedule starts anew.
 func (s *Service) ChangeTimezone(ctx context.Context, name string) error {
 	if err := CheckTimezone(name); err != nil {
