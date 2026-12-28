@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/db/dbtest"
+	"github.com/dockmesh/dockmesh/internal/i18n"
 	"github.com/dockmesh/dockmesh/internal/system"
 )
 
@@ -287,44 +288,231 @@ func TestBackupFailedOnlyAnnouncesNewRuns(t *testing.T) {
 	}
 }
 
-func TestBackupOverdue(t *testing.T) {
-	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+func TestMissedBackup(t *testing.T) {
+	at := func(v string) time.Time {
+		parsed, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
 	tests := []struct {
-		schedule string
-		since    time.Time
-		want     bool
+		name, schedule, zone string
+		start                string
+		took                 time.Duration
+		changed              string
+		wantDue, wantAlert   string // the alert comes right after wantAlert
 	}{
-		{"0 3 * * *", now.Add(-20 * time.Hour), false},
-		{"0 3 * * *", now.Add(-31 * time.Hour), true},
-		{"@hourly", now.Add(-50 * time.Minute), false},
-		{"@hourly", now.Add(-2 * time.Hour), true},
-		{"not a schedule", now.Add(-1000 * time.Hour), false},
+		// 2026-12-25 is a Friday.
+		{name: "weekdays, over the weekend", schedule: "0 2 * * 1-5", start: "2026-12-25T02:00:00Z", took: 5 * time.Minute,
+			wantDue: "2026-12-28T02:00:00Z", wantAlert: "2026-12-28T08:05:00Z"},
+		{name: "weekdays, Friday missed", schedule: "0 2 * * 1-5", start: "2026-12-24T02:00:00Z", took: 5 * time.Minute,
+			wantDue: "2026-12-25T02:00:00Z", wantAlert: "2026-12-25T08:05:00Z"},
+		{name: "office hours, over the weekend", schedule: "0 8-18 * * 1-5", start: "2026-12-25T18:00:00Z", took: 5 * time.Minute,
+			wantDue: "2026-12-28T08:00:00Z", wantAlert: "2026-12-28T08:20:00Z"},
+		{name: "office hours, over the night", schedule: "0 8-18 * * *", start: "2026-12-25T18:00:00Z", took: 5 * time.Minute,
+			wantDue: "2026-12-26T08:00:00Z", wantAlert: "2026-12-26T08:20:00Z"},
+		{name: "office hours, last run of the day missed", schedule: "0 8-18 * * *", start: "2026-12-25T17:00:00Z", took: 5 * time.Minute,
+			wantDue: "2026-12-25T18:00:00Z", wantAlert: "2026-12-25T18:20:00Z"},
+		{name: "daily", schedule: "0 2 * * *", start: "2026-12-25T02:00:00Z", took: 5 * time.Minute,
+			wantDue: "2026-12-26T02:00:00Z", wantAlert: "2026-12-26T08:05:00Z"},
+		{name: "daily, run longer than the grace", schedule: "0 2 * * *", start: "2026-12-25T02:00:00Z", took: 7 * time.Hour,
+			wantDue: "2026-12-26T02:00:00Z", wantAlert: "2026-12-26T15:00:00Z"},
+		{name: "daily, run by hand over the due time", schedule: "0 2 * * *", start: "2026-12-25T01:00:00Z", took: 3 * time.Hour,
+			wantDue: "2026-12-26T02:00:00Z", wantAlert: "2026-12-26T10:00:00Z"},
+		{name: "hourly", schedule: "0 * * * *", start: "2026-12-25T10:00:00Z", took: time.Minute,
+			wantDue: "2026-12-25T11:00:00Z", wantAlert: "2026-12-25T11:16:00Z"},
+		{name: "every 10 minutes", schedule: "*/10 * * * *", start: "2026-12-25T10:00:00Z", took: time.Minute,
+			wantDue: "2026-12-25T10:10:00Z", wantAlert: "2026-12-25T10:26:00Z"},
+		{name: "weekly", schedule: "0 3 * * 0", start: "2026-12-20T03:00:00Z", took: 10 * time.Minute,
+			wantDue: "2026-12-27T03:00:00Z", wantAlert: "2026-12-28T21:10:00Z"},
+		{name: "monthly", schedule: "0 4 1 * *", start: "2026-12-01T04:00:00Z", took: 10 * time.Minute,
+			wantDue: "2027-01-01T04:00:00Z", wantAlert: "2027-01-08T04:10:00Z"},
+		{name: "29 February", schedule: "0 2 29 2 *", start: "2024-02-29T02:00:00Z", took: 5 * time.Minute,
+			wantDue: "2028-02-29T02:00:00Z", wantAlert: "2028-03-07T02:05:00Z"},
+		{name: "every 10 minutes on 29 February", schedule: "*/10 * 29 2 *", start: "2026-12-28T02:40:00Z", took: time.Minute,
+			wantDue: "2028-02-29T00:00:00Z", wantAlert: "2028-02-29T00:16:00Z"},
+		{name: "never ran", schedule: "0 2 * * *", start: "2026-12-25T12:00:00Z",
+			wantDue: "2026-12-26T02:00:00Z", wantAlert: "2026-12-26T08:00:00Z"},
+		{name: "schedule changed after the new time of day", schedule: "0 9 * * *", start: "2026-12-25T02:00:00Z", took: 5 * time.Minute,
+			changed: "2026-12-25T10:00:00Z", wantDue: "2026-12-26T09:00:00Z", wantAlert: "2026-12-26T15:05:00Z"},
+		{name: "schedule changed before the last run", schedule: "0 2 * * *", start: "2026-12-25T02:00:00Z", took: 5 * time.Minute,
+			changed: "2026-12-20T10:00:00Z", wantDue: "2026-12-26T02:00:00Z", wantAlert: "2026-12-26T08:05:00Z"},
+		{name: "time zone", schedule: "0 2 * * *", zone: "Asia/Tokyo", start: "2026-12-24T17:00:00Z", took: 5 * time.Minute,
+			wantDue: "2026-12-25T17:00:00Z", wantAlert: "2026-12-25T23:05:00Z"},
+		// 2027-10-31: 03:00 CEST becomes 02:00 CET.
+		{name: "night the clock falls back", schedule: "30 2 * * *", zone: "Europe/Vienna", start: "2027-10-30T00:30:00Z", took: 10 * time.Minute,
+			wantDue: "2027-10-31T00:30:00Z", wantAlert: "2027-10-31T06:40:00Z"},
+		{name: "after the night the clock fell back", schedule: "30 2 * * *", zone: "Europe/Vienna", start: "2027-10-31T00:30:00Z", took: 10 * time.Minute,
+			wantDue: "2027-11-01T01:30:00Z", wantAlert: "2027-11-01T07:40:00Z"},
+		{name: "hourly while the clock falls back", schedule: "0 * * * *", zone: "Europe/Vienna", start: "2027-10-31T00:00:00Z", took: time.Minute,
+			wantDue: "2027-10-31T01:00:00Z", wantAlert: "2027-10-31T01:16:00Z"},
+		// 2027-03-28: 02:00 CET becomes 03:00 CEST, the next run is 23.5 hours later.
+		{name: "night the clock goes forward", schedule: "30 2 * * *", zone: "Europe/Vienna", start: "2027-03-27T01:30:00Z", took: 10 * time.Minute,
+			wantDue: "2027-03-28T01:00:00Z", wantAlert: "2027-03-28T07:02:30Z"},
 	}
 	for _, tt := range tests {
-		if got, _ := backupOverdue(tt.schedule, tt.since, now); got != tt.want {
-			t.Errorf("backupOverdue(%q, %s ago) = %v, want %v", tt.schedule, now.Sub(tt.since), got, tt.want)
+		t.Run(tt.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(tt.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := lastBackup{start: at(tt.start), end: at(tt.start).Add(tt.took)}
+			var changed time.Time
+			if tt.changed != "" {
+				changed = at(tt.changed)
+			}
+			alert := at(tt.wantAlert).In(loc)
+			for _, now := range []time.Time{last.end.In(loc), at(tt.wantDue).In(loc), alert} {
+				if due, missed := missedBackup(tt.schedule, last, changed, now); missed || !due.Equal(at(tt.wantDue)) {
+					t.Errorf("at %s: due %s, missed %v; want due %s, not missed", now, due, missed, tt.wantDue)
+				}
+			}
+			if _, missed := missedBackup(tt.schedule, last, changed, alert.Add(time.Second)); !missed {
+				t.Errorf("not missed after %s", tt.wantAlert)
+			}
+		})
+	}
+	for _, schedule := range []string{"not a schedule", "0 0 30 2 *"} {
+		if _, missed := missedBackup(schedule, lastBackup{}, time.Time{}, evalNow); missed {
+			t.Errorf("%q: missed a run it never has", schedule)
 		}
 	}
 }
 
-func TestBackupOverdueAcrossFallBack(t *testing.T) {
-	// 01:30 CEST on the night the clock falls back; the 02:30 run of the
-	// day before finished at 02:40 CEST.
-	now := time.Date(2027, 10, 30, 23, 30, 0, 0, time.UTC)
-	since := time.Date(2027, 10, 30, 0, 40, 0, 0, time.UTC)
+func TestMissedDailyBackupWithinDayAndGrace(t *testing.T) {
+	day := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	for hour := range 24 {
+		for _, took := range []time.Duration{time.Minute, 3 * time.Hour, 20 * time.Hour, 30 * time.Hour} {
+			start := day.Add(time.Duration(hour) * time.Hour)
+			last := lastBackup{start: start, end: start.Add(took)}
+			if _, missed := missedBackup("0 2 * * *", last, time.Time{}, last.end.Add(30*time.Hour+time.Second)); !missed {
+				t.Errorf("run at %s for %s: no alert a day and the grace after it ended", start, took)
+			}
+		}
+	}
+}
+
+func backupJob(t *testing.T, database *sql.DB, name, schedule string, created time.Time) {
+	t.Helper()
+	if _, err := database.Exec(`INSERT INTO backup_jobs (name, target_type, schedule, created_at) VALUES (?, 'local', ?, ?)`, name, schedule, created); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func backupRun(t *testing.T, database *sql.DB, job, status string, start time.Time) {
+	t.Helper()
+	if _, err := database.Exec(`INSERT INTO backup_runs (job_id, job_name, status, started_at, finished_at)
+		SELECT id, name, ?, ?, ? FROM backup_jobs WHERE name = ?`, status, start, start.Add(5*time.Minute), job); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func inUTC() *time.Location { return time.UTC }
+
+func TestBackupMissedOverWeekend(t *testing.T) {
+	s, database := newEvalService(t)
+	s.SetSources(Sources{BackupZone: inUTC})
+	r := eventRule(t, s, RuleInput{Kind: KindBackupMissed})
+	friday := time.Date(2026, 12, 25, 2, 0, 0, 0, time.UTC)
+	backupJob(t, database, "nightly", "0 2 * * 1-5", friday.AddDate(0, 0, -7))
+	backupRun(t, database, "nightly", "success", friday)
+	ctx := context.Background()
+	eval := func(now time.Time, want ...string) {
+		t.Helper()
+		if err := s.evalBackupMissed(ctx, r, now); err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(t, database, r.ID); !equalStrings(got, want) {
+			t.Fatalf("%s: history = %v, want %v", now, got, want)
+		}
+	}
+	monday := friday.AddDate(0, 0, 3)
+	for now := friday.Add(time.Hour); now.Before(monday.Add(6 * time.Hour)); now = now.Add(time.Hour) {
+		eval(now)
+	}
+	// A failed run doesn't count as one that ran.
+	backupRun(t, database, "nightly", "failed", monday)
+	eval(monday.Add(7*time.Hour), "fired")
+	var msg string
+	if err := database.QueryRow(`SELECT message FROM alert_history WHERE rule_id = ?`, r.ID).Scan(&msg); err != nil {
+		t.Fatal(err)
+	}
+	if want := "no successful run since 2026-12-25 02:05 (one was due at 2026-12-28 02:00)"; !strings.Contains(msg, want) {
+		t.Fatalf("message = %q, want %q in it", msg, want)
+	}
+	eval(monday.Add(8*time.Hour), "fired")
+	backupRun(t, database, "nightly", "success_with_warnings", monday.Add(9*time.Hour))
+	eval(monday.Add(10*time.Hour), "fired", "resolved")
+}
+
+func TestBackupMissedPausedJob(t *testing.T) {
+	s, database := newEvalService(t)
+	s.SetSources(Sources{BackupZone: inUTC})
+	r := eventRule(t, s, RuleInput{Kind: KindBackupMissed})
+	start := time.Date(2026, 12, 21, 2, 0, 0, 0, time.UTC)
+	backupJob(t, database, "nightly", "0 2 * * *", start.AddDate(0, 0, -7))
+	backupRun(t, database, "nightly", "success", start)
+	ctx := context.Background()
+	step := func(query string, now time.Time, want ...string) {
+		t.Helper()
+		if _, err := database.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.evalBackupMissed(ctx, r, now); err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(t, database, r.ID); !equalStrings(got, want) {
+			t.Fatalf("%s: history = %v, want %v", now, got, want)
+		}
+	}
+	step(`UPDATE backup_jobs SET enabled = 0`, start.AddDate(0, 0, 3))
+	step(`UPDATE backup_jobs SET enabled = 1, schedule_since = '2026-12-24 10:00:00'`, start.AddDate(0, 0, 3).Add(8*time.Hour))
+	step(`UPDATE backup_jobs SET schedule = schedule`, start.AddDate(0, 0, 4).Add(7*time.Hour), "fired")
+}
+
+// An alert an older version raised without a missed run closes at the first
+// evaluation after the update; one about a missed run stays.
+func TestBackupMissedClosesWrongAlertsAfterUpdate(t *testing.T) {
+	saturday := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
 	tests := []struct {
-		schedule     string
-		want         bool
-		wantInterval time.Duration
+		name, schedule string
+		want           []string
 	}{
-		{"CRON_TZ=Europe/Vienna 30 2 * * *", false, 25 * time.Hour},
-		{"CRON_TZ=Europe/Vienna 0 * * * *", true, time.Hour},
+		{"weekdays", "0 2 * * 1-5", []string{"fired", "resolved"}},
+		{"daily", "0 2 * * *", []string{"fired"}},
 	}
 	for _, tt := range tests {
-		got, interval := backupOverdue(tt.schedule, since, now)
-		if got != tt.want || interval != tt.wantInterval {
-			t.Errorf("backupOverdue(%q) = %v, %s; want %v, %s", tt.schedule, got, interval, tt.want, tt.wantInterval)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			old, database := newEvalService(t)
+			r := eventRule(t, old, RuleInput{Kind: KindBackupMissed})
+			friday := saturday.Add(-31 * time.Hour)
+			backupJob(t, database, "nightly", tt.schedule, friday.AddDate(0, 0, -7))
+			backupRun(t, database, "nightly", "success", friday)
+			ctx := context.Background()
+			old.fireRule(ctx, r, target{name: "nightly"}, i18n.Msg("alert.backup_missed", "nightly", "2026-12-25 02:05", "24h0m0s"), 0, saturday)
+
+			s := NewService(database, nil)
+			if err := s.loadFiringState(ctx); err != nil {
+				t.Fatal(err)
+			}
+			// No verdict before the scheduler's time zone is known.
+			if err := s.evalBackupMissed(ctx, r, saturday); err != nil {
+				t.Fatal(err)
+			}
+			if got := statuses(t, database, r.ID); !equalStrings(got, []string{"fired"}) {
+				t.Fatalf("history without a time zone = %v", got)
+			}
+			s.SetSources(Sources{BackupZone: inUTC})
+			for range 2 {
+				if err := s.evalBackupMissed(ctx, r, saturday); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := statuses(t, database, r.ID); !equalStrings(got, tt.want) {
+				t.Fatalf("history = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

@@ -100,6 +100,8 @@ type Sources struct {
 	Mounts     func(ctx context.Context) []HostMounts
 	HostTags   func(hostID string) []string
 	Certs      func(ctx context.Context) []CertStatus
+	// BackupZone is the time zone backup schedules run in.
+	BackupZone func() *time.Location
 }
 
 const (
@@ -744,29 +746,65 @@ func (s *Service) evalBackupFailed(ctx context.Context, r *Rule, runs []failedRu
 	}
 }
 
-// backupOverdue reports whether a job with the given cron schedule has
-// gone longer than one interval plus grace without a successful run.
-func backupOverdue(schedule string, since, now time.Time) (bool, time.Duration) {
+// Grace a scheduled run gets before it counts as missed.
+const (
+	minBackupGrace = 15 * time.Minute
+	maxBackupGrace = 7 * 24 * time.Hour
+)
+
+// lastBackup is a job's last successful run; for a job without one, start
+// and end are when it was created.
+type lastBackup struct{ start, end time.Time }
+
+// missedBackup returns the first run due after both the last successful run
+// and the last change of the schedule, and whether its grace has passed.
+// The schedule is read in now's time zone.
+func missedBackup(schedule string, last lastBackup, changed, now time.Time) (time.Time, bool) {
 	sched, err := cronsched.Parse(schedule)
 	if err != nil {
-		return false, 0
+		return time.Time{}, false
 	}
-	n1 := sched.Next(now)
-	interval := sched.Next(n1).Sub(n1)
-	grace := interval / 4
-	if grace < 15*time.Minute {
-		grace = 15 * time.Minute
+	from := last.end
+	if changed.After(from) {
+		from = changed
 	}
-	return now.Sub(since) > interval+grace, interval
+	due := sched.Next(from.In(now.Location()))
+	if due.IsZero() {
+		return time.Time{}, false
+	}
+	// The shorter of the next two gaps, so the Friday run of a weekday
+	// schedule gets the grace of a daily job and not that of a weekend.
+	gap := 4 * maxBackupGrace
+	for i, at := 0, due; i < 2; i++ {
+		next := sched.Next(at)
+		if next.IsZero() {
+			break
+		}
+		gap = min(gap, next.Sub(at))
+		at = next
+	}
+	// A run may take as long as the last one did, but one that ran into
+	// the due time must not push the deadline past a full gap.
+	took := max(last.end.Sub(last.start), 0)
+	if left := last.end.Add(gap).Sub(due); left >= 0 {
+		took = min(took, left)
+	}
+	return due, now.Sub(due) > took+max(gap/4, minBackupGrace)
 }
 
 func (s *Service) evalBackupMissed(ctx context.Context, r *Rule, now time.Time) error {
+	zone := s.src().BackupZone
+	if zone == nil {
+		return nil
+	}
+	now = now.In(zone())
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT j.name, j.schedule, j.enabled, j.created_at,
-		       (SELECT r.finished_at FROM backup_runs r
-		         WHERE r.job_id = j.id AND r.status IN ('success', 'success_with_warnings') AND r.finished_at IS NOT NULL
-		         ORDER BY r.id DESC LIMIT 1)
+		SELECT j.name, j.schedule, j.enabled, j.created_at, j.schedule_since, r.started_at, r.finished_at
 		  FROM backup_jobs j
+		  LEFT JOIN backup_runs r ON r.id = (
+		       SELECT ok.id FROM backup_runs ok
+		        WHERE ok.job_id = j.id AND ok.status IN ('success', 'success_with_warnings') AND ok.finished_at IS NOT NULL
+		        ORDER BY ok.id DESC LIMIT 1)
 		 WHERE j.deleted_at IS NULL`)
 	if err != nil {
 		return err
@@ -774,23 +812,23 @@ func (s *Service) evalBackupMissed(ctx context.Context, r *Rule, now time.Time) 
 	type jobRow struct {
 		name, schedule string
 		enabled        bool
-		created        time.Time
-		lastOK         sql.NullTime
+		changed        time.Time
+		last           lastBackup
 	}
 	var jobs []jobRow
 	for rows.Next() {
 		var j jobRow
 		var enabled int
-		var lastOK sql.NullString
-		if err := rows.Scan(&j.name, &j.schedule, &enabled, &j.created, &lastOK); err != nil {
+		var created time.Time
+		var changed, started, finished sql.NullTime
+		if err := rows.Scan(&j.name, &j.schedule, &enabled, &created, &changed, &started, &finished); err != nil {
 			rows.Close()
 			return err
 		}
-		j.enabled = enabled == 1
-		if lastOK.Valid {
-			if t, ok := parseDBTime(lastOK.String); ok {
-				j.lastOK = sql.NullTime{Time: t, Valid: true}
-			}
+		j.enabled, j.changed = enabled == 1, changed.Time
+		j.last = lastBackup{start: created, end: created}
+		if finished.Valid {
+			j.last = lastBackup{start: started.Time, end: finished.Time}
 		}
 		jobs = append(jobs, j)
 	}
@@ -804,39 +842,20 @@ func (s *Service) evalBackupMissed(ctx context.Context, r *Rule, now time.Time) 
 		}
 		key := keyOf(r.ID, target{name: j.name})
 		firing := s.isFiring(key)
-		since := j.created
-		if j.lastOK.Valid {
-			since = j.lastOK.Time
-		}
-		overdue, interval := false, time.Duration(0)
+		var due time.Time
+		overdue := false
 		if j.enabled && strings.TrimSpace(j.schedule) != "" {
-			overdue, interval = backupOverdue(j.schedule, since, now)
+			due, overdue = missedBackup(j.schedule, j.last, j.changed, now)
 		}
 		switch {
 		case overdue && !firing:
-			s.fireRule(ctx, r, target{name: j.name}, i18n.Msg("alert.backup_missed",
-				j.name, since.Local().Format("2006-01-02 15:04"), interval.String()), 0, now)
+			s.fireRule(ctx, r, target{name: j.name}, i18n.Msg("alert.backup_run_missed",
+				j.name, j.last.end.In(now.Location()).Format("2006-01-02 15:04"), due.Format("2006-01-02 15:04")), 0, now)
 		case !overdue && firing:
 			s.resolveRule(ctx, r, target{name: j.name}, i18n.Msg("alert.backup_on_schedule", j.name), 0, now)
 		}
 	}
 	return nil
-}
-
-// parseDBTime reads the timestamp layouts found in DATETIME columns:
-// SQLite's CURRENT_TIMESTAMP and Go's time.Time String form.
-func parseDBTime(v string) (time.Time, bool) {
-	for _, layout := range []string{
-		"2006-01-02 15:04:05.999999999 -0700 MST",
-		"2006-01-02 15:04:05.999999999-07:00",
-		time.RFC3339Nano,
-		"2006-01-02 15:04:05",
-	} {
-		if t, err := time.Parse(layout, v); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
 }
 
 // refreshCerts reloads the proxy certificates in the background; probing

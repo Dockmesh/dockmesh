@@ -1277,7 +1277,7 @@ func main() {
 	// it just stays silent instead of crashing.
 	alertsSvc.SetNotifier(notifSvc)
 	alertsSvc.SetNotices(noticesSvc)
-	alertsSvc.SetSources(alertSources(hostRegistry, hostTagsSvc, proxySvc))
+	alertsSvc.SetSources(alertSources(hostRegistry, hostTagsSvc, proxySvc, backupSvc))
 	backupSvc.SetNotifier(notifSvc)
 	backupSvc.SetNotices(noticesSvc)
 	noticesSvc.Register(backup.RepairNoticeKey, func(ctx context.Context, n *notices.Service) error {

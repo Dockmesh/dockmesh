@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"strings"
@@ -156,6 +157,71 @@ func TestTimezone(t *testing.T) {
 	}
 	if info := svc.ScheduleInfo(); info.Source != "server" {
 		t.Fatalf("empty setting should fall back to the server zone: %+v", info)
+	}
+}
+
+func TestScheduleSince(t *testing.T) {
+	svc, _, root := newExecTest(t, false)
+	ctx := context.Background()
+	in := volumeJob("since", root)
+	in.Schedule = "0 3 * * *"
+	job, err := svc.CreateJob(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := func(change func(*JobInput)) func() error {
+		return func() error {
+			change(&in)
+			_, err := svc.UpdateJob(ctx, job.ID, in)
+			return err
+		}
+	}
+	enable := func(on bool) func() error {
+		return func() error {
+			in.Enabled = on
+			_, err := svc.SetJobEnabled(ctx, job.ID, on)
+			return err
+		}
+	}
+	steps := []struct {
+		name string
+		do   func() error
+		want bool
+	}{
+		{"saved unchanged", update(func(*JobInput) {}), false},
+		{"other field", update(func(in *JobInput) { in.RetentionCount = 9 }), false},
+		{"schedule", update(func(in *JobInput) { in.Schedule = "0 4 * * *" }), true},
+		{"paused", enable(false), false},
+		{"resumed", enable(true), true},
+		{"enabled again while enabled", enable(true), false},
+		{"paused by saving", update(func(in *JobInput) { in.Enabled = false; in.RetentionCount = 8 }), false},
+		{"resumed by saving", update(func(in *JobInput) { in.Enabled = true }), true},
+		{"time zone", func() error { return svc.ChangeTimezone(ctx, "Asia/Tokyo") }, true},
+		{"time zone at start", func() error { return svc.SetTimezone(ctx, "Asia/Tokyo") }, false},
+		{"unknown time zone", func() error {
+			if svc.ChangeTimezone(ctx, "Mars/Olympus") == nil {
+				t.Error("unknown zone accepted")
+			}
+			return nil
+		}, false},
+	}
+	for _, step := range steps {
+		if _, err := svc.store.db.Exec(`UPDATE backup_jobs SET schedule_since = NULL`); err != nil {
+			t.Fatal(err)
+		}
+		if err := step.do(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		var since sql.NullTime
+		if err := svc.store.db.QueryRow(`SELECT schedule_since FROM backup_jobs WHERE id = ?`, job.ID).Scan(&since); err != nil {
+			t.Fatal(err)
+		}
+		if since.Valid != step.want {
+			t.Errorf("%s: schedule_since set = %v, want %v", step.name, since.Valid, step.want)
+		}
+	}
+	if got := svc.Location().String(); got != "Asia/Tokyo" {
+		t.Errorf("Location = %s", got)
 	}
 }
 
