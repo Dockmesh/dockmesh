@@ -465,9 +465,10 @@ stop_root_updater() {
     run systemctl disable --now dockmesh-update.path dockmesh-update.service
     return 0
   fi
-  if systemctl is-active dockmesh-update.service 2>/dev/null | grep -q activ; then
-    info "an update is running; waiting until it has rolled back (up to 30 minutes)"
-  fi
+  # is-active fails for a oneshot unit that runs, its state is "activating".
+  case "$(systemctl is-active dockmesh-update.service 2>/dev/null || true)" in
+    active|activating|deactivating) info "an update is running; waiting until it has rolled back (up to 30 minutes)" ;;
+  esac
   run systemctl disable --now dockmesh-update.path dockmesh-update.service 2>/dev/null || true
 }
 
