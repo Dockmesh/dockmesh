@@ -472,7 +472,7 @@ func TestBackupMissedPausedJob(t *testing.T) {
 	step(`UPDATE backup_jobs SET schedule = schedule`, start.AddDate(0, 0, 4).Add(7*time.Hour), "fired")
 }
 
-func TestBackupMissedStaysOpenOverANewSchedule(t *testing.T) {
+func TestBackupMissedOutlivesScheduleChanges(t *testing.T) {
 	s, database := newEvalService(t)
 	s.SetSources(Sources{BackupZone: inUTC})
 	r := eventRule(t, s, RuleInput{Kind: KindBackupMissed})
@@ -489,13 +489,30 @@ func TestBackupMissedStaysOpenOverANewSchedule(t *testing.T) {
 			t.Fatalf("%s: history = %v, want %v", now, got, want)
 		}
 	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := database.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
 	eval(start.AddDate(0, 0, 1).Add(8*time.Hour), "fired")
-	if _, err := database.Exec(`UPDATE backup_jobs SET schedule = '0 4 * * *', schedule_since = '2026-12-22 11:00:00'`); err != nil {
+	exec(`UPDATE alert_history SET occurred_at = '2026-12-22 10:00:00'`)
+	exec(`UPDATE backup_jobs SET schedule = '0 4 * * *', schedule_since = '2026-12-22 11:00:00'`)
+	eval(start.AddDate(0, 0, 1).Add(10*time.Hour), "fired")
+
+	exec(`UPDATE backup_jobs SET enabled = 0`)
+	eval(start.AddDate(0, 0, 1).Add(17*time.Hour), "fired", "resolved")
+	exec(`UPDATE backup_jobs SET enabled = 1, schedule_since = '2026-12-22 20:00:00'`)
+	eval(start.AddDate(0, 0, 1).Add(19*time.Hour), "fired", "resolved", "fired")
+	var msg string
+	if err := database.QueryRow(`SELECT message FROM alert_history ORDER BY id DESC LIMIT 1`).Scan(&msg); err != nil {
 		t.Fatal(err)
 	}
-	eval(start.AddDate(0, 0, 1).Add(10*time.Hour), "fired")
+	if want := "since 2026-12-21 02:05 (one was due at 2026-12-21 04:00)"; !strings.Contains(msg, want) {
+		t.Fatalf("message = %q, want %q in it", msg, want)
+	}
 	backupRun(t, database, "success", start.AddDate(0, 0, 2).Add(2*time.Hour))
-	eval(start.AddDate(0, 0, 2).Add(3*time.Hour), "fired", "resolved")
+	eval(start.AddDate(0, 0, 2).Add(3*time.Hour), "fired", "resolved", "fired", "resolved")
 }
 
 func TestBackupMissedReadsOddRunTimes(t *testing.T) {
