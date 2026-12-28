@@ -1,3 +1,0 @@
-kind: Fixed
-body: Auto-scaling pauses with a notice when the files a stack names are over the size or number limit; before, it stopped without a message
-time: 2026-12-27T13:07:34.61052263Z

@@ -1,3 +1,3 @@
 kind: Fixed
-body: When Docker stops during the undo of an interrupted container replacement, the next start finishes it and keeps the old container
+body: 'When Docker stops while Dockmesh undoes an interrupted container replacement, the next start finishes the undo and keeps the old container; before, the container could stay stopped'
 time: 2026-12-27T13:07:36.013866331Z
