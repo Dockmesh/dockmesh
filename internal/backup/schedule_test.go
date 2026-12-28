@@ -197,6 +197,7 @@ func TestScheduleSince(t *testing.T) {
 		{"paused by saving", update(func(in *JobInput) { in.Enabled = false; in.RetentionCount = 8 }), false},
 		{"resumed by saving", update(func(in *JobInput) { in.Enabled = true }), true},
 		{"time zone", func() error { return svc.ChangeTimezone(ctx, "Asia/Tokyo") }, true},
+		{"same time zone", func() error { return svc.ChangeTimezone(ctx, "Asia/Tokyo") }, false},
 		{"time zone at start", func() error { return svc.SetTimezone(ctx, "Asia/Tokyo") }, false},
 		{"unknown time zone", func() error {
 			if svc.ChangeTimezone(ctx, "Mars/Olympus") == nil {

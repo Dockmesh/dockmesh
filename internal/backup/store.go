@@ -137,8 +137,7 @@ func (s *store) createJob(ctx context.Context, in JobInput) (int64, error) {
 }
 
 // updateJob saves in; switched records that the job moved to another
-// target. schedule_since is when the current schedule took effect: a new
-// expression or a job switched on again.
+// target.
 func (s *store) updateJob(ctx context.Context, id int64, in JobInput, switched bool) error {
 	tcfg, err := targets.SealConfig(s.sec, in.TargetConfig)
 	if err != nil {

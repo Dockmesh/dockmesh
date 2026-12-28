@@ -83,7 +83,14 @@ func (s *Service) ChangeTimezone(ctx context.Context, name string) error {
 	if err := CheckTimezone(name); err != nil {
 		return err
 	}
-	err := s.store.restartSchedules(ctx)
+	zone := name
+	if zone == "" {
+		zone = serverTimezone()
+	}
+	var err error
+	if zone != s.ScheduleInfo().Timezone {
+		err = s.store.restartSchedules(ctx)
+	}
 	return errors.Join(err, s.SetTimezone(ctx, name))
 }
 

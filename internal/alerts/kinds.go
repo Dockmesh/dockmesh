@@ -774,7 +774,7 @@ func missedBackup(schedule string, last lastBackup, changed, now time.Time) (tim
 	}
 	// The shorter of the next two gaps, so the Friday run of a weekday
 	// schedule gets the grace of a daily job and not that of a weekend.
-	gap := 4 * maxBackupGrace
+	gap := 4 * maxBackupGrace // caps the grace
 	for i, at := 0, due; i < 2; i++ {
 		next := sched.Next(at)
 		if next.IsZero() {
@@ -783,9 +783,9 @@ func missedBackup(schedule string, last lastBackup, changed, now time.Time) (tim
 		gap = min(gap, next.Sub(at))
 		at = next
 	}
-	// A run may take as long as the last one did, but one that ran into
-	// the due time must not push the deadline past a full gap.
-	took := max(last.end.Sub(last.start), 0)
+	// A run may take as long as the last one did, but when that one ran
+	// into the due time, the wait ends one gap plus the grace after it.
+	took := min(max(last.end.Sub(last.start), 0), gap)
 	if left := last.end.Add(gap).Sub(due); left >= 0 {
 		took = min(took, left)
 	}
@@ -820,15 +820,21 @@ func (s *Service) evalBackupMissed(ctx context.Context, r *Rule, now time.Time) 
 		var j jobRow
 		var enabled int
 		var created time.Time
-		var changed, started, finished sql.NullTime
+		var changed sql.NullTime
+		var started, finished any
 		if err := rows.Scan(&j.name, &j.schedule, &enabled, &created, &changed, &started, &finished); err != nil {
 			rows.Close()
 			return err
 		}
 		j.enabled, j.changed = enabled == 1, changed.Time
 		j.last = lastBackup{start: created, end: created}
-		if finished.Valid {
-			j.last = lastBackup{start: started.Time, end: finished.Time}
+		if end, ok := runTime(finished); ok {
+			j.last = lastBackup{start: end, end: end}
+			if start, ok := runTime(started); ok {
+				j.last.start = start
+			}
+		} else if finished != nil {
+			slog.Warn("alerts: unreadable time of a backup run", "job", j.name, "finished_at", finished)
 		}
 		jobs = append(jobs, j)
 	}
@@ -846,6 +852,8 @@ func (s *Service) evalBackupMissed(ctx context.Context, r *Rule, now time.Time) 
 		overdue := false
 		if j.enabled && strings.TrimSpace(j.schedule) != "" {
 			due, overdue = missedBackup(j.schedule, j.last, j.changed, now)
+			// A new schedule doesn't make up for the run that was missed.
+			overdue = overdue || firing && j.changed.After(j.last.end)
 		}
 		switch {
 		case overdue && !firing:
@@ -856,6 +864,24 @@ func (s *Service) evalBackupMissed(ctx context.Context, r *Rule, now time.Time) 
 		}
 	}
 	return nil
+}
+
+// runTime reads a run's timestamp. The driver returns those it can't parse
+// as text: Go's String form in a zone whose name is an offset with minutes,
+// such as "+0545 +0545".
+func runTime(v any) (time.Time, bool) {
+	switch v := v.(type) {
+	case time.Time:
+		return v, true
+	case string:
+		f := strings.Fields(v)
+		if len(f) < 3 {
+			return time.Time{}, false
+		}
+		t, err := time.Parse("2006-01-02 15:04:05.999999999 -0700", strings.Join(f[:3], " "))
+		return t, err == nil
+	}
+	return time.Time{}, false
 }
 
 // refreshCerts reloads the proxy certificates in the background; probing

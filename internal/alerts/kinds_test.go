@@ -320,6 +320,8 @@ func TestMissedBackup(t *testing.T) {
 			wantDue: "2026-12-26T02:00:00Z", wantAlert: "2026-12-26T15:00:00Z"},
 		{name: "daily, run by hand over the due time", schedule: "0 2 * * *", start: "2026-12-25T01:00:00Z", took: 3 * time.Hour,
 			wantDue: "2026-12-26T02:00:00Z", wantAlert: "2026-12-26T10:00:00Z"},
+		{name: "office hours after a run longer than the gap", schedule: "0 8-18 * * 1-5", start: "2026-12-25T18:00:00Z", took: 10 * time.Hour,
+			wantDue: "2026-12-28T08:00:00Z", wantAlert: "2026-12-28T09:15:00Z"},
 		{name: "hourly", schedule: "0 * * * *", start: "2026-12-25T10:00:00Z", took: time.Minute,
 			wantDue: "2026-12-25T11:00:00Z", wantAlert: "2026-12-25T11:16:00Z"},
 		{name: "every 10 minutes", schedule: "*/10 * * * *", start: "2026-12-25T10:00:00Z", took: time.Minute,
@@ -393,17 +395,17 @@ func TestMissedDailyBackupWithinDayAndGrace(t *testing.T) {
 	}
 }
 
-func backupJob(t *testing.T, database *sql.DB, name, schedule string, created time.Time) {
+func backupJob(t *testing.T, database *sql.DB, schedule string, created time.Time) {
 	t.Helper()
-	if _, err := database.Exec(`INSERT INTO backup_jobs (name, target_type, schedule, created_at) VALUES (?, 'local', ?, ?)`, name, schedule, created); err != nil {
+	if _, err := database.Exec(`INSERT INTO backup_jobs (name, target_type, schedule, created_at) VALUES ('nightly', 'local', ?, ?)`, schedule, created); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func backupRun(t *testing.T, database *sql.DB, job, status string, start time.Time) {
+func backupRun(t *testing.T, database *sql.DB, status string, start time.Time) {
 	t.Helper()
 	if _, err := database.Exec(`INSERT INTO backup_runs (job_id, job_name, status, started_at, finished_at)
-		SELECT id, name, ?, ?, ? FROM backup_jobs WHERE name = ?`, status, start, start.Add(5*time.Minute), job); err != nil {
+		SELECT id, name, ?, ?, ? FROM backup_jobs`, status, start, start.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -415,8 +417,8 @@ func TestBackupMissedOverWeekend(t *testing.T) {
 	s.SetSources(Sources{BackupZone: inUTC})
 	r := eventRule(t, s, RuleInput{Kind: KindBackupMissed})
 	friday := time.Date(2026, 12, 25, 2, 0, 0, 0, time.UTC)
-	backupJob(t, database, "nightly", "0 2 * * 1-5", friday.AddDate(0, 0, -7))
-	backupRun(t, database, "nightly", "success", friday)
+	backupJob(t, database, "0 2 * * 1-5", friday.AddDate(0, 0, -7))
+	backupRun(t, database, "success", friday)
 	ctx := context.Background()
 	eval := func(now time.Time, want ...string) {
 		t.Helper()
@@ -431,8 +433,7 @@ func TestBackupMissedOverWeekend(t *testing.T) {
 	for now := friday.Add(time.Hour); now.Before(monday.Add(6 * time.Hour)); now = now.Add(time.Hour) {
 		eval(now)
 	}
-	// A failed run doesn't count as one that ran.
-	backupRun(t, database, "nightly", "failed", monday)
+	backupRun(t, database, "failed", monday)
 	eval(monday.Add(7*time.Hour), "fired")
 	var msg string
 	if err := database.QueryRow(`SELECT message FROM alert_history WHERE rule_id = ?`, r.ID).Scan(&msg); err != nil {
@@ -442,7 +443,7 @@ func TestBackupMissedOverWeekend(t *testing.T) {
 		t.Fatalf("message = %q, want %q in it", msg, want)
 	}
 	eval(monday.Add(8*time.Hour), "fired")
-	backupRun(t, database, "nightly", "success_with_warnings", monday.Add(9*time.Hour))
+	backupRun(t, database, "success_with_warnings", monday.Add(9*time.Hour))
 	eval(monday.Add(10*time.Hour), "fired", "resolved")
 }
 
@@ -451,8 +452,8 @@ func TestBackupMissedPausedJob(t *testing.T) {
 	s.SetSources(Sources{BackupZone: inUTC})
 	r := eventRule(t, s, RuleInput{Kind: KindBackupMissed})
 	start := time.Date(2026, 12, 21, 2, 0, 0, 0, time.UTC)
-	backupJob(t, database, "nightly", "0 2 * * *", start.AddDate(0, 0, -7))
-	backupRun(t, database, "nightly", "success", start)
+	backupJob(t, database, "0 2 * * *", start.AddDate(0, 0, -7))
+	backupRun(t, database, "success", start)
 	ctx := context.Background()
 	step := func(query string, now time.Time, want ...string) {
 		t.Helper()
@@ -471,6 +472,62 @@ func TestBackupMissedPausedJob(t *testing.T) {
 	step(`UPDATE backup_jobs SET schedule = schedule`, start.AddDate(0, 0, 4).Add(7*time.Hour), "fired")
 }
 
+func TestBackupMissedStaysOpenOverANewSchedule(t *testing.T) {
+	s, database := newEvalService(t)
+	s.SetSources(Sources{BackupZone: inUTC})
+	r := eventRule(t, s, RuleInput{Kind: KindBackupMissed})
+	start := time.Date(2026, 12, 21, 2, 0, 0, 0, time.UTC)
+	backupJob(t, database, "0 2 * * *", start.AddDate(0, 0, -7))
+	backupRun(t, database, "success", start)
+	ctx := context.Background()
+	eval := func(now time.Time, want ...string) {
+		t.Helper()
+		if err := s.evalBackupMissed(ctx, r, now); err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(t, database, r.ID); !equalStrings(got, want) {
+			t.Fatalf("%s: history = %v, want %v", now, got, want)
+		}
+	}
+	eval(start.AddDate(0, 0, 1).Add(8*time.Hour), "fired")
+	if _, err := database.Exec(`UPDATE backup_jobs SET schedule = '0 4 * * *', schedule_since = '2026-12-22 11:00:00'`); err != nil {
+		t.Fatal(err)
+	}
+	eval(start.AddDate(0, 0, 1).Add(10*time.Hour), "fired")
+	backupRun(t, database, "success", start.AddDate(0, 0, 2).Add(2*time.Hour))
+	eval(start.AddDate(0, 0, 2).Add(3*time.Hour), "fired", "resolved")
+}
+
+func TestBackupMissedReadsOddRunTimes(t *testing.T) {
+	tests := []struct {
+		name, finished string
+		want           []string
+	}{
+		{"offset with minutes, run was on time", "2026-12-25 07:50:00.5 +0545 +0545", nil},
+		{"offset with minutes, run missed", "2026-12-24 07:50:00.5 +0545 +0545", []string{"fired"}},
+		{"unreadable", "soon", []string{"fired"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, database := newEvalService(t)
+			s.SetSources(Sources{BackupZone: inUTC})
+			r := eventRule(t, s, RuleInput{Kind: KindBackupMissed})
+			now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+			backupJob(t, database, "0 2 * * *", now.AddDate(0, 0, -7))
+			if _, err := database.Exec(`INSERT INTO backup_runs (job_id, job_name, status, started_at, finished_at)
+				SELECT id, name, 'success', ?, ? FROM backup_jobs`, tt.finished, tt.finished); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.evalBackupMissed(context.Background(), r, now); err != nil {
+				t.Fatal(err)
+			}
+			if got := statuses(t, database, r.ID); !equalStrings(got, tt.want) {
+				t.Fatalf("history = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // An alert an older version raised without a missed run closes at the first
 // evaluation after the update; one about a missed run stays.
 func TestBackupMissedClosesWrongAlertsAfterUpdate(t *testing.T) {
@@ -487,8 +544,8 @@ func TestBackupMissedClosesWrongAlertsAfterUpdate(t *testing.T) {
 			old, database := newEvalService(t)
 			r := eventRule(t, old, RuleInput{Kind: KindBackupMissed})
 			friday := saturday.Add(-31 * time.Hour)
-			backupJob(t, database, "nightly", tt.schedule, friday.AddDate(0, 0, -7))
-			backupRun(t, database, "nightly", "success", friday)
+			backupJob(t, database, tt.schedule, friday.AddDate(0, 0, -7))
+			backupRun(t, database, "success", friday)
 			ctx := context.Background()
 			old.fireRule(ctx, r, target{name: "nightly"}, i18n.Msg("alert.backup_missed", "nightly", "2026-12-25 02:05", "24h0m0s"), 0, saturday)
 
