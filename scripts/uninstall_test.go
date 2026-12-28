@@ -793,6 +793,26 @@ func TestUninstallRemovesRootUpdater(t *testing.T) {
 	}
 }
 
+func TestUninstallNamesARunningUpdate(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	for state, want := range map[string]bool{"active": true, "activating": true, "deactivating": true, "inactive": false, "failed": false} {
+		// Like systemctl, is-active prints the state and fails for all but "active".
+		call := `systemctl() { [ "$1" = is-active ] || return 0; echo "$STATE"; [ "$STATE" = active ]; }
+stop_root_updater`
+		cmd := exec.Command("bash", "-c", purgeScript(t, call))
+		cmd.Env = append(os.Environ(), "NO_COLOR=1", "STATE="+state)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", state, err, out)
+		}
+		if got := strings.Contains(string(out), "an update is running"); got != want {
+			t.Errorf("%s: message shown = %v, want %v\n%s", state, got, want, out)
+		}
+	}
+}
+
 func TestUninstallReadsContainerMounts(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
