@@ -310,6 +310,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: scripts/retry.sh go mod download
+      # Only some of the tests with this tag run in CI; all have to compile.
+      - name: vet the integration tests
+        run: go vet -tags integration ./...
       # Real SMB, SFTP, WebDAV and S3 servers; the script prints the
       # DM_IT_* variables the tests read.
       - name: start backup targets
