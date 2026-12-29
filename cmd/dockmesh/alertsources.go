@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/dockmesh/dockmesh/internal/alerts"
+	"github.com/dockmesh/dockmesh/internal/backup"
 	"github.com/dockmesh/dockmesh/internal/host"
 	"github.com/dockmesh/dockmesh/internal/hosttags"
 	"github.com/dockmesh/dockmesh/internal/proxy"
@@ -65,7 +66,7 @@ func (a alertEventHost) ContainerEvents(ctx context.Context) (<-chan alerts.Cont
 	return out, nil
 }
 
-func alertSources(reg *host.Registry, tags *hosttags.Service, proxySvc *proxy.Service) alerts.Sources {
+func alertSources(reg *host.Registry, tags *hosttags.Service, proxySvc *proxy.Service, backups *backup.Service) alerts.Sources {
 	src := alerts.Sources{
 		EventHosts: func(ctx context.Context) []alerts.EventHost {
 			hosts := reg.PickAll(ctx)
@@ -92,7 +93,8 @@ func alertSources(reg *host.Registry, tags *hosttags.Service, proxySvc *proxy.Se
 			}
 			return out
 		},
-		HostTags: tags.Tags,
+		HostTags:   tags.Tags,
+		BackupZone: backups.Location,
 	}
 	if proxySvc != nil {
 		src.Certs = func(ctx context.Context) []alerts.CertStatus {

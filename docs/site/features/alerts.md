@@ -19,7 +19,7 @@ Click **New rule** and pick what to **Watch**. The dialog adapts to the type and
 | Hosts | **Host offline** | An agent is offline for at least a duration | Duration |
 | Hosts | **Disk usage** | A mount is at least *n* % full | Percent |
 | Backups | **Backup run failed** | A backup run fails | — |
-| Backups | **Backup overdue** | A backup job has no successful run within its schedule (one interval plus a grace of a quarter interval, at least 15 minutes) | — |
+| Backups | **Backup overdue** | A scheduled run of a backup job was due and no run has succeeded since. The job gets the time its last run took plus a grace: a quarter of the time between runs, at least 15 minutes and at most a week | — |
 | Reverse proxy | **TLS certificate expiring** | A proxy site's certificate expires within *n* days | Days |
 
 Each type has a filter field: `*` for all, or one exact container name, agent name, mount point, backup job name or proxy domain. For **Disk usage**, `*` covers the mounts holding Docker, containerd, stacks or Dockmesh data. The type of an existing rule can't be changed.

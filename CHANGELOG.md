@@ -33,7 +33,7 @@ from this file by `scripts/relmanifest`, so it follows a strict format:
 Entries for the next release are the fragments in `.changes/unreleased/`; `changie batch`
 moves them into a release section.
 
-## [0.7.0] - 2026-12-28 [security]
+## [0.7.0] - 2026-12-29 [security]
 
 Dockmesh 0.7.0 deploys with Docker Compose's own engine, takes Docker Swarm out of preview, gives the reverse proxy wildcard certificates and sites on agent hosts, and checks image updates on every host. It also fixes two vulnerabilities: one lets a container reach other stacks' files and the host through a link in its stack folder, the other lets users who aren't admins reach Dockmesh's own volumes through other containers that mount them. Update the server, then the agents (Hosts → Upgrade).
 
@@ -104,6 +104,7 @@ Dockmesh 0.7.0 deploys with Docker Compose's own engine, takes Docker Swarm out 
 - Restoring a stack whose files can't be read needs the right to update stacks, not to create them
 - `uninstall.sh` also removes the root updater: its units, its working directory and the previous binary
 - The stack page offers Retry when a stack's files can't be loaded, and says so when a stack was saved but not deployed because you left its page
+- The **Backup overdue** alert no longer fires when no run was due, for example at the weekend for a weekday schedule or at night for one that runs in office hours. It now names the run that was missed, follows the backup time zone and expects nothing from before a schedule was changed or resumed, unless the missed run was reported already. Alerts that are open by mistake close by themselves after the update
 
 ### Security
 

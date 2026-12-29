@@ -77,6 +77,30 @@ func (s *Service) SetTimezone(ctx context.Context, name string) error {
 	return s.scheduleAll(ctx)
 }
 
+// ChangeTimezone is SetTimezone for a changed setting. Runs a different zone
+// puts before the change were never due, so every schedule starts anew.
+func (s *Service) ChangeTimezone(ctx context.Context, name string) error {
+	if err := CheckTimezone(name); err != nil {
+		return err
+	}
+	zone := name
+	if zone == "" {
+		zone = serverTimezone()
+	}
+	var err error
+	if zone != s.ScheduleInfo().Timezone {
+		err = s.store.restartSchedules(ctx)
+	}
+	return errors.Join(err, s.SetTimezone(ctx, name))
+}
+
+// Location is the time zone schedules run in.
+func (s *Service) Location() *time.Location {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cron.Location()
+}
+
 // FailInterruptedRuns fails the runs a previous process left in state
 // running. Call it at boot, before any run of this process starts.
 func (s *Service) FailInterruptedRuns(ctx context.Context) {
