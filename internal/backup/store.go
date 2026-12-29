@@ -152,11 +152,12 @@ func (s *store) updateJob(ctx context.Context, id int64, in JobInput, switched b
 			schedule = ?, retention_count = ?, retention_days = ?,
 			encrypt = ?, pre_hooks = ?, post_hooks = ?, enabled = ?,
 			target_changed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE target_changed_at END,
+			schedule_since = CASE WHEN schedule != ? OR (enabled = 0 AND ?) THEN CURRENT_TIMESTAMP ELSE schedule_since END,
 			updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
 		in.Name, in.HostID, in.ClusterID, sharedJSON(in.SharedVolumes), boolInt(in.StopServices), nullID(in.TargetID), in.TargetType, tcfg, srcs, in.Schedule,
 		in.RetentionCount, in.RetentionDays, boolInt(in.Encrypt),
-		string(pre), string(post), boolInt(in.Enabled), switched, id)
+		string(pre), string(post), boolInt(in.Enabled), switched, in.Schedule, in.Enabled, id)
 	return err
 }
 
@@ -683,8 +684,10 @@ func boolInt(b bool) int {
 
 func (s *store) setJobEnabled(ctx context.Context, id int64, enabled bool) error {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE backup_jobs SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		boolInt(enabled), id)
+		`UPDATE backup_jobs SET enabled = ?, updated_at = CURRENT_TIMESTAMP,
+			schedule_since = CASE WHEN enabled = 0 AND ? THEN CURRENT_TIMESTAMP ELSE schedule_since END
+		 WHERE id = ?`,
+		boolInt(enabled), enabled, id)
 	if err != nil {
 		return err
 	}
@@ -692,6 +695,11 @@ func (s *store) setJobEnabled(ctx context.Context, id int64, enabled bool) error
 		return ErrJobNotFound
 	}
 	return nil
+}
+
+func (s *store) restartSchedules(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE backup_jobs SET schedule_since = CURRENT_TIMESTAMP WHERE deleted_at IS NULL`)
+	return err
 }
 
 // markJobNeedsReview flags a job for operator review with a reason.

@@ -34,7 +34,8 @@ var en = map[string]string{
 	"alert.disk_gone":                      "Disk %[1]s on %[2]s is no longer mounted",
 	"alert.backup_failed":                  "Backup job %[1]s failed",
 	"alert.backup_failed_detail":           "Backup job %[1]s failed: %[2]s",
-	"alert.backup_missed":                  "Backup job %[1]s has had no successful run since %[2]s (scheduled every %[3]s)",
+	"alert.backup_missed":                  "Backup job %[1]s has had no successful run since %[2]s (scheduled every %[3]s)", // only in stored alert history
+	"alert.backup_run_missed":              "Backup job %[1]s has had no successful run since %[2]s (one was due at %[3]s)",
 	"alert.backup_on_schedule":             "Backup job %[1]s is back on schedule",
 	"alert.cert_expires":                   "TLS certificate for %[1]s expires %[2]s (%.0[3]f days)",
 	"alert.cert_renewed":                   "TLS certificate for %[1]s renewed, valid until %[2]s",
@@ -258,6 +259,7 @@ var de = map[string]string{
 	"alert.backup_failed":                  "Backup-Job %[1]s ist fehlgeschlagen",
 	"alert.backup_failed_detail":           "Backup-Job %[1]s ist fehlgeschlagen: %[2]s",
 	"alert.backup_missed":                  "Backup-Job %[1]s hatte seit %[2]s keinen erfolgreichen Lauf (geplant alle %[3]s)",
+	"alert.backup_run_missed":              "Backup-Job %[1]s hatte seit %[2]s keinen erfolgreichen Lauf (fällig war einer um %[3]s)",
 	"alert.backup_on_schedule":             "Backup-Job %[1]s läuft wieder nach Zeitplan",
 	"alert.cert_expires":                   "TLS-Zertifikat für %[1]s läuft am %[2]s ab (%.0[3]f Tage)",
 	"alert.cert_renewed":                   "TLS-Zertifikat für %[1]s erneuert, gültig bis %[2]s",

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -224,7 +225,7 @@ func (h *Handlers) applySettingSideEffect(r *http.Request, key, value string) {
 		h.proxyNotice.reset(r.Context())
 	case backup.TimezoneSetting:
 		if h.Backups != nil {
-			if err := h.Backups.SetTimezone(r.Context(), value); err != nil {
+			if err := h.Backups.ChangeTimezone(context.WithoutCancel(r.Context()), value); err != nil {
 				slog.Error("settings: backup time zone", "err", err)
 			}
 		}
