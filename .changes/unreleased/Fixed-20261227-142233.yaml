@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'uninstall.sh also removes the root updater: its units, its working directory and the previous binary'
-time: 2026-12-27T14:22:33.90435979Z

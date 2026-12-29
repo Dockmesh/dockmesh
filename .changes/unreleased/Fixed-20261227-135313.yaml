@@ -1,3 +1,0 @@
-kind: Fixed
-body: Restoring a stack whose files can't be read needs the right to update stacks, not to create them
-time: 2026-12-27T13:53:13.337539659Z

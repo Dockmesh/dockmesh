@@ -1,3 +1,0 @@
-kind: Security
-body: Updating or rolling back a container of a stack needs an admin when the stack's compose file mounts one of Dockmesh's own volumes, as a deploy does
-time: 2026-12-27T13:15:31.111543738Z

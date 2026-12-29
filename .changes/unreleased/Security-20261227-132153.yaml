@@ -1,3 +1,0 @@
-kind: Security
-body: Adopting a Swarm stack, or keeping settings changed outside Dockmesh, needs the right to view the cluster's secrets or configs when the services use ones the stack does not define itself
-time: 2026-12-27T13:21:53.99948335Z

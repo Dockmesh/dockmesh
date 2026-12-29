@@ -1,3 +1,0 @@
-kind: Fixed
-body: On the Compose engine, files named by a service that COMPOSE_PROFILES turns on are now confirmed before a deploy, scale, image update, git deploy or migration, like the files of every other service
-time: 2026-12-27T13:07:31.767634692Z

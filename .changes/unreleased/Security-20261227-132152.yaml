@@ -1,3 +1,0 @@
-kind: Security
-body: Swarm config names carry a keyed hash, so a name can't be used to guess the value; configs deployed with 0.7.0-rc.1 keep their name until the value changes, and nothing is redeployed
-time: 2026-12-27T13:21:52.573267455Z
