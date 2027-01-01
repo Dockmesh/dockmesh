@@ -433,7 +433,7 @@ jobs:
       # reads the PR patch, which GitHub does not serve past 20 000 lines.
       # The push that creates a branch has no before commit; its code is
       # already linted where it came from.
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           install-mode: none
           args: --new-from-merge-base=${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.created && github.sha || github.event.before }}
